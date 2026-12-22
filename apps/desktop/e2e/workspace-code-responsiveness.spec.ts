@@ -46,7 +46,7 @@ test('large file highlighting and complete diff search leave the composer and sh
     writeFileSync(join(repository, 'large.ts'), lines.join('\n') + '\n')
     launched = await launchApp(directory)
     const { window, pageErrors } = launched
-    // Parallel app fixtures can occlude this window. Keep their timer policy out of the event-loop measurement.
+    // Parallel fixtures can occlude this window; timer throttling would distort the measurement.
     await launched.app.evaluate(({ BrowserWindow }) => {
       for (const browserWindow of BrowserWindow.getAllWindows())
         browserWindow.webContents.setBackgroundThrottling(false)

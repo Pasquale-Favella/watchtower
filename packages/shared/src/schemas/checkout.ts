@@ -71,11 +71,10 @@ export const removeWorktreeResponseSchema = Schema.Void
 export const CHECKOUT_BRANCH_LIMIT = 200
 export const checkoutBranchSchema = Schema.Struct({
   name: Schema.String,
-  /** Checked out in the inspected checkout. */
   current: Schema.Boolean,
-  /** The repository's default branch, from origin/HEAD or the usual names. */
+  /** From origin/HEAD or the usual names. */
   isDefault: Schema.Boolean,
-  /** Another worktree that has this branch checked out. Git refuses to check it out twice. */
+  /** Another worktree with this branch checked out; Git refuses to check it out twice. */
   worktreePath: Schema.NullOr(Schema.String),
 })
 export type CheckoutBranch = Schema.Schema.Type<typeof checkoutBranchSchema>

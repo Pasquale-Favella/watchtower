@@ -1,7 +1,7 @@
 const { execFileSync } = require('node:child_process')
 const { appendFileSync } = require('node:fs')
 
-// Inputs that change what electron-builder produces: build full installers on all three targets.
+// Changes to these build full installers on all three targets.
 const installerInputs = new Set([
   'apps/desktop/electron-builder.yml',
   'apps/desktop/electron-builder.config.cjs',
@@ -9,9 +9,8 @@ const installerInputs = new Set([
   'apps/desktop/scripts/verify-installer-artifacts.cjs',
   '.github/workflows/e2e.yml',
 ])
-// Inputs that change the installed modules: package the macOS universal app too, where native modules break.
-// The root package.json pins pnpm. A dependency edit in any other manifest also changes the lockfile, because CI
-// installs are frozen.
+// These can bring native modules, so they also package the macOS universal app. A dependency edit in any other
+// manifest changes the lockfile too, because CI installs are frozen.
 const dependencyInputs = new Set([
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
@@ -21,10 +20,9 @@ const dependencyInputs = new Set([
   '.nvmrc',
   'apps/desktop/scripts/ensure-electron.cjs',
 ])
-// The workflow and the selection behind these checks: run the application checks, not the installers they leave alone.
 const pipelineInputs = new Set(['.github/workflows/test.yml', 'scripts/ci-changes.cjs'])
 
-// The Workspace terminal's native side: its code and tests, and every input that can change the installed node-pty.
+// Includes every input that can change the installed node-pty.
 const isTerminalInput = file =>
   /^packages\/infrastructure\/(?:src\/terminal\/|tests\/terminal-)/.test(file) ||
   dependencyInputs.has(file) ||
@@ -32,9 +30,8 @@ const isTerminalInput = file =>
   file.startsWith('.github/actions/')
 
 /**
- * `terminal` selects the macOS terminal check. `packaging` names the packaged-app check: `linux` for any app change,
- * `dirs` adds the macOS universal application directory, `installers` builds and verifies every installer, `none`
- * skips it.
+ * `terminal` selects the macOS terminal check. `packaging`: `linux` for any app change, `dirs` adds the macOS
+ * universal app directory, `installers` builds every installer.
  */
 function classifyChanges(files) {
   const installers = files.some(

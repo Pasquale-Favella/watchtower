@@ -51,7 +51,6 @@ describe('connection inspection during quit', () => {
       expect(interruptedOnly(yield* Fiber.await(inspecting))).toBe(true)
       expect(agents).toEqual(['spawn', 'stopped'])
 
-      // A picker opened, or a refresh requested, after the quit began starts no agent process.
       expect(interruptedOnly(yield* Effect.exit(connections.inspect('test-connection', { refresh: true })))).toBe(true)
       expect(agents).toEqual(['spawn', 'stopped'])
     }).pipe(Effect.provide(NodePlatformLive)),

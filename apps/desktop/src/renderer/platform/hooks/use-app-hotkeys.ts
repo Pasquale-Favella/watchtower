@@ -4,16 +4,11 @@ import { usePaletteStore } from '@/renderer/platform/hooks/use-palette-store.js'
 import { navigateToSection } from '@/renderer/platform/navigation'
 import { SHORTCUTS } from '@/renderer/platform/shortcuts'
 
-/** Shortcut registration, relocated out of AppRoot (ADR 0011). Section
- * actions navigate through the module-level platform/navigation.ts (ADR 0014);
- * refresh reads from the scan store; commandPalette (ADR 0028) toggles the
- * palette store. The AnalyticsProvider mounts these only while an Analytics
- * route is active. */
+/** AnalyticsProvider mounts these only while an Analytics route is active. */
 export function useAppHotkeys(): void {
   const { refreshScan: refresh, togglePalette } = usePaletteStore()
   useHotkeys(
-    // `global` shortcuts are the main process's (OS-wide), not this window's;
-    // `workspace` shortcuts belong to the Workspace vertical.
+    // `global` shortcuts belong to the main process, `workspace` ones to the Workspace vertical.
     SHORTCUTS.filter(def => def.action !== 'toggleSidebar' && def.action !== 'settings' && def.scope === undefined).map(
       def => ({
         hotkey: def.hotkey,
@@ -30,8 +25,7 @@ export function useAppHotkeys(): void {
             case 'summonOrb':
             case 'addProject':
             case 'newChatWithoutProject':
-              // Never reached (global and workspace entries are filtered above) — kept so the
-              // remaining actions narrow to a Section.
+              // Filtered above; kept so the remaining actions narrow to a Section.
               break
             case 'settings':
             case 'sessions':

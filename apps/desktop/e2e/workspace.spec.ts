@@ -122,7 +122,7 @@ test('workspace opens by default, persists project and task across reload, and c
     await expect(window.getByRole('region', { name: 'Conversation history', exact: true })).toContainText(
       'Send a message to start the conversation.',
     )
-    // Sidebar refreshes must not override a status section the user explicitly collapsed.
+    // Sidebar refreshes must not reopen a section the user collapsed.
     await sectionToggle.click()
     await expect(sectionToggle).toHaveAttribute('aria-expanded', 'false')
     const otherRepository = join(directory, 'other-repository')
@@ -150,7 +150,6 @@ test('workspace opens by default, persists project and task across reload, and c
     await expect
       .poll(async () => JSON.stringify(await invokeRpc(window, 'workspace:listProjects', {})))
       .toContain('Another project')
-    // The selected chat stays listed in its collapsed section.
     await expect(taskRow).toHaveAttribute('aria-current', 'page')
     await expect(sectionToggle).toHaveAttribute('aria-expanded', 'false')
     await window.getByRole('button', { name: 'New chat', exact: true }).click()
@@ -171,7 +170,7 @@ test('workspace opens by default, persists project and task across reload, and c
     launched = undefined
     const closeMs = performance.now() - closeStarted
     expect(closeMs).toBeLessThan(15_000)
-    // The shell and the server each keep an operational log (ADR 0060); both are read.
+    // The shell and the server each keep an operational log (ADR 0060).
     const shutdownRecords = readFileSync(shutdownLog, 'utf8')
       .split('\n')
       .filter(line => line.trim().length > 0)

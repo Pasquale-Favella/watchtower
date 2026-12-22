@@ -18,10 +18,6 @@ import {
   trimSlashes,
 } from './installation.js'
 
-/** Installations owned by a tool version manager: Volta, mise and Vite+ (ADR 0048 §4). */
-
-// ── Volta ────────────────────────────────────────────────────────────────────
-
 const VOLTA_SCRIPTS = new Set(['@echo off\nvolta run %~n0 %*', '#!/bin/bash\nvolta run "$(basename $0)" "$@"'])
 
 /** A Volta shim only names Volta; the package image beside it proves which package it runs. */
@@ -49,8 +45,6 @@ export function resolveVolta(
   }
 }
 
-// ── mise ─────────────────────────────────────────────────────────────────────
-
 const miseInstall = Schema.Struct({
   install_path: Schema.String,
   requested_version: Schema.optional(Schema.NullOr(Schema.String)),
@@ -63,7 +57,7 @@ const decodeAllInstalls = Schema.decodeUnknownOption(
 
 const isMiseBinary = (path: string) => /\/mise(?:\.exe)?$/.test(normalizePath(path))
 
-/** The path below `folder` of a mise data directory, or null when it is not in one. */
+/** Null when the path is not in a mise data directory. */
 function belowMise(path: string, folder: 'shims' | 'installs', host: MaintenanceHost): string | null {
   const custom = host.env.MISE_DATA_DIR
   const roots = ['/mise', ...(custom ? [trimSlashes(normalizePath(custom))] : [])]
@@ -74,8 +68,10 @@ function belowMise(path: string, folder: 'shims' | 'installs', host: Maintenance
   return null
 }
 
-/** Null when mise does not own the CLI. `mise upgrade` moves only an active `latest` install, and only a shim or the
- *  `latest` link follows it there; anything else (a pinned version, another tool's binary) stays manual. */
+/**
+ * Null when mise does not own the CLI. `mise upgrade` moves only an active `latest` install, and only a shim or the
+ * `latest` link follows it there; anything else stays manual.
+ */
 export const resolveMise = Effect.fn('resolveMise')(function* (
   spec: HarnessMaintenanceSpec,
   location: HarnessLocation,
@@ -126,8 +122,6 @@ export const resolveMise = Effect.fn('resolveMise')(function* (
     manualCommand: null,
   } satisfies HarnessInstallation
 })
-
-// ── Vite+ ────────────────────────────────────────────────────────────────────
 
 const VITE_PLUS_SHIM = /\/(?:\.vite-plus|\.local\/share\/vite-plus|appdata\/local\/vite-plus)\/bin\/[^/]+$/
 const decodeVitePlusConfig = Schema.decodeUnknownOption(

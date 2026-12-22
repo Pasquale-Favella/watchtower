@@ -7,15 +7,13 @@ import {
 } from '@watchtower/shared/schemas/harness-settings'
 import * as Schema from 'effect/Schema'
 
-// ── Environment variables ────────────────────────────────────────────────────
-
 export interface EnvironmentDraft {
   readonly id: string
   readonly name: string
   readonly sensitive: boolean
-  /** Plaintext being edited. Empty for a stored sensitive value that was not touched. */
+  /** Plaintext. Empty for a stored sensitive value that was not touched. */
   readonly value: string
-  /** The value is held encrypted in main and shown redacted until replaced. */
+  /** Held encrypted in main and shown redacted until replaced. */
   readonly stored: boolean
   /** Name under which the stored value exists; a rename needs the value re-entered. */
   readonly savedName: string | null
@@ -61,8 +59,8 @@ export function editEnvironmentDraftValue(draft: EnvironmentDraft, value: string
 }
 
 /**
- * A stored value cannot be revealed, so turning "sensitive" off asks for the value again (the row is incomplete until
- * it is typed, see `environmentDraftsToInput`). Turning it back on before anything was typed keeps the stored secret.
+ * A stored value cannot be revealed, so turning "sensitive" off asks for it again. Turning it back on before typing
+ * keeps the stored secret.
  */
 export function setDraftSensitive(draft: EnvironmentDraft, sensitive: boolean): EnvironmentDraft {
   if (draft.sensitive === sensitive) return draft
@@ -73,7 +71,7 @@ export function setDraftSensitive(draft: EnvironmentDraft, sensitive: boolean): 
   return { ...draft, sensitive }
 }
 
-/** An untouched empty row (no name, no value) is not an error, just not saved. */
+/** An untouched empty row is not an error, just not saved. */
 function isBlankDraft(draft: EnvironmentDraft): boolean {
   return draft.name.trim() === '' && draft.value === '' && !draft.stored
 }
@@ -107,8 +105,7 @@ export function environmentDraftsToInput(drafts: readonly EnvironmentDraft[]): E
       if (draft.value === '') return { ok: false, message: `Enter a value for ${name}.` }
       environment.push({ name, sensitive: true, value: draft.value })
     } else {
-      // A secret that was un-marked keeps `savedName` but has no value to send. An empty plain variable would
-      // overwrite the stored secret, so the value has to be entered first.
+      // An empty plain variable would overwrite the stored secret, so require a value first.
       if (draft.savedName !== null && draft.value === '') return { ok: false, message: `Enter a value for ${name}.` }
       environment.push({ name, sensitive: false, value: draft.value })
     }
@@ -118,7 +115,7 @@ export function environmentDraftsToInput(drafts: readonly EnvironmentDraft[]): E
   return { ok: true, environment }
 }
 
-/** True when sending `environment` would change nothing (sensitive values compared by their redaction marker only). */
+/** Sensitive values are compared by their redaction marker only. */
 export function isEnvironmentUnchanged(
   environment: readonly HarnessEnvironmentVariableInput[],
   saved: readonly HarnessEnvironmentVariableView[] | undefined,
@@ -160,13 +157,10 @@ function isCleanDraft(draft: EnvironmentDraft, saved: EnvironmentDraft): boolean
 }
 
 /**
- * Follows the stored view when it changes (another window, a refetch, the result of a save) without losing edits:
- * rows that match the stored variable are refreshed from it and keep their ids; a row with unsaved changes (a typed
- * value, a renamed or un-marked variable, a new row) stays as the user left it, in the place of the variable it edits.
- * Stored secrets that no longer exist are dropped. Variables that appeared elsewhere are listed.
- *
- * `sent` is what the last save carried. A row still identical to it has no edits since, even though it cannot equal
- * the stored view (a typed secret is stored redacted), so it follows the stored view too.
+ * Follows the stored view without losing unsaved rows, which stay in the place of the variable they edit. Vanished
+ * stored secrets are dropped.
+ * `sent` is what the last save carried: a row identical to it has no edits since, although a typed secret never equals
+ * the redacted stored view.
  */
 export function reconcileEnvironmentDrafts(
   current: readonly EnvironmentDraft[],
@@ -188,7 +182,7 @@ export function reconcileEnvironmentDrafts(
       standingFor.set(name, clean ? { ...match, id: draft.id } : draft)
       continue
     }
-    // A renamed row that has not been saved yet still edits the variable it started from.
+    // A renamed, unsaved row still edits the variable it started from.
     const origin = draft.savedName ?? (draft.id.startsWith('env:') ? draft.id.slice(4) : null)
     if (origin !== null && savedByName.has(origin) && !standingFor.has(origin)) {
       standingFor.set(origin, draft)
@@ -197,10 +191,10 @@ export function reconcileEnvironmentDrafts(
       !savedByName.has(origin) &&
       isRemovedUntouched(draft, previousByName.get(origin), sent)
     ) {
-      // The stored variable went away (Reset, another window) and this row still shows it unedited: drop it.
+      // The stored variable went away and this row still shows it unedited: drop it.
       continue
     } else if (origin === null && isUnchangedFromPrevious(draft, previousByName.get(name))) {
-      // A row typed in this session (its id is not derived from a stored name) that was saved and not edited since.
+      // Typed in this session (its id does not come from a stored name), saved, and not edited since.
       continue
     } else if (!draft.stored) {
       unsaved.push(draft)

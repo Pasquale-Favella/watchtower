@@ -27,7 +27,7 @@ import { DelegationTooltipBody } from './DelegationTooltip.js'
 import { useCancelDelegation, useDelegations, useOpenDelegatedTask, useParentRunActive } from './hooks.js'
 import { toneDotClass } from './tone-classes.js'
 
-/** Rows shown before the rest fold behind "Show N more". */
+/** The rest fold behind "Show N more". */
 const VISIBLE_ROWS = 3
 
 export interface DelegationStripViewProps {
@@ -35,11 +35,11 @@ export interface DelegationStripViewProps {
   readonly records: readonly DelegationRecord[]
   readonly heldWake: boolean
   readonly connectionLabels?: ReadonlyMap<string, string>
-  /** Harness kind per connection, for the row avatars. Rows fall back to the delegation's driver. */
+  /** Per connection; rows fall back to the delegation's driver. */
   readonly harnessKinds?: ReadonlyMap<string, string>
   readonly isStopPending: (delegationId: string) => boolean
   readonly error?: string | null
-  /** Starts with the list open or closed. By default it opens only while a delegate needs the user. */
+  /** By default the list opens only while a delegate needs the user. */
   readonly initiallyExpanded?: boolean
   readonly onOpen: (record: DelegationRecord) => void
   readonly onStop: (record: DelegationRecord) => void
@@ -47,7 +47,6 @@ export interface DelegationStripViewProps {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
-/** Live Delegated Tasks and held wakes above the composer: one calm summary line that opens into a list. */
 export function DelegationStripView(props: DelegationStripViewProps): React.JSX.Element | null {
   const [userExpanded, setUserExpanded] = useState<boolean | null>(props.initiallyExpanded ?? null)
   const [showAll, setShowAll] = useState(false)
@@ -154,7 +153,6 @@ export function DelegationStripView(props: DelegationStripViewProps): React.JSX.
   )
 }
 
-/** The delegate the summary line names, with its live timer. */
 function FeaturedDelegate({ record }: { readonly record: DelegationRecord }): React.JSX.Element {
   const live = isLiveDelegation(record)
   const elapsed = useElapsedMs(record.createdAt, live)

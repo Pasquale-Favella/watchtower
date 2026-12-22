@@ -3,7 +3,7 @@ import type { AppLifecycleHandler } from '@/renderer/platform/atoms/rpc-lifecycl
 import { harnessAuthChangedAtom } from './harness-auth-atoms'
 import { harnessInstallChangedAtom } from './harness-install-atoms'
 
-/** Settings > Providers install and sign-in flows follow the app lifecycle stream. */
+/** Install and sign-in flows follow the app lifecycle stream. */
 export const settingsLifecycleHandler: AppLifecycleHandler = {
   onEvent: (registry, event) => {
     if (event._tag === 'HarnessInstallChanged') registry.set(harnessInstallChangedAtom, event.state)

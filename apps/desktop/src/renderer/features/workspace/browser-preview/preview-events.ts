@@ -8,8 +8,8 @@ function key(ref: WorkspacePreviewRef): string {
 }
 
 /**
- * Fans a tab's preview events out to its views. A tab's session outlives any one view, so a view that mounts after
- * the session published (a remount, a second panel) starts from the latest state instead of waiting for a change.
+ * A tab's session outlives any one view, so a view that mounts late starts from the latest state instead of waiting for
+ * a change.
  */
 export function createPreviewEventHub() {
   const listeners = new Map<string, Set<WorkspacePreviewListener>>()

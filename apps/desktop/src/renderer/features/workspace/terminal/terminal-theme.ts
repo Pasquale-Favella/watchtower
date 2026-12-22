@@ -38,7 +38,6 @@ const DARK_ANSI: ITheme = {
   brightWhite: '#f8fafc',
 }
 
-/** Reads the drawer colours from the app's theme tokens so the terminal matches light and dark mode. */
 export function readTerminalTheme(root: HTMLElement, dark: boolean): ITheme {
   const style = getComputedStyle(root)
   const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback

@@ -8,7 +8,7 @@ const requiredBridge = (): RpcBridge => {
   return bridge
 }
 
-/** Resolves the isolated preload capability when the window's connection starts. */
+/** Resolved when the window's connection starts, not at module load. */
 const rendererBridge: RpcBridge = {
   connect: () => {
     try {
@@ -30,10 +30,10 @@ const rendererBridge: RpcBridge = {
     try {
       globalThis.window?.api?.rpcV1.disconnect(generation)
     } catch {
-      // The preload capability may be absent or already disposed.
+      // the preload capability may be absent or already disposed
     }
   },
 }
 
-/** Each window shares this layer between its role-specific client and connection observer. */
+/** Shared by the role-specific client and the connection observer. */
 export const RendererProtocolLayer = reconnectingRendererProtocolLayer(rendererBridge)

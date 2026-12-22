@@ -33,7 +33,6 @@ import { EditorMenuItems } from './OpenInEditorButton.js'
 export interface FileActionsMenuProps {
   readonly picker: ExternalEditorPicker
   readonly pending: boolean
-  /** The file can be edited in place, so "Save file" applies. */
   readonly writable: boolean
   readonly onOpen: (editor?: CheckoutEditor) => void
   readonly onReveal: () => void
@@ -43,7 +42,6 @@ export interface FileActionsMenuProps {
   readonly onSave: () => void
 }
 
-/** The file view's overflow menu: where the file opens, then what to do with it. */
 export function FileActionsMenu(props: FileActionsMenuProps): React.JSX.Element {
   const { picker, pending } = props
   const saveShortcut = submitModifier === '⌘' ? '⌘S' : 'Ctrl+S'

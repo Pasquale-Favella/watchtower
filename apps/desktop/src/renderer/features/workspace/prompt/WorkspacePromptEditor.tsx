@@ -72,7 +72,7 @@ type Props = {
   readonly maxLength: number
   readonly richText?: boolean
   readonly hideFileMentions?: boolean
-  /** Detected Harness Connections; a model mention of another connection stays plain text. */
+  /** A model mention of another connection stays plain text. */
   readonly connectionIds?: readonly string[]
   readonly onOpenFile?: ((path: string) => void) | undefined
 }
@@ -332,7 +332,7 @@ function PromptReferenceView({ node, selected }: NodeViewProps): React.JSX.Eleme
   )
 }
 
-/** A chat, pull request or reply reference, shown by its source rather than by the snapshot file or link. */
+/** Shown by its source rather than by the snapshot file or link. */
 const PromptReference = Node.create({
   name: 'composer-reference',
   group: 'inline',
@@ -389,7 +389,7 @@ function PromptModelView({ node, selected }: NodeViewProps): React.JSX.Element {
   )
 }
 
-/** A `model:<connectionId>/<modelId>` mention. The text is what the agent reads; the chip only presents it. */
+/** The agent reads the text; the chip only presents it. */
 const PromptModel = Node.create({
   name: 'composer-model',
   group: 'inline',
@@ -827,8 +827,8 @@ export function WorkspacePromptEditor(props: Props): React.JSX.Element {
           return event.defaultPrevented
         },
         handlePaste: (_view, event) => propsRef.current.onPaste(event),
-        // A dragged chat or file reference is inserted by the composer as a chip. The editor only moves the caret to
-        // the drop point, so the chip lands there and the dragged text is not inserted a second time.
+        // The composer inserts dragged references as chips. The editor only moves the caret to the drop point, so the
+        // text is not inserted a second time.
         handleDrop: (view, event) => {
           const types = event.dataTransfer?.types ?? []
           if (!types.includes(CHAT_DRAG_TYPE) && !types.includes('application/x-watchtower-file-reference'))

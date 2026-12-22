@@ -9,7 +9,7 @@ import * as Stream from 'effect/Stream'
 import { HostUpdateStatus } from '../host/host-updates.js'
 import { WorkspaceHost } from '../workspace/host.js'
 
-/** The check has no error channel: an unknown Task is absent, and an unreadable store is logged and reads as absent. */
+/** An unreadable store is logged and reads as an absent Task. */
 const taskLookup = rpcBoundary<WorkspaceStoreError, false>({
   op: 'rpc.host',
   expected: error => (error.code === 'not-found' ? false : undefined),
@@ -17,11 +17,10 @@ const taskLookup = rpcBoundary<WorkspaceStoreError, false>({
 })
 
 export interface HostHandlerOptions {
-  /** Starts the server's graceful shutdown without waiting for it. */
+  /** Does not wait for the shutdown to finish. */
   readonly shutdown: Effect.Effect<void>
 }
 
-/** What the desktop shell asks of the server (ADR 0060). `scan:start` is the application's own handler. */
 export function hostHandlers(options: HostHandlerOptions) {
   return Layer.unwrap(
     Effect.gen(function* () {

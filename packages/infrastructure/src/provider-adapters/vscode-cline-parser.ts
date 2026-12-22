@@ -285,7 +285,7 @@ function createParserStream(
           const costDecoded = rawCost == null ? null : decodeFinite(rawCost)
           const invalidCost = costDecoded !== null && Result.isFailure(costDecoded)
 
-          // Keep legacy ordering: key, zero-token skip, timestamp conversion, then validation.
+          // Order matters: key, zero-token skip, timestamp, then validation.
           const invalidCounters = tokensIn.invalid || tokensOut.invalid || cacheReads.invalid || cacheWrites.invalid
           const otherwiseEmittable =
             tokensIn.invalid || tokensOut.invalid || tokensIn.value !== 0 || tokensOut.value !== 0

@@ -125,7 +125,7 @@ describe('merge dialog default', () => {
 
   it('lets a selection made in the open dialog win; a reopened dialog has no selection', () => {
     expect(effectiveMergeMethod('merge', 'squash')).toBe('merge')
-    // The dialog is mounted only while open, so its selection state starts as null on every open.
+    // The dialog is mounted only while open, so its selection starts as null.
     expect(effectiveMergeMethod(null, 'squash')).toBe('squash')
   })
 })

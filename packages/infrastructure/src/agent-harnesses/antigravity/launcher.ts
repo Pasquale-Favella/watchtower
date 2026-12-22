@@ -161,7 +161,7 @@ export function antigravityConfigIssue(input: HarnessLauncherInput): string | un
   }
 }
 
-/** Apply the same case-insensitive removal to instance overrides and the inherited environment. */
+/** Names match case-insensitively in both the instance overrides and the inherited environment. */
 export function setupProcessEnvironment(
   launch: HarnessLaunch,
   base: NodeJS.ProcessEnv = process.env,
@@ -183,7 +183,7 @@ function tempEnvironment(path: string, platform: NodeJS.Platform): Record<string
   return platform === 'win32' ? { TEMP: path, TMP: path } : { TMPDIR: path }
 }
 
-/** Scope this with the native process. A catalog resolution must not create a run directory. */
+/** Scope this with the native process: resolving the catalog must not create a run directory. */
 export const acquireAntigravityRunTemp = Effect.fn('acquireAntigravityRunTemp')(function* (
   userData: string,
   platform: NodeJS.Platform = process.platform,
@@ -233,7 +233,6 @@ export function makeAntigravityLauncher(options: AntigravityOptions): HarnessLau
       ...binary,
       args: ['acp', '--gemini-dir', profile, '--app-data-dir', appData],
       scrubEnv: antigravityScrubEnvironment,
-      // Each process gets its own temp directory, created when it starts and removed when it exits.
       prepareSession: acquireAntigravityRunTemp(options.userData, platform),
       env: {
         ...env,

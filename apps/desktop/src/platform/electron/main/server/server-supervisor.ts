@@ -25,7 +25,6 @@ const serverUnavailableMessages = {
   overloaded: 'The Watchtower server is busy.',
 } as const
 
-/** The supervisor refused a call: the server is starting, restarting or stopping, or too many calls are open. */
 export class ServerUnavailableError extends Schema.TaggedError<ServerUnavailableError>()('ServerUnavailableError', {
   reason: Schema.Literals(['unavailable', 'overloaded']),
 }) {
@@ -34,21 +33,20 @@ export class ServerUnavailableError extends Schema.TaggedError<ServerUnavailable
   }
 }
 
-/** One running server: its port and the shell's host client of it. */
 export interface ServerGeneration {
   readonly port: number
   readonly host: ServerHostClient
 }
 
 export interface ServerSupervisorService {
-  /** Runs one call on the serving generation's host client. Refused while the server starts, restarts or stops. */
+  /** Refused while the server starts, restarts or stops. */
   readonly use: <A, E, R>(
     call: (host: ServerHostClient) => Effect.Effect<A, E, R>,
     options?: SupervisedRpcWorkerUseOptions,
   ) => Effect.Effect<A, E | ServerUnavailableError, R>
-  /** The serving generation; none while the server starts or restarts. */
+  /** None while the server starts or restarts. */
   readonly current: Effect.Effect<Option.Option<ServerGeneration>>
-  /** Each generation once it serves, the current one first: a subscription to the server re-subscribes on it. */
+  /** The current one first, so a subscription to the server re-subscribes on each. */
   readonly generations: Stream.Stream<ServerGeneration>
   readonly status: SubscriptionRef.SubscriptionRef<SupervisedRpcWorkerStatus>
   /** How the last generation's process ended, once one did. */
@@ -56,11 +54,7 @@ export interface ServerSupervisorService {
 }
 
 /**
- * The Watchtower server process, supervised by the shell (ADR 0060): one generation at a time, each a server process
- * and the shell's two connections to it (its host client, and its native capabilities served back). A generation that
- * fails after it served (the process exits or a connection drops) is replaced with the shared crash-respawn backoff;
- * the tokens stay the same, and windows reconnect to the new port. Closing the layer asks the server to shut down,
- * waits for it within the stop budget and kills it after.
+ * One generation at a time (ADR 0060). Tokens stay the same across restarts, so windows can reconnect to the new port.
  */
 export class ServerSupervisor extends Context.Service<ServerSupervisor, ServerSupervisorService>()(
   'watchtower/main/ServerSupervisor',
@@ -68,17 +62,15 @@ export class ServerSupervisor extends Context.Service<ServerSupervisor, ServerSu
 
 export interface ServerSupervisorOptions<R> {
   readonly launch: LaunchServerOptions
-  /** The host role's connection token. */
   readonly hostToken: string
-  /** What the shell serves on its capability connection. */
   readonly capabilities: Layer.Layer<Rpc.ToHandler<RpcGroup.Rpcs<typeof HostCapabilityRpcGroup>>, never, R>
   /** Bounds the whole stop: draining calls, the shutdown request and the process exit. */
   readonly stopBudget: Duration.Input
 }
 
-/** Concurrent shell calls to the server: a handful of tray, preview and updater calls at most. */
+/** A handful of tray, preview and updater calls at most. */
 const CAPACITY = 32
-/** A dropped connection is read with the process exit that usually follows it, when it comes this soon. */
+/** How long to wait for the process exit that usually follows a dropped connection. */
 const EXIT_GRACE = Duration.seconds(2)
 
 export const ServerSupervisorLive = <R>(
@@ -92,7 +84,7 @@ export const ServerSupervisorLive = <R>(
     ServerSupervisor,
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-      // The handlers hold no per-connection state: they are built once and serve every generation.
+      // The handlers hold no per-connection state, so one build serves every generation.
       const capabilities = Layer.succeedContext(yield* Layer.build(options.capabilities))
       const current = yield* SubscriptionRef.make<Option.Option<ServerGeneration>>(Option.none())
       const lastExit = yield* Ref.make<Option.Option<ServerExit>>(Option.none())
@@ -104,8 +96,7 @@ export const ServerSupervisorLive = <R>(
         const generation: ServerGeneration = { port: server.port, host: connection.client }
         yield* SubscriptionRef.set(current, Option.some(generation))
         const exited = Effect.flatMap(server.exited, exit => Ref.set(lastExit, Option.some(exit)))
-        // The generation ends with its process or either connection; the exit, and any failure the server reported,
-        // is recorded before the supervisor decides on a restart.
+        // Record the exit and any reported failure before the supervisor decides on a restart.
         const failed = Effect.raceFirst(Effect.asVoid(server.exited), connection.closed).pipe(
           Effect.andThen(Effect.timeoutOption(exited, EXIT_GRACE)),
           Effect.andThen(
@@ -122,7 +113,7 @@ export const ServerSupervisorLive = <R>(
         capacity: CAPACITY,
         respawn: true,
         drainTimeout: options.stopBudget,
-        // The server drains its sessions, workers and agents; the end of its stdin is the backstop.
+        // The end of stdin is the backstop.
         shutdown: generation => generation.host['host:shutdown'](),
         refused: reason => new ServerUnavailableError({ reason }),
       })

@@ -254,7 +254,6 @@ export const setupPeer = Effect.fn('HarnessAuth.setupPeer')(function* (
   return { rpc, initialized: yield* initialize(rpc) }
 }, Effect.mapError(failed))
 
-/** Acquires the launch's per-process resources in the caller's Scope, as a session connection does. */
 export const prepareSetupLaunch = Effect.fn('HarnessAuth.prepareSetupLaunch')(function* (launch: HarnessLaunch) {
   if (!launch.prepareSession) return launch
   const prepared = yield* launch.prepareSession.pipe(Effect.mapError(failed))

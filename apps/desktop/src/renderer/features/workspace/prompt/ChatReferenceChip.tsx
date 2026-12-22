@@ -3,7 +3,6 @@ import type { ChatLinkTarget } from '@watchtower/shared/chat-links'
 import { useChatReference } from './chat-reference-hooks.js'
 import { PromptReferenceChip } from './PromptReferenceChip.js'
 
-/** A chat link in a message: a chip with the chat's current title that opens the chat. */
 export function ChatReferenceChip({
   target,
   label,

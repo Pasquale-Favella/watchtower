@@ -21,14 +21,14 @@ export interface WorkspaceWorkerSupervisorOptions extends WorkspaceWorkerStoreOp
   readonly maxReplacements?: number
   readonly restartWindowMs?: number
   readonly restartBackoffMs?: number
-  /** Runs before closing a failed generation and before acquiring another writer. */
+  /** Runs before closing a failed generation and acquiring another writer. */
   readonly beforeReplace?: () => Effect.Effect<void, unknown>
 }
 
 export interface WorkspaceWorkerSupervisorStatus {
   readonly state: 'starting' | 'ready' | 'replacing' | 'unavailable' | 'stopped'
   readonly lastFailure: string | null
-  /** Set when the worker could not open the store because its file is damaged. Opening is not retried then. */
+  /** The store file is damaged; opening is not retried. */
   readonly damaged?: true
 }
 
@@ -55,7 +55,7 @@ const unavailable = (): WorkspaceStoreError =>
 const damagedStore = (): WorkspaceStoreError =>
   new WorkspaceStoreError({ code: 'database-damaged', message: WORKSPACE_DATABASE_DAMAGED })
 
-/** The worker reported a damaged store file: a new worker would fail the same way, so it is never retried. */
+/** A new worker would fail the same way, so this is never retried. */
 const isDamaged = (cause: Cause.Cause<unknown>): boolean => {
   const error = Cause.findErrorOption(cause)
   return error._tag === 'Some' && error.value instanceof WorkspaceStoreError && error.value.code === 'database-damaged'
@@ -162,8 +162,8 @@ export const WorkspaceWorkerSupervisorLive = (options: WorkspaceWorkerSupervisor
         ).pipe(
           Effect.tapCause(cause =>
             Effect.sync(() => {
-              // Acquisition can fail before the client's release finalizer exists.
-              // Only confirmed cleanup permits opening another writer.
+              // Acquisition can fail before the client's release finalizer exists. Only confirmed
+              // cleanup permits another writer.
               const unconfirmed = cause.reasons.some(reason => {
                 let error: unknown
                 if (Cause.isFailReason(reason)) error = reason.error

@@ -1,6 +1,5 @@
-// The ledger schema a fresh database reaches after every migration in `ledger/migrations/registry.ts`, captured from
-// `sqlite_master` (SQL with whitespace collapsed) and the migration journal. A migration change that alters either is a
-// schema change for every user: update this fixture in the same change, on purpose.
+// Captured from `sqlite_master` (whitespace collapsed) and the migration journal of a fresh database. A migration
+// that alters it changes the schema of every user: update this fixture in the same change, on purpose.
 export const ledgerSchemaSnapshot = [
   {
     type: 'index',

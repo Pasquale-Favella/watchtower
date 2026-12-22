@@ -2,7 +2,6 @@ import { useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 
-/** The small title + subtitle header every settings pane leads with. */
 export function PaneHeader({ title, subtitle }: { title: string; subtitle: string }) {
   return (
     <div>
@@ -12,8 +11,7 @@ export function PaneHeader({ title, subtitle }: { title: string; subtitle: strin
   )
 }
 
-/** Inline confirm: the button swaps to a prompt + Confirm/Cancel in place (no OS dialog). Auto-cancels on Escape or
- * when focus leaves. The confirm button is red (`destructive`, the default) unless the action is not destructive. */
+/** The confirm button is red unless the action is not destructive. */
 export function ConfirmRemove({
   label,
   prompt,

@@ -3,8 +3,10 @@ import { addHours, subHours } from 'date-fns'
 
 const CANDIDATE_WINDOW_HOURS = 24
 
-/** SQLite's timestamp index selects likely sessions; full rows for those
- * composite identities are read afterwards to retain turn and spawn context. */
+/**
+ * The timestamp index only selects candidate sessions; their full rows are read afterwards to keep turn and spawn
+ * context.
+ */
 export function candidateTimestampBounds(range: DateRange): [string, string] {
   return [
     subHours(range.start, CANDIDATE_WINDOW_HOURS).toISOString(),
@@ -12,8 +14,10 @@ export function candidateTimestampBounds(range: DateRange): [string, string] {
   ]
 }
 
-/** Keep this predicate correlated on both identity columns: session ids are
- * not globally unique across providers or imported source files. */
+/**
+ * Keep the predicate correlated on both identity columns: session ids are not unique across providers or source
+ * files.
+ */
 export function selectScopedSessionRows(
   columns: readonly string[],
   table: 'ledger_session' | 'ledger_turn' | 'ledger_call',

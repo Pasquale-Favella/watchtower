@@ -434,7 +434,6 @@ describe('delegation store', () => {
       )
       await enqueue('answer-2')
       await promote('run-late')
-      // A settled Delegation keeps the Run it settled from.
       expect(await run(store.getDelegation(record.id), store)).toMatchObject({ childRunId: 'run-continued' })
     })
   })

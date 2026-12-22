@@ -181,8 +181,7 @@ function findObjectEnd(source: string, start: number): number {
   return -1
 }
 
-// Discovery keeps CodeWhale's 64 KiB metadata prefix fast path. The full-file
-// fallback only runs after a successful prefix read with no complete metadata.
+// Used on a 64 KiB prefix first; the full file is read only when the prefix holds no complete metadata.
 function extractTopLevelMetadata(source: string): CodeWhaleMetadata | null {
   let depth = 0
   for (let i = 0; i < source.length; i++) {
@@ -507,7 +506,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
     const call: ParsedProviderCall = {
       provider: 'codewhale',
       model,
-      // CodeWhale persists one aggregate token counter; retain it in input.
+      // CodeWhale stores a single total token count, reported here as input.
       inputTokens: totalTokens,
       outputTokens: 0,
       cacheCreationInputTokens: 0,
@@ -552,7 +551,7 @@ export function createCodeWhaleProvider(overrideDirs?: string | string[], paths?
     const sources: SessionSource[] = []
     const sessionDirs = configuredDirs ?? defaultSessionDirs(yield* resolveAppPaths(paths))
 
-    // Primary roots precede legacy roots; duplicate ids retain the primary copy.
+    // Primary roots come first, so a duplicate id keeps the primary copy.
     for (const dir of sessionDirs) {
       for (const candidate of yield* discoverInDir(dir)) {
         if (seenSessionIds.has(candidate.id)) continue

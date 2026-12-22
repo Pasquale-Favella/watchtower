@@ -12,34 +12,21 @@ import { AppConfig } from '../config/app-config.js'
 import { type AppPaths, overrideFor } from '../config/environment.js'
 import { logFileName, queueLogRecord } from './file-errors.js'
 
-// Hard cap well below V8's 512 MB string limit. Callers that need line-by-line
-// processing should use readSessionLinesStream(), which avoids materializing the
-// whole file and can return large lines as Buffers.
+// Well below V8's 512 MB string limit. Use readSessionLinesStream() for larger files.
 export const MAX_SESSION_FILE_BYTES = 128 * 1024 * 1024
 export const LARGE_STREAM_LINE_BYTES = 32 * 1024
 
-// Line-by-line streaming has bounded memory (one line at a time) and is not
-// constrained by V8's string limit, so it can safely handle multi-GB session
-// files. Heavy Codex sessions routinely reach several GB (image-heavy compacted
-// turns), so the cap is generous and exists only to guard against truly
-// pathological inputs. When a file IS skipped, notice() surfaces it (always on,
-// not verbose-gated) so a dropped session never silently understates usage.
+// Codex sessions routinely reach several GB, so this only stops pathological inputs.
 export const MAX_STREAM_SESSION_FILE_BYTES = 4 * 1024 * 1024 * 1024
 
-/**
- * The one verbose-gate read in this module, through the `AppPaths` seam
- * (`overrideFor`). The `=== '1'` comparison is deliberately strict equality:
- * 'true' or 'yes' never enabled it, and that has not changed.
- */
+/** Only `1` enables it; `true` and `yes` do not. */
 function verbose(paths: AppPaths | undefined): boolean {
   return paths !== undefined && overrideFor(paths, 'WATCHTOWER_VERBOSE') === '1'
 }
 
 /**
- * The record the Effect readers gate on: the running fiber's `AppConfig.paths`.
- * Optional on purpose — these readers are shared by every provider's parse and
- * a diagnostic must not add a service requirement to all of them — so a fiber
- * with no `AppConfig` (a direct helper call outside a scan) logs nothing.
+ * Optional so that a diagnostic does not add a service requirement to every provider parser; without `AppConfig`
+ * nothing is logged.
  */
 const diagnosticPaths: Effect.Effect<AppPaths | undefined> = Effect.map(Effect.serviceOption(AppConfig), config =>
   Option.isSome(config) ? config.value.paths : undefined,
@@ -49,16 +36,12 @@ function warn(paths: AppPaths | undefined, msg: string): void {
   if (verbose(paths)) process.stderr.write(`watchtower: ${msg}\n`)
 }
 
-/** Basename a path for verbose diagnostics — absolute paths embed usernames
- * and never reach even opt-in console output (#131). */
+/** Absolute paths embed usernames, so not even verbose output prints them. */
 function shortPath(filePath: string): string {
   return basename(filePath)
 }
 
-// Always surfaced (not verbose-gated): dropping an entire session file silently
-// understates reported usage with no signal, so oversize skips queue a log
-// record (basename + code, drained into the Operational log after the scan)
-// instead of writing the console.
+// Never verbose-gated: a dropped session file silently understates usage.
 function notice(filePath: string, code: string): void {
   queueLogRecord({
     logEvent: 'scan.file-error',
@@ -133,12 +116,7 @@ type ReadSessionLinesOptions = {
   readFailure?: 'fail'
 }
 
-/**
- * Effect-native counterpart for workflows that already run in a Stream.
- * The ReadStream is acquired only when pulled and remains owned by the stream
- * scope until its async iterator has stopped and the native `close` event has
- * drained.
- */
+/** The stream scope owns the ReadStream until its native `close` event has fired. */
 export function readSessionLinesStream(
   filePath: string,
   shouldSkipHead?: (head: string) => boolean,

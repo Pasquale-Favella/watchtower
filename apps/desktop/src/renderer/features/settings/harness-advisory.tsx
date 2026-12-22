@@ -21,10 +21,7 @@ type AdvisoryItem = Pick<
   'instanceId' | 'driver' | 'isDefault' | 'displayName' | 'enabled' | 'advisory' | 'updateAvailable' | 'updateState'
 >
 
-/**
- * The update-available trigger beside a version, with a popover that updates in place or copies the manual command.
- * Renders nothing while the instance is up to date and no update is running.
- */
+/** Renders nothing while the instance is up to date and no update runs. */
 export function VersionAdvisoryButton({
   item,
   size,

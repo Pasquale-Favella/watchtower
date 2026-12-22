@@ -2,7 +2,6 @@ import * as Schema from 'effect/Schema'
 
 import { projectIdSchema, type TaskId, taskIdSchema, workspaceCheckoutIdSchema } from './workspace.js'
 
-/** Terminal limits shared by the RPC boundary, the host and the renderer drawer. */
 export const TERMINAL_MAX_PER_TASK = 32
 export const TERMINAL_MAX_PER_GROUP = 4
 export const TERMINAL_MAX_LIVE_SESSIONS = 32
@@ -13,7 +12,7 @@ export const TERMINAL_DEFAULT_ROWS = 30
 export const TERMINAL_MAX_COLS = 1000
 export const TERMINAL_MAX_ROWS = 500
 
-/** Tab ids are allocated lowest-first per Task, so a Task never names more than TERMINAL_MAX_PER_TASK tabs. */
+/** Allocated lowest-first per Task. */
 export const TERMINAL_IDS = [
   'term-1',
   'term-2',
@@ -69,7 +68,7 @@ export function terminalTarget(owner: TerminalOwner): TerminalTarget {
   return typeof owner === 'string' ? { kind: 'task', taskId: owner } : owner
 }
 
-/** Stable namespace for shell ownership, distinct from Task identity for an unsent draft. */
+/** An unsent draft has no Task yet, so it gets its own namespace. */
 export function terminalOwnerKey(owner: TerminalOwner): string {
   const target = terminalTarget(owner)
   return target.kind === 'task'
@@ -121,7 +120,7 @@ export const terminalWriteSchema = Schema.String.check(Schema.isMaxLength(TERMIN
 export const terminalStatusSchema = Schema.Literals(['running', 'exited'])
 export type TerminalStatus = Schema.Schema.Type<typeof terminalStatusSchema>
 
-/** One tab's metadata. `sequence` is the last event number the session has produced. */
+/** `sequence` is the last event number the session produced. */
 export const terminalSummarySchema = Schema.Struct({
   terminalId: terminalIdSchema,
   status: terminalStatusSchema,
@@ -132,14 +131,14 @@ export const terminalSummarySchema = Schema.Struct({
 })
 export type TerminalSummary = Schema.Schema.Type<typeof terminalSummarySchema>
 
-/** Bounded scrollback at `sequence`. Live output with a greater sequence continues it. */
+/** Scrollback up to `sequence`; live output with a greater sequence continues it. */
 export const terminalSnapshotSchema = Schema.Struct({
   ...terminalSummarySchema.fields,
   data: Schema.String,
 })
 export type TerminalSnapshot = Schema.Schema.Type<typeof terminalSnapshotSchema>
 
-/** Stream frames for one session. Consumers drop frames whose sequence is not newer than the last applied one. */
+/** Consumers drop frames whose sequence is not newer than the last applied one. */
 export const terminalFrameSchema = Schema.Union([
   Schema.Struct({
     _tag: Schema.Literal('snapshot'),
@@ -161,7 +160,7 @@ export const terminalFrameSchema = Schema.Union([
 ])
 export type TerminalFrame = Schema.Schema.Type<typeof terminalFrameSchema>
 
-/** Requests name a Task and a tab. The working directory is resolved by the server, never supplied here. */
+/** The server resolves the working directory; never accept it here. */
 export const terminalRefSchema = Schema.Struct({
   ...terminalOwnerRequestFields,
   terminalId: terminalIdSchema,
@@ -179,7 +178,7 @@ export const terminalListSchema = Schema.Struct({
   items: Schema.Array(terminalSummarySchema),
 })
 
-/** The key a session is registered under, in the host and in the renderer. */
+/** Must be the same key in the host and in the renderer. */
 export function terminalSessionKey(owner: TerminalOwner, terminalId: TerminalId): string {
   return JSON.stringify([terminalOwnerKey(owner), terminalId])
 }

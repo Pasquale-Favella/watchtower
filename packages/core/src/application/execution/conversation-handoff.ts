@@ -19,14 +19,9 @@ export interface ConversationHandoffDependencies {
 
 export interface PreparedConversationPrompt {
   readonly prompt: string
-  /** The claim resumes its native session with a different access mode than the Run before it. */
   readonly nativeAccessChanged: boolean
 }
 
-/**
- * Compares the claim with the Conversation's previous Run. When the Run cannot resume that native session, the earlier
- * conversation is captured within the target model's budget, recorded as a handoff and put before the prompt.
- */
 export const prepareConversationPrompt = Effect.fnUntraced(function* (
   { store, connections, modelContextWindowTokens }: ConversationHandoffDependencies,
   claim: DispatchClaim,

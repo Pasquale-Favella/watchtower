@@ -14,7 +14,7 @@ function readStored(storage: NewChatDraftStorage | null): string | null {
   }
 }
 
-/** Performs the new-chat draft's storage writes; storage that is missing or full leaves the draft in this window. */
+/** Missing or full storage leaves the draft in this window. */
 export function runNewChatDraftEffects(storage: NewChatDraftStorage | null, effects: readonly NewChatDraftEffect[]) {
   if (!storage) return
   for (const effect of effects) {
@@ -27,7 +27,6 @@ export function runNewChatDraftEffects(storage: NewChatDraftStorage | null, effe
   }
 }
 
-/** Applies one event to `text` (reading storage for `hydrate` is the caller's job) and performs its writes. */
 export function dispatchNewChatDraft(
   storage: NewChatDraftStorage | null,
   text: string,

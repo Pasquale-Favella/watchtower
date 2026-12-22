@@ -8,14 +8,12 @@ import { InspectionNotice } from './inspection-ui.js'
 import type { RightPanelSurfaceDefinition } from './surface-registry.js'
 import type { RightPanelControls } from './use-right-panel.js'
 
-/** The checkout's Diff. Off the launcher, and blank if a Diff tab lingers, while the checkout has no Git history. */
 export function useDiffSurface({
   scope,
   available,
   controls,
   onReferencePath,
 }: {
-  /** Stable while the checkout is the same, so the memoized Diff tab skips panel renders. */
   readonly scope: CheckoutScope | null
   readonly available: boolean
   readonly controls: RightPanelControls

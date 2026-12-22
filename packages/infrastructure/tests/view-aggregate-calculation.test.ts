@@ -89,8 +89,7 @@ function collisionData(): LedgerViewData {
     session(1, 'same-public-id', 'one', 'codex', '/proxy/one'),
     session(2, 'same-public-id', 'two', 'claude', '/public/two'),
   )
-  // Both source-1 turns and their first calls tie on their timestamps. Stable
-  // fact order selects the first turn's provider for session-level inference.
+  // Both source-1 turns tie on their timestamps, so stable fact order selects the first turn's provider.
   data.turns.push(
     {
       sourceId: 1,
@@ -601,10 +600,7 @@ describe('view aggregate calculations', () => {
     }
     const data = collisionData()
     const dashboard = calculateDashboardViews(data, inputs)
-    // The old snapshot builder joins proxy paths by public session ID. With a
-    // collision, the first source's path can therefore be applied to both rows.
-    // This direct calculation intentionally uses each composite source/session
-    // identity, so only the first project's cost is proxied.
+    // Two sources share the public session ID; the composite identity must proxy only the first project's cost.
     expect(dashboard).toEqual({
       value: {
         kpis: {

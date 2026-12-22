@@ -25,7 +25,6 @@ export {
   type LedgerRequestSnapshotData,
 } from '@watchtower/core/ports/repository'
 
-/** All ledger capabilities over the caller-owned SqlClient; no connection is created here. */
 export const LedgerPortsLayer: Layer.Layer<
   LedgerIngest | LedgerQueries | LedgerConfig | LedgerSessionReads | LedgerViewReads | LedgerExportReads,
   never,

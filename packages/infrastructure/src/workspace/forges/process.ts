@@ -17,7 +17,7 @@ const STDERR_MAX_BYTES = 16 * 1024
 export const forgeFailure = (code: WorkspacePullRequestError['code']) =>
   new WorkspacePullRequestError({ code, message: `Pull request operation ${code}` })
 
-/** Variables that would point a CLI at another repository or prompt for input are cleared for every forge CLI. */
+/** Variables that would point a CLI at another repository or make it prompt. */
 const scrubbedEnvironment: Readonly<Record<string, string | undefined>> = {
   GIT_DIR: undefined,
   GIT_WORK_TREE: undefined,
@@ -32,12 +32,11 @@ export interface ForgeCommandOptions {
   readonly env?: Readonly<Record<string, string | undefined>>
   /** Exit codes that count as success. Defaults to 0. */
   readonly accepted?: readonly number[]
-  /** Maps a rejected exit to a failure code from what the CLI printed on stderr. Defaults to `failed`. */
   readonly classify?: (stderr: string, exitCode: number) => WorkspacePullRequestError['code']
   readonly timeout?: Duration.Duration
 }
 
-/** Runs a forge CLI in the checkout with bounded output. stdout is returned; stderr is used only to classify. */
+/** stderr is used only to classify a failure. */
 export const runForgeCommand = Effect.fn('ForgeCommand.run')(function* (
   root: string,
   command: string,
@@ -53,7 +52,6 @@ export const runForgeCommand = Effect.fn('ForgeCommand.run')(function* (
           extendEnv: true,
           env: { ...scrubbedEnvironment, ...options.env },
           windowsHide: true,
-          // stderr is read only to classify a failure, as signed out or not found.
           pipeStderr: true,
         })
         .pipe(Effect.mapError(() => forgeFailure('unavailable')))
@@ -91,7 +89,7 @@ export const runForgeCommand = Effect.fn('ForgeCommand.run')(function* (
   return Option.isSome(result) ? result.value : yield* forgeFailure('timeout')
 })
 
-/** Writes `body` to a private temporary file for a CLI's `--body-file` style flag; removed when `use` ends. */
+/** Removed when `use` ends. */
 export const withBodyFile = <A, E, R>(body: string, use: (file: string) => Effect.Effect<A, E, R>) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -111,7 +109,6 @@ export function decodeForgeJson<S extends Schema.Top>(schema: S, raw: string) {
   )
 }
 
-/** Clips a patch to the display limit and reports whether anything was cut. */
 export function boundedPatch(patch: string, maxBytes: number): { readonly patch: string; readonly truncated: boolean } {
   const bytes = Buffer.byteLength(patch)
   if (bytes <= maxBytes) return { patch, truncated: false }

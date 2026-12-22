@@ -112,7 +112,7 @@ import {
 import { ensureScratchProject } from './workspace/scratch-project.js'
 import { WorktreeCheckouts } from './workspace/worktree-checkouts.js'
 
-/** Agent processes the app starts on its own wait this long, so they do not compete with the first window. */
+/** Keeps agent processes the app starts on its own from competing with the first window. */
 const AGENT_WARM_UP_DELAY = Duration.seconds(5)
 
 export interface ServerRuntimeOptions {
@@ -121,10 +121,7 @@ export interface ServerRuntimeOptions {
   readonly expectHost: boolean
 }
 
-/**
- * The server's one runtime (ADR 0060): the main services with the usage ledger, the Workspace engine, the terminals, the
- * lifecycle hub and the shell's host capabilities. `AppRpcHandlers` carries the application window's handlers.
- */
+/** The server's one runtime (ADR 0060). */
 export function makeServerRuntime(options: ServerRuntimeOptions) {
   const { bootstrap } = options
   const dataDir = bootstrap.dataDir
@@ -166,8 +163,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
     }),
   )
 
-  /** The agent's browser is the shell's: it serves the endpoint for the Agent Session and keeps the stdio bridge
-   *  for harnesses that accept only stdio servers. Without a shell the session starts without a browser. */
+  /** Without a shell the session starts without a browser. */
   const browserEndpoint = (
     hostCapabilities: HostCapabilities['Service'],
     context: AgentSessionContext,
@@ -276,9 +272,9 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
               Effect.flatMap(prompt => enrichForkedPrompt(store, claim.conversationId, prompt, claim.nativeSessionId)),
               // The side chat or fork context could not be read.
               Effect.mapError(error => new InvalidDriverStateError({ operation: 'submit', cause: error })),
-              // Cited chats are named for the agent to read; an unreadable chat is marked unavailable, never fatal.
+              // An unreadable cited chat is marked unavailable, never fatal.
               Effect.flatMap(prompt => withChatReferences(prompt, store, chatReferenceFiles)),
-              // A reply names the response it answers; the response itself stays in the history.
+              // A reply only names the response it answers; the response itself stays in the history.
               Effect.map(prompt => withReplyContext(prompt, claim.conversationId)),
             ),
           resolveAttachments: references =>
@@ -294,7 +290,8 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
           closeDeadlineMs: 3_000,
           closeTimeoutMs: 2_000,
           loadConnectionCatalog: () => loadHarnessConnectionCatalog(snapshot, process.execPath),
-          // Sign-in, sign-out and runtime removal stop and wait for these sessions; a provider being set up refuses new ones.
+          // Sign-in, sign-out and runtime removal stop and wait for these sessions; a provider being set up refuses new
+          // ones.
           trackInstanceSession: (instanceId, driver, stop) =>
             setupActivity
               .trackSession(instanceId, driver, stop)
@@ -358,7 +355,6 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
     Layer.provideMerge(PromptAttachmentsLive(join(dataDir, 'workspace', 'attachments'))),
   )
 
-  /** The application window's handlers. They hold no per-connection state, so they are built once (AppRpcHandlers). */
   const appHandlers = Layer.unwrap(
     Effect.map(HostCapabilities, hostCapabilities =>
       Layer.mergeAll(
@@ -454,8 +450,8 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
   )
 
   /**
-   * The application handlers, built once on the first application connection in the scope of the runtime and shared
-   * by every later one (a reload, a second window). Only the role handlers are built per connection.
+   * Built once, on the first application connection, and shared by every later one (a reload, a second window): they
+   * hold no per-connection state.
    */
   class AppRpcHandlers extends Context.Service<
     AppRpcHandlers,
@@ -516,7 +512,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
           // The hub subscribes to the lifecycle topic as the graph builds; events published earlier are replayed to it.
           LifecycleRelayLive.pipe(Layer.provideMerge(rendererLifecycleLayer)),
           TerminalHostLive,
-          // The launch prewarms the ledger MCP endpoint below; this prewarms it again after a rebuild.
+          // The launch prewarms the ledger MCP endpoint; this prewarms it again after a rebuild.
           LedgerMcpPrewarmLive,
           hostCapabilitiesLayer,
         ),
@@ -525,7 +521,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
     ),
   )
 
-  /** A damaged or rebuilding ledger reads as `whileUnavailable`: the window snapshots and shows the ledger's own state. */
+  /** A damaged or rebuilding ledger reads as `whileUnavailable`: the window shows the ledger's own state. */
   function readWorkerSnapshot<A>(
     read: (worker: DbWorkerRpc) => Effect.Effect<A, unknown>,
     whileUnavailable: A,
@@ -540,7 +536,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
     )
   }
 
-  /** The lifecycle hub projects worker events to each authenticated window role. */
+  /** The lifecycle hub projects these events to each authenticated window role. */
   function relayWorkerEvents(db: DbWorkerClient, topic: LifecycleEvents['Service']): void {
     db.onReplaced(() => topic.publishUnsafe({ _tag: 'WorkerReplaced' }))
     db.onEvent(event => {

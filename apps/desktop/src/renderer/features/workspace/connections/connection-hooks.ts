@@ -26,7 +26,6 @@ function inspectionAtom(connectionId: string | null): InspectionAtom {
   return connectionId ? connectionInspectionAtom(connectionId) : idleConnectionInspectionAtom
 }
 
-/** Reads the inert detected catalog without opening Workspace storage. */
 export function useWorkspaceConnections(): Remote<WorkspaceConnectionList> {
   const registry = useContext(RegistryContext)
   useEffect(() => pinWindowAtom(registry, workspaceConnectionsResult), [registry])
@@ -38,9 +37,10 @@ export interface WorkspaceConnectionCatalog extends ConnectionReading {
   readonly retry: () => void
 }
 
-/** Inspection state of one connection, cached per connection for the app session. Switching back shows the cached
- *  facts at once. A refresh keeps the previous value on screen, and a failed refresh keeps it with a stale error. A
- *  changed connection list re-inspects this one. An unknown connection reads nothing and stays loading. */
+/**
+ * Cached per connection for the app session. A failed refresh keeps the previous value with a stale error. An unknown
+ * connection reads nothing and stays loading.
+ */
 export function useWorkspaceConnectionCatalog(connectionId: string): WorkspaceConnectionCatalog {
   const registry = useContext(RegistryContext)
   const items = remoteData(useWorkspaceConnections())?.items ?? null
@@ -56,7 +56,7 @@ export function useWorkspaceConnectionCatalog(connectionId: string): WorkspaceCo
   }
 }
 
-/** A changed connection list re-inspects this connection; the first list seen only becomes the baseline. */
+/** The first list seen only becomes the baseline. */
 function useReinspectOnConnectionListChange(connectionId: string): void {
   const registry = useContext(RegistryContext)
   useEffect(() => {
@@ -84,18 +84,13 @@ function connectionListKey(items: readonly WorkspaceConnection[]): string {
 }
 
 export interface SelectedConnectionInspection {
-  /**
-   * The inspection of the selected connection, or null when no connection is selected (nothing is read). A refresh
-   * keeps the previous facts on screen, and a failed refresh keeps them with a stale error.
-   */
+  /** Null when no connection is selected. A failed refresh keeps the previous facts with a stale error. */
   readonly inspection: Remote<WorkspaceConnectionInspection> | null
-  /** An inspection of the selected connection is running: its first one or a refresh. */
+  /** The first inspection or a refresh is running. */
   readonly pending: boolean
 }
 
-/** The inspection of the connection a composer has selected, from the per-connection cache kept for the app session.
- *  Reading a connection starts its inspection once; switching back shows the cached facts at once. `null` reads
- *  nothing, so no inspection starts for a connection that is not selectable. */
+/** Pass `null` for a connection that is not selectable, so no inspection starts. */
 export function useSelectedConnectionInspection(connectionId: string | null): SelectedConnectionInspection {
   const result = useAtomValue(inspectionAtom(connectionId))
   return { inspection: connectionId ? remoteOf(result) : null, pending: result.waiting }

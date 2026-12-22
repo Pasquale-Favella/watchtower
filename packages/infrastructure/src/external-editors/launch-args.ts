@@ -4,16 +4,14 @@ import type { EditorPosition } from '@watchtower/shared/schemas/external-editors
 
 import type { EditorLaunchStyle } from './catalog.js'
 
-/**
- * The argv after the executable that opens `path` at `position`. Each value is one argument: the process starts without
- * a shell, so a space or a shell character in the path is data, never syntax.
- */
+/** The process starts without a shell, so a space or shell character in the path is data, never syntax. */
 export function editorLaunchArgs(style: EditorLaunchStyle, path: string, position: EditorPosition = {}): string[] {
   const { line, column } = position
   if (line === undefined) return [path]
   switch (style) {
     case 'goto':
-      // VS Code reads the last two numeric segments as the position, so a name such as `notes:12` stays the path.
+      // VS Code reads the last two numeric segments as the position, so the column is always passed: a name such as
+      // `notes:12` stays the path.
       return ['--goto', `${path}:${line}:${column ?? 1}`]
     case 'path-position':
       return [`${path}:${line}${column === undefined ? '' : `:${column}`}`]
@@ -36,12 +34,12 @@ function hasControlCharacter(path: string): boolean {
 }
 
 /**
- * An editor receives an absolute path without control characters. Anything else could read as an option (a leading
- * `-`) or split a Windows command line, so it is refused before any process starts.
+ * A relative path could read as an option (a leading `-`), and control characters could split a Windows command
+ * line.
  */
 export function isLaunchablePath(path: string, platform: NodeJS.Platform): boolean {
   if (hasControlCharacter(path)) return false
   if (platform !== 'win32') return posix.isAbsolute(path)
-  // A drive path (C:\repo) or a UNC share (\\server\share\repo); a rooted \repo depends on the current drive.
+  // Drive path (C:\repo) or UNC share (\\server\share\repo); a rooted \repo depends on the current drive.
   return win32.isAbsolute(path) && /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(path)
 }

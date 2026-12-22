@@ -32,12 +32,10 @@ export const HarnessSettingsRpcGroup = RpcGroup.make(
     error: HarnessSettingsRpcError,
   }),
   Rpc.make('harnessSettings:update', {
-    /** One Harness Instance mutation (`create`, `upsert`, `remove`, a convenience patch) or the update toggle. */
     payload: harnessSettingsMutationSchema,
     success: harnessSettingsViewSchema,
     error: HarnessSettingsRpcError,
   }),
-  /** Re-detect and re-probe every Harness (S1 also busts the connection catalog cache). */
   Rpc.make('harnessSettings:refresh', {
     success: Schema.Void,
     error: HarnessSettingsRpcError,

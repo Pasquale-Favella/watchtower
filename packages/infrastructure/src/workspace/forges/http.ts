@@ -26,7 +26,7 @@ export interface ForgeHttpRequest {
   readonly body?: unknown
   readonly accept?: string
   readonly headers?: Readonly<Record<string, string>>
-  /** Statuses that are not failures besides 2xx, e.g. 404 for a lookup that may miss. */
+  /** Non-2xx statuses that are not failures, e.g. 404 for a lookup that may miss. */
   readonly accepted?: readonly number[]
   readonly timeout?: Duration.Duration
 }
@@ -37,7 +37,6 @@ export interface ForgeHttpResponse {
   readonly headers: Readonly<Record<string, string>>
 }
 
-/** Maps a forge's HTTP status to a pull request failure. A token that is missing or rejected reads as signed out. */
 export function forgeStatusFailure(status: number): WorkspacePullRequestError['code'] {
   if (status === 401) return 'unauthenticated'
   if (status === 404 || status === 410) return 'not-found'
@@ -62,7 +61,7 @@ function authorizationHeader(authorization: ForgeAuthorization): string {
   }
 }
 
-/** One HTTPS request to a forge API with bounded response size and a timeout. Credentials never reach a log. */
+/** Credentials never reach a log. */
 export const forgeHttp = Effect.fn('ForgeHttp.request')(function* (request: ForgeHttpRequest) {
   const client = yield* HttpClient.HttpClient
   const url = yield* Effect.try({ try: () => new URL(request.url), catch: () => forgeFailure('invalid-request') })
@@ -84,7 +83,7 @@ export const forgeHttp = Effect.fn('ForgeHttp.request')(function* (request: Forg
     const response = yield* client.execute(outgoing).pipe(Effect.mapError(() => forgeFailure('unavailable')))
     const chunks: Uint8Array[] = []
     let size = 0
-    // A 204 or an empty 2xx has no body stream; it reads as an empty body.
+    // A 204 or an empty 2xx has no body stream.
     const body = Stream.catchIf(
       response.stream,
       error => HttpClientError.isHttpClientError(error) && error.reason._tag === 'EmptyBodyError',
@@ -110,11 +109,10 @@ export const forgeHttp = Effect.fn('ForgeHttp.request')(function* (request: Forg
   return Option.isSome(result) ? result.value : yield* forgeFailure('timeout')
 })
 
-/** A JSON request decoded with `schema`. */
 export const forgeJson = <S extends Schema.Top>(schema: S, request: ForgeHttpRequest) =>
   Effect.flatMap(forgeHttp(request), response => decodeForgeJson(schema, response.text))
 
-/** The next page from an RFC 8288 `Link` header (GitHub, GitLab, Forgejo). */
+/** RFC 8288 `Link` header (GitHub, GitLab, Forgejo). */
 export function nextLink(headers: Readonly<Record<string, string>>): string | null {
   const link = headers.link ?? headers.Link
   if (!link) return null

@@ -5,21 +5,17 @@ import type {
 } from '@watchtower/shared/schemas/harness-auth'
 import type { HarnessInstallState } from '@watchtower/shared/schemas/harness-install'
 
-// ── Managed Runtime install ──────────────────────────────────────────────────
-
 const ACTIVE_INSTALL_PHASES: ReadonlySet<HarnessInstallState['phase']> = new Set([
   'downloading',
   'extracting',
   'verifying',
 ])
 
-/** An install is running: it can be cancelled and nothing else may start. */
 export const isInstallActive = (state: HarnessInstallState | null): boolean =>
   state !== null && ACTIVE_INSTALL_PHASES.has(state.phase)
 
 const megabytes = (bytes: number, digits: number): string => (bytes / 1_000_000).toFixed(digits)
 
-/** The one-line runtime status under the Runtime row. */
 export function installStatusText(
   state: HarnessInstallState | null,
   context: { readonly usesCustomBinary: boolean; readonly enabled: boolean },
@@ -44,7 +40,7 @@ export function installStatusText(
   return 'Not installed.'
 }
 
-/** The install button's text, or null when nothing can be started. */
+/** Null when nothing can be started. */
 export function installActionLabel(state: HarnessInstallState | null): string | null {
   if (state === null || isInstallActive(state) || !state.canInstall) return null
   if (state.installedVersion !== null)
@@ -52,33 +48,29 @@ export function installActionLabel(state: HarnessInstallState | null): string | 
   return state.phase === 'failed' || state.phase === 'cancelled' ? 'Retry installation' : 'Install'
 }
 
-/** Download progress as a fraction, or null when the size is unknown. */
+/** Null when the size is unknown. */
 export function installProgress(state: HarnessInstallState | null): { value: number; max: number } | null {
   if (state === null || state.phase !== 'downloading' || state.totalBytes === null || state.totalBytes <= 0) return null
   return { value: Math.min(state.downloadedBytes, state.totalBytes), max: state.totalBytes }
 }
 
-// ── Sign-in ──────────────────────────────────────────────────────────────────
-
 const ACTIVE_AUTH_PHASES: ReadonlySet<HarnessAuthState['phase']> = new Set(['starting', 'waiting', 'verifying'])
 
-/** A sign-in flow is running: it can be cancelled and a second one cannot start. */
 export const isAuthActive = (state: HarnessAuthState | null): boolean =>
   state !== null && ACTIVE_AUTH_PHASES.has(state.phase)
 
-/** The method the next sign-in uses: the chosen one when it is still offered, else the running or last flow's. */
+/** Falls back to the running or last flow's method when the chosen one is no longer offered. */
 export function selectedAuthMethod(state: HarnessAuthState | null, chosenId: string): HarnessAuthMethod | null {
   if (state === null) return null
   const id = state.methods.some(method => method.id === chosenId) ? chosenId : state.methodId
   return state.methods.find(method => method.id === id) ?? null
 }
 
-/** The https URL of a browser or device-code interaction. */
+/** Only browser and device-code interactions carry a URL. */
 export function interactionUrl(interaction: HarnessAuthInteraction | null): string | null {
   return interaction?.type === 'browser' || interaction?.type === 'deviceCode' ? interaction.url : null
 }
 
-/** The sign-in button's text; null while a flow runs. */
 export function authStartLabel(state: HarnessAuthState, method: HarnessAuthMethod | null): string | null {
   if (isAuthActive(state)) return null
   const credentials = method?.interaction === 'credentials'
@@ -87,7 +79,6 @@ export function authStartLabel(state: HarnessAuthState, method: HarnessAuthMetho
   return credentials ? 'Connect' : 'Sign in'
 }
 
-/** The sentence under the Account row. */
 export function authAccountDescription(state: HarnessAuthState, method: HarnessAuthMethod | null): string {
   const credentials = method?.interaction === 'credentials'
   if (isAuthActive(state)) {

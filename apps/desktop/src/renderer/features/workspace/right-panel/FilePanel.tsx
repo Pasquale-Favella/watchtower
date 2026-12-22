@@ -94,7 +94,6 @@ interface ViewerProps extends FilePanelProps {
   readonly renderContent?: ((content: React.ReactNode) => React.ReactNode) | undefined
 }
 
-/** Breadcrumbs and file actions share the subheader, leaving the code the full content height. */
 export function FileViewer(props: ViewerProps): React.JSX.Element {
   const { scope, path } = props
   const viewingFolder = (props.folder !== null && props.folder !== undefined) || path === null
@@ -112,7 +111,6 @@ export function FileViewer(props: ViewerProps): React.JSX.Element {
   const [dismissedReveal, setDismissedReveal] = useState<number | null>(null)
   const revealLine = props.revealLine === dismissedReveal ? null : props.revealLine
   const showRendered = rendered && revealLine == null
-  // An editor opens at the line the panel was asked to reveal.
   const openPosition = revealLine == null ? {} : { line: revealLine }
 
   async function download(): Promise<void> {

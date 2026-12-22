@@ -2,18 +2,18 @@ import type { UpdateStatus } from '@watchtower/shared/schemas/updates'
 
 import { releasePageUrl, REPO_URL } from '@/renderer/features/updates/updates'
 
-/** What the "What's new" popover and dialog show for the update the app has found (never raw HTML). */
+/** Never raw HTML. */
 export interface ReleaseNotesView {
   readonly title: string
   readonly version: string | null
-  /** Display date such as "Nov 25, 2026"; null when the release has no usable date. */
+  /** Such as "Nov 25, 2026"; null when the release has no usable date. */
   readonly dateLabel: string | null
-  /** Sanitized plain text / markdown produced in main; rendered as markdown text, never as HTML. */
+  /** Sanitized in main; render as markdown text, never as HTML. */
   readonly body: string
   readonly url: string
 }
 
-/** The update phases in which a release is known to be newer than the running app. */
+/** Phases in which a release is known to be newer than the running app. */
 const NOTES_PHASES: ReadonlySet<UpdateStatus['phase']> = new Set(['available', 'downloading', 'ready', 'installing'])
 
 export function formatReleaseDate(iso: string | null, locale = 'en-US'): string | null {
@@ -25,7 +25,7 @@ export function formatReleaseDate(iso: string | null, locale = 'en-US'): string 
   )
 }
 
-/** Null unless a newer release with notes exists, so callers can hide the "What's new" entry points. */
+/** Null hides the "What's new" entry points. */
 export function releaseNotesView(status: UpdateStatus | null): ReleaseNotesView | null {
   if (status === null || !status.updateAvailable || !NOTES_PHASES.has(status.phase)) return null
   const body = status.releaseNotes?.trim() ?? ''
@@ -40,7 +40,7 @@ export function releaseNotesView(status: UpdateStatus | null): ReleaseNotesView 
   }
 }
 
-/** "Last checked just now" style text for the About section; null when the app has not checked yet. */
+/** Null when the app has not checked yet. */
 export function formatAppLastChecked(checkedAt: string | null, now: number): string | null {
   if (checkedAt === null) return null
   const time = Date.parse(checkedAt)

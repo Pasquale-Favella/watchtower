@@ -14,13 +14,11 @@ const PREVIEW_UNAVAILABLE: RemoteError = { kind: 'failed', message: 'Preview is 
 const previewFailed = (): RemoteError => PREVIEW_FAILED
 
 export interface PromptAttachmentSource {
-  /** The attachment's preview data URL. Loading until `enabled`, and again while a retry runs. */
+  /** Loading until `enabled`, and again while a retry runs. */
   readonly source: Remote<string>
-  /** Reads the preview again. */
   readonly retry: () => void
 }
 
-/** The preview of one attachment while `enabled`, shared by every view showing the same attachment. */
 export function usePromptAttachmentSource(attachment: PromptAttachment, enabled: boolean): PromptAttachmentSource {
   const atom = enabled ? promptAttachmentPreviewQueryAtom(JSON.stringify(attachment)) : idlePromptAttachmentPreviewAtom
   const result = useAtomValue(atom)

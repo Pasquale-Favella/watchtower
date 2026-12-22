@@ -40,7 +40,7 @@ export interface ValidatedNativeHarnessExecutable {
   readonly validatedExecutable: string
   readonly binaryOverride?: string
   readonly version: string
-  /** CLI identity evidence only: authentication and runtime capabilities remain unknown. */
+  /** Identity evidence only: authentication and runtime capabilities remain unknown. */
   readonly validation: {
     readonly kind: 'version'
     readonly args: readonly ['--version']
@@ -49,8 +49,7 @@ export interface ValidatedNativeHarnessExecutable {
   }
 }
 
-/** Claude runs on the SDK's bundled CLI, signed in with the user's Claude Code login or ANTHROPIC_API_KEY.
- *  It is offered whenever Claude Code is detected; no host executable is launched for it. */
+/** Claude runs on the SDK's bundled CLI, so no host executable is launched for it. */
 export const claudeNativeAvailability = Object.freeze({
   driverId: 'claude-agent-sdk',
   availability: 'available',
@@ -62,7 +61,6 @@ export const claudeNativeAvailability = Object.freeze({
 export interface NativeExecutableDiscoveryOptions {
   readonly platform?: NodeJS.Platform
   readonly pathEnv?: string
-  /** Filesystem/PATH boundary overrides for deterministic tests, never a launch command. */
   readonly commandExists?: (command: string) => string | null
   readonly resolveNativeExecutable?: (path: string) => string | undefined
   readonly realpath?: (path: string) => string
@@ -77,7 +75,7 @@ function absolutePath(path: string, platform: NodeJS.Platform): boolean {
     : posix.isAbsolute(path)
 }
 
-/** Follow symlinks, then accept binary headers only, not extensionless npm/shell launchers. */
+/** Accept binary headers only, not extensionless npm or shell launchers. */
 function resolveNativeExecutable(path: string): string | undefined {
   const resolved = realpathSync(path)
   if (!statSync(resolved).isFile()) return undefined
@@ -185,7 +183,6 @@ const nativePathCandidates = Effect.fnUntraced(function* (options: NativeExecuta
   return [...seen]
 })
 
-/** Discover the first validated native PATH slot, or validate an explicit override. */
 export const discoverNativeHarnessExecutables = Effect.fn('discoverNativeHarnessExecutables')(function* (
   options: NativeExecutableDiscoveryOptions = {},
 ): Effect.fn.Return<ReadonlyArray<ValidatedNativeHarnessExecutable>, never, ChildProcessSpawner.ChildProcessSpawner> {

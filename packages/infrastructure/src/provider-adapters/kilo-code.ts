@@ -19,9 +19,7 @@ import { createClineParser, discoverClineTaskCandidatesEffect } from './vscode-c
 const EXTENSION_ID = 'kilocode.kilo-code'
 const PROVIDER_NAME = 'kilo-code'
 
-/// Exported as kilo-code's own declaration of which schema generations it may
-/// be read as. Deliberately 1.x only: naming no 2.x table here is the opt-out
-/// that keeps kilo-code outside OpenCode's migration (ADR 0006).
+// 1.x only, on purpose: it keeps a Kilo database out of OpenCode's 2.x reads (ADR 0006).
 export function getSqliteConfig(paths: AppPaths): SqliteProviderConfig {
   const base = platformFor(paths).xdgDataHome ?? join(homedir(), '.local', 'share')
   return {
@@ -29,11 +27,6 @@ export function getSqliteConfig(paths: AppPaths): SqliteProviderConfig {
     displayName: 'KiloCode',
     dbDir: join(base, 'kilo'),
     dbFilePrefix: 'kilo',
-    // kilo-code writes the 1.x tables and nothing else, so it declares 1.x and
-    // only 1.x. Naming no 2.x table here is the whole opt-out: the shared
-    // reader resolves whatever this list contains, so OpenCode shipping, adding
-    // or renaming a 2.x table cannot route a kilo DB into a 2.x read. A kilo
-    // migration to a differently-named pair becomes its own declaration.
     generations: [OPENCODE_FAMILY_1X],
   }
 }

@@ -5,9 +5,6 @@ import { formatCost } from '../../domain/pricing/currency.js'
 
 export { formatCost }
 
-/**
- * Marker per costi stimati (~$0.05).
- */
 export function markEstimated(costStr: string, isEstimated: boolean): string {
   return isEstimated ? `~${costStr}` : costStr
 }
@@ -38,9 +35,6 @@ export function localDateString(d: Date): string {
   return `${y}-${m}-${day}`
 }
 
-/**
- * Aggregazione totali su tutta la finestra passata.
- */
 export function aggregateTotals(projects: ProjectSummary[]) {
   let totalCost = 0
   let totalCalls = 0
@@ -83,9 +77,6 @@ export function aggregateTotals(projects: ProjectSummary[]) {
   }
 }
 
-/**
- * Wrappers colorati basati su picocolors.
- */
 export const color = {
   bold: (s: string) => pc.bold(s),
   dim: (s: string) => pc.dim(s),

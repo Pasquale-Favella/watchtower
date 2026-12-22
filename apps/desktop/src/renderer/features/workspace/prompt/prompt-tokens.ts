@@ -1,8 +1,4 @@
-/**
- * File references, attachment chips, and currency-prefixed skill tokens in prompt text.
- * Raw text needs a trailing delimiter; an
- * already confirmed editor token can be preserved when that delimiter is removed.
- */
+/** Raw text needs a delimiter after a token; a token the editor already confirmed survives without one. */
 
 import { parseChatLinkHref } from '@watchtower/shared/chat-links'
 import { promptAnnotationLabel } from '@watchtower/shared/prompt-annotations'
@@ -15,15 +11,14 @@ import {
 import { parseReplyLinkHref } from '@watchtower/shared/reply-links'
 import type { PromptAttachment } from '@watchtower/shared/schemas/prompt-context'
 
-/** What a reference chip points at: a chat, a pull request, or the response a message replies to. */
+/** `reply` is the response a message replies to. */
 export type PromptTokenReferenceKind = PromptReferenceKind | 'reply'
 
-/** The reference kind an editor node stored; an unknown value reads as a chat reference, as it always has. */
+/** An unknown value reads as a chat reference. */
 export function tokenReferenceKind(value: unknown): PromptTokenReferenceKind {
   return value === 'pullRequest' || value === 'reply' ? value : 'conversation'
 }
 
-/** How a reference chip is announced: "Chat reference …", "Pull request reference …", "Reply to …". */
 export function referenceAccessibleName(kind: PromptTokenReferenceKind, label: string): string {
   if (kind === 'reply') return `Reply to ${label}`
   return `${kind === 'pullRequest' ? 'Pull request' : 'Chat'} reference ${label}`
@@ -59,7 +54,7 @@ export type PromptInlineToken =
       readonly end: number
     }
   | {
-      /** A chat or reply link, or a chat or pull request snapshot; `value` is the link destination or snapshot path. */
+      /** `value` is the link destination or snapshot path. */
       readonly type: 'reference'
       readonly value: string
       readonly kind: PromptTokenReferenceKind
@@ -69,7 +64,7 @@ export type PromptInlineToken =
       readonly end: number
     }
   | {
-      /** A model mention; `value` is `<connectionId>/<modelId>`. */
+      /** `value` is `<connectionId>/<modelId>`. */
       readonly type: 'model'
       readonly value: string
       readonly source: string
@@ -83,7 +78,7 @@ export interface PromptInlineTokensOptions {
   readonly allowTrailingEnd?: boolean
   readonly resolveAttachment?: (id: string) => PromptAttachment | null
   readonly resolveReference?: (path: string) => PromptAttachment | null
-  /** Whether a model mention names a known connection; unknown mentions stay plain text. */
+  /** Mentions of an unknown connection stay plain text. */
   readonly resolveModel?: (connectionId: string, modelId: string) => boolean
 }
 
@@ -119,7 +114,7 @@ const SKILL_MENTION_SOURCE =
   /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)/u
     .source
 export const SKILL_MENTION_PATTERN = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s|$)`, 'gu')
-// Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive.
+// Bounds unmatched-bracket rescans to avoid quadratic work.
 const MAX_FILE_LINK_LABEL_LENGTH = 512
 const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/
 const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/
@@ -136,7 +131,7 @@ export function basenameOfPath(path: string): string {
   return basename
 }
 
-/** The chip label of a snapshot reference. Links written before typed labels carried the snapshot file name. */
+/** Older links carry the snapshot file name instead of a typed label. */
 export function referenceLabel(kind: PromptReferenceKind, label: string, path: string): string {
   const basename = basenameOfPath(path)
   if (label !== basename) return label
@@ -145,7 +140,7 @@ export function referenceLabel(kind: PromptReferenceKind, label: string, path: s
   return name.replace(/^chat-/, '').replaceAll('-', ' ') || label
 }
 
-/** Splits a model mention value into its connection and model ids at the first slash. */
+/** Splits at the first slash; a model id may contain more. */
 export function modelMentionParts(value: string): { readonly connectionId: string; readonly modelId: string } {
   const slash = value.indexOf('/')
   return { connectionId: value.slice(0, slash), modelId: value.slice(slash + 1) }
@@ -160,7 +155,7 @@ function collectModelTokens(text: string, options: PromptInlineTokensOptions): P
     const modelId = trimModelMentionId(match[3] ?? '')
     const rawEnd = (match.index ?? 0) + match[0].length
     const after = text[rawEnd]
-    // Editor text needs a delimiter after the token, as every other chip does; a sent message may end with it.
+    // Editor text needs a delimiter after the token; a sent message may end with it.
     if (after === undefined ? !options.allowTrailingEnd : !/\s/.test(after)) continue
     if (!modelId || !options.resolveModel(connectionId, modelId)) continue
     const start = (match.index ?? 0) + prefix.length
@@ -258,7 +253,7 @@ function collectMentionTokens(text: string, allowTrailingEnd: boolean): PromptIn
   return matches
 }
 
-/** Every inline reference and `$skill` token in the text, ordered by position. */
+/** Ordered by position. */
 export function collectPromptInlineTokens(
   text: string,
   options: PromptInlineTokensOptions = {},
@@ -306,7 +301,7 @@ export function collectPromptInlineTokens(
   return matches.sort((left, right) => left.start - right.start)
 }
 
-/** Splits prompt text into flat text runs and token segments; token sources are exactly `text.slice(start, end)`. */
+/** Token sources are exactly `text.slice(start, end)`. */
 export function splitPromptTokens(
   text: string,
   resolveSkill: (name: string) => { readonly label: string } | null = () => null,

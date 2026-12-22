@@ -24,7 +24,6 @@ import {
 
 const MONO_KEYS: ReadonlySet<string> = new Set(['binaryPath', 'homePath', 'commandPath'])
 
-/** A label and optional description above a control, for a stacked wizard form. */
 export function WizardField({
   id,
   label,
@@ -58,7 +57,6 @@ export function WizardField({
   )
 }
 
-/** The generated form of one driver's config: one control per annotated field, in render order. */
 export function WizardConfigFields({
   fields,
   draft,
@@ -138,7 +136,7 @@ export function WizardConfigFields({
   )
 }
 
-/** Environment variables of a local ACP command, held as drafts until the instance is created. */
+/** Held as drafts until the instance is created. */
 export function WizardEnvironmentEditor({
   drafts,
   encryptionAvailable,

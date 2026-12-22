@@ -25,9 +25,8 @@ export function createHarnessSettingsAtoms(client: typeof ApplicationClient = Ap
       client.query('harnessSettings:get', undefined, { serializationKey: selectionId }),
   })
 
-  // Each write calls the RPC client on a private atom (`runIsolatedCommand`): a shared `client.mutation` atom would
-  // interrupt a concurrent write, and a shared function atom would hand every concurrent write the same result.
-  /** Writes one patch and refreshes the settings view. Concurrent writes each resolve with their own result. */
+  // Isolated per call: a shared `client.mutation` atom would interrupt a concurrent write, and a shared function atom
+  // would give every write the same result.
   const updateHarnessSettings = (registry: AtomRegistry.AtomRegistry, patch: HarnessSettingsMutation) =>
     runIsolatedCommand(
       registry,
@@ -53,7 +52,7 @@ export function createHarnessSettingsAtoms(client: typeof ApplicationClient = Ap
     }),
   )
 
-  /** Written by the app lifecycle on `HarnessSettingsChanged`; re-reads the settings query. */
+  /** Written by the app lifecycle on `HarnessSettingsChanged`. */
   const harnessSettingsChangedAtom = Atom.writable(
     get => get(settingsSlot.resultAtom),
     (context, _settings: HarnessSettingsView) => context.set(settingsSlot.refreshAtom, undefined),

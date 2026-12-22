@@ -14,7 +14,7 @@ import { scanStateAtom } from '@/renderer/platform/atoms/scan-atoms.js'
 import { keyOfScope } from '@/renderer/platform/lib/query-keys'
 import { runtime } from '@/renderer/platform/renderer-runtime.js'
 
-/** The panel has no Scope selector: today is the headline and 30 days feed the trend. */
+/** No Scope selector here: today is the headline and 30 days feed the trend. */
 export const ORB_SCOPES = {
   today: { period: 'today' },
   recent: { period: '30days' },
@@ -81,7 +81,7 @@ export function createPanelScanCommandAtoms<Service, RuntimeError>(
         return Effect.gen(function* () {
           const result = yield* Effect.result(startScan(get))
           if (result._tag === 'Failure') {
-            // A damaged or rebuilding ledger refuses the scan with its own message; the app window offers the rebuild.
+            // The app window offers the rebuild, so only the message shows here.
             registry.set(
               errorAtom,
               result.failure instanceof LedgerUnavailable

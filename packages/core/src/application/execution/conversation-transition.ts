@@ -8,10 +8,8 @@ export interface TransitionEndpoint {
 }
 
 /**
- * How a Run continues its Conversation. A Run that resumes a native session stays on it when its model, effort or
- * access changes, because each Run re-applies those settings and the driver reports whether access was applied. A Run
- * on another connection hands the Conversation over with bounded context. Any other Run starts fresh, and a fresh start
- * on the same connection is not a handoff.
+ * A resumed native session survives model, effort or access changes because each Run re-applies
+ * them. A fresh start on the same connection is not a handoff.
  */
 export type ConversationTransition =
   | { readonly kind: 'native-session'; readonly modelChanged: boolean; readonly accessChanged: boolean }

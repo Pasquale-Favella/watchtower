@@ -11,20 +11,7 @@ import { join } from 'path'
 import { writeFileAtomic } from '../filesystem/atomic-write.js'
 import { isRecoverableCacheFailure } from './cache-failure.js'
 
-// Bumped to 3 for the workspace-aware breakdown change: the cursor parser
-// now derives `sessionId` from the bubble row key (the real composer id)
-// rather than the empty `conversationId` JSON field, and the workspace
-// router relies on those composer ids to bucket calls per project.
-// Version 2 caches contain `sessionId: 'unknown'` for every call and would
-// route everything to the orphan project, so we invalidate them.
-// Version 5: parseAgentKv was removed (it double-counted against bubbles);
-// real context tokens from composerData.promptTokenBreakdown now drive
-// input, and agentKv is used only for the tools/bash breakdown. Cached v4
-// results contain stale agentKv calls and lack the real token figures.
-// Version 6: conversation input moved to composer-anchored records
-// (cursor:composer-input:<id>) with per-conversation source selection, the
-// agent stream regained tool/system context and stream-only sessions, and
-// tool names are canonicalized. v5 results mix crediting regimes.
+// Bump when the Cursor parser changes what it credits, so stale results are parsed again.
 const CURSOR_CACHE_VERSION = 6
 const CACHE_FILE = 'cursor-results.json'
 

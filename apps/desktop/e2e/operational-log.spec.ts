@@ -6,13 +6,7 @@ import { expect, test } from '@playwright/test'
 import { dismissOnboarding, launchApp } from './app'
 import { invokeRpc } from './rpc-probe'
 
-/**
- * Operational log e2e (spec #126 slice 1): the built app writes parseable
- * JSON lines to `<userData>/logs`; shell notices arrive through typed RPC.
- *
- * Uses `launchApp` directly (not `withApp`): the log directory must be read
- * before `close()` removes the isolated profile.
- */
+/** The log directory must be read before `close()` removes the profile, so this does not use `withApp`. */
 test('operational log records boot and typed renderer notices as JSON lines', async () => {
   const { app, window, pageErrors, close } = await launchApp()
   try {
@@ -32,7 +26,6 @@ test('operational log records boot and typed renderer notices as JSON lines', as
       return lines.map(line => JSON.parse(line) as Record<string, unknown>)
     }
 
-    // Boot record lands once the data worker is ready (before first scan).
     await expect
       .poll(() => readRecords().filter(record => record['event'] === 'boot.ready').length, { timeout: 60_000 })
       .toBe(1)
@@ -42,8 +35,7 @@ test('operational log records boot and typed renderer notices as JSON lines', as
     // Check boot before the initial scan can rotate the bounded log.
     await dismissOnboarding(window)
 
-    // An invalid payload is rejected by the RPC contract and never reaches
-    // the renderer-notice log handler or a legacy IPC operation record.
+    // The RPC contract rejects an invalid payload before the notice log handler.
     const invalidNotice = await invokeRpc(window, 'shell:notice', { label: '', location: '' })
     expect(invalidNotice).toEqual({ ok: false })
     expect(readRecords().filter(record => record['event'] === 'renderer.notice')).toHaveLength(0)
@@ -61,7 +53,7 @@ test('operational log records boot and typed renderer notices as JSON lines', as
       location: 'horizontal',
     })
 
-    // Single-writer file: every line parses and carries level + event.
+    // Several events share this file, so every line must still parse.
     for (const record of readRecords()) {
       expect(typeof record['level']).toBe('string')
       expect(typeof record['event']).toBe('string')

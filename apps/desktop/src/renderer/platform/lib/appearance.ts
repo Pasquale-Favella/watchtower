@@ -1,10 +1,10 @@
 import { type Theme, themeIsDark } from '@/renderer/platform/lib/shell'
 
-/** The accent colours Settings › General offers. The first is the Watchtower default and needs no CSS override. */
+/** The first is the default and needs no CSS override. */
 export const ACCENT_IDS = ['teal', 'indigo', 'violet', 'rose', 'orange', 'emerald'] as const
 export type Accent = (typeof ACCENT_IDS)[number]
 
-/** Swatch colours per mode. They match the `--primary` overrides in `assets/main.css`; keep the two in step. */
+/** Must match the `--primary` overrides in `assets/main.css`. */
 interface AccentOption {
   readonly id: Accent
   readonly label: string
@@ -33,7 +33,7 @@ export interface Appearance {
   readonly reduceMotion: boolean
 }
 
-/** Writes the appearance onto the document root: the `dark` class, `data-accent` and `data-reduce-motion`. */
+/** Sets the `dark` class, `data-accent` and `data-reduce-motion`. */
 export function applyAppearance(root: HTMLElement, appearance: Appearance, prefersDark: boolean): void {
   root.classList.toggle('dark', themeIsDark(appearance.theme, prefersDark))
   if (appearance.accent === DEFAULT_ACCENT.id) delete root.dataset.accent

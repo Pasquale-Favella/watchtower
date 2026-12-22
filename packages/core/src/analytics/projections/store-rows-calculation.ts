@@ -82,8 +82,8 @@ function calculateSessions(
     const firstCall = calls[0]
     if (!firstCall) continue
     const firstMs = time(firstCall.timestamp)
-    // Legacy all-time filtering admits only turns whose first call has a finite
-    // timestamp. A later malformed call remains part of the admitted turn.
+    // A turn counts only if its first call has a finite timestamp; a later malformed call still
+    // belongs to it.
     if (!Number.isFinite(firstMs) || firstMs < ALL_TIME_MIN || firstMs > ALL_TIME_MAX) continue
     const list = turnsBySession.get(key(turn.sourceId, turn.sessionId)) ?? []
     list.push({ row: turn, calls, firstMs })
@@ -108,7 +108,7 @@ function calculateSessions(
     for (const turn of turns) {
       for (const call of turn.calls) {
         cost += call.cost
-        // Ledger reconstitution drops zero and negative local savings.
+        // Matches the aggregation, which ignores zero and negative savings.
         if (call.savingsUSD > 0) savingsUSD += call.savingsUSD
         calls++
         inputTokens += call.inputTokens

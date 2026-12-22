@@ -20,8 +20,7 @@ const decodePreferences = Schema.decodeUnknownResult(preferencesSchema)
 
 export type Preferences = Schema.Schema.Type<typeof preferencesSchema>
 
-// Struct decoding ignores excess keys, so profiles that still carry the retired
-// `allowHarnessApiKeyEnv` preference decode unchanged; the key is dropped on the next write.
+// Excess keys are ignored, so profiles with the retired `allowHarnessApiKeyEnv` still decode; the next write drops it.
 const storedPreferencesSchema = Schema.Struct({
   state: Schema.Struct({
     theme: Schema.optional(preferencesSchema.fields.theme),
@@ -30,8 +29,8 @@ const storedPreferencesSchema = Schema.Struct({
     defaultPeriod: Schema.optional(preferencesSchema.fields.defaultPeriod),
     workspaceOnboarded: Schema.optional(preferencesSchema.fields.workspaceOnboarded),
     analyticsOnboarded: Schema.optional(preferencesSchema.fields.analyticsOnboarded),
-    // Retired single-tour flag. That tour covered the Analytics sections only, so a profile that finished it has
-    // seen the Analytics tour, not the Workspace one. Dropped on the next write.
+    // Retired single-tour flag that covered Analytics only, so it counts as that tour and not the Workspace one.
+    // Dropped on the next write.
     onboarded: Schema.optional(Schema.Boolean),
     skillsFrequency: Schema.optional(preferencesSchema.fields.skillsFrequency),
     skillsSpread: Schema.optional(preferencesSchema.fields.skillsSpread),
@@ -69,7 +68,6 @@ export function decodePreferencesValue(encoded: string | null): Preferences | un
   }
 }
 
-/** Reads the Zustand persist envelope used by existing Watchtower profiles. */
 export function readPreferences(storage: PreferenceStorage): Preferences {
   try {
     const encoded = storage.getItem(PREFERENCES_STORAGE_KEY)
@@ -79,13 +77,12 @@ export function readPreferences(storage: PreferenceStorage): Preferences {
   }
 }
 
-/** Writes only the persisted preferences in the current Zustand envelope. */
 export function writePreferences(storage: PreferenceStorage, value: Preferences): void {
   try {
     const validated = decodePreferences(value)
     if (validated._tag === 'Failure') return
     storage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify({ state: validated.success, version: 0 }))
   } catch {
-    // Browser storage may be disabled or full. Keep the in-memory preference.
+    // storage may be disabled or full; keep the in-memory preference
   }
 }

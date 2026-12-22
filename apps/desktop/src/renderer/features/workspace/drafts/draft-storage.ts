@@ -36,7 +36,6 @@ function readKey(storage: Pick<Storage, 'getItem'> | null, key: string): string 
   }
 }
 
-/** Reads both stored slices for the `hydrate` event. */
 export function readWorkspaceDraftStorage(
   storage: Pick<Storage, 'getItem'> | null,
   now = Date.now(),
@@ -55,10 +54,7 @@ function perform(storage: WorkspaceDraftStorage, effect: WorkspaceDraftEffect) {
   else storage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(effect.preferences))
 }
 
-/**
- * Performs a transition's storage writes. Editing stays available in this window when a write fails; a failed repair
- * write during `hydrate` leaves that slice empty.
- */
+/** A failed write while editing keeps the value in this window; a failed repair write leaves that slice empty. */
 export function runWorkspaceDraftTransition(
   storage: WorkspaceDraftStorage | null,
   transition: WorkspaceDraftTransition,
@@ -76,7 +72,6 @@ export function runWorkspaceDraftTransition(
   return state
 }
 
-/** Applies one event and performs its writes against `storage`. */
 export function dispatchWorkspaceDrafts(
   storage: WorkspaceDraftStorage | null,
   state: WorkspaceDraftState,

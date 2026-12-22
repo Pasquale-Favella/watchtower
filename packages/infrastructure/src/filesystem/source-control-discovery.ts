@@ -5,37 +5,33 @@ import * as Effect from 'effect/Effect'
 
 import { commandEnvironment, LOCAL_TIMEOUT_MS } from './project-provisioner.js'
 
-/** `git version 2.43.0.windows.1` -> `2.43.0.windows.1`. */
+/** `git version 2.43.0.windows.1` */
 export function parseGitVersion(output: string): string | null {
   return /^git version (\S+)/m.exec(output)?.[1] ?? null
 }
 
-/** `gh version 2.40.1 (2023-12-13)` -> `2.40.1`. */
+/** `gh version 2.40.1 (2023-12-13)` */
 export function parseGhVersion(output: string): string | null {
   return /^gh version (\S+)/m.exec(output)?.[1] ?? null
 }
 
-/**
- * The account from `gh config get user --host github.com`: a bare login read from the local hosts.yml. Empty output
- * means no account is recorded.
- */
+/** Empty output means no account is recorded. */
 export function parseGhConfigUser(output: string): string | null {
   const account = output.trim()
   return account === '' ? null : account
 }
 
 /**
- * Every gh command discovery runs besides `--version`. It reads the account from the local hosts.yml: no `gh auth`
- * subcommand runs, because those can refresh credentials over the network and print the raw token.
+ * Reads the local hosts.yml. Never run a `gh auth` subcommand here: those can refresh credentials over the network
+ * and print the raw token.
  */
 export const GH_ACCOUNT_ARGS = ['config', 'get', 'user', '--host', 'github.com'] as const
 
-/** `glab version 1.46.1 (2024-09-04)` or `glab 1.22.0` -> `1.46.1`. */
+/** `glab version 1.46.1 (2024-09-04)` or `glab 1.22.0` */
 export function parseGlabVersion(output: string): string | null {
   return /^glab(?: version)? v?(\d[^\s]*)/m.exec(output)?.[1] ?? null
 }
 
-/** `az version -o json` -> the `azure-cli` version. */
 export function parseAzVersion(output: string): string | null {
   try {
     const parsed: unknown = JSON.parse(output)
@@ -47,13 +43,12 @@ export function parseAzVersion(output: string): string | null {
   }
 }
 
-/** `az account show --query user.name -o tsv`: the signed-in user, read from the local profile. */
 export function parseAzAccount(output: string): string | null {
   const account = output.trim()
   return account === '' ? null : account
 }
 
-/** Every command discovery runs for Azure besides its version: the local profile, never a token. */
+/** Reads the local profile, never a token. */
 export const AZ_ACCOUNT_ARGS = ['account', 'show', '--query', 'user.name', '--output', 'tsv'] as const
 
 const probe = (tool: string, args: readonly string[]) =>
@@ -109,12 +104,7 @@ const probeAzure = Effect.gen(function* () {
   }
 })
 
-/**
- * Reads, without side effects and without the network, whether `git` and each forge CLI (`gh`, `glab`, `az`) run on
- * this computer, whether gh records an account for github.com and which account the Azure CLI profile holds. It never runs any `gh auth` subcommand (status validates credentials online,
- * token can refresh them and puts the raw token in memory). The account name is never logged: only the coarse states
- * are.
- */
+/** No side effects and no network. The account name is never logged, only the coarse states. */
 export const discoverSourceControl: Effect.Effect<SourceControlDiscovery, never, CommandRunner> = Effect.gen(
   function* () {
     const [gitResult, ghResult] = yield* Effect.all([probe('git', ['--version']), probe('gh', ['--version'])], {

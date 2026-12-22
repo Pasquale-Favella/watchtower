@@ -1,6 +1,6 @@
 import { type UIEvent, useCallback, useLayoutEffect, useRef } from 'react'
 
-/** Keeps a running output scrolled to its end while the reader has not scrolled away from it. */
+/** Follows the end only while the reader has not scrolled away from it. */
 export function useToolOutputFollow(running: boolean, content: string, wrapped: boolean) {
   const viewport = useRef<HTMLPreElement | null>(null)
   const following = useRef(true)

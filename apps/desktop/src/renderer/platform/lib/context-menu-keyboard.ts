@@ -1,8 +1,6 @@
 /**
- * Opens the context menu around a focused element from Shift+F10 or the ContextMenu key. Not every platform makes a
- * `contextmenu` event from those keys (macOS does not), and the ones that do pick their own point, so the element
- * gets one at its bottom-left corner instead and the key's default is prevented so no second menu opens. Returns
- * whether the key was one of them.
+ * macOS makes no `contextmenu` event from Shift+F10 or the ContextMenu key, and other platforms pick their own point.
+ * The default is prevented so no second menu opens. Returns whether the key was one of them.
  */
 export function openContextMenuFromKeyboard(event: {
   readonly key: string

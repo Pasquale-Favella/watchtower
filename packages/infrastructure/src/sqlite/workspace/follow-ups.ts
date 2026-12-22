@@ -22,10 +22,9 @@ import { decodeInput, decodeJson, encode, safeError, storedData, type WorkspaceS
 
 const decodeEnqueueFollowUp = decodeInput(enqueueFollowUpCommandSchema, 'Follow-up command is invalid')
 const decodePromotionCommand = decodeInput(beginRunCommandSchema, 'Promotion Run command is invalid')
-// The context columns are plain text until the head schema narrows them (statuses, branded ids).
+// Context columns are plain text until the head schema narrows them.
 const decodeFollowUpHead = decodeInput(queuedFollowUpHeadSchema, 'Stored follow-up head context failed validation')
 
-// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 const membershipRow = Schema.Struct({ taskId: Schema.String, archived: Schema.BooleanFromBit })
 const heldRow = Schema.Struct({ held: Schema.BooleanFromBit })
 const queueCountsRow = Schema.Struct({ total: Schema.Number, remaining: Schema.Number })
@@ -310,11 +309,9 @@ export function makeFollowUps(
               configValues: followUp.configValues ?? command.configValues,
               accessMode: followUp.accessMode === undefined ? command.accessMode : followUp.accessMode,
               nativeSessionId: followUp.nativeSessionId ?? command.nativeSessionId,
-              // A queued delegation wake keeps its origin through promotion.
               ...(followUp.origin === 'delegation'
                 ? { origin: 'delegation' as const, delegationId: followUp.delegationId }
                 : {}),
-              // A chat message keeps its sender through promotion.
               ...(followUp.origin === 'chat' && followUp.chatSender
                 ? { origin: 'chat' as const, chatSender: followUp.chatSender }
                 : {}),

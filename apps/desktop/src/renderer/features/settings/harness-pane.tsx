@@ -61,13 +61,12 @@ import { useAcpRegistryUninstallStore, useHarnessInstallStore, useHarnessInstanc
 const NO_DRIVERS: ReadonlySet<HarnessDriver> = new Set()
 const MANAGED_RUNTIME_DRIVERS: ReadonlySet<HarnessDriver> = new Set<HarnessDriver>(['antigravity'])
 
-// Ref callbacks that run when they are attached, so a render that attaches one has the DOM they act on.
-/** Brings the selected row and the detail into view. Stacked layout: the detail is below the list; side by side it is already there. */
+// Run as ref callbacks when attached, so the DOM they act on exists.
+/** Only the stacked layout needs the scroll: there the detail is below the list. */
 function revealSelection(group: HTMLElement | null): void {
   group?.querySelector('[data-provider-detail]')?.scrollIntoView({ block: 'nearest' })
   group?.querySelector('nav [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
 }
-/** Moves focus to the selected row. */
 function focusSelectedRow(list: HTMLElement | null): void {
   list?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus()
 }
@@ -92,7 +91,7 @@ function ProviderListRow({
   const attention = item.tone === 'warning' || item.tone === 'error'
   const version = formatVersionLabel(item.version)
   const progress = isUpdateInFlight(item.updateState) ? describeUpdateState(item.updateState, item.displayName) : null
-  // The row clamps the status to two lines; the tooltip on the row carries the whole diagnostic.
+  // The row clamps the status to two lines; its tooltip carries the whole diagnostic.
   const statusText = attention && item.detail ? `${item.headline} · ${item.detail}` : item.headline
   return (
     <li>
@@ -166,10 +165,6 @@ function ProviderListRow({
   )
 }
 
-/**
- * Settings > Workspace > Providers: the Harness Instances worth listing (configured, detected on this machine or
- * asked for), with their configuration, status and updates. Every other driver is offered by Add provider.
- */
 export function HarnessesPane(): React.JSX.Element {
   const harnessSettings = useHarnessSettingsStore()
   const instances = useHarnessInstancesStore()
@@ -177,10 +172,10 @@ export function HarnessesPane(): React.JSX.Element {
   const rows = useHarnessRowsStore()
   const antigravityRuntime = useHarnessInstallStore('antigravity')
   const [selected, setSelected] = useState<string | null>(null)
-  // The instance a deep link asked for stays listed while it is the one in play, even when it is not set up.
+  // Stays listed while it is in play, even when it is not set up.
   const [focusId, setFocusId] = useState<string | null>(null)
   const [addOpen, setAddOpen] = useState(false)
-  // The instance to bring into view once it is the one shown, and the one that was just removed.
+  // Wait for the list to show the added instance or drop the removed one.
   const [revealId, setRevealId] = useState<string | null>(null)
   const [removedId, setRemovedId] = useState<string | null>(null)
   const uninstallAgent = useAcpRegistryUninstallStore()
@@ -212,26 +207,23 @@ export function HarnessesPane(): React.JSX.Element {
     [view, rows, maintenanceRows, focusId, runtimeInstalled],
   )
   const shownIds = new Set<string>(items.map(item => item.instanceId))
-  // Detection arrives after the settings: until it does, only configured instances can be listed, and the list says
-  // it is still looking. The items re-filter as soon as the lifecycle rows arrive.
+  // Detection arrives after the settings; until then only configured instances can be listed.
   const detecting = rows === null
   const loading = view === null || (detecting && items.length === 0)
   const selectedId = resolveSelectedInstanceId(selected, items)
   const selectedItem = items.find(item => item.instanceId === selectedId) ?? null
-  // A new instance is in `selected` before the settings view contains it; until then the list shows the fallback. The
-  // scroll waits for the instance to be the one shown, so it reveals its own detail and row.
+  // A new instance is in `selected` before the settings view contains it, so wait until it is the one shown.
   const revealing = revealId !== null && revealId === selectedId
-  // Deleting an instance unmounts its detail, and the focused Delete button with it: focus moves to the row that
-  // takes its place once the list no longer holds the deleted one.
+  // Deleting unmounts the focused Delete button, so focus moves to the row that takes its place.
   const removedGone = removedId !== null && !items.some(item => item.instanceId === removedId)
   const candidates = updateCandidates(items)
   const checkedAt = latestCheckedAt(maintenanceRows)
 
   const check = (instanceId: HarnessInstanceId): Promise<ActionOutcome> => maintenance.check({ instanceId })
   const update = (instanceId: HarnessInstanceId): Promise<ActionOutcome> => maintenance.update({ instanceId })
-  // The same updates and the same outcome rules as "Update everything" in the sidebar.
+  // Same outcome rules as "Update everything" in the sidebar.
   const updateAll = async (): Promise<ActionOutcome> => {
-    // Only default instances of command-line drivers have version rows today, so every candidate is a kind.
+    // Only default instances of command-line drivers have version rows, so every candidate is a kind.
     const kinds = candidates.map(item => item.instanceId).filter(isHarnessKind)
     const outcomes = await Promise.all(
       kinds.map(async kind => ({ kind, result: await maintenance.update({ instanceId: kind }) })),
@@ -247,12 +239,11 @@ export function HarnessesPane(): React.JSX.Element {
     setFocusId(current => (current === instanceId ? current : null))
   }
 
-  // Removes an instance (or resets a default one). A registry agent that no other instance runs loses its managed
-  // files too; main refuses while the agent is in use, which is not worth telling the user about.
+  // A registry agent no other instance runs loses its managed files too. Main refuses while it is in use; that is not
+  // worth reporting.
   const remove = async (instanceId: HarnessInstanceId): Promise<ActionOutcome> => {
     const release: { agentId: string | null } = { agentId: null }
-    // Resetting a default instance leaves it listed while it is the one in play, so its detail does not vanish under
-    // the user; deleting an extra instance removes it for good. The pin goes up first so no render drops the row.
+    // Keeps a reset default instance listed so its detail does not vanish. Pin it first, so no render drops the row.
     if (items.some(item => item.instanceId === instanceId && item.isDefault)) setFocusId(instanceId)
     const result = await write(saved => {
       release.agentId = saved ? registryAgentToRelease(listHarnessInstances(saved.instances), instanceId) : null
@@ -393,8 +384,8 @@ export function HarnessesPane(): React.JSX.Element {
         ) : (
           <div
             ref={revealing ? revealSelection : undefined}
-            // From a 48rem container the group fills the pane's height as a master/detail whose list and detail scroll
-            // on their own; below it the list stacks above the detail and the dialog body is the only scroll.
+            // From a 48rem container the list and detail scroll on their own; below it the dialog body is the only
+            // scroll.
             className="border-border overflow-hidden rounded-lg border @min-[48rem]/providers:grid @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1 @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)] @min-[48rem]/providers:grid-rows-[minmax(0,1fr)]"
           >
             <div className="border-border/60 bg-muted/10 border-b @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">

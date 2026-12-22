@@ -72,7 +72,7 @@ const actions: readonly WorkspaceBrowserOperation[] = [
   'upload',
 ]
 
-/** A browser tool refusal. Its fixed message is the tool result the agent reads, so it stays author-written text. */
+/** The agent reads this message as the tool result, so keep it author-written text. */
 export class BrowserToolError extends Schema.TaggedError<BrowserToolError>()('BrowserToolError', {
   message: Schema.String,
 }) {}
@@ -97,7 +97,7 @@ export async function checkoutBrowserFiles(workspacePath: string, files: readonl
 
 export interface BrowserMcpScope {
   readonly manager: WorkspacePreviewManager
-  /** The Agent Session the endpoint serves (ADR 0060: the Watchtower server asks for it over the host connection). */
+  /** The Watchtower server requests this endpoint over the host connection (ADR 0060). */
   readonly context: HostBrowserSession
   readonly host: () => WorkspacePreviewWindow
   readonly signal: AbortSignal
@@ -105,9 +105,10 @@ export interface BrowserMcpScope {
   readonly control?: { busy: boolean }
 }
 
-/** Operations enforce their own time limit (the page automation caps it at 60 s) and fail with a specific reason; the
- *  endpoint's deadline only backs that up, so it runs a little longer instead of cutting the operation off at the same
- *  moment with a generic cancellation. */
+/**
+ * Page operations cap their own time at 60 s and fail with a specific reason. The endpoint's deadline runs longer so it
+ * does not cut them off with a generic cancellation.
+ */
 const TOOL_DEADLINE_GRACE_MS = 5_000
 function toolDeadlineMs(timeoutMs: number | undefined): number {
   return Math.min(timeoutMs ?? 15_000, 60_000) + TOOL_DEADLINE_GRACE_MS
@@ -287,7 +288,7 @@ const recordingSchema = Schema.Struct({
 })
 const decodeRecording = Schema.decodeUnknownResult(recordingSchema)
 
-/** A standalone recording preserves CDP timestamps without adding a platform-specific video encoder. */
+/** Preserves CDP timestamps without a platform-specific video encoder. */
 export async function saveBrowserRecording(directory: string, value: unknown): Promise<unknown> {
   const decoded = decodeRecording(value)
   if (decoded._tag === 'Failure') throw browserError('The browser returned an invalid recording.')
@@ -306,12 +307,12 @@ export async function saveBrowserRecording(directory: string, value: unknown): P
   return { path, format: 'html-screenshot-recording', frames: recording.frames.length, truncated: recording.truncated }
 }
 
-/** One ephemeral authenticated endpoint per dispatch, closed with its Driver Connection scope. */
+/** One endpoint per dispatch, closed with its Driver Connection scope. */
 export const acquireBrowserMcp = Effect.fn('acquireBrowserMcp')(function* (
   scope: Omit<BrowserMcpScope, 'signal'>,
   runRequest: (request: Effect.Effect<void>) => Promise<void>,
 ) {
-  // One control object per endpoint: concurrent browser calls on the same endpoint see each other's busy state.
+  // One per endpoint, so concurrent browser calls see each other's busy state.
   const control = { busy: false }
   const endpoint = yield* acquireLoopbackMcp({
     createServer: signal => createBrowserMcpServer({ ...scope, signal, control }),

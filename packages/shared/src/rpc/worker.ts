@@ -27,14 +27,12 @@ import {
 import { yieldPayloadSchema } from '../schemas/yield.js'
 import { ledgerMcpCallsRequestSchema } from './ledger-mcp.js'
 
-/** Distinct ordinary requests admitted by the main-owned worker supervisor. */
 export const WORKER_REQUEST_CAPACITY = 128
 
 const writable = Schema.mutableKey
 const nonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
-/** Stable worker error categories. Messages are fixed safe text; causes,
- * paths, SQL details and operation arguments never cross this boundary. */
+/** Causes, paths, SQL and operation arguments must never cross this boundary. */
 export class WorkerRpcError extends Schema.TaggedError<WorkerRpcError>()('WorkerRpcError', {
   code: Schema.Literals([
     'not-ready',
@@ -56,14 +54,14 @@ export class WorkerRpcError extends Schema.TaggedError<WorkerRpcError>()('Worker
     'event-overflow',
   ]),
   message: Schema.Literal('The database worker operation failed.'),
-  /** Present on an operation failure so the caller can apply preceding events
-   * before observing the rejection. Lifecycle and stream errors may omit it. */
+  /** Set on an operation failure, so the caller applies earlier events before the rejection. */
   eventSequence: Schema.optional(writable(nonNegativeInt)),
 }) {}
 
-/** Every unary ACK includes the highest worker event sequence emitted before
- * its handler completes. The main client must wait for its stream consumer to
- * apply that watermark before acknowledging the call to its caller. */
+/**
+ * `eventSequence` is the highest event emitted before the handler completed: the client must apply
+ * events up to it before acknowledging the call.
+ */
 export const workerSuccessSchema = <S extends Schema.ConstraintDecoder<unknown>>(value: S) =>
   Schema.Struct({ value: writable(value), eventSequence: writable(nonNegativeInt) })
 
@@ -106,8 +104,10 @@ const scanResult = Schema.Struct({
 })
 
 export const WorkerEventSchema = Schema.Union([
-  /** First item on each event subscription; sequence zero is the barrier
-   * confirming the server registered the consumer before readiness is read. */
+  /**
+   * First item of each subscription, with sequence zero: the consumer is registered before
+   * readiness is read.
+   */
   Schema.Struct({ event: Schema.Literal('worker:events-ready') }),
   Schema.Struct({ event: Schema.Literal('scan:progress'), manual: Schema.Boolean, progress: scanProgressSchema }),
   Schema.Struct({ event: Schema.Literal('scan:error'), manual: Schema.Boolean, message: safeScanFailureMessage }),
@@ -125,8 +125,10 @@ export const WorkerEventSchema = Schema.Union([
 ])
 export type WorkerEvent = Schema.Schema.Type<typeof WorkerEventSchema>
 
-/** Sequence zero is reserved for `worker:events-ready`; domain events begin at
- * one and increase monotonically for the lifetime of a worker generation. */
+/**
+ * Zero is reserved for `worker:events-ready`; domain events count up from one for the life of a
+ * worker generation.
+ */
 export const SequencedWorkerEventSchema = Schema.Struct({ sequence: nonNegativeInt, event: WorkerEventSchema })
 export type SequencedWorkerEvent = Schema.Schema.Type<typeof SequencedWorkerEventSchema>
 
@@ -135,16 +137,13 @@ const unary = <S extends Schema.ConstraintDecoder<unknown>>(success: S) => ({
   error,
 })
 
-/** Worker generation lifecycle: the readiness probe, graceful shutdown and the
- * ordered event subscription. */
 export const WorkerLifecycleRpcs = RpcGroup.make(
-  /** Succeeds only after worker runtime/context initialization has completed. */
+  /** Succeeds only after the worker context is initialized. */
   Rpc.make('worker:ready', unary(Schema.Literal(true))),
   Rpc.make('worker:shutdown', unary(nullValue)),
   Rpc.make('worker:events', { success: SequencedWorkerEventSchema, error, stream: true }),
 )
 
-/** Ledger reads and exports answered by an application query. */
 export const WorkerQueryRpcs = RpcGroup.make(
   Rpc.make('store:views', unary(Schema.NullOr(dashboardViewsSchema))),
   Rpc.make('store:projects', unary(projectRows)),
@@ -167,8 +166,6 @@ export const WorkerQueryRpcs = RpcGroup.make(
   Rpc.make('ledger-mcp:calls', { payload: ledgerMcpCallsRequestSchema, ...unary(ledgerMcpCallsSchema) }),
 )
 
-/** Ledger configuration: skill dismissals, model aliases and prices, the
- * ledger MCP startup mode and the background refresh cadence. */
 export const WorkerConfigRpcs = RpcGroup.make(
   Rpc.make('skills:dismiss', { payload: skillsDismissalRequestSchema, ...unary(ok) }),
   Rpc.make('models:addAlias', { payload: modelAliasSchema, ...unary(ok) }),
@@ -183,7 +180,6 @@ export const WorkerConfigRpcs = RpcGroup.make(
   Rpc.make('cadence:set', { payload: cadenceRequest, ...unary(cadenceValueSchema) }),
 )
 
-/** The scan lifecycle and its status. */
 export const WorkerScanRpcs = RpcGroup.make(
   Rpc.make('scan:start', { payload: scanStartRequest, ...unary(scanResult) }),
   Rpc.make('scan:active', unary(booleanValue)),
@@ -191,23 +187,18 @@ export const WorkerScanRpcs = RpcGroup.make(
   Rpc.make('store:status', unary(scanStatusSchema)),
 )
 
-/** Settings: storage information, clearing the ledger and the pricing refresh. */
 export const WorkerSettingsRpcs = RpcGroup.make(
   Rpc.make('settings:info', unary(settingsInfoSchema)),
   Rpc.make('settings:clear', unary(settingsInfoSchema)),
   Rpc.make('pricing:refresh', unary(pricingRefreshResultSchema)),
 )
 
-/** The display currency (ADR 0009). */
 export const WorkerCurrencyRpcs = RpcGroup.make(
   Rpc.make('currency:get', unary(activeCurrencySchema)),
   Rpc.make('currency:set', { payload: currencyRequest, ...unary(activeCurrencySchema) }),
   Rpc.make('currency:list', unary(currencyOptionsSchema)),
 )
 
-/** Internal main ↔ db-worker application contract: the per-service groups
- * above, merged. Every operation has a schema-validated payload and result; no
- * `{ op, args }` escape hatch exists. */
 export const WorkerRpcGroup = WorkerLifecycleRpcs.merge(
   WorkerQueryRpcs,
   WorkerConfigRpcs,

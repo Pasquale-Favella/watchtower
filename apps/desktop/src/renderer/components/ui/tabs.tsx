@@ -21,7 +21,7 @@ const tabsListVariants = cva(
       variant: {
         default: 'bg-muted group-data-[orientation=horizontal]/tabs:h-8',
         line: 'gap-1 rounded-none bg-transparent group-data-[orientation=horizontal]/tabs:h-8',
-        /** A compact bordered segmented control, for switching a view in place without tab panels. */
+        /** For switching a view in place, without tab panels. */
         segmented: 'border-border bg-background gap-px rounded-md border p-0.5',
       },
     },

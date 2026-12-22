@@ -92,9 +92,8 @@ export function useSettingsPreferencesStore() {
 }
 
 /**
- * A settings write whose failure is reported once, when it finishes: the stored result keeps the message, but a pane
- * that mounts over it later must not raise it again. A write superseded by a newer one leaves no failure and says
- * nothing; a new attempt closes the previous failure.
+ * Reports a failure once, when the write finishes: a pane that mounts over the stored result later must not raise it
+ * again. A write superseded by a newer one says nothing.
  */
 function useReportedWrite<Value>(
   run: (value: Value) => Promise<unknown>,
@@ -181,7 +180,7 @@ export function useSettingsExportStore() {
   const registry = useContext(RegistryContext)
   const machine = useAtomValue(exportMachineAtom)
   const runExport = useAtomSet(exportNowAtom, { mode: 'promise' })
-  /** Runs the export, then raises its result (the file it wrote, or why it failed) as a toast. */
+  /** The result, success or failure, is raised as a toast. */
   const exportNow = useCallback(async () => {
     await runExport(undefined)
     const result = selectExportMessage(registry.get(exportMachineAtom))
@@ -224,8 +223,7 @@ export interface HarnessDiscoveredModels {
   readonly retry: () => void
 }
 
-/** Models a Harness Instance lists on its live connection, read from the same inspection the model picker uses. The
- *  connection is the one that runs this instance (its own id, or the kind's default instance). */
+/** Uses the connection that runs this instance: its own id, or the kind's default instance. */
 export function useHarnessDiscoveredModelsStore(instanceId: string): HarnessDiscoveredModels {
   const connections = remoteData(useWorkspaceConnections())?.items ?? null
   const connection = connectionForInstance(connections, instanceId)
@@ -239,7 +237,6 @@ export function useHarnessDiscoveredModelsStore(instanceId: string): HarnessDisc
   return { state: 'session', models: items.items, retry }
 }
 
-/** Settings > About: the "Automatically check for and download updates" switch (ADR 0061); `enabled` is null until loaded. */
 export function useAutomaticUpdateChecksStore() {
   const { settings, update } = useHarnessSettingsStore()
   const setEnabled = useCallback(
@@ -253,8 +250,7 @@ export function useAutomaticUpdateChecksStore() {
   }
 }
 
-/** Settings > Providers: every Harness Instance (stored plus synthesized defaults) and the instance commands
- *  (ADR 0049). Commands resolve `{ ok, settings }` or `{ ok: false, message }`; writes may overlap. */
+/** Commands resolve to a result instead of rejecting; writes may overlap. */
 export function useHarnessInstancesStore() {
   const registry = useContext(RegistryContext)
   const settings = useRemote(harnessSettingsSlot, HARNESS_SETTINGS_REQUEST)
@@ -282,7 +278,6 @@ export function useHarnessInstancesStore() {
   }
 }
 
-/** Add provider's ACP Registry search for `request` (null selects nothing), plus prepare and uninstall. */
 export function useAcpRegistryStore(request: AcpRegistrySearchInput | null) {
   const registry = useContext(RegistryContext)
   const prepare = useCallback((input: AcpRegistryPrepareInput) => prepareAcpAgent(registry, input), [registry])
@@ -298,15 +293,15 @@ export function useAcpRegistryStore(request: AcpRegistrySearchInput | null) {
   }
 }
 
-/** Removes a registry agent's managed files without selecting a search, so it can run beside the wizard's own. The
- *  backend refuses while an instance still uses the agent. */
+/**
+ * Selects no search, so it can run beside the wizard's own. The backend refuses while an instance still uses the agent.
+ */
 export function useAcpRegistryUninstallStore() {
   const registry = useContext(RegistryContext)
   return useCallback((input: AcpRegistryUninstallInput) => uninstallAcpAgent(registry, input), [registry])
 }
 
-/** The Managed Runtime install of one driver (Antigravity today) and its commands. `refresh` re-runs the state
- *  query, so a failed load can be retried. */
+/** `refresh` re-runs the state query, so a failed load can be retried. */
 export function useHarnessInstallStore(driver: HarnessDriver | null) {
   const registry = useContext(RegistryContext)
   const request = useMemo(() => (driver === null ? null : { driver }), [driver])
@@ -330,7 +325,7 @@ export function useHarnessInstallStore(driver: HarnessDriver | null) {
   }
 }
 
-/** Sign-in of one Harness Instance and its commands. The renderer never receives a secret back. */
+/** The renderer never receives a secret back. */
 export function useHarnessAuthStore(instanceId: HarnessInstanceId | null) {
   const registry = useContext(RegistryContext)
   const request = useMemo(() => (instanceId === null ? null : { instanceId }), [instanceId])
@@ -349,7 +344,6 @@ export function useHarnessAuthStore(instanceId: HarnessInstanceId | null) {
   const refresh = useCallback(() => reload(), [reload])
   return {
     state: useRemote(harnessAuthStateSlot, request, undefined, harnessAuthKey),
-    /** Re-runs the state query, so a failed load can be retried. */
     refresh,
     start,
     respond,

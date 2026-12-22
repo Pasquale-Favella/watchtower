@@ -33,7 +33,7 @@ import type { DbWorkerCall } from '../src/workers/rpc-operations.js'
 
 const scopeAnswer = { calls: 3, sessions: 2 }
 
-/** A worker client whose handshake settles when `ready` settles; every call answers after it. */
+/** Handshake settles when `ready` settles; every call answers after it. */
 function fakeWorker(ready: Promise<void>): LedgerWorkerClient {
   ready.catch(() => undefined)
   const call = (request: DbWorkerCall) => ready.then(() => (request.tag === 'ledger-mcp:scope' ? scopeAnswer : null))
@@ -49,7 +49,6 @@ function fakeWorker(ready: Promise<void>): LedgerWorkerClient {
 const damagedBoot = () =>
   Promise.reject(new WorkerRpcError({ code: 'database-damaged', message: 'The database worker operation failed.' }))
 
-/** Calls one tool over a fresh Streamable HTTP client, as a coding agent does on every request. */
 const callTool = (endpoint: LedgerMcpEndpoint, name: string) =>
   Effect.promise(async () => {
     const client = new Client({ name: 'ledger-mcp-unavailable-test', version: '1.0.0' }, { capabilities: {} })
@@ -135,7 +134,7 @@ describe('ledger MCP tools while the ledger is damaged or rebuilding', () => {
       expect(ready.isError).toBe(false)
       expect(JSON.parse(ready.text)).toEqual(scopeAnswer)
 
-      // A refused read is an answer to the client, not an unexpected failure of the request.
+      // A refused read is an answer to the client, not an unexpected failure.
       expect(logged).toEqual([])
     }),
   )

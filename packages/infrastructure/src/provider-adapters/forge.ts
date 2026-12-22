@@ -66,7 +66,7 @@ const decodeToolCalls = Schema.decodeUnknownResult(Schema.Array(Schema.Unknown))
 const sqlite = makeProviderSqlite('forge')
 const closeDatabase = sqlite.closeOwned
 
-/// Opens the store for the caller's scope; an unreadable file reads as absent.
+// An unreadable file counts as absent.
 function acquireDatabase(path: string): Effect.Effect<OwnedDatabase | null, never, Scope.Scope> {
   return sqlite.acquire(path).pipe(Effect.catchTag('ProviderDatabaseError', () => Effect.succeed(null)))
 }

@@ -15,10 +15,7 @@ import { diffPatchesAtom, diffPatchesKey, idleDiffPatchesAtom } from './diff-pat
 import { diffFileKey } from './diff-tree.js'
 import { useCheckoutRead } from './use-checkout-inspection.js'
 
-/**
- * The checkout's recent commits while `enabled`; null until they first arrive. A refresh keeps them on screen, and so
- * does a failed refresh.
- */
+/** Null until the commits first arrive. A refresh, even a failed one, keeps them on screen. */
 export function useDiffCommits(
   scope: CheckoutScope,
   enabled: boolean,
@@ -32,10 +29,7 @@ export function useDiffCommits(
 
 export type { DiffPatchState } from './diff-patch-atoms.js'
 
-/**
- * The patches of the diff `source` shows: the first four files at once, the rest in batches or as they are revealed.
- * A checkout refresh rereads them while the loaded ones stay on screen.
- */
+/** Requests the first four files at once, the rest in batches or as they are revealed. */
 export function useDiffReviewPatches(scope: CheckoutScope, source: DiffSource | null, ignoreWhitespace: boolean) {
   const { files, request } = useAtomValue(
     source === null ? idleDiffPatchesAtom : diffPatchesAtom(diffPatchesKey(scope, source, ignoreWhitespace)),
@@ -45,7 +39,7 @@ export function useDiffReviewPatches(scope: CheckoutScope, source: DiffSource | 
   }, [request, source])
 
   const missing = source?.files.filter(file => !files.has(diffFileKey(file))) ?? []
-  // Stable commands: the code view's lazy-load observers and header toggles keep their identity across renders.
+  // Stable commands: the code view's lazy-load observers and header toggles need the same identity across renders.
   const requestFile = useStableHandler((path: string): void => {
     const file = source?.files.find(item => item.path === path)
     if (file) request([file])

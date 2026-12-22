@@ -5,9 +5,8 @@ import { useWorkspaceConnectionCatalog, useWorkspaceConnections } from '../conne
 import { PromptReferenceChip } from './PromptReferenceChip.js'
 
 /**
- * A `model:<connectionId>/<modelId>` mention: the Harness mark and the model's catalog label. It names a model for the
- * agent, such as a delegation target, and never changes the Conversation's own model. A connection that is no longer
- * detected shows the mention as written.
+ * Names a model for the agent, such as a delegation target, and never changes the Conversation's own model. A
+ * connection that is no longer detected shows the mention as written.
  */
 export function PromptModelChip({
   connectionId,

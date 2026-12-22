@@ -17,13 +17,9 @@ const decodeWorkspaceExecutionEvent = Schema.decodeUnknownEffect(workspaceExecut
 
 const decodeWorkspaceConversationMessage = Schema.decodeUnknownEffect(workspaceConversationMessageSchema)
 
-/** Maximum prior context sent when a Conversation starts on a fresh native session. */
 export const CONVERSATION_HANDOFF_MAX_CHARS = 131072
 
-/**
- * Policy for sizing a handoff from a reported context window: a quarter of the window, at roughly four characters per
- * token. Both factors are estimates; only the window itself is a reported limit.
- */
+/** A quarter of the window at about four characters per token; both factors are estimates. */
 const HANDOFF_CHARS_PER_TOKEN = 4
 const HANDOFF_WINDOW_SHARE = 0.25
 
@@ -32,7 +28,7 @@ export interface HandoffBudget {
   readonly source: 'reported-context-window' | 'default'
 }
 
-/** The character budget for a handoff to a target model. Absent or invalid windows keep the default. */
+/** Absent or invalid windows keep the default. */
 export function handoffBudget(contextWindowTokens: number | undefined): HandoffBudget {
   if (contextWindowTokens === undefined || !Number.isInteger(contextWindowTokens) || contextWindowTokens <= 0) {
     return { chars: CONVERSATION_HANDOFF_MAX_CHARS, source: 'default' }
@@ -52,10 +48,7 @@ export interface ConversationContextSnapshot {
 
 const contextUnavailable = () => new Error('Conversation context could not be read.')
 
-/**
- * Capture a bounded, stable snapshot of the most recent Conversation history. `throughSequence` ends the snapshot at
- * that event, as a fork does at the turn it was made from; without it the snapshot ends at the high watermark.
- */
+/** `throughSequence` ends the snapshot at that event; without it, at the high watermark. */
 export const captureConversationContext = Effect.fnUntraced(function* (
   store: WorkspaceStore['Service'],
   conversationId: ConversationId,

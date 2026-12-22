@@ -33,7 +33,7 @@ function booleanValue(value: unknown): boolean | undefined {
   }
 }
 
-/** Match Claude's multiline YAML and its accepted unquoted `: ` description scalars. */
+/** Claude accepts unquoted `: ` in description scalars, which strict YAML rejects. */
 export function parseSkillFrontmatter(content: string): SkillFrontmatter {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)
   if (!match) return { kind: 'missing' }

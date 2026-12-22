@@ -2,7 +2,6 @@ import { DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
 import type { AgentRunId } from '@watchtower/shared/schemas/workspace'
 import type { BeginRunCommand, QueuedFollowUpHead } from '@watchtower/shared/schemas/workspace-store'
 
-/** A Run in one of these states still owns its Conversation, so the queued head behind it waits. */
 export const isActiveQueueRun = (status: string): boolean =>
   status === 'queued' ||
   status === 'starting' ||
@@ -10,11 +9,9 @@ export const isActiveQueueRun = (status: string): boolean =>
   status === 'awaitingInput' ||
   status === 'interruptRequested'
 
-/** What the follow-up pump does with a Conversation's queued head, from the status of the Conversation's latest Run. */
 export type QueuedHeadDisposition =
-  /** No Run yet: the first one is still being started (its folder can be claimed after the enqueue), so wait for it. */
+  /** The first Run is still being started: its folder can be claimed after the enqueue. */
   | 'awaitFirstRun'
-  /** A Run still owns the Conversation. */
   | 'wait'
   /** The last Run did not complete: the queue waits for the user (ADR 0044). */
   | 'hold'
@@ -24,8 +21,8 @@ export const queuedHeadDisposition = (runStatus: string | null | undefined): Que
   !runStatus ? 'awaitFirstRun' : isActiveQueueRun(runStatus) ? 'wait' : runStatus === 'completed' ? 'promote' : 'hold'
 
 /**
- * The command that promotes a queued head, or null when the head cannot be promoted as it stands and must be held. The
- * head resumes the previous native session only when it targets the same checkout, driver and connection.
+ * Null when the head must be held. It resumes the native session only on the same checkout, driver
+ * and connection.
  */
 export const commandForQueuedHead = (head: QueuedFollowUpHead): BeginRunCommand | null => {
   const context = head.context

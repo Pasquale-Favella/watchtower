@@ -96,7 +96,7 @@ export const workspacePreviewStateSchema = Schema.Struct({
   closed: Schema.Boolean,
   muted: Schema.Boolean,
   agentPaused: Schema.optional(Schema.Boolean),
-  /** An Agent Run is driving this tab through its browser tools. */
+  /** An Agent Run is driving this tab. */
   agentActive: Schema.optional(Schema.Boolean),
   zoomFactor: Schema.Number,
   popupUrl: Schema.NullOr(workspacePreviewUrlSchema),
@@ -109,7 +109,7 @@ export type WorkspacePreviewState = Schema.Schema.Type<typeof workspacePreviewSt
 export const workspacePreviewOpenSchema = Schema.Struct({
   ...workspacePreviewRefSchema.fields,
   url: Schema.optional(workspacePreviewUrlSchema),
-  /** Picks the Project's browser profile when the tab is created; ignored for a tab that is already open. */
+  /** Picks the Project's browser profile on creation; ignored for an open tab. */
   projectId: Schema.optional(projectIdSchema),
 })
 export type WorkspacePreviewOpen = Schema.Schema.Type<typeof workspacePreviewOpenSchema>

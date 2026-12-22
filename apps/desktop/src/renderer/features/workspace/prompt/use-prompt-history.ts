@@ -6,7 +6,7 @@ import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
 import { useWorkspaceSubscription } from '../hooks.js'
 import { promptHistoryAtom, promptHistoryKey } from './prompt-context-atoms.js'
 
-/** Loads only the current Conversation's recent user messages; it rereads when a new Run is queued there. */
+/** Rereads when a new Run is queued in the Conversation. */
 export function usePromptHistory(taskId: TaskId, conversationId: ConversationId) {
   // The reread follows the window's event projection, which needs the workspace subscription running.
   useWorkspaceSubscription()

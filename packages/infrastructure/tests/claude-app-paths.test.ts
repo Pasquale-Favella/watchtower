@@ -10,19 +10,6 @@ import type { AppPaths, PlatformPaths, ProviderOverrides } from '../src/config/e
 import { claude, getClaudeConfigDirsEffect, getDesktopSessionsDirs } from '../src/provider-adapters/claude.js'
 import { ambientAppConfig, ambientAppPaths } from './support/app-config.js'
 
-// `claude.ts` seam composition, not the resolver: `overrideFor` / `platformFor`
-// / `resolveProviderOverrides` and the override key list are already pinned in
-// `tests/env.test.ts`. What is new here is that each reader keeps its OWN
-// normalization on top of the snapshot — the `!== ''` skips, the split/trim/
-// resolve chain, and the `?.trim() || homedir-default` platform normalization
-// that `null` ("unset") and `''` do NOT reach alike.
-//
-// Zero `process.env` mutation: every case builds `{ ...ambientAppPaths(), overrides,
-// platform }` and passes it as the trailing argument. The UNTHREADED case reads
-// `process.env` in the ASSERTION (never writes it): with nothing threaded,
-// `ambientAppPaths()` resolves through the same pure resolvers over the ambient env,
-// so the seam still sees the value it read before the migration.
-
 const NO_PLATFORM: PlatformPaths = {
   appData: null,
   localAppData: null,
@@ -30,12 +17,10 @@ const NO_PLATFORM: PlatformPaths = {
   xdgDataHome: null,
 }
 
-/** A snapshot carrying only what the case passes; the rest mirrors production. */
 function pathsOf(overrides: ProviderOverrides = {}, platform: PlatformPaths = ambientAppPaths().platform): AppPaths {
   return { ...ambientAppPaths(), overrides, platform }
 }
 
-/** Runs a seam under the ambient `AppConfig` (what an unpinned seam reads). */
 function run<A, E>(effect: Effect.Effect<A, E, AppConfig>): Promise<A> {
   return Effect.runPromise(effect.pipe(Effect.provide(ambientAppConfig)))
 }
@@ -49,8 +34,7 @@ describe('getClaudeConfigDirs (CLAUDE_CONFIG_DIRS + CLAUDE_CONFIG_DIR seams)', (
     const first = makeTempDir('tr-claude-a-')
     const second = makeTempDir('tr-claude-b-')
     const value = [` ${first} `, '', second, first].join(pathDelimiter)
-    // The blank entry is dropped by the reader's own `filter`, the repeat by
-    // `dedupeResolved`, and the surrounding spaces by the per-entry `trim`.
+    // The blank entry, the repeat and the surrounding spaces are all dropped.
     await expect(run(getClaudeConfigDirsEffect(undefined, pathsOf({ CLAUDE_CONFIG_DIRS: value })))).resolves.toEqual([
       resolve(first),
       resolve(second),
@@ -73,8 +57,7 @@ describe('getClaudeConfigDirs (CLAUDE_CONFIG_DIRS + CLAUDE_CONFIG_DIR seams)', (
   })
 
   it('an empty snapshot value is still skipped, exactly like an unset env var', async () => {
-    // `overrideFor` reports `''` verbatim; the reader's own `!== ''` check is
-    // what rejects it. Each side proves the OTHER var still decides.
+    // The snapshot reports `''` verbatim; the reader must skip it so the other variable decides.
     const multi = makeTempDir('tr-claude-multi-')
     await expect(
       run(getClaudeConfigDirsEffect(undefined, pathsOf({ CLAUDE_CONFIG_DIRS: '', CLAUDE_CONFIG_DIR: multi }))),
@@ -85,9 +68,6 @@ describe('getClaudeConfigDirs (CLAUDE_CONFIG_DIRS + CLAUDE_CONFIG_DIR seams)', (
       run(getClaudeConfigDirsEffect(undefined, pathsOf({ CLAUDE_CONFIG_DIRS: single, CLAUDE_CONFIG_DIR: '' }))),
     ).resolves.toEqual([resolve(single)])
 
-    // Both empty: neither env var decides, so the chain falls through to the
-    // config-file / `~/.claude` layer — a different seam — and never returns an
-    // empty or relative entry invented by an empty override.
     const fell = await run(
       getClaudeConfigDirsEffect(undefined, pathsOf({ CLAUDE_CONFIG_DIRS: '', CLAUDE_CONFIG_DIR: '' })),
     )
@@ -97,8 +77,6 @@ describe('getClaudeConfigDirs (CLAUDE_CONFIG_DIRS + CLAUDE_CONFIG_DIR seams)', (
   })
 
   it('unthreaded equals the old process.env read', async () => {
-    // Both calls resolve the ambient record, which is `process.env` through
-    // the same pure resolvers — so the unthreaded seam still sees the old value.
     await expect(run(getClaudeConfigDirsEffect())).resolves.toEqual(
       await run(getClaudeConfigDirsEffect(undefined, ambientAppPaths())),
     )
@@ -106,9 +84,7 @@ describe('getClaudeConfigDirs (CLAUDE_CONFIG_DIRS + CLAUDE_CONFIG_DIR seams)', (
 })
 
 describe('getDesktopSessionsDirs (WATCHTOWER_DESKTOP_SESSIONS_DIR + APPDATA + LOCALAPPDATA seams)', () => {
-  // The seam memoizes on `[platform, override, appData, localAppData]`, so every
-  // case below uses a fresh temp dir (or a distinct value) to get its own key
-  // and never reads another case's entry.
+  // The seam memoizes on its inputs, so every case needs its own temp dir or a distinct value.
   it('honors the snapshot override and still resolves it like the override always did', () => {
     const dir = makeTempDir('tr-claude-desktop-')
     expect(getDesktopSessionsDirs(pathsOf({ WATCHTOWER_DESKTOP_SESSIONS_DIR: dir }))).toEqual([resolve(dir)])
@@ -123,15 +99,10 @@ describe('getDesktopSessionsDirs (WATCHTOWER_DESKTOP_SESSIONS_DIR + APPDATA + LO
   })
 
   it('a whitespace-only APPDATA is trimmed to the homedir default, never used verbatim', () => {
-    // `'  '?.trim() || default` — the `||` is what collapses whitespace to the
-    // homedir default; `null` collapses the same way. Both must land on the
-    // same dirs, which is only observable if the two cache keys differ (they
-    // do: `'  '` vs `null` in the JSON key).
+    // Compares two entries with different cache keys, so the fallback is really computed twice.
     const local = makeTempDir('tr-claude-desktop-ws-')
     const whitespace = getDesktopSessionsDirs(pathsOf({}, { ...NO_PLATFORM, appData: '  ', localAppData: local }))
     expect(whitespace).toEqual(getDesktopSessionsDirs(pathsOf({}, { ...NO_PLATFORM, localAppData: local })))
-    // …and the whitespace never survives into a path: without the `.trim()` the
-    // root would be the truthy `'  '` instead of the homedir default.
     expect(whitespace.every(dir => !dir.includes('  '))).toBe(true)
   })
 
@@ -141,10 +112,7 @@ describe('getDesktopSessionsDirs (WATCHTOWER_DESKTOP_SESSIONS_DIR + APPDATA + LO
     expect(getDesktopSessionsDirs(ambientAppPaths())).toEqual(getDesktopSessionsDirs(ambientAppPaths()))
   })
 
-  // Windows-only branches: `APPDATA` / `LOCALAPPDATA` are read there and
-  // nowhere else. The Windows CI provider regression job exercises both guards.
-  // `LOCALAPPDATA` points at an empty temp dir so
-  // the MSIX `Packages` scan finds nothing and the candidate list is exact.
+  // LOCALAPPDATA points at an empty dir so the MSIX `Packages` scan finds nothing and the candidate list is exact.
   it.skipIf(process.platform !== 'win32')(
     'APPDATA / LOCALAPPDATA are honored, null and "" fall back per the || chain',
     () => {
@@ -154,13 +122,10 @@ describe('getDesktopSessionsDirs (WATCHTOWER_DESKTOP_SESSIONS_DIR + APPDATA + LO
         join(roaming, 'Claude', 'local-agent-mode-sessions'),
       ])
 
-      // `null` ("unset") → the homedir default on both roots.
       expect(getDesktopSessionsDirs(pathsOf({}, { ...NO_PLATFORM, localAppData: local }))).toEqual([
         join(join(homedir(), 'AppData', 'Roaming'), 'Claude', 'local-agent-mode-sessions'),
       ])
 
-      // `''` and `'  '` are real values that `.trim() || default` also collapses
-      // to the homedir default — the `||`, not the snapshot, does that.
       for (const blank of ['', '  ']) {
         expect(getDesktopSessionsDirs(pathsOf({}, { ...NO_PLATFORM, appData: blank, localAppData: local }))).toEqual([
           join(join(homedir(), 'AppData', 'Roaming'), 'Claude', 'local-agent-mode-sessions'),
@@ -178,7 +143,7 @@ describe('getDesktopSessionsDirs (WATCHTOWER_DESKTOP_SESSIONS_DIR + APPDATA + LO
       expect(getDesktopSessionsDirs(pathsOf({}, { ...NO_PLATFORM, appData: first, localAppData: local }))).toEqual([
         join(first, 'Claude', 'local-agent-mode-sessions'),
       ])
-      // If APPDATA were missing from the key, this would hit the first entry.
+      // If APPDATA were missing from the cache key, this would hit the first entry.
       expect(getDesktopSessionsDirs(pathsOf({}, { ...NO_PLATFORM, appData: second, localAppData: local }))).toEqual([
         join(second, 'Claude', 'local-agent-mode-sessions'),
       ])
@@ -188,9 +153,6 @@ describe('getDesktopSessionsDirs (WATCHTOWER_DESKTOP_SESSIONS_DIR + APPDATA + LO
 
 describe('the module-level claude provider (zero-edit registry wiring)', () => {
   it('probeRootsEffect resolves the same dirs the unthreaded seams return', async () => {
-    // `claude` is built at module scope, and `probeRootsEffect()` takes no
-    // snapshot: the `(paths ?? ambientAppPaths())` default is what keeps the registry
-    // entry working without edits.
     const dirs = await run(getClaudeConfigDirsEffect())
     const [firstDir] = dirs
     expect(firstDir).toBeDefined()

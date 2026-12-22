@@ -17,10 +17,8 @@ import type { EditorPosition, ExternalEditorId } from '@watchtower/shared/schema
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 
-/** What the desktop shell does for checkout navigation (ADR 0060): it opens, reveals and saves on the user's machine.
- *  A failure crosses as the handler's fixed `failed` or `save-failed` code. */
 export interface CheckoutNavigationNative {
-  /** Opens a file with its default application; the OS error text, empty when it opened. */
+  /** Succeeds with the OS error text, empty when the file opened. */
   readonly openPath: (absolute: string) => Effect.Effect<string, unknown>
   readonly openExternal: (uri: string) => Effect.Effect<void, unknown>
   readonly reveal: (absolute: string) => Effect.Effect<void, unknown>
@@ -82,14 +80,14 @@ function failure(code: CheckoutNavigationError['code']): CheckoutNavigationError
   return new CheckoutNavigationError({ code, message: checkoutNavigationMessages[code] })
 }
 
-/** Every handler already fails with the wire error; only defects are logged, and they cross as `failed`. */
+/** Only defects are logged; they cross as `failed`. */
 const guard = rpcBoundary({
   op: 'rpc.checkout-navigation',
   expected: (error: CheckoutNavigationError) => error,
   unexpected: () => failure('failed'),
 }).effect
 
-/** Editors that register a `<scheme>://file/<path>` handler, the fallback when detection did not find their executable. */
+/** Editors that register a `<scheme>://file/<path>` handler. */
 const EDITOR_URL_SCHEMES: Partial<Record<ExternalEditorId, string>> = {
   vscode: 'vscode',
   'vscode-insiders': 'vscode-insiders',
@@ -183,7 +181,7 @@ export function checkoutNavigationHandlers<R = never>(options: {
           const opened = editors.open(editor, { path: absolute, ...position }).pipe(Effect.mapError(editorFailure))
           const scheme = EDITOR_URL_SCHEMES[editor]
           if (scheme === undefined) return yield* opened
-          // An editor that registers a URL handler still opens when its executable sits outside the known places.
+          // An editor with a URL handler still opens when its executable was not detected.
           yield* opened.pipe(
             Effect.catchIf(
               error => error.code === 'editor-not-installed',

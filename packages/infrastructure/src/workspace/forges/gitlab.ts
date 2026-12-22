@@ -175,7 +175,6 @@ function bucket(job: Schema.Schema.Type<typeof jobSchema>): string {
   }
 }
 
-/** The page number that follows, from GitLab's offset pagination headers or its `Link` header. */
 function nextPage(headers: Readonly<Record<string, string>>): number | null {
   const header = Number(headers['x-next-page'])
   if (Number.isSafeInteger(header) && header > 0) return header
@@ -184,7 +183,6 @@ function nextPage(headers: Readonly<Record<string, string>>): number | null {
   return Number.isSafeInteger(page) && page > 0 ? page : null
 }
 
-/** GITLAB_HOST and its token, read from the ConfigProvider each time a request needs authorization. */
 const gitLabEnvironmentConfig = Config.all({
   host: optionalEnvString('GITLAB_HOST'),
   token: optionalEnvSecret('GITLAB_TOKEN'),
@@ -192,9 +190,8 @@ const gitLabEnvironmentConfig = Config.all({
 })
 
 /**
- * GitLab merge requests through REST API v4. A token saved in Settings wins over GITLAB_TOKEN / GITLAB_ACCESS_TOKEN
- * (honoured only for GITLAB_HOST, else gitlab.com), which win over the glab login for the host. Without any token,
- * reads go anonymously, which reaches public projects; writes need a token.
+ * A token saved in Settings wins over GITLAB_TOKEN and GITLAB_ACCESS_TOKEN (honoured only for GITLAB_HOST, else
+ * gitlab.com), which win over the glab login. Without any token, reads go out anonymously.
  */
 export const makeGitLabAdapter = Effect.gen(function* () {
   const context = yield* Effect.context<ForgeServices>()
@@ -257,7 +254,7 @@ export const makeGitLabAdapter = Effect.gen(function* () {
   const loadDetail = (target: ForgeTarget, number: number) =>
     json(mergeRequestDetailSchema, target, mergeRequestUrl(target, number))
 
-  /** Every file diff, at most `FILE_PAGES` pages; `more` reports pages left unread. */
+  /** `more` reports pages left unread. */
   const fileDiffs = Effect.fnUntraced(function* (target: ForgeTarget, number: number) {
     const files: FileDiff[] = []
     let page: number | null = 1
@@ -302,7 +299,7 @@ export const makeGitLabAdapter = Effect.gen(function* () {
       [
         loadDetail(target, number),
         fileDiffs(target, number),
-        // The newest notes; general comments are the ones that are neither system events nor inline.
+        // General comments are the notes that are neither system events nor inline.
         json(
           Schema.Array(noteSchema),
           target,

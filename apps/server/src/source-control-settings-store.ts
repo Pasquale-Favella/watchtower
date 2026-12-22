@@ -27,7 +27,7 @@ import * as Stream from 'effect/Stream'
 
 const decodeStoredForgeSettings = Schema.decodeUnknownEffect(storedForgeSettingsSchema)
 
-/** Raw document IO, so tests can run the store in memory. `read` yields undefined when no file exists. */
+/** `read` yields undefined when no file exists. */
 export interface SourceControlSettingsPersistence {
   readonly read: Effect.Effect<string | undefined, SourceControlSettingsError>
   readonly write: (json: string) => Effect.Effect<void, SourceControlSettingsError>
@@ -35,7 +35,7 @@ export interface SourceControlSettingsPersistence {
 
 const persistFailed = () => new SourceControlSettingsError({ code: 'persist-failed' })
 
-/** `<userData>/source-control-settings.json`, written through a temporary file and a rename. */
+/** Written through a temporary file and a rename, so a crash never leaves half a file. */
 export function sourceControlSettingsFilePersistence(file: string): SourceControlSettingsPersistence {
   return {
     read: Effect.flatMap(FileSystem.FileSystem, fs => fs.readFileString(file)).pipe(
@@ -67,14 +67,13 @@ export function sourceControlSettingsMemoryPersistence(initial?: string): Source
 
 export interface SourceControlSettingsStoreOptions {
   readonly persistence: SourceControlSettingsPersistence
-  /** Called after each applied change, e.g. to publish a lifecycle event. */
   readonly onChange?: (view: SourceControlSettingsView) => void
 }
 
 const withoutKey = <V>(record: Readonly<Record<string, V>> | undefined, key: string) =>
   Object.fromEntries(Object.entries(record ?? {}).filter(([entry]) => entry !== key))
 
-/** Drops empty collections so an untouched forge is not stored. */
+/** Empty collections are dropped so an untouched forge is not stored. */
 function compact(entry: StoredForgeSettings): StoredForgeSettings {
   return {
     ...(entry.hosts && Object.keys(entry.hosts).length > 0 ? { hosts: entry.hosts } : {}),
@@ -237,7 +236,7 @@ export const sourceControlSettingsStoreLayer = (
 ): Layer.Layer<SourceControlSettingsStore, never, SecretCipher> =>
   Layer.effect(SourceControlSettingsStore, makeSourceControlSettingsStore(options))
 
-/** In-memory store with no encryption, for tests and compositions that supply none. */
+/** No encryption: tokens are refused. */
 export const sourceControlSettingsMemoryLayer = (initial?: string): Layer.Layer<SourceControlSettingsStore> =>
   sourceControlSettingsStoreLayer({ persistence: sourceControlSettingsMemoryPersistence(initial) }).pipe(
     Layer.provide(SecretCipher.unavailable),

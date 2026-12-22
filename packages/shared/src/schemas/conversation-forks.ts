@@ -9,16 +9,15 @@ import {
   workspaceCheckoutIdSchema,
 } from './workspace.js'
 
-/** A fork's seeded transcript is bounded like a context handoff (ADR 0042). */
+/** Same bound as a context handoff (ADR 0042). */
 export const CONVERSATION_FORK_CONTEXT_MAX_CHARS = 131072
-/** How many forks of one Conversation the links read returns, newest first. */
 export const CONVERSATION_FORK_LINKS_LIMIT = 50
 
 const text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512))
 const commandId = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(128))
 const sequence = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
 
-/** Fork a chat at one assistant turn: the new chat holds the history through that Run's last event. */
+/** The new chat holds the history through this Run's last event. */
 export const forkConversationRequestSchema = Schema.Struct({
   commandId,
   sourceTaskId: taskIdSchema,
@@ -27,7 +26,7 @@ export const forkConversationRequestSchema = Schema.Struct({
 })
 export type ForkConversationRequest = Schema.Schema.Type<typeof forkConversationRequestSchema>
 
-/** What the forked chat starts with: the source turn's checkout, agent, model, mode and access mode. */
+/** Copied from the source turn. */
 export const conversationForkAgentSchema = Schema.Struct({
   checkoutId: workspaceCheckoutIdSchema,
   driverId: text,
@@ -38,7 +37,7 @@ export const conversationForkAgentSchema = Schema.Struct({
 })
 export type ConversationForkAgent = Schema.Schema.Type<typeof conversationForkAgentSchema>
 
-/** The durable link from a forked chat to the chat and turn it was forked from. Stored as is; add optional fields only. */
+/** A stored format: add optional fields only. */
 export const conversationForkSchema = Schema.Struct({
   id: text,
   sourceTaskId: taskIdSchema,
@@ -57,7 +56,7 @@ export const conversationForkSchema = Schema.Struct({
 })
 export type ConversationFork = Schema.Schema.Type<typeof conversationForkSchema>
 
-/** Store command: the forked Task, its Conversation and the fork record, written in one transaction. */
+/** Written in one transaction. */
 export const createConversationForkCommandSchema = Schema.Struct({
   commandId,
   fork: conversationForkSchema,
@@ -65,7 +64,6 @@ export const createConversationForkCommandSchema = Schema.Struct({
 })
 export type CreateConversationForkCommand = Schema.Schema.Type<typeof createConversationForkCommandSchema>
 
-/** Both directions of a Conversation's fork links: where it was forked from, and the chats forked from it. */
 export const conversationForkLinksSchema = Schema.Struct({
   origin: Schema.NullOr(conversationForkSchema),
   forks: Schema.Array(conversationForkSchema),

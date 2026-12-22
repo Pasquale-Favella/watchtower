@@ -1,5 +1,3 @@
-// Public surface of the updates feature: other features import it only through this file.
-
 export {
   advisoryPresentation,
   describeUpdateState,

@@ -5,7 +5,6 @@ import type { ModelReportRow } from './models.js'
 import type { Section } from './navigation.js'
 import type { SessionRow } from './views.js'
 
-/** Renderer-local UI shapes have no IPC wire counterpart and no parse site. */
 export interface DateRange {
   since: string
   until: string
@@ -26,9 +25,10 @@ export interface ShortcutDef {
   action: ShortcutAction
   hotkey: Hotkey
   label: string
-  /** `global`: registered OS-wide by the main process (Electron
-   * `globalShortcut`), never by the renderer's in-window `useHotkeys`.
-   * `workspace`: registered only while the Workspace vertical is mounted. */
+  /**
+   * `global` is registered OS-wide by main, never by the renderer. `workspace` is registered only
+   * while the Workspace is mounted.
+   */
   scope?: 'global' | 'workspace'
 }
 

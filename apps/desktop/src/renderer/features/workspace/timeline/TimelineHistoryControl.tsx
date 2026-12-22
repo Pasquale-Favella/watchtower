@@ -1,4 +1,4 @@
-/** Divider-style control above the oldest loaded row; older history only loads when the reader asks for it. */
+/** Older history only loads when the reader asks for it. */
 export function TimelineHistoryControl({
   hasMore,
   loading,

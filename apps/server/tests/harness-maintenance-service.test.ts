@@ -179,7 +179,6 @@ const rowOf = (kind: HarnessKind) =>
     return rows.find(row => row.driver === kind)
   })
 
-/** Real-clock poll until the kind's update state matches. */
 const waitFor = (kind: HarnessKind, predicate: (row: HarnessMaintenanceRow) => boolean) =>
   Effect.gen(function* () {
     for (let attempt = 0; attempt < 400; attempt++) {

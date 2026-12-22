@@ -21,12 +21,9 @@ import {
 
 import { acpRegistryIconUrlForAgent } from '@/renderer/features/harnesses/acp-registry-icon-url'
 
-/** Display name of each Harness kind before the user renames it (the driver catalog label). */
 export const HARNESS_DEFAULT_NAMES: Record<HarnessKind, string> = Object.fromEntries(
   HARNESS_KINDS.map(kind => [kind, harnessDriverInfo(kind).label]),
 ) as Record<HarnessKind, string>
-
-// ── Status ───────────────────────────────────────────────────────────────────
 
 export type HarnessTone = 'ready' | 'warning' | 'error' | 'disabled' | 'pending' | 'not-installed'
 
@@ -45,21 +42,21 @@ export interface HarnessAuthSummary {
   readonly loginCommand: string | null
 }
 
-/** One Harness Instance as the Providers page shows it: settings, lifecycle row and maintenance row merged. */
+/** Settings, lifecycle row and maintenance row merged. */
 export interface HarnessInstanceItem {
   readonly instanceId: HarnessInstanceId
   readonly driver: HarnessDriver
-  /** The driver's default instance (its id equals the driver kind). Reset applies to it, delete to the others. */
+  /** Its id equals the driver kind. Reset applies to it, delete to the others. */
   readonly isDefault: boolean
-  /** The driver's name before the user renames the instance. */
+  /** Before the user renames the instance. */
   readonly defaultName: string
   readonly displayName: string
   readonly accentColor: string | null
   readonly badgeLabel: string | null
   readonly enabled: boolean
   /**
-   * This harness was found on the machine: the lifecycle probe has a row for it, and a disabled one, which is never
-   * probed, names the executable it would run.
+   * The lifecycle probe has a row for it. A disabled one is never probed, but its row names the executable it would
+   * run.
    */
   readonly detected: boolean
   readonly tone: HarnessTone
@@ -67,24 +64,23 @@ export interface HarnessInstanceItem {
   readonly detail: string | null
   readonly auth: HarnessAuthSummary | null
   readonly version: string | null
-  /** Binary the lifecycle probe is using right now. */
   readonly binaryPath: string | null
   readonly advisory: HarnessVersionAdvisory | null
   readonly updateAvailable: boolean
-  /** A one-click update is possible and sensible (detected, enabled, behind, Watchtower can run it). */
+  /** Detected, enabled, behind, and Watchtower can run the update. */
   readonly canUpdate: boolean
   readonly updateState: HarnessUpdateState | null
   readonly checkedAt: string | null
-  /** The stored instance; undefined for a default instance nobody has edited. */
+  /** Undefined for a default instance nobody has edited. */
   readonly settings: HarnessInstanceView | undefined
 }
 
-/** A default instance of a spec-backed Harness kind: what the sidebar update flow and "Update all" address. */
+/** What the sidebar update flow and "Update all" address. */
 export type HarnessEntry = HarnessInstanceItem & { readonly driver: HarnessKind; readonly kind: HarnessKind }
 
 export interface HarnessEntryInputs {
   readonly settings: HarnessSettingsView | null
-  /** Lifecycle rows; null until the first snapshot. */
+  /** Null until the first snapshot. */
   readonly rows: readonly CoachHarnessRow[] | null
   readonly maintenance: readonly HarnessMaintenanceRow[] | null
 }
@@ -123,10 +119,6 @@ function headlineFor(tone: HarnessTone, row: CoachHarnessRow | undefined): { hea
   }
 }
 
-/**
- * Merges settings, lifecycle rows and maintenance rows into one item per Harness Instance: every driver's default
- * instance first (driver order), then the instances the user added (stored order).
- */
 export function mergeHarnessInstances(inputs: HarnessEntryInputs): HarnessInstanceItem[] {
   const rowsLoaded = inputs.rows !== null
   return listHarnessInstances(inputs.settings?.instances ?? {}).map(
@@ -168,14 +160,14 @@ export function mergeHarnessInstances(inputs: HarnessEntryInputs): HarnessInstan
   )
 }
 
-/** The default instance of each spec-backed Harness kind, which the sidebar and "Update all" address by kind. */
+/** The sidebar and "Update all" address these by kind. */
 export function mergeHarnessEntries(inputs: HarnessEntryInputs): HarnessEntry[] {
   return mergeHarnessInstances(inputs).flatMap(item =>
     item.isDefault && isHarnessKind(item.driver) ? [{ ...item, driver: item.driver, kind: item.driver }] : [],
   )
 }
 
-/** Detected instances keep their order and the ones that were not found sink to the end of the list. */
+/** Instances that were not found sink to the end; the others keep their order. */
 export function sortHarnessInstances<T extends Pick<HarnessInstanceItem, 'tone'>>(items: readonly T[]): T[] {
   return [
     ...items.filter(item => item.tone !== 'not-installed'),
@@ -183,11 +175,10 @@ export function sortHarnessInstances<T extends Pick<HarnessInstanceItem, 'tone'>
   ]
 }
 
-/** What the Providers list needs besides each item to decide which rows are worth showing. */
 export interface ProviderVisibility {
-  /** The instance a deep link asked for (sidebar pill, update flow): shown even when it is not set up. */
+  /** The instance a deep link asked for: shown even when it is not set up. */
   readonly focusId: string | null
-  /** Drivers whose Managed Runtime is installed on disk (Antigravity today). */
+  /** Drivers whose Managed Runtime is installed on disk. */
   readonly managedRuntimeDrivers: ReadonlySet<HarnessDriver>
 }
 
@@ -196,10 +187,7 @@ type ProviderVisibilityFields = Pick<
   'instanceId' | 'driver' | 'isDefault' | 'enabled' | 'detected' | 'settings'
 >
 
-/**
- * A stored default instance that holds nothing but `enabled: false`: what switching a default off leaves behind. It
- * carries no configuration worth listing on its own.
- */
+/** What switching a default off leaves behind: only `enabled: false`, no configuration worth listing. */
 export function isToggledOffDefault(item: Pick<HarnessInstanceItem, 'isDefault' | 'settings'>): boolean {
   const stored = item.settings
   if (!item.isDefault || stored === undefined || stored.enabled !== false) return false
@@ -212,11 +200,8 @@ export function isToggledOffDefault(item: Pick<HarnessInstanceItem, 'isDefault' 
 }
 
 /**
- * Whether a row earns its place in the Providers list. A stored instance does (the user configured it, extras
- * included), except a default that was only switched off and is not on this machine. An unconfigured default does only
- * when the harness was found on this machine and is enabled. Antigravity starts disabled, so it needs its managed
- * runtime or a stored setting. The deep-link target is always listed. Every other driver is offered by Add provider,
- * which sets up a hidden default in place.
+ * Antigravity starts disabled, so it needs its managed runtime or a stored setting. Add provider offers every driver
+ * hidden here.
  */
 export function isProviderShown(item: ProviderVisibilityFields, visibility: ProviderVisibility): boolean {
   if (item.instanceId === visibility.focusId || visibility.managedRuntimeDrivers.has(item.driver)) return true
@@ -224,7 +209,6 @@ export function isProviderShown(item: ProviderVisibilityFields, visibility: Prov
   return item.detected && item.enabled
 }
 
-/** The items the Providers list shows, in their given order. */
 export function visibleHarnessInstances<T extends ProviderVisibilityFields>(
   items: readonly T[],
   visibility: ProviderVisibility,
@@ -232,7 +216,7 @@ export function visibleHarnessInstances<T extends ProviderVisibilityFields>(
   return items.filter(item => isProviderShown(item, visibility))
 }
 
-/** Keeps the selection while it exists; otherwise the first detected instance, then the first one. */
+/** Falls back to the first detected instance, then the first one. */
 export function resolveSelectedInstanceId(
   selected: string | null,
   items: readonly Pick<HarnessInstanceItem, 'instanceId' | 'tone'>[],
@@ -241,7 +225,7 @@ export function resolveSelectedInstanceId(
   return (items.find(item => item.tone !== 'not-installed') ?? items[0])?.instanceId ?? null
 }
 
-/** A version as it reads beside a name: `1.2.3` becomes `v1.2.3`; other strings are shown as they are. */
+/** Only plain versions get the `v` prefix. */
 export function formatVersionLabel(version: string | null | undefined): string | null {
   if (!version) return null
   return /^\d/.test(version) ? `v${version}` : version
@@ -249,14 +233,14 @@ export function formatVersionLabel(version: string | null | undefined): string |
 
 const EMAIL_PATTERN = /[^\s@]+@[^\s@]+\.[^\s@]+/
 
-/** The registry agent's own icon for an `acp-registry` instance that runs a registry agent; null otherwise. */
+/** Null unless the instance runs a registry agent. */
 export function instanceIconUrl(item: Pick<HarnessInstanceItem, 'driver' | 'settings'>): string | null {
   const config = item.settings?.config
   if (item.driver !== 'acp-registry' || config?.source === 'local') return null
   return acpRegistryIconUrlForAgent(config?.agentId)
 }
 
-/** Hides most of an email address: `jane@example.com` becomes `j•••@e•••.com`. */
+/** `jane@example.com` becomes `j•••@e•••.com`. */
 export function maskEmail(email: string): string {
   const at = email.indexOf('@')
   const local = email.slice(0, at)
@@ -265,16 +249,14 @@ export function maskEmail(email: string): string {
   return `${local.slice(0, 1)}•••@${domain.slice(0, 1)}•••${dot >= 0 ? domain.slice(dot) : ''}`
 }
 
-/** Splits an authentication label around the email address it names, when it names one. */
+/** Null when the label names no email address. */
 export function splitAuthEmail(label: string): { prefix: string; email: string; suffix: string } | null {
   const match = EMAIL_PATTERN.exec(label)
   if (!match) return null
   return { prefix: label.slice(0, match.index), email: match[0], suffix: label.slice(match.index + match[0].length) }
 }
 
-// ── Models ───────────────────────────────────────────────────────────────────
-
-/** A Harness Instance's model preferences: what the Providers page edits and the model picker applies. */
+/** Edited on the Providers page, applied by the model picker. */
 export interface HarnessModelPreferences {
   readonly hidden: readonly string[]
   readonly favorites: readonly string[]

@@ -1,13 +1,11 @@
 export type TimelinePageDirection = 'up' | 'down'
 
-/** The scrollable geometry this module reads. An HTMLElement satisfies it; tests supply plain values. */
 export interface ScrollGeometry {
   readonly scrollTop: number
   readonly scrollHeight: number
   readonly clientHeight: number
 }
 
-/** The subset of a keyboard event the page-key handler needs. */
 export interface TimelinePageKeyEvent {
   readonly key: string
   readonly currentTarget: EventTarget | null
@@ -17,7 +15,7 @@ export interface TimelinePageKeyEvent {
 /** Share of the viewport height one page key moves; the remainder keeps the reader's place. */
 const PAGE_SCROLL_RATIO = 0.9
 
-/** Lets the timeline's scroll position answer for PageUp/PageDown pressed in the composer. */
+/** Module state so the composer's PageUp/PageDown can reach the mounted timeline. */
 let activeViewport: HTMLElement | null = null
 let releaseFollow: (() => void) | undefined
 
@@ -32,7 +30,7 @@ export function pageDirectionForKey(key: string): TimelinePageDirection | null {
   return null
 }
 
-/** Whether the geometry can still move in the direction; the 1px slack absorbs fractional scroll offsets. */
+/** The 1px slack absorbs fractional scroll offsets. */
 export function canScrollToward(geometry: ScrollGeometry, direction: TimelinePageDirection): boolean {
   if (geometry.scrollHeight <= geometry.clientHeight) return false
   if (direction === 'up') return geometry.scrollTop > 0
@@ -43,7 +41,7 @@ export function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 }
 
-/** Scroll the attached timeline by one page. Returns false when no timeline is mounted. */
+/** Returns false when no timeline is mounted. */
 export function scrollTimelinePage(direction: TimelinePageDirection): boolean {
   const viewport = activeViewport
   if (!viewport || !viewport.isConnected) return false
@@ -54,8 +52,8 @@ export function scrollTimelinePage(direction: TimelinePageDirection): boolean {
 }
 
 /**
- * Handles PageUp/PageDown from the composer textarea. The textarea keeps the key while it can still scroll;
- * once it cannot, the timeline scrolls by a page instead. Returns true when the key was consumed.
+ * The textarea keeps the key while it can still scroll; then the timeline takes it. Returns true when the key was
+ * consumed.
  */
 export function handleTimelinePageKey(event: TimelinePageKeyEvent): boolean {
   const direction = pageDirectionForKey(event.key)
@@ -85,7 +83,7 @@ export interface TimelineScrollKeys {
 
 const timelineScrollKeys: TimelineScrollKeys = { handlePageKey: handleTimelinePageKey }
 
-/** Stable handle for the composer. The timeline registers its viewport, so no provider is needed. */
+/** Stable handle; the timeline registers its viewport, so no provider is needed. */
 export function useTimelineScrollKeys(): TimelineScrollKeys {
   return timelineScrollKeys
 }

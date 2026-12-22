@@ -4,10 +4,7 @@ import { Button } from '@/renderer/components/ui/button'
 
 const COLLAPSED_HEIGHT_CLASS = 'max-h-[11rem] overflow-hidden'
 
-/**
- * Long user messages fold to about eight lines. The fold is local to the message view, so it resets
- * when the transcript is re-projected for another Conversation.
- */
+/** The fold is local, so it resets when the transcript is re-projected for another Conversation. */
 export function ExpandableMessage({
   expandable,
   children,

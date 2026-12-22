@@ -1,6 +1,6 @@
 import type { ActiveCurrency } from '@watchtower/shared/schemas/fx'
 
-// Captured from the old ProjectSummary builders at baseline 968b46a32fbe544cfeab81a4d49836790329f4a7.
+// Frozen output captured at commit 968b46a32fbe544cfeab81a4d49836790329f4a7; do not regenerate it from current code.
 export const PRE_RETIREMENT_EXPORT_EXPECTATIONS = {
   baseline: {
     USD: {

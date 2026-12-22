@@ -1,11 +1,6 @@
 import type { HarnessSpec } from './types.js'
 
-/**
- * Kimi CLI — Moonshot's coding agent. Speaks ACP with its own binary
- * (`kimi acp`); the same executable is both the PATH probe and the spawn
- * target. Launch command verified from the official ACP registry (agent id
- * `kimi`). The parse-side `kimicode` provider shares this CLI.
- */
+/** Launch command from the official ACP registry (agent id `kimi`). */
 const kimi: HarnessSpec = {
   kind: 'kimi',
   displayName: 'Kimi CLI',

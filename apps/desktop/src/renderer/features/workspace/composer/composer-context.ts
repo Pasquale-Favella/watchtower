@@ -6,7 +6,7 @@ import type { NativePromptCommand, PromptAttachments, SideChatCommands } from '.
 import type { usePromptIntake } from './use-prompt-intake.js'
 import type { PromptMenuScope } from './use-prompt-menu.js'
 
-/** Which mentions the composer offers: every kind, or none that point at files (a chat with no folder of its own). */
+/** `no-files` is for a chat with no folder of its own. */
 export type ComposerMentionPolicy = 'all' | 'no-files'
 
 export type ComposerScope = PromptMenuScope
@@ -33,7 +33,7 @@ export interface ComposerContextValue {
   readonly onOpenFile: ((path: string) => void) | undefined
   readonly placeholder: string | undefined
   readonly autoFocus: boolean | undefined
-  /** The id of the hint under the composer while it shows, for the editor's `aria-describedby`. */
+  /** For the editor's `aria-describedby`; set only while the hint shows. */
   readonly hintId: string | undefined
   readonly intake: ReturnType<typeof usePromptIntake>
   readonly stashOrRestore: () => void
@@ -41,7 +41,6 @@ export interface ComposerContextValue {
 
 export const ComposerContext = createContext<ComposerContextValue | null>(null)
 
-/** The enclosing `ComposerRoot`; every composer part but the notices renders inside one. */
 export function useComposer(): ComposerContextValue {
   const context = use(ComposerContext)
   if (!context) throw new Error('Composer parts must be rendered inside <ComposerRoot>.')

@@ -3,7 +3,7 @@ import { useAtomValue } from '@effect/atom-react'
 import { activeCurrencyAtom } from '@/renderer/platform/atoms/settings-atoms'
 import { formatConverted, formatUsd } from '@/renderer/platform/lib/currency'
 
-/** Reactive display helpers; changing currency repaints views without reloading USD analytics. */
+/** Changing currency repaints views without reloading the USD analytics. */
 export function useCurrencyFormatter() {
   const currency = useAtomValue(activeCurrencyAtom)
   return {

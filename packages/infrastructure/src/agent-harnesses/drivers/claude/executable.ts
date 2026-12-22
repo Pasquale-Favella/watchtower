@@ -4,9 +4,8 @@ import { win32 } from 'node:path'
 import { which } from '../../../process/executable.js'
 
 /**
- * The Claude Agent SDK spawns the executable without a shell, so npm's Windows launcher shims
- * (`.cmd`/`.bat`/`.ps1`) cannot be used directly. The installed package ships the real binary and a
- * JavaScript entry next to the shim; both are valid `pathToClaudeCodeExecutable` targets.
+ * The SDK spawns without a shell, so npm's Windows shims cannot be used directly. The package ships the real binary
+ * and a JavaScript entry next to the shim; the SDK accepts both.
  */
 const WINDOWS_SHIM_EXTENSIONS: ReadonlySet<string> = new Set(['.cmd', '.bat', '.ps1'])
 
@@ -31,16 +30,15 @@ const readShim = (path: string): string | undefined => {
   }
 }
 
-/** npm and pnpm launchers paste their own directory (`%dp0%` or `%~dp0`) in front of the package entry. */
+/** npm and pnpm shims put their own directory (`%dp0%` or `%~dp0`) in front of the package entry. */
 const shimTarget = (shim: string, contents: string): string | undefined => {
   const relative = /%(?:dp0%|~dp0)[\\/]([^"\r\n]+)/i.exec(contents)?.[1]?.trim()
   return relative === undefined ? undefined : win32.join(win32.dirname(shim), relative)
 }
 
 /**
- * The Claude Code executable the user installed, which the SDK drives in place of its own bundled CLI.
- * Using the installed CLI is what makes the reported models match the Claude Code the user runs. Absent
- * means the SDK's bundled CLI stays in use.
+ * Using the installed CLI makes the reported models match the Claude Code the user runs. Undefined keeps the SDK's
+ * bundled CLI.
  */
 export function resolveInstalledClaudeExecutable(
   platform: NodeJS.Platform = process.platform,
@@ -61,6 +59,6 @@ export function resolveInstalledClaudeExecutable(
     const candidate = win32.join(shimDirectory, ...entrySegments)
     if (fileExists(candidate)) return candidate
   }
-  // A shim this cannot read would only make the SDK fail to spawn, so the bundled CLI remains in use.
+  // An unreadable shim would make the SDK fail to spawn, so the bundled CLI stays in use.
   return undefined
 }

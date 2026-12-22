@@ -6,7 +6,7 @@ import * as Layer from 'effect/Layer'
 
 import type { MaintenanceHost } from '../../src/agent-harnesses/maintenance/host.js'
 
-/** A Linux host with no commands and no files; a test adds the facts it needs. */
+/** No commands and no files; a test adds the facts it needs. */
 export function fakeHost(overrides: Partial<MaintenanceHost> = {}): MaintenanceHost {
   return {
     platform: 'linux',
@@ -23,7 +23,6 @@ export function fakeHost(overrides: Partial<MaintenanceHost> = {}): MaintenanceH
   }
 }
 
-/** Answers whole command lines with exit code 0; every other command fails. */
 export const respond =
   (answers: Record<string, string>): CommandRun =>
   (command, args) => {
@@ -31,7 +30,6 @@ export const respond =
     return Effect.succeed(answer === undefined ? { stdout: '', exitCode: 1 } : { stdout: answer, exitCode: 0 })
   }
 
-/** Records every request and answers it with `handle`. */
 export function fakeHttp(handle: () => Effect.Effect<Response>) {
   const requests: Array<{ readonly url: string; readonly headers: Readonly<Record<string, string | undefined>> }> = []
   const client = HttpClient.make((request, url) => {

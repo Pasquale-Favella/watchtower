@@ -4,12 +4,10 @@ import type { Api } from '../src/platform/electron/preload/index.js'
 
 export type RpcProbeResult = { readonly ok: true; readonly value: unknown } | { readonly ok: false }
 
-/** Sends one uniquely identified request through the renderer's existing RPC bridge owner. */
 export function invokeRpc(page: Page, tag: string, payload: unknown = null): Promise<RpcProbeResult> {
   return invokeRpcFrame(page, tag, payload, false)
 }
 
-/** Reads one stream frame and interrupts only that subscription, keeping the shared port connected. */
 export function invokeRpcStreamFirst(page: Page, tag: string, payload: unknown): Promise<RpcProbeResult> {
   return invokeRpcFrame(page, tag, payload, true)
 }

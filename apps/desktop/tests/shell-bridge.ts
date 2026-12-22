@@ -1,7 +1,6 @@
 import type { RpcBridge } from '@watchtower/shared/rpc/bridge'
 import type { ShellEvent } from '@watchtower/shared/rpc/shell'
 
-/** Wire frames enter the production renderer protocol and Schema decoder. */
 export function makeShellBridge(unavailable = false) {
   const listeners = new Set<(frame: unknown) => void>()
   const closes = new Set<() => void>()

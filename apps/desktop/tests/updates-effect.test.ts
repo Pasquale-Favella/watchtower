@@ -24,7 +24,7 @@ const NEWER_RELEASE = { ...NEW_RELEASE, version: '0.4.0' }
 /** The user's own clicks only: the schedule stays off. */
 const makeManual = (options: UpdatesFixtureOptions = {}) => makeUpdates({ settings: AUTOMATIC_OFF, ...options })
 
-/** An operation that reports when it starts and ends only when told to. */
+/** Reports when it starts and ends only when told to. */
 const held = <A>(result: A) =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<undefined>()

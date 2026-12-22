@@ -4,9 +4,8 @@ import { delegationIdSchema } from './delegation.js'
 import { settleDelegationCommandSchema, workerEpochSchema } from './workspace-store.js'
 
 /**
- * The workspace effect outbox (ADR 0052): side effects a store command owes after it commits, written in the same
- * transaction as the command. Each effect is a tagged payload; the tag is stored in the `kind` column and the whole
- * effect as JSON in `payload`. Both are a stored format: add tags and optional fields, never rename or tighten them.
+ * Written in the same transaction as the command that owes them (ADR 0052). A stored format: add
+ * tags and optional fields, never rename or tighten them.
  */
 
 const timestamp = settleDelegationCommandSchema.fields.occurredAt
@@ -16,14 +15,14 @@ const millis = Schema.Number.check(
   Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
 )
 
-/** A settled Delegation owes its parent a wake: queue it in the parent Conversation's follow-up queue. */
+/** Queues the wake in the parent Conversation's follow-up queue. */
 export const delegationWakeEffectSchema = Schema.TaggedStruct('delegation.wake', {
   delegationId: delegationIdSchema,
   /** The settlement that owes the wake; a later resume settles again and owes its own. */
   settledAt: timestamp,
 })
 
-/** Queued follow-ups may have become promotable; the follow-up pump scans once and applies its hold rules. */
+/** Queued follow-ups may have become promotable. */
 export const followUpPumpEffectSchema = Schema.TaggedStruct('followUp.pump', {
   reason: Schema.Literals(['git-initialized', 'bring-back-released']),
 })
@@ -32,7 +31,7 @@ export const workspaceOutboxEffectSchema = Schema.Union([delegationWakeEffectSch
 export type WorkspaceOutboxEffect = Schema.Schema.Type<typeof workspaceOutboxEffectSchema>
 export type WorkspaceOutboxKind = WorkspaceOutboxEffect['_tag']
 
-/** Most entries one claim returns; a drain claims again until nothing is due. */
+/** Per claim; a drain claims again until nothing is due. */
 export const OUTBOX_CLAIM_LIMIT = 100
 
 export const outboxEntryIdSchema = Schema.Number.check(
@@ -41,13 +40,13 @@ export const outboxEntryIdSchema = Schema.Number.check(
   Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
 )
 
-/** Why an entry was retried or given up. Fixed codes only: handler errors never reach storage. */
+/** Fixed codes only: handler errors never reach storage. */
 export const outboxFailureCodeSchema = Schema.Literals(['handler-failed', 'no-handler', 'invalid-payload'])
 export type OutboxFailureCode = Schema.Schema.Type<typeof outboxFailureCodeSchema>
 
 export const workspaceOutboxEntrySchema = Schema.Struct({
   id: outboxEntryIdSchema,
-  /** Claims so far, this one included. */
+  /** Includes this claim. */
   attempts: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
   effect: workspaceOutboxEffectSchema,
 })
@@ -67,18 +66,18 @@ export type ClaimOutboxEffectsCommand = Schema.Schema.Type<typeof claimOutboxEff
 
 export const workspaceOutboxClaimSchema = Schema.Struct({
   entries: Schema.Array(workspaceOutboxEntrySchema),
-  /** Claimed rows this version could not read; the claim settled them `dead` (`invalid-payload`) instead. */
+  /** Claimed rows this version could not read; the claim settled them `dead`. */
   abandoned: Schema.optional(
     Schema.Array(
       Schema.Struct({
         id: outboxEntryIdSchema,
-        /** The stored `kind` column, which may name a tag this version does not know. */
+        /** May name a tag this version does not know. */
         kind: Schema.String.check(Schema.isMaxLength(200)),
         attempts: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
       }),
     ),
   ),
-  /** The earliest `availableAt` still pending after this claim, or null when nothing is owed. */
+  /** After this claim; null when nothing is owed. */
   nextDueAt: Schema.NullOr(millis),
 })
 export type WorkspaceOutboxClaim = Schema.Schema.Type<typeof workspaceOutboxClaimSchema>

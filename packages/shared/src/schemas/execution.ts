@@ -35,7 +35,7 @@ export const agentGoalStateSchema = Schema.Struct({
 })
 export type AgentGoalState = Schema.Schema.Type<typeof agentGoalStateSchema>
 
-/** How much a Run may do without asking. Absent values are applied as the fail-safe default. */
+/** How much a Run may do without asking. An absent value means the fail-safe default. */
 export const agentAccessModeSchema = Schema.Literals(['approval-required', 'auto-accept-edits', 'auto', 'full-access'])
 export type AgentAccessMode = Schema.Schema.Type<typeof agentAccessModeSchema>
 export const DEFAULT_AGENT_ACCESS_MODE: AgentAccessMode = 'approval-required'
@@ -84,9 +84,9 @@ export const capabilitySchema = Schema.Struct({
 })
 export type Capability = Schema.Schema.Type<typeof capabilitySchema>
 
-/** Most model or mode choices one connection can report. OpenCode lists hundreds of provider models. */
+/** OpenCode lists hundreds of provider models. */
 export const MAX_AGENT_CATALOG_CHOICES = 1024
-/** The account an agent reports it is signed in with. Fields stay absent when the agent does not say. */
+/** As the agent reports it; fields it does not report stay absent. */
 export const agentAccountSchema = Schema.Struct({
   label: Schema.optional(Schema.String.check(Schema.isMaxLength(128))),
   email: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
@@ -95,10 +95,9 @@ export type AgentAccount = Schema.Schema.Type<typeof agentAccountSchema>
 export const agentModelChoiceSchema = Schema.Struct({
   id: text,
   label: Schema.String,
-  /** What the model is for, shown under its name. */
   description: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
   modes: Schema.optional(Schema.Array(Schema.Struct({ id: text, label: Schema.String }))),
-  /** The model's context window in tokens, only when the agent reports it. Absent means unknown. */
+  /** Present only when the agent reports it. */
   contextWindowTokens: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
 })
 export const agentSlashCommandSchema = Schema.Struct({
@@ -359,7 +358,7 @@ export const agentDriverEventSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal('nativeNotice'),
     message: Schema.String,
-    /** Set when the Run's access mode change could not be confirmed on the native session. */
+    /** The access mode change could not be confirmed on the native session. */
     accessStatus: Schema.optional(Schema.Literal('unconfirmed')),
     accessMode: Schema.optional(agentAccessModeSchema),
   }),

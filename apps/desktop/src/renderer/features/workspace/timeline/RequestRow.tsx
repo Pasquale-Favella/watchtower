@@ -24,10 +24,7 @@ const outcomeLabels: Readonly<Record<Exclude<ConversationRequestOutcome, 'pendin
   answered: 'Answered',
 }
 
-/**
- * A request in the transcript. Its controls live in the composer drawer; this row records what was
- * asked and how it ended, updating in place once the request resolves.
- */
+/** The controls live in the composer drawer; this row only records what was asked and how it ended. */
 export function RequestRow({
   block,
   live,

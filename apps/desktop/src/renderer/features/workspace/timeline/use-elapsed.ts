@@ -7,7 +7,6 @@ interface Clock {
   readonly getSnapshot: () => number
 }
 
-/** A per-hook clock: it re-reads the time when a subscriber attaches and then ticks every second. */
 function createClock(): Clock {
   let now = Date.now()
   return {
@@ -29,7 +28,6 @@ function subscribeNever(): () => void {
   return () => undefined
 }
 
-/** Milliseconds since a durable timestamp, refreshed every second while active; null when inactive or unknown. */
 export function useElapsedMs(since: string | null, active: boolean): number | null {
   const [clock] = useState(createClock)
   const now = useSyncExternalStore(active ? clock.subscribe : subscribeNever, clock.getSnapshot, clock.getSnapshot)

@@ -92,7 +92,6 @@ const decodeAgentDriverEvent = Schema.decodeUnknownEffect(agentDriverEventSchema
 export { ExecutionServiceError } from '../execution/execution-service-error.js'
 
 const positiveInteger = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
-/** The only key of the follow-up pump: one scan covers every Conversation. */
 const FOLLOW_UP_PUMP = 'queued-follow-ups'
 
 const executionOptionsSchema = Schema.Struct({
@@ -108,7 +107,6 @@ const nativeTurnAcceptanceSchema = Schema.Struct({
 const decodeNativeTurnAcceptance = Schema.decodeUnknownEffect(nativeTurnAcceptanceSchema)
 
 export interface ExecutionServiceOptions {
-  /** Reads the kind of the catalog connection before resolving its launch options under the permit. */
   readonly harnessKindForConnection?: (
     connectionId: string,
     driverId: string,
@@ -118,15 +116,14 @@ export interface ExecutionServiceOptions {
     store: WorkspaceStore['Service'],
   ) => Effect.Effect<string, AgentDriverFailure | ExecutionServiceError>
   /**
-   * Registers a live driver connection for the length of its session, so sign-in, sign-out and runtime removal can stop
-   * it (`stop` closes the connection and resolves once it is closed). A failure refuses the session.
+   * Lets sign-in, sign-out and runtime removal stop the session; `stop` resolves once the
+   * connection is closed. A failure refuses the session.
    */
   readonly trackConnection?: (
     connectionId: string,
     driverId: string,
     stop: Effect.Effect<void, unknown>,
   ) => Effect.Effect<void, AgentDriverFailure, Scope.Scope>
-  /** Acquires ephemeral task-scoped session capabilities in the driver's connection scope. */
   readonly prepareSession?: (
     context: AgentSessionContext,
   ) => Effect.Effect<AgentSessionContext, AgentDriverFailure, Scope.Scope>
@@ -135,12 +132,12 @@ export interface ExecutionServiceOptions {
   ) => Effect.Effect<readonly ResolvedPromptAttachment[], AgentDriverFailure>
   readonly ownerEpoch: number
   readonly closeDeadlineMs?: number | undefined
-  /** The target model's context window in tokens, when the connection catalog reports it. Absent keeps the default budget. */
+  /** In tokens; absent keeps the default budget. */
   readonly modelContextWindowTokens?: ((connectionId: string, modelId: string) => number | undefined) | undefined
   readonly publishCommittedEvent?: ((event: WorkspaceExecutionEvent) => Effect.Effect<void, unknown>) | undefined
   /**
-   * Runs once when a worker finishes, whatever the outcome, before queued follow-ups are pumped. Delegations use it to
-   * settle children and queue wakes. Its failures never fail the worker.
+   * Runs before queued follow-ups are pumped, whatever the outcome. Its failures never fail the
+   * worker.
    */
   readonly onRunFinished?: ((claim: DispatchClaim) => Effect.Effect<void, unknown>) | undefined
 }
@@ -193,7 +190,7 @@ export class ExecutionService extends Context.Service<
   {
     readonly start: (
       command: BeginRunCommand,
-      /** Live delegation metadata stays outside the persisted command. */
+      /** Live metadata, not persisted with the command. */
       delegation?: { readonly parentRunId: AgentRunId },
     ) => Effect.Effect<CommandReceipt, WorkspaceStoreError | ExecutionServiceError>
     readonly interrupt: (
@@ -250,8 +247,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
     const appScope = yield* Scope.Scope
     const workerScope = yield* Scope.make()
     /**
-     * Owns the cleanup that shutdown stopped waiting for. It is never closed: closing it would wait for an
-     * uninterruptible step that already overran its deadline, which is the wait that handing it off avoids.
+     * Never closed: that would wait for an uninterruptible step that already overran its deadline.
      */
     const overrunScope = yield* Scope.make()
     const admission = yield* Semaphore.make(1)
@@ -263,7 +259,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
 
     const stoppingNow = Effect.map(Ref.get(lifecycle), isStopping)
 
-    /** A native resource that could not be confirmed closed holds queued follow-ups for the rest of this owner. */
+    /** A resource not confirmed closed holds queued follow-ups for the rest of this owner. */
     const recordUnconfirmedCleanup = (state: ManagedRun, cause: Cause.Cause<unknown>) =>
       Ref.update(lifecycle, current => ({ ...current, nativeCleanupUnconfirmed: true })).pipe(
         Effect.andThen(
@@ -285,8 +281,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
       )
     }
 
-    /** The default is always admitted without resolving a driver. Other modes need a resolved driver that declares
-     * them; an unresolved driver fails closed instead of admitting an unverified native policy. */
+    /** An unresolved driver fails closed instead of admitting an unverified access mode. */
     const requireAccessModeSupport = Effect.fn('ExecutionService.requireAccessModeSupport')(function* (
       driverId: string,
       accessMode: AgentAccessMode | undefined,
@@ -302,9 +297,8 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
     })
 
     /**
-     * Waits at most `budgetMs` for an effect. On expiry the effect keeps running in the overrun scope, so an
-     * uninterruptible step inside it, such as an admitted promotion stalled on storage, cannot hold shutdown past its
-     * deadline.
+     * On expiry the effect keeps running in the overrun scope, so an uninterruptible step cannot
+     * hold shutdown past its deadline.
      */
     const awaitWithin = <A, E>(effect: Effect.Effect<A, E>, budgetMs: number) =>
       Effect.gen(function* () {
@@ -407,8 +401,8 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         )
           yield* Deferred.await(state.submissionAccepted)
         state.eventCounter += 1
-        // One command for every attempt: the store dedupes it by event id, so an attempt whose answer was lost is read
-        // back rather than written twice. A write that still fails ends this Run alone (see supervise).
+        // The same command for every attempt: the store dedupes by event id, so an attempt whose
+        // answer was lost is not written twice.
         const committed = yield* retryTransientStoreWrite(
           store.recordDriverEvent(state.claim.runId, {
             ownerEpoch: state.claim.ownerEpoch,
@@ -450,7 +444,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           state.shuttingDown = true
           return
         }
-        // A failed verification settles this Run as a launch failure in supervise; it is not a shutdown failure.
+        // A failure here settles this Run as a launch failure, not a shutdown failure.
         yield* revalidateCheckout(state.claim)
         const resolvedAttachments = yield* resolveAttachments(state.claim.attachments)
         const enriched = input.enrichPrompt ? yield* input.enrichPrompt(state.claim, store) : state.claim.prompt
@@ -461,7 +455,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         )
         let prompt = prepared.prompt
         const nativeAccessChanged = prepared.nativeAccessChanged
-        // Side chat bring-back: consumed once by this Run; a retry of the same dispatch returns the same record.
+        // Consumed once; a retry of the same dispatch gets the same record.
         const bringBack = yield* store
           .consumeSideChatBringBack(state.claim.runId, {
             ownerEpoch: state.claim.ownerEpoch,
@@ -551,8 +545,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
             return
           }
           state.session = session
-          // Binding the native session admits early protocol events without
-          // recording that the native turn has started.
+          // Lets early protocol events in without recording that the native turn started.
           yield* store.bindNativeSession(state.claim.runId, {
             ownerEpoch: state.claim.ownerEpoch,
             nativeSessionId: identity.nativeSessionId,
@@ -632,7 +625,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         }).pipe(Effect.scoped)
         if (installationGate._tag === 'Some' && input.harnessKindForConnection) {
           const kind = yield* input.harnessKindForConnection(state.claim.connectionId, state.claim.driverId)
-          // Resolve launch options and close the connection inside the installation permit.
+          // Launch options are resolved and the connection closed inside the installation permit.
           if (kind !== undefined) {
             return yield* installationGate.value.withSession(
               kind,
@@ -681,7 +674,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           )
           if (Exit.isFailure(released)) backgroundFailures.push(released.cause)
         }
-        // Delegation settlement runs before queued follow-ups are pumped, so a settled child's wake is promoted in turn.
+        // Must run before the pump, so a settled child's wake is promoted in turn.
         yield* finishedHook(state.claim)
         const current = yield* Ref.get(lifecycle)
         if ((state.terminal || state.settled) && !isStopping(current)) {
@@ -735,7 +728,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         return state
       })
 
-    /** Forks a native control into the set shutdown drains, so stopAll waits for it or interrupts it. */
+    /** In the set shutdown drains, so stopAll waits for it or interrupts it. */
     const forkOwnedControl = <A, E>(effect: Effect.Effect<A, E>) =>
       Effect.uninterruptibleMask(() =>
         FiberSet.run(controlFibers, Effect.interruptible(effect), { startImmediately: false }),
@@ -779,8 +772,8 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         if (!prepare) return command.checkoutId
         const snapshot = yield* store.readTaskSnapshot(command.taskId, 1)
         if (snapshot.task.sideChat) return command.checkoutId
-        // The first event distinguishes an existing legacy Conversation from an unsent one,
-        // even if a different Conversation has the Task's most recent Run.
+        // Any event marks a legacy Conversation, which stays on the main checkout even if the
+        // Task's latest Run is in another Conversation.
         const history = yield* store.readConversationPage(command.conversationId, 0, 1)
         if (history.items.length > 0) return detail.mainCheckout.id
         const checkout = yield* prepareScratchCheckout(
@@ -848,8 +841,8 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
     })
 
     /**
-     * Records a control command, delivers it to the Run's native session and settles its delivery. Controls of one Run
-     * are delivered in order; a Run with no worker here falls back to the admission lock.
+     * Controls of one Run are delivered in order; a Run with no worker here falls back to the
+     * admission lock.
      */
     const deliverNativeControl = <E>(
       state: ManagedRun | undefined,
@@ -948,7 +941,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
     })
 
     const enqueueFollowUp = Effect.fn('ExecutionService.enqueueFollowUp')(function* (command: EnqueueFollowUpCommand) {
-      // A queued follow-up names its driver only when the caller knows it; promotion re-checks the rest.
+      // The driver is checked only when the caller names it; promotion re-checks the rest.
       if (command.driverId !== undefined) yield* requireAccessModeSupport(command.driverId, command.accessMode)
       const receipt = yield* store.enqueueFollowUp(command)
       yield* pumpQueuedFollowUps.pipe(Effect.catchCause(() => Effect.void))
@@ -985,7 +978,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
                 code: 'admission-conflict',
                 message: 'A native run still owns this Conversation',
               })
-            // Check the head the store will promote, using the same driver and mode precedence it applies.
+            // Same driver and mode precedence as the store applies on promotion.
             if (next)
               yield* requireAccessModeSupport(next.driverId ?? command.driverId, next.accessMode ?? command.accessMode)
             const checkoutId = yield* selectRunCheckout(command, false)
@@ -1024,7 +1017,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           if (head.held || !canPumpFollowUps(yield* Ref.get(lifecycle))) continue
           if (Array.from(workers.values()).some(state => state.claim.conversationId === head.conversationId)) continue
           const disposition = queuedHeadDisposition(head.context?.runStatus)
-          // Enqueue can precede the first Run while its folder is being claimed.
+          // A follow-up can be queued while the first Run is still claiming its folder.
           if (disposition === 'awaitFirstRun' || disposition === 'wait') continue
           if (disposition === 'hold') {
             yield* store.holdQueuedFollowUps(head.conversationId, parsedOptions.ownerEpoch)
@@ -1045,7 +1038,6 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         if (!page.nextAfterPosition) return
       }
     })
-    // A wake during a scan runs one more scan after it, so a follow-up queued mid-scan is never missed.
     const followUpPump = yield* makeKeyedRunCoordinator({
       drain: () =>
         scanQueuedFollowUps.pipe(
@@ -1142,7 +1134,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
       const admissionExpired = Option.isNone(admitted)
       yield* updateStopping({ admissionExpired })
       const states = Array.from(workers.values())
-      // Each Run's interrupt is isolated, so one refusal does not stop the others, and the writes are bounded.
+      // Isolated, so one refused interrupt does not stop the others.
       const interruption = yield* forkOwnedControl(
         Effect.forEach(
           states,
@@ -1166,7 +1158,6 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           { concurrency: SHUTDOWN_CONCURRENCY, discard: true },
         ),
       )
-      // Every Run fiber, the interruption fiber and the control fibers, each once and in first-seen order.
       const allFibers = [
         ...states.flatMap(state => (state.fiber ? [state.fiber] : [])),
         interruption,
@@ -1195,7 +1186,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
         const forced = yield* awaitWithin(
           Effect.all(
             [
-              // Every Run is fenced even when another Run's write fails; the failures are reported together.
+              // Every Run is fenced even when another Run's write fails.
               Effect.forEach(states, state => Effect.exit(failUnresolved(state, shutdownFence)), {
                 concurrency: SHUTDOWN_CONCURRENCY,
               }).pipe(

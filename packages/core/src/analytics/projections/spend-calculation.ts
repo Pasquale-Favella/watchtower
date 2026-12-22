@@ -29,7 +29,7 @@ function sortedEntries(totals: Map<string, number>): Array<[string, number]> {
   return [...totals.entries()].sort(([aName, aCost], [bName, bCost]) => bCost - aCost || aName.localeCompare(bName))
 }
 
-/** Daily bars merge checkouts by their displayed leaf; flow keeps canonical keys. */
+/** Daily bars merge checkouts by displayed name; the flow keeps canonical keys. */
 function displayProjectSegments(segments: SpendSegment[], displayByKey: Map<string, string>): SpendSegment[] {
   const merged = new Map<string, number>()
   for (const segment of segments) {
@@ -95,7 +95,6 @@ function rollLinks(
 
 export type SpendCalculationResult = { value: SpendPayload; unpricedModels: readonly string[] }
 
-/** Build Spend from one captured snapshot, scope, catalogue and clock value. */
 export function calculateSpendView(
   snapshot: LedgerQuerySnapshot,
   scope: OverviewScope,

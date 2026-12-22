@@ -61,28 +61,21 @@ const SCAN_FAILURE_MESSAGE = 'The scan failed.'
 const SCAN_ABORTED_MESSAGE = 'scan aborted'
 const PRICING_REFRESH_FAILURE_MESSAGE = 'Pricing refresh failed.'
 
-/**
- * The composition root supplies the runtime that owns the worker's SQL client
- * and application capabilities. Tests can substitute services in that runtime.
- */
 export interface DbWorkerDeps {
   readonly runtime: EngineRuntime
-  /** Testable boundary for the fallible post-clear response hydration. */
   readonly readSettingsInfo?: (dataDir: string, cacheDir: string) => Effect.Effect<unknown, unknown, AppConfig>
 }
 
-/** The single-flight owner of the running scan: set when the scan is admitted,
- * cleared when its fiber has finished. */
+/** Set when the scan is admitted, cleared when its fiber has finished. */
 interface ActiveScan {
   readonly manual: boolean
-  /** An abort that arrived before the scan fiber was forked. */
+  /** An abort arrived before the scan fiber was forked. */
   abortRequested: boolean
 }
 
 type ManualScanResult = { ok: boolean; aborted?: boolean; error?: string }
 
-/** scan:abort and shutdown interrupt the scan fiber; a cooperative
- * ScanAbortedError still reads as an abort. */
+/** Interruption and a cooperative ScanAbortedError both read as an abort. */
 function isScanAbortCause(cause: Cause.Cause<unknown>): boolean {
   return Cause.hasInterrupts(cause) || hasScanAbortCause(cause)
 }
@@ -95,36 +88,24 @@ function manualScanResult(exit: Exit.Exit<unknown, unknown>): ManualScanResult {
 
 type ScanRequirements = ReturnType<typeof scanLedger> extends Effect.Effect<unknown, unknown, infer R> ? R : never
 
-/**
- * Everything the old main process owned around the ledger, now running on the
- * db-worker thread: the scan lifecycle, the background cadence, and every
- * query-time view builder over the store the root hands in. The main process
- * only forwards renderer IPC here and relays the emitted broadcasts to
- * windows — so a scan or a heavy aggregation blocks this thread, never the main
- * event loop.
- */
+/** Scans and heavy aggregations run here so they block this thread, never the main event loop. */
 export class DbWorkerContext {
   private runtime: EngineRuntime
   private dataDir: string
   private cacheDir: string
   private emit: DbWorkerEmit
   private readSettingsInfo: NonNullable<DbWorkerDeps['readSettingsInfo']>
-  /** The most recent completed scan's metadata — the `getScanStatus()` answer
-   * and the `store:changed` payload (ADR 0004). In-memory only. */
+  /** In memory only: the last scan completed since the worker started. */
   private lastScanMetadata: ScanMetadata | null = null
-  /** The single-flight owner stays installed until its scan fiber has
-   * finished, finalizers included; its manual/background event ownership
-   * travels with that run. */
+  /** Stays set until the scan fiber has finished, finalizers included. */
   private activeScan: ActiveScan | null = null
   private cadenceFiber: Fiber.Fiber<unknown, never> | null = null
   private cadenceGeneration = 0
   private readonly backgroundScope = Scope.makeUnsafe()
   private readonly scanScope = Scope.makeUnsafe()
-  /** Holds the running scan's fiber. scan:abort interrupts it; closing
-   * scanScope interrupts it and waits for its finalizers. */
+  /** Closing scanScope interrupts the scan and waits for its finalizers. */
   private readonly scanHandle: FiberHandle.FiberHandle<unknown, unknown>
-  /** Idempotent shutdown: first `close()` forks the shutdown Effect into
-   * `closeFiber`; concurrent/second closes join the same fiber. */
+  /** Concurrent closes join the same fiber. */
   private closeFiber: Fiber.Fiber<void, unknown> | null = null
   private closed = false
 
@@ -136,15 +117,10 @@ export class DbWorkerContext {
     this.readSettingsInfo = deps.readSettingsInfo ?? settingsInfoEffect
     this.scanHandle = Effect.runSync(Scope.provide(FiberHandle.make<unknown, unknown>(), this.scanScope))
     void this.scheduleCadence()
-    // Prime the FX side-table for the persisted display currency at startup,
-    // non-blocking: readers use the cached rate (or USD) meanwhile, and an
-    // event lands the fresh rate if the cache was stale.
+    // Not awaited: readers use the cached rate or USD until an event brings the fresh one.
     this.startBackgroundFx(this.refreshFxOnCadence())
   }
 
-  // ── Scan pipeline ───────────────────────────────────────────────────
-
-  /** The application workflow; scan:abort interrupts the fiber running it. */
   private performScan(
     options: { provider?: string } | undefined,
     emit: (progress: ScanProgress) => void,
@@ -152,10 +128,10 @@ export class DbWorkerContext {
     return scanLedger(options, emit)
   }
 
-  /** One scan and its success events. It runs as the fiber in scanHandle, so
-   * scan:abort and shutdown stop it by interruption. Building the workflow is
-   * deferred until the fiber starts: an abort that wins admission never
-   * starts the scan. */
+  /**
+   * Building the workflow waits for the fiber to start, so an abort that wins admission never
+   * starts the scan.
+   */
   private scanLifecycle(
     owner: ActiveScan,
     options: { provider?: string } | undefined,
@@ -182,11 +158,10 @@ export class DbWorkerContext {
     this.emitScanFailure(aborted ? abortedScanError() : Cause.squash(cause))
   }
 
-  /** Installs the owner and forks its scan into scanHandle. When the fiber
-   * exits (even interrupted before it started) its failure is reported and
-   * the owner released, so a replacement scan never overlaps a scan that is
-   * still running its finalizers. Run it uninterruptibly: an admitted owner
-   * must always get its fiber. */
+  /**
+   * Run uninterruptibly: an admitted owner must always get its fiber. The owner is released when
+   * the fiber exits, so a new scan never overlaps the finalizers of the previous one.
+   */
   private admitScan(
     manual: boolean,
     options: { provider?: string } | undefined,
@@ -207,9 +182,8 @@ export class DbWorkerContext {
       return Effect.sync(() => this.emitScanStart(options?.provider)).pipe(
         Effect.andThen(
           Effect.suspend(() => {
-            // scan:abort or shutdown can arrive while the start event is
-            // emitted, before there is a fiber to interrupt: the scan then
-            // ends as aborted without starting.
+            // An abort or shutdown can arrive while the start event is emitted, before there is a
+            // fiber to interrupt.
             if (this.closed || owner.abortRequested) {
               settle(Exit.failCause(Cause.interrupt()))
               return Effect.succeed(null)
@@ -224,8 +198,7 @@ export class DbWorkerContext {
     })
   }
 
-  /** Startup, cadence and selection refreshes share the worker's HttpFetch
-   * and FxRates services. backgroundScope owns their shutdown. */
+  /** Closed by backgroundScope. */
   private startBackgroundFx(work: Effect.Effect<void, SqlError | SchemaError, HttpFetch | FxRates>): void {
     if (this.closed) return
     const observed = work.pipe(
@@ -238,9 +211,6 @@ export class DbWorkerContext {
     this.runtime.runSync(Effect.forkIn(observed, this.backgroundScope, { startImmediately: true }))
   }
 
-  /** Operational-log forwards (#128): scan lifecycle over the existing host
-   * event channel. Main files each `oplog` via the shared seam with
-   * `context: 'worker'` — allowlisted fields only. */
   private emitScanStart(provider?: string): void {
     this.emit({
       event: 'oplog',
@@ -258,8 +228,6 @@ export class DbWorkerContext {
   }
 
   private emitScanFailure(err: unknown): void {
-    // Native scan lifecycles pass their normalized failure to this synchronous
-    // event emitter. TaggedError class identity preserves the abort record.
     if (err instanceof ScanAbortedError) {
       this.emit({ event: 'oplog', level: 'warn', logEvent: 'scan.abort', fields: { op: 'scan', code: 'aborted' } })
     } else {
@@ -273,16 +241,14 @@ export class DbWorkerContext {
     this.drainQueuedLogs()
   }
 
-  /** Files the file-error outbox queued during the scan (provider + basename
-   * + code, never contents or full paths). */
+  /** Provider, basename and code only: never contents or full paths. */
   private drainQueuedLogs(): void {
     for (const queued of takeQueuedLogRecords()) {
       this.emit({ event: 'oplog', level: queued.level, logEvent: queued.logEvent, fields: { ...queued.fields } })
     }
   }
 
-  /** Fires on the configured cadence (ADR 0004). A tick while a scan is in
-   * flight coalesces into it. */
+  /** A tick while a scan is in flight coalesces into it. */
   private triggerBackgroundScanEffect(): Effect.Effect<void, never, ScanRequirements> {
     return Effect.uninterruptible(
       Effect.suspend(() =>
@@ -291,9 +257,6 @@ export class DbWorkerContext {
     )
   }
 
-  /** (Re)schedules the background scan in the worker scope from the persisted
-   * cadence. Ticks remain delayed and fixed-rate; scan coalescing stays in
-   * triggerBackgroundScanEffect. */
   private scheduleCadenceEffect(): Effect.Effect<void, SqlError | SchemaError, LedgerConfig | ScanRequirements> {
     const backgroundScope = this.backgroundScope
     const nextGeneration = (): { generation: number; previous: Fiber.Fiber<unknown, never> | null } => {
@@ -318,29 +281,10 @@ export class DbWorkerContext {
 
       const config = yield* LedgerConfig
       const ms = resolveCadenceMs(yield* config.getRefreshCadence())
-      if (ms === null) return // Manual: no background timer
-      // Scheduling-hygiene verdicts (Wave 7 §4.4 — the "Schedule retry/jitter
-      // + Cron" item, closed honestly):
-      // - Cron evaluated, rejected: Unix Cron is minute-resolution, so the
-      //   30s preset is below Cron resolution; and even with Effect Cron's
-      //   optional seconds field, Cron expresses wall-clock times, not
-      //   fixed-rate intervals — mapping the preset family
-      //   (30s/1m/3m/5m/10m + manual=null) to Cron would align ticks to the
-      //   wall clock (plus timezone/DST handling) and change tick semantics,
-      //   with `manual` having no Cron meaning at all. `Schedule` ticks stay.
-      // - Carrier `spaced`, not `fixed`: `fixed` phase-locks ticks to a grid
-      //   and fires catch-up ticks for jitter-induced phase lag — measured 22
-      //   ticks vs 10 nominal over 300s virtual with `fixed+jittered`
-      //   (TestClock, instant ticks), i.e. ~2.2x background scans in
-      //   fast-scan regimes. `spaced+jittered` measures exactly nominal (10
-      //   vs 10) with the same ±20% mean-preserving spread, so fleet/host
-      //   timers decorrelate instead of re-aligning to one grid. First tick
-      //   stays exact via the leading sleep; coalescing, generation,
-      //   staleness, and manual=null are untouched.
-      // The FX background job rides the same repurposed cadence as the scan
-      // trigger (ADR 0009): each tick also refreshes the selected currency's
-      // rate when it is missing or older than 24h. HTTP failures retain their
-      // cached fallback; storage failures are logged by startBackgroundFx.
+      if (ms === null) return
+      // `spaced`, not `fixed`: with jitter, `fixed` fires catch-up ticks and roughly doubles the
+      // background scans. Cron does not fit: it has no 30 s resolution and follows the wall clock.
+      // Each tick also refreshes the currency rate (ADR 0009).
       const cadence = Effect.sleep(ms).pipe(
         Effect.andThen(Effect.repeat(tick, Schedule.spaced(ms).pipe(Schedule.jittered))),
       )
@@ -353,12 +297,7 @@ export class DbWorkerContext {
     await this.runtime.runPromise(this.scheduleCadenceEffect())
   }
 
-  /** The FX half of the background cadence tick (and the startup prime):
-   * refresh the selected currency's cached rate when stale, and emit the
-   * result only when the rate actually changed — so a minute cadence doesn't
-   * spam re-renders while the 24h cache is still fresh. Fiber interruption
-   * (backgroundScope close) aborts the underlying fetch via HttpFetch —
-   * no manual AbortSignal plumbing. */
+  /** Emits only when the rate changed, so a short cadence does not re-render every window. */
   private refreshFxOnCadence(): Effect.Effect<void, SqlError | SchemaError, HttpFetch | FxRates> {
     const emit = this.emit
     const isClosed = (): boolean => this.closed
@@ -373,10 +312,6 @@ export class DbWorkerContext {
     })
   }
 
-  // ── Settings helpers ────────────────────────────────────────────────
-
-  // ── Op dispatch (one arm per renderer IPC channel that touches data) ──
-
   private provideRuntime<A, E, R extends EngineServices>(
     effect: Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | SqlError> {
@@ -386,10 +321,7 @@ export class DbWorkerContext {
     >
   }
 
-  /** Typed operation entry for the worker RPC handlers. Each request runs in a
-   * `rpc.worker.<tag>` server span on the worker runtime, whose Operational
-   * tracer files it at `debug` like the main RpcInstrumentation spans (packaged
-   * builds drop it). Shutdown is not traced: it disposes that runtime. */
+  /** Shutdown is not traced: it disposes the runtime that holds the tracer. */
   dispatchEffect(call: DbWorkerCall): Effect.Effect<unknown, unknown> {
     if (this.closed && call.tag !== 'worker:shutdown') return Effect.fail(DbWorkerShuttingDownError.make())
     if (call.tag === 'worker:shutdown') return this.operation(call)
@@ -407,16 +339,12 @@ export class DbWorkerContext {
     )
   }
 
-  /** Runs one call through its handler. The tag selects both the handler and
-   * its payload type; TypeScript cannot correlate the two members of the
-   * closed call union. */
+  /** TypeScript cannot correlate the tag and the payload of the call union. */
   private operation(call: DbWorkerCall): Effect.Effect<unknown, unknown> {
     const handler = this.operations[call.tag] as (payload: unknown) => Effect.Effect<unknown, unknown>
     return handler(call.payload)
   }
 
-  /** Every operation of the worker group, merged from the per-service
-   * records; the type requires one handler per unary tag. */
   private readonly operations: OperationHandlers<typeof WorkerRpcGroup> = {
     ...this.lifecycleOperations(),
     ...this.queryOperations(),
@@ -426,16 +354,14 @@ export class DbWorkerContext {
     ...this.currencyOperations(),
   }
 
-  /** Graceful shutdown (quit path): stop background work and close the
-   * ledger after its outstanding scan and FX requests have settled. */
+  /** Closes the ledger only after the outstanding scan and FX requests have settled. */
   private lifecycleOperations(): OperationHandlers<typeof WorkerLifecycleRpcs> {
     return {
       'worker:shutdown': () => Effect.as(this.closeEffect(), null),
     }
   }
 
-  /** Application queries; a failure is filed to the operational log before it
-   * crosses the RPC boundary. */
+  /** A failure is logged here, before it crosses the RPC boundary without its cause. */
   private queryOperations(): OperationHandlers<typeof WorkerQueryRpcs> {
     const query =
       <Tag extends LedgerQueryTag>(tag: Tag) =>
@@ -474,8 +400,6 @@ export class DbWorkerContext {
     }
   }
 
-  /** Ledger configuration commands and reads, plus the refresh cadence, whose
-   * change reschedules the background scan. */
   private configOperations(): OperationHandlers<typeof WorkerConfigRpcs> {
     const configChanged = Effect.sync(() => this.emit({ event: 'config:changed' }))
     const config =
@@ -510,13 +434,9 @@ export class DbWorkerContext {
 
   private scanOperations(): OperationHandlers<typeof WorkerScanRpcs> {
     return {
-      // A scan is already in flight (background cadence or a concurrent call).
-      // This is NOT a failure: its progress and store:changed events will land
-      // on their own, so the renderer must not surface an error box or a retry
-      // button for it — hence the explicit flag instead of an error string.
-      // Coalescing retains ownership through parser Promise drainage.
-      // The scan fiber belongs to scanHandle, not to this request: a caller
-      // that stops waiting leaves the scan running.
+      // A scan already in flight is not a failure: its events arrive on their own, so the renderer
+      // must not show an error. The fiber belongs to scanHandle, so a caller that stops waiting
+      // leaves the scan running.
       'scan:start': options =>
         this.provideRuntime(
           Effect.uninterruptibleMask(restore =>
@@ -529,22 +449,16 @@ export class DbWorkerContext {
           ),
         ),
 
-      /** Whether a scan (manual or background) is in flight — the worker owns
-       * the scan, so it is the one authority; a window reads it once at boot
-       * and follows the broadcast lifecycle from there. */
       'scan:active': () => Effect.sync(() => this.activeScan !== null),
 
-      // Interrupts the scan fiber and waits until it has finished; its
-      // completion events report the abort. An owner admitted without a
-      // fiber yet records the request instead.
+      // Waits until the scan fiber has finished. An owner without a fiber yet records the request
+      // instead.
       'scan:abort': () =>
         Effect.suspend(() => {
           if (this.activeScan) this.activeScan.abortRequested = true
           return Effect.as(FiberHandle.clear(this.scanHandle), null)
         }),
 
-      /** Scan status (ADR 0004): the most recent completed scan's metadata,
-       * or a "never scanned" sentinel when the ledger has no rows at all. */
       'store:status': () => {
         const metadata = this.lastScanMetadata
         return this.provideRuntime(
@@ -576,12 +490,10 @@ export class DbWorkerContext {
         )
       },
 
-      /** Pricing-table live refresh. NOTE: the pricing table is module-level
-       * in-memory state (pipeline/models.ts), so the refresh MUST run on the
-       * thread that scans — this worker — or it would update a copy nothing
-       * reads. `HttpFetch` and `AppConfig` come from the worker runtime, so a test can
-       * substitute either without touching this handler; the `{ok:true}` /
-       * `{ok:false, error}` envelopes are unchanged. */
+      /**
+       * Must run on this worker: the pricing table is module state, and main would update a copy
+       * nothing reads.
+       */
       'pricing:refresh': () =>
         this.provideRuntime(
           refreshPricingNowEffect().pipe(
@@ -594,15 +506,13 @@ export class DbWorkerContext {
 
   private currencyOperations(): OperationHandlers<typeof WorkerCurrencyRpcs> {
     return {
-      /** The active display currency (ADR 0009): the persisted code plus its
-       * CACHED rate from the FX side-table. Never touches the network. */
+      /** Cached rate only; never touches the network. */
       'currency:get': () => this.provideRuntime(queryActiveCurrency()),
 
-      /** Select a display currency (ADR 0009): persists the choice, kicks off a
-       * non-blocking Frankfurter refresh in the background when the cached rate
-       * is missing/stale, and returns the current state immediately — readers
-       * keep working on the last cached rate (or USD) while the fetch runs.
-       * When the fetch lands, `currency:changed` is emitted. */
+      /**
+       * Returns at once; a missing or stale rate is fetched in the background and announced with
+       * `currency:changed`.
+       */
       'currency:set': ({ code }) => {
         // Validated by selectDisplayCurrency.
         const emit = this.emit
@@ -623,21 +533,20 @@ export class DbWorkerContext {
         )
       },
 
-      /** The full ISO 4217 currency list (162 codes) for the Settings selector. */
       'currency:list': () => Effect.sync(() => listCurrencies() satisfies CurrencyOption[]),
     }
   }
 
-  /** Positional Promise facade for local tests. The payload is mapped, not
-   * decoded: the RPC server decodes it in production, and these tests reach
-   * the application validators with values a schema would refuse. */
+  /**
+   * For tests: the payload is not decoded, so tests can reach the application validators with
+   * values the schema would refuse.
+   */
   dispatch(op: string, args: unknown[]): Promise<unknown> {
     const call = legacyWorkerPayload(op, args)
     if (!call) return Promise.reject(new Error(`unknown db-worker op: ${op}`))
     return Effect.runPromise(this.dispatchEffect(call as DbWorkerCall))
   }
 
-  /** Stop background work and close the store after scans/FX settle. Idempotent. */
   private closeEffect(): Effect.Effect<void> {
     if (this.closeFiber)
       return Fiber.join(this.closeFiber).pipe(
@@ -652,8 +561,7 @@ export class DbWorkerContext {
     const disposeRuntime = this.runtime.disposeEffect
     const shutdown = Effect.gen(function* () {
       yield* Scope.close(backgroundScope, Exit.void)
-      // Closing the scan scope closes scanHandle, which interrupts the running
-      // scan and waits for its finalizers before the SQL runtime is released.
+      // Waits for the scan finalizers before the SQL runtime is released.
       yield* Scope.close(scanScope, Exit.void)
       yield* disposeRuntime
     })

@@ -9,7 +9,6 @@ import { remoteData } from '@/renderer/platform/lib/remote'
 
 const NO_DEFAULT_CONNECTION = 'no-default-connection'
 
-/** Settings › Workspace: defaults used when starting new Workspace conversations. */
 export function WorkspacePane(): React.JSX.Element {
   const preferences = useWorkspaceAgentPreferences()
   const connectionsQuery = useWorkspaceConnections()

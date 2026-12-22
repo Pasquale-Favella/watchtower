@@ -10,7 +10,6 @@ import { OUTBOX_WRITES, withOutboxSignal } from '../src/workspace/outbox-signal.
 
 const storeDirectory = join(import.meta.dirname, '../../../packages/infrastructure/src/sqlite/workspace')
 
-/** A store whose every operation succeeds, or fails when its name is in `failing`. */
 const fakeStore = (failing: ReadonlySet<string> = new Set()) =>
   new Proxy({} as WorkspaceStore['Service'], {
     get: (_target, key) =>
@@ -60,9 +59,9 @@ describe('workspace outbox signal', () => {
   )
 
   it('lists every store operation that enqueues outbox entries', () => {
-    // A tripwire: each producer below is reached only from the operations in OUTBOX_WRITES (or from acquireOwnerEpoch,
-    // which the startup sweep covers). A new call site means a new outbox-writing operation: add it to OUTBOX_WRITES,
-    // then update this table.
+    // A new call site means a new outbox-writing operation: add it to OUTBOX_WRITES, then update
+    // this table. Each producer is reached only from those operations or from acquireOwnerEpoch,
+    // which the startup sweep covers.
     const producers = /\b(enqueueOutboxEffect|enqueueFollowUpPump|enqueueWake)\(/g
     const callSites = Object.fromEntries(
       readdirSync(storeDirectory)

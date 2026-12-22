@@ -192,8 +192,7 @@ function createMessageReducer(
       }
     }
 
-    // Gemini input includes cached tokens as a subset. Thoughts are billed at
-    // the output rate, while output and reasoning remain separately reported.
+    // Gemini's input includes cached tokens. Thoughts are billed at the output rate but reported separately.
     const freshInput = Math.max(0, totalInput - totalCached)
     const timestamp = new Date(msg.timestamp || startTime)
     if (Number.isNaN(timestamp.getTime()) || timestamp.getTime() < 1_000_000_000_000) return undefined

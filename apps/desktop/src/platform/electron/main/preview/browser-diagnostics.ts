@@ -1,4 +1,3 @@
-/** The page problems an agent reads after acting: console output and failed requests, newest last. */
 export interface BrowserDiagnosticEntry {
   readonly seq: number
   readonly kind: 'console' | 'request'
@@ -11,9 +10,9 @@ export interface BrowserDiagnosticEntry {
 
 export interface BrowserDiagnosticsPage {
   readonly entries: readonly BrowserDiagnosticEntry[]
-  /** The newest sequence number seen. Pass it back as `since` to read only what happens next. */
+  /** Pass it back as `since` to read only what happens next. */
   readonly cursor: number
-  /** Entries after `since` that this page leaves out: evicted from the buffer or beyond `limit`. */
+  /** Entries after `since` left out: evicted from the buffer or beyond `limit`. */
   readonly omitted: number
 }
 
@@ -26,7 +25,7 @@ export const BROWSER_DIAGNOSTICS_CAPACITY = 200
 const MAX_TEXT = 800
 const MAX_SOURCE = 500
 
-/** A bounded ring per page. Sequence numbers keep counting after eviction, so a cursor never repeats an entry. */
+/** Sequence numbers keep counting after eviction, so a cursor never repeats an entry. */
 export function createBrowserDiagnostics(
   capacity = BROWSER_DIAGNOSTICS_CAPACITY,
   now: () => number = Date.now,

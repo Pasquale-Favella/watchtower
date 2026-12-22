@@ -10,16 +10,8 @@ import type { AppVertical } from '@/renderer/platform/navigation'
 const TOUR_LABEL: Readonly<Record<AppVertical, string>> = { workspace: 'Workspace', analytics: 'Analytics' }
 
 /**
- * First-visit onboarding (ADR 0012): one tour per vertical, a welcome screen
- * plus one step per surface, rendered as a modal the first time the user lands
- * on that vertical. The shell keys it by vertical, so each tour starts at its
- * first step. Built on the
- * shadcn `Dialog` primitive (ADR 0011 theme tokens, no bespoke overlay/CSS) —
- * a walkthrough of the app's sections: there
- * is no telemetry, so there is nothing to consent to. Esc, an overlay click,
- * or "Skip" dismisses it for good, all handled by Dialog's own behavior.
- * Store-driven (ADR 0011): finishing marks this vertical's tour done in the
- * settings store.
+ * The shell keys this by vertical, so each tour starts at its first step. Any dismissal marks that vertical's tour done
+ * for good.
  */
 export function Onboarding({ vertical }: { readonly vertical: AppVertical }) {
   const { setPreferences } = useSettingsPreferencesStore()
@@ -42,8 +34,6 @@ export function Onboarding({ vertical }: { readonly vertical: AppVertical }) {
         className="flex w-[min(420px,calc(100vw-64px))] flex-col items-center gap-3 px-9 pt-9 pb-6 text-center sm:max-w-none"
       >
         <div className="text-primary mb-0.5 flex" aria-hidden>
-          {/* The welcome step carries the app's brand icon; later steps keep
-           * their section icon so the walkthrough still reads as a tour. */}
           {current.id === 'welcome' ? (
             <WatchtowerIcon className="size-10" />
           ) : (

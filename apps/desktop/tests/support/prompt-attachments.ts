@@ -5,7 +5,6 @@ import { PromptAttachments, PromptAttachmentsLive } from '@watchtower/infrastruc
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
-/** The live prompt attachment store over the Node platform, keeping its snapshots in `directory`. */
 export const promptAttachmentStore = (directory: string) =>
   Effect.gen(function* () {
     return yield* PromptAttachments

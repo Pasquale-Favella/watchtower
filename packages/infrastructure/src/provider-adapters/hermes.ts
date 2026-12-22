@@ -158,7 +158,6 @@ function getHermesHome(override: string | undefined, paths: AppPaths): string {
   return override ?? overrideFor(paths, 'HERMES_HOME') ?? join(homedir(), '.hermes')
 }
 
-/** The Hermes home for a factory: its explicit override, else the pinned or configured record's. */
 function resolveHermesHome(
   override: string | undefined,
   paths: AppPaths | undefined,
@@ -298,8 +297,7 @@ function firstUserMessage(messages: MessageRow[]): string {
 }
 
 function mapToolName(raw: string): string {
-  // Composio MCP tools are matched first — the generic mcp_ prefix on line
-  // below would also match composio names, so order matters here.
+  // Must come first: the generic mcp_ prefix below also matches Composio tools.
   if (raw.startsWith('mcp_composio_')) return 'MCP'
   if (raw.startsWith('mcp_') || raw.startsWith('mcp__')) return raw
   if (raw.startsWith('browser_')) return 'Browser'
@@ -354,7 +352,7 @@ function collectTools(messages: MessageRow[]): {
               }
             }
           } catch {
-            // Ignore malformed arguments from historical sessions.
+            // malformed arguments
           }
         }
         currentTurnTools.push(toolCall)
@@ -531,9 +529,7 @@ function createParser(
 
     const model = row.model ?? 'unknown'
     const { tools, toolSequence, bashCommands } = collectTools(messages)
-    // Hermes records the session's working directory in sessions.cwd.
-    // Prefer it; fall back to scraping a "Current working directory:" line
-    // from the transcript (older builds), then to the profile name.
+    // Older builds have no sessions.cwd; there the transcript is searched, then the profile name is used.
     const cwd = row.cwd?.trim()
     const projectInfo = cwd
       ? { project: sanitizeProject(cwd), projectPath: cwd }
@@ -570,8 +566,7 @@ function createParser(
           if (seenKeys.has(dedupKey)) return Result.fail(undefined)
           seenKeys.add(dedupKey)
 
-          // Evaluate computed pricing even when Hermes stored a positive cost;
-          // legacy parser callback and failure ordering depend on this point.
+          // Computed even when Hermes stored a cost: callback and failure order depend on it.
           const calculatedCost = yield* Effect.try({
             try: () =>
               pricing.calculateCost(

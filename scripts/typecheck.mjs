@@ -1,9 +1,6 @@
 #!/usr/bin/env node
-// Type-checks every TypeScript project of the workspace, or of the package directories given as arguments, with the
-// native TypeScript 7 compiler, the one type checker of the repository (ADR 0058). Projects run in parallel: each
-// tsgo process is itself multi-threaded, so a handful at a time is enough to keep the machine busy.
-//
-// Usage: node scripts/typecheck.mjs [directory...]
+// Usage: node scripts/typecheck.mjs [directory...] Each tsgo process is itself multi-threaded, so
+// only a few run at a time.
 import { spawn } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -12,14 +9,15 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-// The `typescript` package that typescript-eslint parses with also ships a `tsc` bin; resolve TypeScript 7's.
+// The `typescript` package that typescript-eslint uses also ships a `tsc` bin; resolve TypeScript
+// 7's.
 const tsc = join(
   dirname(createRequire(join(root, 'package.json')).resolve('@typescript/native/package.json')),
   'bin',
   'tsc',
 )
 
-/** Project files that only hold shared options, references or lint fixtures check nothing on their own. */
+/** These only hold shared options, references or lint fixtures. */
 function checksSources(path) {
   const name = path.split(/[\\/]/).pop()
   if (name === 'tsconfig.base.json' || name.startsWith('tsconfig.effect-probe-')) return false

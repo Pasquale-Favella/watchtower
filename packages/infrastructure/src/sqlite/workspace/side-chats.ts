@@ -41,8 +41,7 @@ export function makeSideChats(
   const { sql, guard } = ctx
   const { loadOwnedDispatch, enqueueFollowUpPump } = deps
 
-  // Side chat bring-back: a pending transfer on the parent Conversation, consumed by its next Run.
-
+  // Pending on the parent Conversation until its next Run consumes it.
   const writeBringBack = (record: SideChatBringBackRecord) =>
     sql`UPDATE workspace_side_chat_bring_back SET status = ${record.status}, payload = ${encode(record)}, consumed_run_id = ${record.consumedRunId} WHERE id = ${record.id}`
 
@@ -79,8 +78,8 @@ export function makeSideChats(
     return Option.isSome(row) ? row.value.payload : null
   })
 
-  // A pre-submit failure never reached the driver, so its consumed bring-back waits for the next Run. The release owes a
-  // follow-up pump, so a queued follow-up of the parent that is free to run carries it.
+  // A pre-submit failure never reached the driver, so its consumed bring-back waits for the next Run. The release
+  // owes a follow-up pump so a queued follow-up can carry it.
   const releaseSideChatBringBacks = Effect.fnUntraced(function* (runId: string) {
     const rows = yield* storedData(findConsumedBringBacks(runId))
     let released = false

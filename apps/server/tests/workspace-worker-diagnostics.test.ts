@@ -50,14 +50,13 @@ const command: BeginRunCommand = {
 
 const recordDriverEventRpc = WorkspaceWorkerRpcGroup.requests.get('workspace-worker:recordDriverEvent')
 if (!recordDriverEventRpc) throw new Error('workspace-worker:recordDriverEvent contract is missing')
-/** The codec the worker protocol sends a response with. RpcTest skips serialization, so the tests apply it here. */
+/** RpcTest skips serialization, so the tests apply the protocol codec here. */
 const encodeCommittedEvent = Schema.encodeUnknownResult(
   Schema.toCodecJson(recordDriverEventRpc.successSchema) as unknown as Schema.Codec<unknown, unknown>,
 )
 
 type WorkerClient = RpcClient.RpcClient<RpcGroup.Rpcs<typeof WorkspaceWorkerRpcGroup>>
 
-/** A real in-memory store behind the real worker handlers, reached through an in-process RPC client. */
 const withWorker = <A, E>(
   use: (client: WorkerClient, failures: Array<WorkspaceWorkerFailure>) => Effect.Effect<A, E>,
   wrap: (store: WorkspaceStore['Service']) => WorkspaceStore['Service'] = store => store,
@@ -79,7 +78,7 @@ const withWorker = <A, E>(
     }),
   )
 
-/** Seeds a Run whose native turn is accepted, the state in which driver events are recorded. */
+/** Driver events are recorded only once the native turn is accepted. */
 const acceptedRun = (client: WorkerClient) =>
   Effect.gen(function* () {
     yield* client['workspace-worker:registerProject']({ project, mainCheckout: checkout })
@@ -97,9 +96,8 @@ describe('workspace worker driver events', () => {
     withWorker(client =>
       Effect.gen(function* () {
         yield* acceptedRun(client)
-        // The Claude driver used to complete every successful tool with `error: undefined`. The protocol turns that
-        // key into null and back, so the store received it, and answering with the command's own copy of the event
-        // made the response fail the protocol's JSON codec.
+        // The protocol turns an undefined key into null and back, so answering with the command's
+        // own copy of the event would fail its JSON codec.
         const committed = yield* client['workspace-worker:recordDriverEvent']({
           runId: command.runId,
           command: {
@@ -201,7 +199,7 @@ describe('workspace worker driver events', () => {
       store => ({
         ...store,
         listProjects: () =>
-          // What the store's guard makes of a native SQLite failure: a fixed error carrying its cause.
+          // What the store's guard makes of a native SQLite failure.
           Effect.fail(
             withCause(
               safeError('database-unavailable', 'Workspace database operation failed'),

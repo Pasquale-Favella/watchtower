@@ -94,7 +94,6 @@ const childCommand: BeginRunCommand = {
   delegationId: 'dlg-1' as never,
 }
 
-/** Drives a Run from claim through acceptance, the same path the execution service takes. */
 const acceptRun = (store: WorkspaceStore['Service'], command: BeginRunCommand) =>
   Effect.gen(function* () {
     yield* store.beginRun(command)
@@ -107,7 +106,6 @@ const acceptRun = (store: WorkspaceStore['Service'], command: BeginRunCommand) =
     })
   })
 
-/** A real SQLite store with a recording execution service, so settlement reads genuine Run state. */
 type FollowUpHook = (store: WorkspaceStore['Service'], commandId: string) => Effect.Effect<unknown, unknown>
 
 function coordinatorRuntime(followUps: Array<string>, interrupts: Array<string>, onFollowUp?: FollowUpHook) {
@@ -139,9 +137,7 @@ interface Harness {
   readonly runtime: CoordinatorRuntime
   readonly store: WorkspaceStore['Service']
   readonly coordinator: DelegationCoordinator['Service']
-  /** Command ids of every follow-up the coordinator queued into a parent conversation. */
   readonly followUps: Array<string>
-  /** Run ids the coordinator asked the execution service to interrupt. */
   readonly interrupts: Array<string>
 }
 
@@ -174,10 +170,7 @@ const childEvent = (
   runId: typeof childRunId = childRunId,
 ) => store.recordDriverEvent(runId, { ownerEpoch: 7, generation: 1, eventId, occurredAt: ts, event })
 
-/**
- * Runs the outbox until nothing is due, as the owner's dispatcher does after a commit. Owed wakes reach the parent only
- * through it.
- */
+/** Owed wakes reach the parent only through the outbox. */
 const drainOutbox = (h: Harness, ownerEpoch = 7) =>
   Effect.scoped(
     Effect.flatMap(
@@ -203,7 +196,6 @@ const childTerminal = (h: Harness, terminal: AgentDriverEvent): Effect.Effect<De
     return yield* h.store.getDelegation('dlg-1')
   })
 
-/** Creates a Delegation under the seeded parent Run. Its child Run is not begun. */
 const createDelegationFor = (store: WorkspaceStore['Service'], id: string) => {
   const create = createCommand('always')
   const taskId = `task-${id}` as never
@@ -605,13 +597,12 @@ describe('DelegationCoordinator settlement', () => {
         Effect.gen(function* () {
           yield* createSettledWithPendingWake(h, 'dlg-claimed', null)
           yield* createSettledWithPendingWake(h, 'dlg-owed', null)
-          // The old owner claimed one entry and stopped before it settled it; the other was never claimed.
+          // The old owner claimed one entry and stopped before settling it; the other was never claimed.
           const claim = yield* h.store.claimOutboxEffects({ ownerEpoch: 7, now: 0, limit: 1 })
           expect(claim.entries.map(entry => entry.effect)).toEqual([
             { _tag: 'delegation.wake', delegationId: 'dlg-claimed', settledAt: ts },
           ])
           const { ownerEpoch } = yield* h.store.acquireOwnerEpoch(ts)
-          // The retired owner can no longer drain anything.
           const stale = yield* Effect.flip(h.store.claimOutboxEffects({ ownerEpoch: 7, now: 0, limit: 1 }))
           expect(stale.code).toBe('stale-epoch')
           // Recovery settles dlg-1, whose child Run the restart left unconfirmed; its wake joins the outbox.
@@ -734,7 +725,7 @@ describe('DelegationCoordinator wake of a resumed Delegation', () => {
         },
       })
 
-      // Settlement A owes a wake; its first delivery fails, so the entry waits for a retry one second later.
+      // Settlement A owes a wake whose first delivery fails, so it waits for a retry one second later.
       yield* childEvent(h.store, 'child-start', { kind: 'turnStarted', nativeTurnId: 'native-turn' })
       yield* childEvent(h.store, 'child-terminal', { kind: 'turnCompleted', nativeTurnId: 'native-turn' })
       yield* h.coordinator.runFinished({ runId: childRunId, taskId: childTask.id })
@@ -743,7 +734,7 @@ describe('DelegationCoordinator wake of a resumed Delegation', () => {
       expect(h.followUps).toEqual([])
       expect(yield* h.store.readOutboxDueAt()).toBe(1_000)
 
-      // The parent resumes the Delegation and the new child Run settles again (settlement B) before the retry is due.
+      // The new child Run settles again (settlement B) before that retry is due.
       yield* TestClock.adjust(100)
       const resumedRunId = 'run-child-2' as never
       yield* h.store.reopenDelegation({
@@ -771,8 +762,7 @@ describe('DelegationCoordinator wake of a resumed Delegation', () => {
       const second = yield* h.store.getDelegation('dlg-1')
       expect(second?.settledAt).not.toBe(first?.settledAt)
 
-      // B's wake has its own entry and is delivered now; A's entry is retried later, finds its settlement replaced
-      // and is settled without queueing anything.
+      // A's entry is retried later, finds its settlement replaced and queues nothing.
       yield* dispatcher.drain
       expect(h.followUps).toEqual(['delegation-wake:dlg-1:run-child-2'])
       yield* TestClock.adjust(1_000)

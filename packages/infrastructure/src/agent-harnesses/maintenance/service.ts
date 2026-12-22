@@ -76,23 +76,22 @@ export const UPDATE_MESSAGES = {
 } as const
 
 export interface HarnessMaintenanceOptions {
-  /** Filesystem / PATH facts; tests inject a fake. */
   readonly host?: Partial<MaintenanceHost> & {
     readonly resolveBinaryOverride?: (path: string) => string | undefined
   }
-  /** Resolves a spec's bundled ACP server under the app (the detection resolver). */
+  /** Returns the spec's bundled ACP server under the app, or null. */
   readonly resolveBundled?: (spec: HarnessSpec) => string | null
-  /** Watchtower's own install root; a CLI resolved below its node_modules is bundled. */
   readonly appRoot?: string
   /** Refreshes the catalog under the exclusive permit. Must never take the installation gate. */
   readonly onUpdated?: (instanceId: string) => Effect.Effect<void, unknown>
   readonly automaticCheckDelay?: Duration.Input
-  /** Spec list override for tests. */
   readonly specs?: readonly HarnessSpec[]
 }
 
-/** `cached` reuses answers under an hour old, `fresh` asks again, and `explicit` (a check the user started) also
- *  refreshes Homebrew's metadata first. */
+/**
+ * `cached` reuses answers under an hour old, `fresh` asks again, and `explicit` (a check the user started) also
+ * refreshes Homebrew's metadata first.
+ */
 type CheckMode = 'cached' | 'fresh' | 'explicit'
 
 interface CommandOutcome {
@@ -227,8 +226,10 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
         )
       : invalidateInstances([id])
 
-  /** The user's CLI for this kind: the binary-path override, else the maintenance binary or spawn target on
-   *  PATH, else the bundled ACP server. Null when disabled or not found. */
+  /**
+   * Null when disabled or not found. A binary-path override wins over PATH, and the bundled ACP server is the last
+   * resort.
+   */
   const locate = (spec: HarnessSpec & { kind: HarnessKind }, settings: RuntimeSettings) => {
     if (!resolveInstanceEnabled(settings)) return null
     const at = (commandPath: string, bundled = false): HarnessLocation => {
@@ -453,8 +454,7 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
 
           yield* progress(RUNNING_MESSAGES[fresh.installation.ownership] ?? 'Running the Harness updater…')
           const outcome = yield* runCommand(fresh.command, fresh.updater)
-          // Electron refreshes detection, invalidates the connection catalog, and inspects
-          // connections directly. It does not acquire this gate, so queued sessions see the new catalog.
+          // The refresh inspects connections without taking this gate, so queued sessions see the new catalog.
           const refreshCatalog = options.onUpdated?.(id).pipe(Effect.ignore) ?? Effect.void
           if (outcome.failure) {
             if (outcome.failure !== 'unsafe' && outcome.failure !== 'spawn') {
@@ -468,8 +468,8 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
           yield* progress(UPDATE_MESSAGES.verifying)
           yield* invalidate(id)
           const located = locate(spec, settings)
-          // Detection can fall back to a different CLI or the bundled ACP server.
-          // Verify the launcher that the installer was meant to update.
+          // Detection can fall back to a different CLI or the bundled ACP server, so verify the launcher the installer
+          // was meant to update.
           const location =
             located &&
             !located.bundled &&
@@ -554,7 +554,7 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
     }).pipe(Effect.uninterruptible)
   })
 
-  // Automatic checks (ADR 0048 §3): at launch after a short delay, then every hour, while the toggle is on.
+  // At launch after a short delay, then every hour, while the toggle is on (ADR 0048).
   const automatic = yield* FiberHandle.make()
   const automaticLoop = Effect.sleep(options.automaticCheckDelay ?? AUTOMATIC_CHECK_DELAY).pipe(
     Effect.andThen(
@@ -595,6 +595,5 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
   })
 })
 
-/** Requires CommandRunner, HttpClient, HarnessSettingsStore, HarnessMaintenanceEvents and HarnessInstallationGate. */
 export const harnessMaintenanceLayer = (options: HarnessMaintenanceOptions = {}) =>
   Layer.effect(HarnessMaintenance, makeHarnessMaintenance(options))

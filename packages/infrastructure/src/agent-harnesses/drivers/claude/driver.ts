@@ -119,14 +119,13 @@ const EXECUTION_ENVIRONMENT_KEYS = [
   'SystemRoot',
   'WINDIR',
   'PATHEXT',
-  // Where Claude Code keeps its sign-in, so a run uses the user's own login.
+  // Claude Code keeps its sign-in here, so a run uses the user's own login.
   'CLAUDE_CONFIG_DIR',
   'APPDATA',
   'LOCALAPPDATA',
   'XDG_CONFIG_HOME',
 ] as const
 
-/** The small official SDK surface used by the driver, replaceable in protocol tests. */
 export interface ClaudeAgentSdk {
   readonly query: (params: {
     readonly prompt: string | AsyncIterable<SDKUserMessage>
@@ -138,11 +137,10 @@ export interface ClaudeDriverDependencies {
   readonly sdk?: ClaudeAgentSdk | undefined
   readonly apiKey?: (() => string | undefined) | undefined
   readonly makeId?: (() => string) | undefined
-  /** Installed Claude Code executable the SDK drives; the SDK's bundled CLI when absent. */
+  /** The SDK's bundled CLI is used when absent. */
   readonly executablePath?: (() => string | undefined) | undefined
 }
 
-/** The official SDK. */
 export const defaultClaudeSdk: ClaudeAgentSdk = { query: sdkQuery }
 
 const supported = (detail: string) => ({
@@ -174,7 +172,7 @@ const capabilities: AgentCapabilities = {
   modes: [],
 }
 
-/** Mode ID written before effort levels existed. It selects the SDK default and stays accepted for old intents. */
+/** Written before effort levels existed; stays accepted for old intents and selects the SDK default. */
 const LEGACY_DEFAULT_MODE = 'default'
 const CATALOG_PROBE_TIMEOUT_MS = 10_000
 
@@ -195,14 +193,14 @@ interface NativeAcceptance {
 interface PendingRequest {
   readonly runId: AgentRunId
   readonly generation: number
-  /** Fails (with any value) when the request can no longer be answered; the held callback then denies. */
+  /** Fails when the request can no longer be answered; the held callback then denies. */
   readonly decision: Deferred.Deferred<AgentRequestDecision, unknown>
 }
 
 const driverFailure = driverFailures(DRIVER_ID)
 const unsupportedOperation = unsupportedOperations(DRIVER_ID)
 
-/** A given API key is passed alone; without one, the bundled CLI signs in with the user's Claude Code login. */
+/** Without an API key the bundled CLI signs in with the user's Claude Code login. */
 const claudeProcessEnvironment = (apiKey: string | undefined): Record<string, string | undefined> => {
   const env: Record<string, string | undefined> = apiKey === undefined ? {} : { ANTHROPIC_API_KEY: apiKey }
   const path = executablePathEnv()
@@ -216,14 +214,13 @@ const claudeProcessEnvironment = (apiKey: string | undefined): Record<string, st
 
 type ClaudeLaunchOptions = Pick<Options, 'env' | 'extraArgs' | 'pathToClaudeCodeExecutable'>
 
-/** Defers each tool call to the held permission callback, optionally only for tools with the given name. */
 const askBeforeTool = (matcher?: string, allowReadOnlyOrchestration = false): NonNullable<Options['hooks']> => ({
   PreToolUse: [
     {
       ...(matcher === undefined ? {} : { matcher }),
       hooks: [
         async input => {
-          // Read-only delegation state never changes authority, so it does not need a prompt.
+          // Read-only delegation state never changes authority, so it needs no prompt.
           const toolName = 'tool_name' in input && typeof input.tool_name === 'string' ? input.tool_name : ''
           const allowed = allowReadOnlyOrchestration && isClaudeReadOnlyOrchestratorTool(toolName)
           return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'ask' } }
@@ -233,8 +230,10 @@ const askBeforeTool = (matcher?: string, allowReadOnlyOrchestration = false): No
   ],
 })
 
-/** Native SDK policy for an access mode. Only approval-required asks before every tool. The other modes keep
- * AskUserQuestion on the held callback so a question is never answered without the user. */
+/**
+ * Modes other than approval-required keep AskUserQuestion on the held callback so a question is never answered
+ * without the user.
+ */
 const claudePermissionOptions = (
   accessMode: AgentAccessMode,
 ): Pick<Options, 'permissionMode' | 'allowDangerouslySkipPermissions' | 'hooks'> => {
@@ -256,7 +255,7 @@ const claudePermissionOptions = (
 
 const CLAUDE_ACCESS_CONFIRMATION_DEADLINE = '10 seconds'
 
-/** The SDK accepts the native permission mode on the live query. A rejected or unanswered change stays unconfirmed. */
+/** A rejected or unanswered change stays unconfirmed. */
 const confirmClaudeAccess = (
   query: Query,
   permissionMode: Options['permissionMode'],
@@ -270,7 +269,7 @@ const confirmClaudeAccess = (
     Effect.catch(() => Effect.succeed<AgentAccessReport>({ status: 'unconfirmed' })),
   )
 
-/** A streaming prompt that sends nothing, so a probe query never starts a turn. It ends when the probe aborts. */
+/** Sends nothing, so a probe query never starts a turn. */
 const idlePrompt = (signal: AbortSignal): AsyncIterable<SDKUserMessage> => ({
   [Symbol.asyncIterator]: () => ({
     next: async (): Promise<IteratorResult<SDKUserMessage>> => {
@@ -280,7 +279,6 @@ const idlePrompt = (signal: AbortSignal): AsyncIterable<SDKUserMessage> => ({
   }),
 })
 
-/** Reads the models Claude Code offers, with each model's effort levels, from a query that never sends a turn. */
 const probeClaudeCatalog = (
   sdk: ClaudeAgentSdk,
   launch: ClaudeLaunchOptions,
@@ -311,7 +309,7 @@ const probeClaudeCatalog = (
             try: () => probe.supportedModels(),
             catch: error => driverFailure(ProtocolError, 'probeCatalog', error),
           }),
-          // The account is extra: models still list when the CLI cannot report it.
+          // Optional: models still list when the CLI cannot report the account.
           Effect.tryPromise({
             try: () => probe.accountInfo(),
             catch: error => driverFailure(ProtocolError, 'probeCatalog', error),
@@ -422,8 +420,7 @@ const modeOptions = (
     ...(context.modeId !== undefined && isClaudeEffort(context.modeId) ? { effort: context.modeId } : {}),
     ...launch,
     ...claudePermissionOptions(context.accessMode ?? DEFAULT_AGENT_ACCESS_MODE),
-    // Outside approval-required the orchestration tools run without a prompt; delegation never widens a child's access.
-    // The ledger tools only read, so they run without a prompt in every access mode.
+    // Delegation never widens a child's access and ledger tools only read, so neither needs a prompt here.
     ...(allowedTools.length > 0 ? { allowedTools } : {}),
     settingSources: ['user', 'project', 'local'],
     tools: { type: 'preset', preset: 'claude_code' },
@@ -480,7 +477,7 @@ const makeSession = (
     const recentRunOrder: AgentRunId[] = []
     const pending = new Map<string, PendingRequest>()
     const messagesByUuid = new Map<string, AgentRunId>()
-    /** The message translator's state; also read by `canUseTool` and written when the SDK pulls a prompt. */
+    /** Also read by `canUseTool` and written when the SDK pulls a prompt. */
     let translation: ClaudeTranslationState = initialClaudeTranslationState
     const closed = { value: false }
     const pumpFailure = { value: undefined as AgentDriverFailure | undefined }
@@ -539,8 +536,7 @@ const makeSession = (
         return run
       })
 
-    /** Holds one `canUseTool` call until the user decides. Runs under the session's captured context; an aborted
-     *  SDK signal interrupts it, and an interrupted or failed wait answers with a denial. */
+    /** An aborted SDK signal interrupts the wait; an interrupted or failed wait answers with a denial. */
     const answerToolRequest = Effect.fnUntraced(function* (
       toolName: string,
       toolInput: Record<string, unknown>,
@@ -628,7 +624,6 @@ const makeSession = (
       runForUserMessage: uuid => messagesByUuid.get(uuid),
     }
 
-    /** Settles everything a finished turn leaves open: acceptance, pending requests, the prompt uuid, the channel. */
     const endTurn = (runId: AgentRunId): Effect.Effect<void> =>
       Effect.gen(function* () {
         const run = runs.get(runId)
@@ -648,7 +643,6 @@ const makeSession = (
         yield* Queue.end(run.channel.queue)
       })
 
-    /** Applies one SDK message: the translator decides, this function performs. */
     const processMessage = (message: SDKMessage): Effect.Effect<void, AgentDriverFailure> =>
       Effect.gen(function* () {
         const step = translateClaudeMessage(translation, message, messageContext)
@@ -677,8 +671,7 @@ const makeSession = (
         }
       })
 
-    /** Ends the session after its message stream ended or failed. The query closes first, so nothing waiting on a run
-     *  (a submit awaiting acceptance, a held tool request) resumes while the SDK process is still open. */
+    /** The query closes first, so nothing waiting on a run resumes while the SDK process is still open. */
     const stopSession = (failure: AgentDriverFailure, acceptanceFailure: AgentDriverFailure) =>
       Effect.gen(function* () {
         closed.value = true
@@ -878,8 +871,7 @@ const makeSession = (
 
 export const makeClaudeAgentDriver = (dependencies: ClaudeDriverDependencies = {}) => {
   const sdk = dependencies.sdk ?? defaultClaudeSdk
-  // The host's ANTHROPIC_API_KEY, read through Config when a connection opens; it is unwrapped only to pass it on
-  // to the Claude process.
+  // Unwrapped only to pass it on to the Claude process.
   const apiKey: Effect.Effect<string | undefined> = dependencies.apiKey
     ? Effect.sync(dependencies.apiKey)
     : optionalEnvSecret('ANTHROPIC_API_KEY').pipe(

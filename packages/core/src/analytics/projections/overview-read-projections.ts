@@ -61,7 +61,6 @@ export const overviewReadCallSchema = Schema.Struct({
   toolSequence,
 })
 
-/** Minimal decoded facts needed by Overview; transcript and unrelated billing columns are omitted. */
 export const overviewReadDataSchema = Schema.Struct({
   sessions: Schema.mutable(Schema.Array(overviewReadSessionSchema)),
   turns: Schema.mutable(Schema.Array(overviewReadTurnSchema)),

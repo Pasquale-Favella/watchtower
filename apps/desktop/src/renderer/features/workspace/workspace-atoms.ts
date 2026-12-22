@@ -64,9 +64,8 @@ export interface WorkspaceSubscriptionOptions {
 }
 
 /**
- * One query slot per key (a cited chat, a side chat's Task), so a per-entity reader never takes over the window's own
- * slot. Every reader of one key shares its slot: the first selects the request and the last clears it, so a reader that
- * unmounts never blanks the others. Past 128 keys, a slot nobody reads is dropped.
+ * One slot per key, so a per-entity reader never takes over the window's own slot. The first reader selects the request
+ * and the last clears it, so one that unmounts never blanks the others. Past 128 keys, a slot nobody reads is dropped.
  */
 function createKeyedQuerySlots<Request, Value, Error>(
   makeSlot: () => RpcQuerySlot<Request, Value, Error>,
@@ -158,7 +157,7 @@ export function createWorkspaceAtoms(
     query: (request: WorkspaceRequest<'workspace:readTaskDetail'>, id: string) =>
       client.query('workspace:readTaskDetail', request, queryOptions(id)),
   })
-  // One slot per cited chat, so a chat chip never takes over the `workspaceTaskSlot` of the chat that is open.
+  // Own slots, so a chat chip never takes over the `workspaceTaskSlot` of the open chat.
   const chatReferences = createKeyedQuerySlots(
     () =>
       createRpcQuerySlot({
@@ -175,7 +174,7 @@ export function createWorkspaceAtoms(
     query: (request: WorkspaceRequest<'workspace:readTaskSnapshot'>, id: string) =>
       client.query('workspace:readTaskSnapshot', request, queryOptions(id)),
   })
-  // One snapshot slot per side chat Task, so each side chat row reads its own status beside the open chat's snapshot.
+  // Own slots, so each side chat row reads its status beside the open chat's snapshot.
   const sideChatSnapshots = createKeyedQuerySlots(
     () =>
       createRpcQuerySlot({
@@ -222,8 +221,8 @@ export function createWorkspaceAtoms(
   const workspaceRuntime = client.runtime.factory(get =>
     Layer.merge(get(client.runtime.layer), options.layer ?? ApplicationProtocolLayer),
   )
-  // Registration, task creation and queue edits lack execution events. Only visible,
-  // mounted readers of those mutable records need the bounded fallback.
+  // Registration, task creation and queue edits emit no execution events, so mounted readers of those records need the
+  // bounded polling fallback.
   const fallbackTargets = [
     workspaceStatusSlot,
     workspaceProjectsSlot,
@@ -238,8 +237,8 @@ export function createWorkspaceAtoms(
     // The new-chat draft reads its own project query, which commands such as Initialize Git must also refresh.
     newChatProjectSlot,
   ]
-  // Branches change outside the app too, but listing them runs several Git processes, so a mounted strip
-  // rereads them when the window comes back or a command runs rather than on every poll.
+  // Branches change outside the app too, but listing them runs several Git processes: reread them when the window comes
+  // back or a command runs, not on every poll.
   const returnTargets = [workspaceBranchesSlot]
   const scopedQueries = new Set<WorkspaceQueryRefreshTarget>()
   const scopedReturnQueries = new Set<WorkspaceQueryRefreshTarget>()
@@ -393,12 +392,12 @@ export function createWorkspaceAtoms(
     )
   const createWorktreeAtom = makeCreateWorktreeAtom()
 
-  // A mounted Conversation transcript reads its pages in order: the tail page, then forward catch-up pages whenever
-  // the window's projection moves past the loaded watermark, and an older page whenever the reader asks for one.
+  // Reads pages in order: the tail, then forward catch-up whenever the window's projection passes the loaded watermark,
+  // and an older page on request.
   const transcriptStateAtom = Atom.family((key: string) =>
     Atom.make(initialTranscript(conversationIdOfInstanceKey(key))),
   )
-  /** A reader asked for the next older page; it stays asked until an idle transcript starts that read. */
+  /** Stays asked until an idle transcript starts that read. */
   const transcriptOlderAskedAtom = Atom.family<string, Atom.Writable<boolean>>(() => Atom.make(false))
   const driveTranscript = Effect.fnUntraced(function* (registry: AtomRegistry.AtomRegistry, key: string) {
     const conversationId = conversationIdOfInstanceKey(key)
@@ -453,11 +452,10 @@ export function createWorkspaceAtoms(
       )
     }
   })
-  /** Runs the transcript's reads while mounted; unmounting interrupts the read in flight. */
   const conversationTranscriptDriverAtom = Atom.family((key: string) =>
     workspaceRuntime.atom(get => driveTranscript(get.registry, key)),
   )
-  /** Reads the transcript; writing asks for the next older page (queued behind a catch-up read). */
+  /** Writing asks for the next older page (queued behind a catch-up read). */
   const conversationTranscriptAtom = Atom.family((key: string) =>
     Atom.writable(
       get => get(transcriptStateAtom(key)),
@@ -489,11 +487,10 @@ export function createWorkspaceAtoms(
       ? verifiedPayloadOutcome(reference, assembly, digest.value)
       : payloadFailure('Unable to verify payload identity.')
   })
-  /** Full payloads loaded for one mounted Conversation, within its cache budget. */
   const conversationPayloadsAtom = Atom.family<string, Atom.Writable<ConversationPayloads>>(() =>
     Atom.make(initialConversationPayloads()),
   )
-  /** Loads one payload in chunks and verifies it; a new load replaces the one in flight. */
+  /** A new load replaces the one in flight. */
   const loadConversationPayloadAtom = Atom.family((key: string) =>
     workspaceRuntime.fn<PayloadTarget>()((target, get) =>
       Effect.gen(function* () {

@@ -6,18 +6,14 @@ import { withoutModelSpecificConfigValues } from '../model-picker/config-values.
 type DraftPreferences = ReturnType<typeof useWorkspaceDraft>
 type ConfigOptions = Parameters<typeof withoutModelSpecificConfigValues>[1]
 
-/**
- * The agent, model and effort picked in a Conversation's composer before they reach its saved preferences. A pick
- * is saved at once; the local copy shows it until the saved preference catches up.
- */
+/** A pick is saved at once; the local copy shows it until the saved preference catches up. */
 export function useComposerAgentSelection(setPreferences: DraftPreferences['setPreferences']) {
   const [connectionId, setConnectionId] = useState('')
   const [modelId, setModelId] = useState<string | null>(null)
   const [modeId, setModeId] = useState<string | null>(null)
 
   /**
-   * Switches to another agent in `checkoutId`. Leaving the agent of the Conversation's native session asks for a
-   * fresh session handed off from it; returning to it resumes the session.
+   * Leaving the agent of the native session asks for a fresh session handed off from it; returning resumes the session.
    */
   function chooseConnection(
     id: string,
@@ -39,7 +35,6 @@ export function useComposerAgentSelection(setPreferences: DraftPreferences['setP
     })
   }
 
-  /** Cancels a pending handoff by going back to the session's agent. */
   function keepConnection(id: string, checkoutId: string): void {
     setConnectionId(id)
     setModelId('')

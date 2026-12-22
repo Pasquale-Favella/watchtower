@@ -19,7 +19,7 @@ import {
 
 const decodePromptAttachments = Schema.decodeUnknownSync(promptAttachmentsSchema)
 
-/** Searches prompt context for `request`; a new request reads as loading until its own results arrive. */
+/** A new request reads as loading until its own results arrive. */
 export function usePromptContextSearch(request: WorkspaceRequest<'workspace:searchPromptContext'> | null) {
   const result = useAtomValue(
     request === null ? idlePromptContextSearchAtom : promptContextSearchAtom(workspaceQueryKey(request)),

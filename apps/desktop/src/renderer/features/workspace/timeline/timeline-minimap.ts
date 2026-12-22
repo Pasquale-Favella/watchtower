@@ -1,6 +1,5 @@
 import type { TimelineRow } from './timeline-rows.js'
 
-/** One mark on the conversation minimap: a user message and the reply that closed its turn. */
 export interface TimelineMinimapItem {
   readonly id: string
   readonly rowIndex: number
@@ -16,7 +15,6 @@ export const TIMELINE_MINIMAP_MARK_GAP_PX = 8
 export const TIMELINE_MINIMAP_ALWAYS_VISIBLE_GUTTER_PX = 48
 const PREVIEW_SOURCE_LIMIT = 1500
 
-/** Flattens markdown to a single plain-text line, good enough for a one-line preview. */
 export function plainPreviewText(markdown: string): string {
   return markdown
     .slice(0, PREVIEW_SOURCE_LIMIT)
@@ -48,19 +46,17 @@ export function buildTimelineMinimapItems(rows: readonly TimelineRow[]): Timelin
   return items
 }
 
-/** Evenly spaced marks: index → percentage from the rail top. */
+/** Percentage from the rail top. */
 export function minimapMarkOffset(index: number, count: number): number {
   return count <= 1 ? 0 : (index / (count - 1)) * 100
 }
 
-/** Pointer Y inside the rail → nearest mark index. */
 export function minimapIndexAt(y: number, railTop: number, railHeight: number, count: number): number {
   if (count <= 1 || railHeight <= 0) return 0
   const ratio = Math.min(1, Math.max(0, (y - railTop) / railHeight))
   return Math.round(ratio * (count - 1))
 }
 
-/** Fisheye width of a mark by its distance from the hovered one. */
 export function minimapMarkScale(distance: number | null): number {
   if (distance === null) return 1
   if (distance === 0) return 1
@@ -69,7 +65,6 @@ export function minimapMarkScale(distance: number | null): number {
   return 0.333
 }
 
-/** Whether a turn [start, end) overlaps the viewport [scroll, scroll + length). */
 export function minimapTurnVisible(start: number, end: number, scroll: number, length: number): boolean {
   return end > scroll && start < scroll + length
 }
@@ -78,11 +73,7 @@ export function minimapTurnVisible(start: number, end: number, scroll: number, l
 export const TIMELINE_MINIMAP_JUMP_INSET_PX = 24
 const ALIGN_TOLERANCE_PX = 2
 
-/**
- * Navigation targets relative to the reading line (the jump inset): the turn being read, the nearest user message
- * above the line, and the nearest one below it. Using the jump inset keeps "Previous" from re-targeting the message
- * it just aligned.
- */
+/** Relative to the jump inset, which keeps "Previous" from re-targeting the message it just aligned. */
 export function minimapStepTargets(
   turns: readonly { readonly start: number; readonly end: number }[],
   scroll: number,

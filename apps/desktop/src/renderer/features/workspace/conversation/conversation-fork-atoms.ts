@@ -5,7 +5,7 @@ import * as Atom from 'effect/reactivity/Atom'
 
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
 
-/** Where a Conversation was forked from, and the chats forked from it (ADR 0056). */
+/** ADR 0056 */
 export const conversationForkLinksAtom = Atom.family((conversationId: ConversationId) =>
   ApplicationClient.query(
     'conversationFork:links',
@@ -14,7 +14,7 @@ export const conversationForkLinksAtom = Atom.family((conversationId: Conversati
   ),
 )
 
-/** No Conversation to read links for, as in the Coach chat. */
+/** For the Coach chat, which has no Conversation to read links for. */
 export const noConversationForkLinksAtom = Atom.make(
   AsyncResult.success<ConversationForkLinks>({ origin: null, forks: [] }),
 )

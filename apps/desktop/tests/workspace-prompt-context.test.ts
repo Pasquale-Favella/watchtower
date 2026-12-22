@@ -36,7 +36,7 @@ import { promptAttachmentStore } from './support/prompt-attachments.js'
 
 const io = <A>(run: () => Promise<A>) => Effect.promise(run)
 
-/** A Git checkout and an attachment store in a temporary directory the test's scope removes. */
+/** The test's scope removes the temporary directory. */
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'watchtower-prompt-' })

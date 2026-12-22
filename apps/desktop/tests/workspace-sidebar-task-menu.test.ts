@@ -110,7 +110,7 @@ describe('sidebarTaskCopyText', () => {
   it('copies the chat link as the composer chat token, which reads back as this chat', () => {
     const text = sidebarTaskCopyText('copyLink', task())
     expect(text).toBe(chatLinkToken('Fix [flaky] login', { taskId: 'task-1' }))
-    // The trailing space is the delimiter the composer needs to turn the pasted token into a chip.
+    // The composer needs the trailing space to turn the pasted token into a chip.
     expect(text).toBe('[Fix flaky login](watchtower-chat://task-1) ')
     expect(findChatLinks(text ?? '')).toMatchObject([{ taskId: 'task-1', label: 'Fix flaky login' }])
   })

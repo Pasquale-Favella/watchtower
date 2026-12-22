@@ -30,7 +30,7 @@ import { makeDbWorkerRpc } from '../src/workers/db-worker.js'
 import type { DbWorkerCall } from '../src/workers/rpc-operations.js'
 import { WorkspaceWorkerSupervisor, WorkspaceWorkerSupervisorLive } from '../src/workspace/supervisor.js'
 
-// Not SQLite's 16-byte header, so every read of the file fails with SQLITE_NOTADB.
+// Not SQLite's 16-byte header, so every read fails with SQLITE_NOTADB.
 const garbage = 'this is not a sqlite database\n'.repeat(256)
 
 let directory = ''
@@ -69,7 +69,6 @@ const profile = (name: string) =>
     return dir
   })
 
-/** Builds the ledger owner over `spawn`; returns it and every lifecycle event it publishes. */
 const ledgerOwner = <R>(options: LedgerWorkerOptions<R>) =>
   Effect.gen(function* () {
     const context = yield* Layer.build(
@@ -86,7 +85,6 @@ const ledgerOwner = <R>(options: LedgerWorkerOptions<R>) =>
 const damagedBoot = () =>
   new WorkerRpcError({ code: 'database-damaged', message: 'The database worker operation failed.' })
 
-/** A worker client whose handshake settles as given and whose calls are recorded and answered by `answer`. */
 function fakeWorker(ready: 'ok' | 'damaged' | 'failed', answer: (call: DbWorkerCall) => unknown = () => null) {
   const calls: Array<DbWorkerCall> = []
   let shutdowns = 0
@@ -224,7 +222,6 @@ describe('LedgerWorker over a damaged ledger', () => {
           'ready',
         ])
         expect(published).toContainEqual({ _tag: 'WorkerReplaced' })
-        // The stable client now reaches the new worker.
         expect(yield* client.rpc['scan:active']()).toBeNull()
       }),
   )
@@ -313,8 +310,7 @@ describe('startup with a damaged ledger.db (real workers)', () => {
         })
         const { ledger, published } = yield* ledgerOwner({
           filename,
-          // The real worker, except that the rescan after a rebuild is recorded instead of reading this machine's
-          // session files.
+          // The rescan after a rebuild is recorded instead of reading this machine's session files.
           spawn: Effect.map(
             DbWorkerClient.make({ dbPath: filename, dataDir: dir, cacheDir: join(dir, 'cache') }, dbWorkerPath),
             (worker): LedgerWorkerClient => {
@@ -359,7 +355,6 @@ describe('startup with a damaged ledger.db (real workers)', () => {
         expect(yield* ledger.status).toEqual({ _tag: 'ready' })
         expect(yield* Effect.promise(() => readFile(result.backupFilename, 'utf8'))).toBe(garbage)
         expect(result.backupFilename).toMatch(/ledger\.db\.damaged-\d{8}T\d{6}Z$/)
-        // The damaged file held nothing readable to carry over.
         expect(result.carryOver.every(item => item.outcome === 'unreadable')).toBe(true)
         expect(yield* client.rpc['store:status']()).toMatchObject({ scanned: false })
         expect(published).toContainEqual({ _tag: 'WorkerReplaced' })

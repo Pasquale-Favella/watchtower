@@ -5,8 +5,7 @@ export { formatConverted, formatUsd } from '@/renderer/platform/lib/currency'
 import type { ModelTaskGroup } from '@watchtower/shared/schemas/renderer'
 export type { ModelTaskGroup }
 
-/** Task-category labels for the by-task lens (port of the pipeline's
- * `CATEGORY_LABELS`, which renderer code can't import directly). */
+/** Copy of the pipeline's `CATEGORY_LABELS`, which renderer code cannot import. */
 export const CATEGORY_LABELS: Record<string, string> = {
   coding: 'Coding',
   debugging: 'Debugging',
@@ -23,21 +22,18 @@ export const CATEGORY_LABELS: Record<string, string> = {
   general: 'General',
 }
 
-/** "Coding" for known categories, the raw value otherwise, "General" for null. */
+/** Unknown categories show raw; null shows "General". */
 export function categoryLabel(category: string | null | undefined): string {
   if (category === null || category === undefined) return 'General'
   return CATEGORY_LABELS[category] ?? category
 }
 
-/** An unpriced row per ADR 0010: zero cost AND zero savings — nothing was
- * billed and nothing was avoided, so the row is dimmed and its cost/saved
- * cells show as em dashes (token counts stay visible). */
+/** Nothing was billed and nothing was avoided (ADR 0010). */
 export function isUnpriced(row: { costUSD: number; savingsUSD: number }): boolean {
   return row.costUSD === 0 && row.savingsUSD === 0
 }
 
-/** Compact token/count formatting:
- * 1_842 → "1.8K", 184_000 → "184K", 1_200_000 → "1.2M". */
+/** 1_842 → "1.8K", 184_000 → "184K", 1_200_000 → "1.2M". */
 export function formatCompact(n: number): string {
   if (!Number.isFinite(n)) return '—'
   if (n === 0) return '0'
@@ -48,32 +44,26 @@ export function formatCompact(n: number): string {
   return `${trim(n / 1_000_000_000)}B`
 }
 
-// One decimal, but drop a trailing ".0" (184.0K → "184K", 1.2K stays "1.2K").
+// Drops a trailing ".0".
 function trim(v: number): string {
   const s = v.toFixed(1)
   return s.endsWith('.0') ? s.slice(0, -2) : s
 }
 
-/** "opencode" → "Opencode" — the muted provider tag naming a row's provider. */
 export function providerTitle(name: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1)
 }
 
-/** A row's cost is "estimated" when it has no live pricing entry, or when the
- * attributed cost diverges from a straight rate x displayed-token recompute.
- * The builder's rates already mirror override/alias resolution and the
- * context-window tier, so a residual gap here is expected when the bucket's
- * calls did not all price the same way: the fast-mode multiplier or the
- * 1-hour cache rate that `calculateCost` applies on top of the flat per-token
- * rates, or a bucket straddling a tier threshold, where the per-call tier
- * decision is averaged away by the per-bucket recompute. */
+/**
+ * Estimated without a live price, or when the cost diverges from rate x tokens. The rates already include overrides,
+ * aliases and the context tier, so a gap comes from calls priced differently: the fast-mode multiplier, the 1-hour
+ * cache rate, or a bucket straddling a tier threshold.
+ */
 export function isAuditEstimated(row: AuditRow): boolean {
   if (!row.rates) return true
   return Math.abs(row.cost.recomputedTotalUSD - row.attributedCostUSD) > 0.005
 }
 
-/** Groups by-task rows under their (provider, model), preserving the order
- * the builder produced (group by total model cost, rows by cost within). */
 export function groupTaskRows(rows: ModelReportRow[]): ModelTaskGroup[] {
   const groups = new Map<string, ModelTaskGroup>()
   for (const row of rows) {
@@ -91,7 +81,6 @@ export function groupTaskRows(rows: ModelReportRow[]): ModelTaskGroup[] {
   return [...groups.values()]
 }
 
-/** Sum a model group's rows for its lead row's totals. */
 export function sumGroup(group: ModelTaskGroup): { calls: number; costUSD: number; savingsUSD: number } {
   return {
     calls: group.rows.reduce((sum, row) => sum + row.calls, 0),

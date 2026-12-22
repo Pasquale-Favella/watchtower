@@ -1,11 +1,11 @@
 /** Budgets count serialized UTF-8 JSON bytes and records, not JavaScript heap size. */
-/** Largest JSON payload body the reader will reassemble and display. */
+/** Largest payload the reader reassembles and displays. */
 export const MAX_DISPLAY_PAYLOAD_BYTES = 8 * 1024 * 1024
-/** Maximum combined serialized payload size retained for one Conversation. */
+/** Per Conversation. */
 export const MAX_CACHED_PAYLOAD_BYTES = 16 * 1024 * 1024
-/** Maximum number of full payload records retained for one Conversation. */
+/** Per Conversation. */
 export const MAX_CACHED_PAYLOAD_ENTRIES = 16
-/** Recent evicted-key markers retained for explicit reload affordances. */
+/** Evicted-key markers kept so the reader can offer a reload. */
 export const MAX_RELEASED_PAYLOAD_MARKERS = 128
 
 export interface PayloadCacheEntry<Value> {
@@ -54,7 +54,7 @@ export function createPayloadCache<Value>(): PayloadCache<Value> {
   return { entries: new Map(), releasedKeys: new Set(), bytes: 0 }
 }
 
-/** Insert as most-recently-used; retain release markers so evictions stay visible. */
+/** Inserts as most recently used; release markers keep evictions visible. */
 export function rememberPayload<Value>(
   cache: PayloadCache<Value>,
   key: string,

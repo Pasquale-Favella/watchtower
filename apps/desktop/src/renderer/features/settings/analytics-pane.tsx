@@ -10,7 +10,6 @@ import { remoteData } from '@/renderer/platform/lib/remote'
 import { DEFAULT_PERIOD_OPTIONS } from '@/renderer/platform/lib/settings-constants'
 import { CADENCE_UI_OPTIONS } from '@/renderer/platform/lib/shell'
 
-/** Settings › Analytics: display currency, default period and source refresh. */
 export function AnalyticsPane(): React.JSX.Element {
   const {
     fdaNeeded,

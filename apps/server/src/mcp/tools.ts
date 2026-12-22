@@ -4,17 +4,13 @@ import * as Schema from 'effect/Schema'
 
 import type { LedgerMcpQueries } from './query-api.js'
 
-/** The lifetime default: when a tool is called without a `scope` argument it
- *  reports the whole ledger history, exactly like the UI's Lifetime period. */
 export const LIFETIME_SCOPE: OverviewScope = { period: 'lifetime' }
 
 export class LedgerToolInputError extends Schema.TaggedError<LedgerToolInputError>()('LedgerToolInputError', {
   message: Schema.String,
 }) {}
 
-/** One tool's Effect Schema is its argument validator and the source for its
- *  advertised JSON Schema. `run` decodes unknown protocol input before calling
- *  the typed implementation, including for direct callers and tests. */
+/** `run` decodes unknown input itself, so direct callers are validated too. */
 export interface LedgerToolDef {
   name: string
   description: string
@@ -35,7 +31,7 @@ function defineTool<S extends Schema.ConstraintDecoder<unknown>>(
     run: args => {
       const decoded = Schema.decodeUnknownResult(inputSchema)(args)
       if (decoded._tag === 'Failure') {
-        // Direct callers retain synchronous validation; the SDK maps this error.
+        // Thrown synchronously; the SDK maps this error.
         throw new LedgerToolInputError({
           message: `Invalid arguments for tool ${name}`,
         })

@@ -9,7 +9,7 @@ import { conversationSubmissionsAtom, updatePendingStartStoreAtom } from '../pen
 import type { PendingStartCommand } from '../pending-start/pending-start-state.js'
 import { isRejectedSubmission, submissionErrorMessage } from './submission-state.js'
 
-/** Delivery and recovery belong to the window, including when the composer changes route. */
+/** Owned by the window, so delivery survives a composer route change. */
 export const deliverConversationSubmission = Effect.fnUntraced(function* <E, R>(
   registry: AtomRegistry.AtomRegistry,
   command: PendingStartCommand,

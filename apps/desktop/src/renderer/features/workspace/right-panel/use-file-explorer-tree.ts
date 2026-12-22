@@ -15,7 +15,6 @@ const TREE_CSS = `
 type ExplorerTreeModel = ReturnType<typeof useFileTree>['model']
 type LoadDirectory = (path: string) => Promise<void>
 
-/** Applies the listed paths to the tree model without echoing selection events. */
 function syncExplorerPaths(
   model: ExplorerTreeModel,
   previous: readonly string[] | null,
@@ -38,7 +37,6 @@ function syncExplorerPaths(
   }
 }
 
-/** While `active`, expands every listed folder that may open automatically. */
 function expandAutoExpandableFolders(
   model: ExplorerTreeModel,
   entries: readonly string[],
@@ -53,7 +51,6 @@ function expandAutoExpandableFolders(
   }
 }
 
-/** Loads every ancestor folder of the selected file so the tree can reveal it. */
 function loadSelectionAncestors(
   selectedPath: string | null | undefined,
   loadDirectory: LoadDirectory,
@@ -67,7 +64,6 @@ function loadSelectionAncestors(
   for (let index = 1; index < parts.length; index++) void loadDirectory(parts.slice(0, index).join('/'))
 }
 
-/** Selects the file once it is listed, expands its folders and scrolls it into view without echoing selection events. */
 function revealExplorerSelection(
   model: ExplorerTreeModel,
   entries: readonly string[],
@@ -108,10 +104,7 @@ export interface FileExplorerTreeOptions {
   readonly onContextMenuOpen: (path: string) => void
 }
 
-/**
- * Owns the `@pierre/trees` model of the file explorer and keeps it in sync with the loaded listings,
- * the search query, expand-all, lazy folder loading and the selected file.
- */
+/** Owns the `@pierre/trees` model; syncing it must not echo selection events. */
 export function useFileExplorerTree(options: FileExplorerTreeOptions) {
   const { entries, query, expandAll, autoExpandable, loadDirectory, selectedPath, dragging, onOpenFile } = options
   const onContextMenuOpen = options.onContextMenuOpen

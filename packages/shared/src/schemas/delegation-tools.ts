@@ -12,12 +12,11 @@ import {
 import { agentAccessModeSchema } from './execution.js'
 
 /**
- * Tool surface of the `watchtower-orchestrator` MCP server. These schemas are both the argument validator and the
- * advertised JSON Schema (`Schema.toStandardJSONSchemaV1`), so the wire contract cannot drift from the decoder.
- * Keep descriptions terse: the model reads them on every turn.
+ * Each schema is both the validator and the advertised JSON Schema. Keep descriptions terse: the
+ * model reads them on every turn.
  */
 
-/** A settled result is returned in full up to the result cap, because the parent reads it through these tools. */
+/** The parent reads the result only through these tools, so it is returned in full. */
 export const DELEGATION_TOOL_SUMMARY_MAX_CHARS = DELEGATION_RESULT_MAX_CHARS
 export const DELEGATION_TOOL_LIST_MAX = 50
 export const DELEGATION_TOOL_CONNECTION_MAX = 32
@@ -25,7 +24,7 @@ export const DELEGATION_TOOL_MODEL_MAX = 20
 
 const idText = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(128))
 
-/** A connection and optional model. Sent as an object, or as a JSON string that decodes to the same object. */
+/** Accepts an object or a JSON string of it. */
 export const delegationToolTargetSchema = Schema.Struct({
   connection: idText.annotate({ description: 'Connection id from delegation_capabilities.' }),
   model: Schema.optionalKey(
@@ -150,7 +149,7 @@ export const delegationToolCapabilitiesInputSchema = Schema.Struct({
   ),
 })
 
-/** One delegation as the parent Run reads it. Bounded, and never a full transcript. */
+/** Never a full transcript. */
 export const delegationToolSummarySchema = Schema.Struct({
   id: Schema.String,
   childTaskId: Schema.String,
@@ -216,7 +215,7 @@ export const delegationToolCapabilitiesOutputSchema = Schema.Struct({
   ).check(Schema.isMaxLength(DELEGATION_TOOL_CONNECTION_MAX)),
 })
 
-/** Typed tool error. Returned as an MCP tool error result, never thrown past the transport. */
+/** Returned as an MCP tool error result, never thrown past the transport. */
 export const delegationToolErrorSchema = Schema.Struct({
   code: delegationErrorCodeSchema,
   message: Schema.String,

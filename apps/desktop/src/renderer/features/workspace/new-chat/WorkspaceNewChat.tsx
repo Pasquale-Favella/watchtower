@@ -74,7 +74,7 @@ type Props = {
   readonly coach?: {
     /** True while the first message is being created and admitted, so New chat cannot discard it mid-start. */
     readonly onStartingChange: (starting: boolean) => void
-    /** Replaces the generic new-chat heading and renders above the composer; its controls seed the composer. */
+    /** Replaces the generic heading above the composer; its controls seed the composer. */
     readonly Welcome: ComponentType<{ readonly onSeed: (prompt: string) => void; readonly disabled: boolean }>
   }
 }

@@ -34,7 +34,7 @@ const userActions = vi.hoisted(() => ({
   save: vi.fn(async () => ({ ok: true, path: 'skill/SKILL.md' })),
 }))
 
-// Server rendering observes the component tree. Capture the handlers before React drops them from the HTML.
+// Server rendering drops handlers from the HTML, so capture them here.
 vi.mock('@/renderer/components/ui/button.js', async importOriginal => {
   const actual = await importOriginal<typeof import('@/renderer/components/ui/button.js')>()
   return {
@@ -49,13 +49,13 @@ vi.mock('@/renderer/components/ui/button.js', async importOriginal => {
   }
 })
 
-// Toasts are not under test here, and Sonner schedules its dismissals with requestAnimationFrame, which Node lacks.
+// Sonner schedules dismissals with requestAnimationFrame, which Node lacks.
 vi.mock('sonner', async importOriginal => {
   const actual = await importOriginal<typeof import('sonner')>()
   return { ...actual, toast: Object.assign(vi.fn(), actual.toast, { dismiss: vi.fn(), error: vi.fn() }) }
 })
 
-// The confirm dialog renders inline so server rendering sees its copy and captures its confirm handler.
+// Rendered inline so server rendering sees its copy and confirm handler.
 vi.mock('@/renderer/components/ui/alert-dialog.js', () => {
   const block = ({ children }: { children?: ReactNode }) => createElement('div', null, children)
   return {
@@ -132,7 +132,7 @@ type WelcomeElement = ReactElement<{
   type?: string
 }>
 
-// CoachWelcome has no hooks, so its element tree can be walked to reach the starter buttons' handlers.
+// CoachWelcome has no hooks, so its element tree can be walked.
 function elementsWhere(node: ReactNode, match: (element: WelcomeElement) => boolean): WelcomeElement[] {
   const found: WelcomeElement[] = []
   const visit = (current: ReactNode): void => {

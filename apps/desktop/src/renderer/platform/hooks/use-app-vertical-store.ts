@@ -25,7 +25,7 @@ export function useAppVerticalStore(): {
   }
 }
 
-/** Synchronize the Atom-owned vertical and return route after Router commits navigation. */
+/** Runs after the Router commits navigation. */
 export function useSyncAppVerticalFromRoute(): void {
   const { pathname, search } = useRouterState({ select: state => state.location })
   const syncFromRoute = useAtomSet(syncAppVerticalFromRouteAtom)

@@ -7,10 +7,7 @@ import { Toggle } from '@/renderer/components/ui/toggle'
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/**
- * The chat column's header bar. Compose it from a `ChatHeaderBreadcrumb` (`ChatHeaderProject`, an optional
- * `ChatHeaderParentTask`, `ChatHeaderTitle`) and `ChatHeaderToggles` holding one `ChatHeaderToggle` per panel.
- */
+/** Holds a `ChatHeaderBreadcrumb` and a `ChatHeaderToggles`. */
 function ChatHeader({ className, children, ...props }: React.ComponentProps<'header'>) {
   return (
     <header
@@ -35,7 +32,6 @@ function ChatHeaderBreadcrumb({ className, ...props }: React.ComponentProps<'div
   )
 }
 
-/** The Project crumb and the separator after it. */
 function ChatHeaderProject({ children }: { readonly children: React.ReactNode }) {
   return (
     <>
@@ -50,7 +46,6 @@ function ChatHeaderProject({ children }: { readonly children: React.ReactNode })
   )
 }
 
-/** A crumb that opens the Task this chat was delegated from. */
 function ChatHeaderParentTask({ title, onOpen }: { readonly title: string; readonly onOpen: () => void }) {
   const label = `Open parent task: ${title}`
   return (
@@ -96,9 +91,8 @@ function ChatHeaderToggles({ className, ...props }: React.ComponentProps<'div'>)
 }
 
 /**
- * An icon toggle for one of the chat's panels; the tooltip shows its label and `hint`. Without `onToggle` it is
- * disabled. With `popover` it opens the surrounding `Popover` instead of calling `onToggle`; `controls` names
- * the panel it shows, which also exposes the pressed state as expanded.
+ * Disabled without `onToggle`. With `popover` it opens the surrounding `Popover` instead. `controls` names the panel
+ * and exposes the pressed state as expanded.
  */
 function ChatHeaderToggle({
   label,
@@ -147,7 +141,7 @@ function ChatHeaderToggle({
   )
 }
 
-/** A count badge on a `ChatHeaderToggle`; hidden at zero. */
+/** Hidden at zero. */
 function ChatHeaderToggleBadge({ count }: { readonly count: number }) {
   if (count <= 0) return null
   return (

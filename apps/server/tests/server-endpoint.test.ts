@@ -10,7 +10,6 @@ import type { ServerConnectionRole } from '../src/transport/tokens.js'
 
 const tokens = { app: 'app-token', panel: 'panel-token', beacon: 'beacon-token', host: 'host-token' }
 
-/** Opens a socket and settles with whether the server accepted it. */
 const attempt = (port: number, path: string, protocols: readonly string[]) =>
   Effect.callback<boolean>(resume => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`, [...protocols])
@@ -71,7 +70,8 @@ describe('the server endpoint (ADR 0060)', () => {
         socket.addEventListener('open', () => resume(Effect.succeed(undefined)))
       })
       yield* Scope.close(scope, Exit.void)
-      // Closing returns only because the connections were interrupted: they never end by themselves.
+      // Closing returns only because the connections were interrupted: they never end by
+      // themselves.
       expect(yield* Deferred.await(closed)).toBe(1001)
     }),
   )

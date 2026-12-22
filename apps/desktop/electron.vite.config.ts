@@ -9,7 +9,7 @@ import { reactCompilerBabelPlugin } from './react-compiler.config'
 
 const sourceAlias = { '@': resolve('src') }
 
-/** The Watchtower server (ADR 0060) is its own bundle: it ships beside the shell in out/server, which launches it. */
+/** The shell launches this bundle from out/server (ADR 0060). */
 function watchtowerServer(): Plugin {
   return {
     name: 'watchtower-server',
@@ -22,9 +22,7 @@ function watchtowerServer(): Plugin {
 export default defineConfig({
   main: {
     resolve: { alias: sourceAlias },
-    // Bundle the aligned Effect packages together, and the pure JavaScript
-    // libraries the shell loads as it starts. Loading their module graphs from
-    // node_modules delays the first window.
+    // Bundled because loading these module graphs from node_modules delays the first window.
     plugins: [
       externalizeDepsPlugin({
         exclude: [
@@ -60,14 +58,11 @@ export default defineConfig({
     resolve: {
       alias: sourceAlias
     },
-    // React Compiler memoizes renderer components and hooks at build time.
     plugins: [react({ babel: { plugins: [reactCompilerBabelPlugin] } }), tailwindcss()],
     worker: { format: 'es' },
     optimizeDeps: {
-      // The dev dependency scan starts from the pages only, and a worker module is not reachable from them. A package
-      // first imported inside a worker (the diff highlighter imports @pierre/diffs/worker) was then optimized when
-      // that worker started, and Vite reloaded the whole window: a blank screen on the first Diff open after the
-      // dependency cache was rebuilt. Scanning the workers too optimizes their packages before the window loads.
+      // The dev dependency scan does not reach workers from the pages. A package first imported inside a worker would
+      // be optimized when that worker starts, and Vite would then reload the whole window.
       entries: ['index.html', 'orb.html', 'orb-panel.html', '**/*.worker.ts'],
     },
     build: {
@@ -79,8 +74,6 @@ export default defineConfig({
             ? 'assets/pdfjs/[name][extname]'
             : 'assets/[name]-[hash][extname]'
         },
-        // Three pages: the full app, the floating background orb, and the
-        // orb's spend panel (its own window, so the orb never resizes).
         input: {
           index: resolve('src/renderer/index.html'),
           orb: resolve('src/renderer/orb.html'),

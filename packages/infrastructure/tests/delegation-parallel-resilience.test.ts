@@ -63,7 +63,6 @@ const capabilities: AgentCapabilities = {
   modes: [],
 }
 
-/** What a child does: one tool whose completion carries no error, then its review, then the end of its turn. */
 const childScript = (area: string): ReadonlyArray<AgentDriverEvent> => [
   { kind: 'turnStarted' },
   { kind: 'toolStarted', toolCallId: `${area}-tool`, name: 'Read', input: '{}' },
@@ -85,7 +84,6 @@ describe('parallel delegations', () => {
           const lifecycle: { coordinator?: DelegationCoordinator['Service'] } = {}
           let failedWrites = 0
 
-          /** A session that plays a script chosen from the prompt it is submitted. */
           const sessionFor = (runId: string, nativeSessionId = `native-${runId}`): AgentDriverSession => {
             const script = Deferred.makeUnsafe<ReadonlyArray<AgentDriverEvent>>()
             return {
@@ -122,8 +120,8 @@ describe('parallel delegations', () => {
             }
           }
 
-          // The frontend child's tool completion commits, but its answer is lost once, as when the worker is briefly
-          // unable to answer. The retry must read the committed event back and the Run must go on.
+          // The frontend child's tool completion commits, but its answer is lost once. The retry must read the
+          // committed event back.
           const flakyStore = Layer.effect(
             WorkspaceStore,
             Effect.map(WorkspaceStore, (store): WorkspaceStore['Service'] => ({
@@ -160,7 +158,6 @@ describe('parallel delegations', () => {
                       identity: { id: 'connection-1', driverId: 'test-driver', authentication: 'authenticated' },
                       discover: () => Effect.succeed(capabilities),
                       openSession: context => Effect.succeed(sessionFor(context.runId ?? 'unknown-run')),
-                      // A wake continues the parent's native session.
                       loadSession: (context, request) =>
                         Effect.succeed(sessionFor(context.runId ?? 'unknown-run', request.nativeSessionId)),
                       close: () => Effect.void,
@@ -217,7 +214,6 @@ describe('parallel delegations', () => {
           const coordinator = Context.get(context, DelegationCoordinator)
           lifecycle.coordinator = coordinator
 
-          /** Waits for the next Runs to finish, whatever their order. */
           const nextFinished = (count: number) =>
             Effect.forEach(Array.from({ length: count }), () => Queue.take(finished)).pipe(Effect.timeout('10 seconds'))
           const drainOutbox = Effect.scoped(
@@ -239,7 +235,6 @@ describe('parallel delegations', () => {
           yield* executionService.start(parentCommand)
           yield* Deferred.await(parentSubmitted).pipe(Effect.timeout('5 seconds'))
 
-          // The parent delegates both reviews at once, as two tool calls of one turn.
           const caller = {
             projectId: project.id,
             taskId: task.id,
@@ -275,7 +270,7 @@ describe('parallel delegations', () => {
             const snapshot = yield* store.readTaskSnapshot(item.childTaskId, 10)
             expect(snapshot.runs.map(run => run.status)).toEqual(['completed'])
           }
-          // Both settlements are owed to the parent, which is still in its turn: they wait in its queue.
+          // Both settlements wait in the queue of the parent, which is still in its turn.
           yield* drainOutbox
 
           yield* Deferred.succeed(releaseParent, undefined)

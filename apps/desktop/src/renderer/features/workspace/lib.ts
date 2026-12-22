@@ -13,7 +13,7 @@ export type WorkspaceCommandInput<Tag extends WorkspaceTag> = Omit<WorkspaceRequ
 
 export const workspaceQueryKey = (request: unknown): string => JSON.stringify(request)
 
-/** Pin subsequent pages to the first page's watermark; subscribe after that watermark once drained. */
+/** Pin later pages to the first page's watermark; subscribe after that watermark once drained. */
 export function nextConversationRequest(
   request: WorkspaceRequest<'workspace:readConversationPage'>,
   page: WorkspaceConversationPage,

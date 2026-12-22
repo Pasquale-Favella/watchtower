@@ -4,10 +4,6 @@ import {
   type DelegationStatus,
 } from '@watchtower/shared/schemas/delegation'
 
-/**
- * What a settlement other than `completed` means for the result, so the parent never has to guess from a bare status.
- * A cancelled Delegation owes no wake.
- */
 const OUTCOME: Partial<Record<DelegationStatus, string>> = {
   failed: 'The delegated agent failed before it finished, so its result below is partial at best.',
   interrupted: 'The delegated agent was stopped before it finished, so its result below is partial at best.',
@@ -16,8 +12,8 @@ const OUTCOME: Partial<Record<DelegationStatus, string>> = {
 }
 
 /**
- * The text of a delegation wake. The result is data from another agent, so the framing says so. The record is the
- * only input, so a wake never carries prompts or state beyond what the parent reads through its own tools.
+ * The result is data from another agent, so the text must frame it as such. Only the record is
+ * used, so a wake never carries prompts or other state.
  */
 export function delegationWakePrompt(
   record: Pick<DelegationRecord, 'id' | 'title' | 'status' | 'resultText' | 'resultTruncated'>,

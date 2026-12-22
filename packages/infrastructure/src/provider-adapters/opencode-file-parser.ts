@@ -20,12 +20,10 @@ import {
 } from './session-message.js'
 import type { ParsedProviderCall, ProviderScanContext, SessionParser, SessionSource } from './types.js'
 
-// OpenCode 1.1+ stores sessions as file-based JSON instead of a SQLite DB:
-//   storage/session/<projectID>/<sessionID>.json   session metadata
-//   storage/message/<sessionID>/<messageID>.json    one file per message
-//   storage/part/<messageID>/<partID>.json          one file per part
-// The message/part shape matches the SQLite layout, so the per-message build
-// logic is shared via buildAssistantCallResult.
+// OpenCode 1.1+ file layout:
+// storage/session/<projectID>/<sessionID>.json
+// storage/message/<sessionID>/<messageID>.json
+// storage/part/<messageID>/<partID>.json
 
 const createdAtSchema = Schema.optional(Schema.Union([Schema.Number, Schema.String]))
 const fileTimeSchema = Schema.Struct({ created: createdAtSchema })
@@ -37,9 +35,7 @@ const sessionMetaSchema = Schema.Struct({
   time: Schema.optional(fileTimeSchema),
 })
 
-// Keep only helper-consumed top-level fields. Nested vendor fields remain
-// unknown until the shared builder reads them, so an unrelated sibling cannot
-// invalidate an otherwise usable message.
+// Nested vendor fields stay unknown, so a malformed one that is never read cannot reject the message.
 const fileMessageSchema = Schema.Struct({
   id: Schema.optional(Schema.NullOr(Schema.String)),
   role: Schema.optional(Schema.Unknown),
@@ -196,9 +192,7 @@ function parseOpenCodeFileStream(
 
           const decodedData = decodeMessageValue(message, role)
           if (Result.isFailure(decodedData)) {
-            // Preserve the former admission point: malformed calls consumed
-            // their parts and claimed the key after the builder produced a
-            // call, then the shared extraction schema omitted them.
+            // A malformed call still reads its parts and claims its key.
             yield* readParts(dataDir, message.id)
             seenKeys.add(dedupKey)
             if (onUnparsedCall) yield* onUnparsedCall
@@ -229,8 +223,7 @@ function parseOpenCodeFileStream(
           const call = callResult.success
           if (!call) return Result.fail(undefined)
 
-          // Keep parity: only non-null calls claim their key, after pricing and
-          // all per-message parts have been consumed.
+          // Only a call that was built and priced claims its key.
           seenKeys.add(dedupKey)
           return Result.succeed(call)
         }),
@@ -251,8 +244,6 @@ export function createOpenCodeFileSessionParser(
   context?: ProviderScanContext,
 ): SessionParser {
   const activePricing = context?.pricing ?? pricing ?? captureScanPricing()
-  // Selected consumed-field failures are tallied before the parser emits a
-  // call; successful records still pass through the shared extraction schema.
   const parseStream: NonNullable<SessionParser['parseStream']> = onUnparsedCall =>
     parseOpenCodeFileStream(source, seenKeys, dataDir, providerName, activePricing, onUnparsedCall)
 

@@ -15,8 +15,8 @@ export interface ParentTaskLink {
 }
 
 /**
- * Reads the parent from the same Task listing as useDelegatedFrom, which also carries the parent's title. A second
- * Task detail query would compete with the selected Task's detail query, which is one slot per scope.
+ * Shares useDelegatedFrom's Task listing: a second Task detail query would compete with the selected Task's, which is
+ * one slot per scope.
  */
 export function useParentTaskLink(
   projectId: ProjectId | null,

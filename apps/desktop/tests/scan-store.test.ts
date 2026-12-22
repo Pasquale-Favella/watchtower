@@ -9,8 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createScanAtoms } from '../src/renderer/platform/atoms/scan-atoms.js'
 import { makeScanRpcTestClient, type ScanRpcTestOverrides } from './scan-rpc-test-helper.js'
 
-/** Stub the preload surface for the fetch wrappers' IPC-call sites. The real
- * preload exposes `platform` inside the `api` object (preload/index.ts). */
+/** The real preload exposes `platform` inside the `api` object. */
 function mockWindow(api: unknown, platform = 'win32'): void {
   ;(globalThis as { window?: unknown }).window = {
     api: { ...(api as Record<string, unknown>), platform },
@@ -45,7 +44,7 @@ const statusScanned = {
   },
 }
 
-/** A darwin zero-source scan — the macOS Full Disk Access signal (ADR 0015). */
+/** Zero sources on darwin is the macOS Full Disk Access signal (ADR 0015). */
 const statusEmptyDarwin = {
   scanned: true,
   metadata: {
@@ -289,7 +288,7 @@ describe('native scan lifecycle (ADR 0011)', () => {
     mockWindow({ getScanStatus: vi.fn(async () => ({ scanned: false })), getScanActive })
     await expect(run(atoms.rehydrateScanAtom)).resolves.toBe('unscanned')
     expect(registry.get(atoms.scanStateAtom).hydrated).toBe(false)
-    // Another window's first scan already running still shows here.
+    // Another window's running scan still shows here.
     expect(getScanActive).toHaveBeenCalled()
     expect(registry.get(atoms.scanStateAtom).scanning).toBe(true)
   })

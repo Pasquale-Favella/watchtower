@@ -2,10 +2,7 @@ import * as Effect from 'effect/Effect'
 import * as Queue from 'effect/Queue'
 import * as Stream from 'effect/Stream'
 
-/**
- * The window's focus events, for as long as the stream runs; the listener is removed when it stops. A window
- * without a DOM emits nothing.
- */
+/** Emits nothing in a window without a DOM. */
 export const windowFocusEvents: Stream.Stream<FocusEvent> = Stream.callback<FocusEvent>(queue =>
   typeof window === 'undefined'
     ? Effect.void

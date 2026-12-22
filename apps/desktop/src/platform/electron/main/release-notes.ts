@@ -1,11 +1,7 @@
 /**
- * Release metadata for the in-app updater (ADR 0048). electron-updater's GitHub provider returns the release
- * body as HTML (or, for other providers, markdown or an array of per-version notes). This module turns every
- * shape into capped plain text with light markdown, so the renderer can show it as text and never as HTML.
- *
- * What is kept: headings, lists, emphasis, inline and fenced code, and http(s)/mailto links. What is dropped:
- * every other tag with its attributes (including event handlers), script/style/embedded content, comments,
- * images (no remote fetches, ADR 0012), and links with any other scheme.
+ * Release bodies are untrusted: electron-updater's GitHub provider returns HTML, others markdown or an array of notes.
+ * Everything becomes capped plain text with light markdown, without images (no remote fetches, ADR 0012) and with
+ * http(s)/mailto links only (ADR 0048).
  */
 
 export const MAX_RELEASE_NOTES_LENGTH = 20_000
@@ -20,7 +16,6 @@ export interface ReleaseInfo {
 
 export const NO_RELEASE_INFO: ReleaseInfo = { releaseName: null, releaseNotes: null, releaseDate: null }
 
-/** The subset of electron-updater's UpdateInfo this module reads; every field is untrusted. */
 export interface RawReleaseInfo {
   readonly releaseName?: unknown
   readonly releaseNotes?: unknown
@@ -67,7 +62,7 @@ function markdownLink(text: string, href: string): string {
 
 const BLOCK_ELEMENTS = 'p|div|ul|ol|blockquote|table|tr|section|article|details|summary|hr'
 
-/** Whole elements whose content is never prose. An unclosed one swallows the rest of the document. */
+/** Content of these is never prose. An unclosed one swallows the rest of the document. */
 const DROPPED_ELEMENTS =
   /<(script|style|iframe|object|embed|template|noscript|svg|head|title)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi
 
@@ -117,16 +112,16 @@ function htmlToText(html: string): string {
     .replace(/<\/?(?:strong|b)\b[^>]*>/gi, '**')
     .replace(/<\/?(?:em|i)\b[^>]*>/gi, '*')
     .replace(/<\/?code\b[^>]*>/gi, '\x60')
-    // Every remaining tag goes with its attributes. An unterminated tag at the end is dropped as well.
+    // An unterminated tag at the end is dropped as well.
     .replace(/<\/?[a-zA-Z][^>]*(?:>|$)/g, '')
   return stripHtml(decodeEntities(text))
 }
 
-// A destination may hold one level of balanced parentheses, so a hostile one cannot hide behind its own ")".
+// Allows one level of balanced parentheses, so a hostile destination cannot hide behind its own ")".
 const MARKDOWN_IMAGE = /!\[((?:[^[\]\\\n]|\\[^\n]|\[[^[\]\n]*\])*)\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\]\n]*\])?/g
 const MARKDOWN_LINK = /\[([^\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))*)\)/g
 
-/** Markdown the renderer might otherwise follow: remote images and links with a non-web scheme. */
+/** Drops what the renderer might follow: remote images and links with a non-web scheme. */
 function neutralizeMarkdown(text: string): string {
   return text
     .replace(MARKDOWN_IMAGE, '$1')
@@ -155,16 +150,14 @@ function tidy(text: string): string {
 function cap(text: string, limit: number): string {
   if (text.length <= limit) return text
   let end = limit - 1
-  // Do not cut a surrogate pair in half.
   const last = text.charCodeAt(end - 1)
   if (last >= 0xd800 && last <= 0xdbff) end -= 1
   return text.slice(0, end).trimEnd() + '…'
 }
 
-/** One note body (HTML or markdown) as markdown-ish text; empty input yields ''. */
 export function sanitizeReleaseNote(note: unknown): string {
   if (typeof note !== 'string') return ''
-  // Bound the work done on an enormous payload before parsing it.
+  // Bound the work on an enormous payload before parsing it.
   const bounded = note.length > MAX_RELEASE_NOTES_LENGTH * 4 ? note.slice(0, MAX_RELEASE_NOTES_LENGTH * 4) : note
   return tidy(neutralizeMarkdown(htmlToText(bounded)))
 }
@@ -200,7 +193,6 @@ export function sanitizeReleaseName(releaseName: unknown): string | null {
   return name === '' ? null : cap(name, MAX_RELEASE_NAME_LENGTH)
 }
 
-/** ISO form of a feed date, or null when it is missing or not a date. */
 export function normalizeReleaseDate(releaseDate: unknown): string | null {
   if (typeof releaseDate !== 'string' && !(releaseDate instanceof Date)) return null
   const time = new Date(releaseDate).getTime()

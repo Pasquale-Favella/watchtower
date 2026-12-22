@@ -44,7 +44,6 @@ const VERTICALS = [
   { id: 'workspace', label: 'Workspace', icon: PanelsTopLeft },
 ] as const satisfies readonly { id: AppVertical; label: string; icon: typeof ChartNoAxesCombined }[]
 
-/** The sidebar-07 team switcher selects the application's active vertical. */
 function VerticalSwitcher() {
   const { vertical, switchVertical } = useAppVerticalStore()
   const { isMobile } = useSidebar()
@@ -136,7 +135,6 @@ function AnalyticsScopeCaption() {
   )
 }
 
-/** Footer utility row: a Settings icon button and the Update button to its right (stacked when the sidebar is collapsed). */
 function SidebarUtilityRow() {
   const { showSettings } = useSettingsDialogStore()
   const { isMobile, setOpenMobile } = useSidebar()

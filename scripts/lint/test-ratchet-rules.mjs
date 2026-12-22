@@ -3,12 +3,8 @@ import { relative } from 'node:path'
 
 import { importedEffectBindings, isRunCall } from './effect-rules.mjs'
 
-// ── Test ratchets (docs/agents/effect-services.md) ──
-// Each rule counts one pattern per test file and compares it with that file's
-// entry in test-ratchets.json. A file over its budget fails; a file under its
-// budget also fails until the budget is lowered, so the counts only go down.
-// Budgets are per file rather than one global total because ESLint caches and
-// lints files in parallel workers: a rule only ever sees one file.
+// A file under its budget also fails until the budget is lowered, so counts only go down. Budgets
+// are per file because ESLint caches and lints files in parallel, so a rule only ever sees one.
 
 export const TEST_RATCHET_BASELINE_PATH = new URL('./test-ratchets.json', import.meta.url)
 
@@ -16,14 +12,12 @@ const timerModules = new Set(['timers', 'node:timers', 'timers/promises', 'node:
 const timerExports = new Set(['setTimeout', 'setImmediate', 'scheduler'])
 const globalTimers = new Set(['setTimeout', 'setImmediate'])
 const timerHosts = new Set(['globalThis', 'global', 'window', 'timers'])
-/** Calls that hand control back for a while: timers, sleeps and spins. */
 const waitNames = new Set(['setTimeout', 'setImmediate', 'sleep', 'delay', 'yieldNow', 'wait'])
 
 function ratchetPath(context) {
   return relative(context.cwd, context.filename).replaceAll('\\', '/')
 }
 
-/** The shared ratchet: collect nodes, then compare their count with the file budget at Program:exit. */
 function ratchet(context, describe, visitors) {
   const baseline = context.options[0]?.baseline ?? {}
   const file = ratchetPath(context)
@@ -69,7 +63,6 @@ function ratchetMessages(advice) {
   }
 }
 
-/** Local names that refer to a timer export of node:timers or node:timers/promises. */
 function importedTimers(program) {
   const names = new Map()
   const namespaces = new Set()
@@ -87,7 +80,6 @@ function importedTimers(program) {
   return { names, namespaces }
 }
 
-/** A real-time timer call: global, globalThis.*, or imported from node:timers(/promises). */
 function isTimerCall(node, timers) {
   if (node.type !== 'CallExpression') return false
   const callee = node.callee
@@ -210,7 +202,6 @@ export const testRatchetPlugin = {
   },
 }
 
-/** The rule entries for eslint.config.mjs, each with its per-file budget from test-ratchets.json. */
 export function testRatchetRules(baselines = JSON.parse(readFileSync(TEST_RATCHET_BASELINE_PATH, 'utf8'))) {
   return Object.fromEntries(
     Object.keys(testRatchetPlugin.rules).map(rule => [

@@ -1,5 +1,3 @@
-// Public surface of the harnesses feature: other features import it only through this file.
-
 export { HarnessIcon } from './harness-icon'
 export { harnessLifecycleHandler } from './harness-lifecycle'
 export { type HarnessMaintenanceUpdateResult, updateHarnessEffect } from './harness-maintenance-atoms'

@@ -32,7 +32,7 @@ const setup = Effect.gen(function* () {
     taskRuns: runs,
     settleDelay: 0,
   })
-  /** A read tagged like a checkout's inspection reads, counting its refreshes: 0 at first, one more per refresh. */
+  /** Counts refreshes: 0 at first, one more per refresh. */
   const revisionAtom = Atom.family((checkoutKey: string) =>
     factory.withReactivity([CHECKOUT_INSPECTION_KEY, checkoutKey])(
       Atom.readable(get => Option.match(get.self<number>(), { onNone: () => 0, onSome: revision => revision + 1 })),

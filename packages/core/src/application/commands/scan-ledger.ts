@@ -8,8 +8,6 @@ import { type DeltaHandler, ScanSources } from '../../ports/ingestion.js'
 import { CommandRunner } from '../../ports/process.js'
 import { LedgerIngest } from '../../ports/repository.js'
 
-/** Port lifetime data through the worker's existing services. The worker owns
- * the scan fiber (scan:abort interrupts it) and supplies the progress callback. */
 export const scanLedger = Effect.fnUntraced(function* (
   options: { provider?: string } | undefined,
   emit: (progress: ScanProgress) => void,
@@ -18,8 +16,7 @@ export const scanLedger = Effect.fnUntraced(function* (
   const runner = yield* CommandRunner
   const gateway = yield* GatewayReports
   const sources = yield* ScanSources
-  // Cold scans must include history before the selected view period. Views
-  // apply Scope when reading, while scans always port epoch through now.
+  // Always scans from the epoch: the selected period applies only when reading.
   const range = { start: new Date(0), end: new Date(yield* Clock.currentTimeMillis) }
   const repoUrls = new Map<string, string | undefined>()
   const portIn: DeltaHandler = Effect.fnUntraced(function* (delta, pricing) {
@@ -27,7 +24,7 @@ export const scanLedger = Effect.fnUntraced(function* (
     const cwd = delta.cachedFile.canonicalCwd ?? delta.workingDirectory ?? delta.cachedFile.workingDirectory
     let repoUrl: string | undefined
     if (cwd) {
-      // Remember absent remotes as well, and never use the badge as identity.
+      // Absent remotes are remembered too, so they are not looked up again.
       if (!repoUrls.has(cwd)) {
         repoUrls.set(cwd, yield* getRepoUrlEffect(cwd).pipe(Effect.provideService(CommandRunner, runner)))
       }

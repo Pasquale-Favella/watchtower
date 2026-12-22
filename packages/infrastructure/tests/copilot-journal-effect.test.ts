@@ -135,8 +135,8 @@ describe('Copilot chat journal Effect parser', () => {
   })
 
   it('sums modelTotals into input without the cached part, plus cache reads and output', async () => {
-    // An agent-mode request makes one call per tool round; metadata holds only the
-    // LAST one. `modelTotals` sums every round, cache-inclusive input included.
+    // An agent-mode request makes one call per tool round: metadata holds only the last one, `modelTotals` sums them
+    // all with cache-inclusive input.
     const source = makeSource()
     const request = {
       requestId: 'totals',
@@ -156,7 +156,7 @@ describe('Copilot chat journal Effect parser', () => {
   })
 
   it('prices the request at copilotCredits when it carries GitHub’s figure', async () => {
-    // 1.5 credits = $0.015, exact, where the last-round prompt could not price it.
+    // 1.5 credits = $0.015.
     const source = makeSource()
     const request = {
       requestId: 'credits',

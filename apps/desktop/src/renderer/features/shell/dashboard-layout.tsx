@@ -4,9 +4,7 @@ import { StatusBar } from '@/renderer/features/shell/StatusBar'
 import { TopBar } from '@/renderer/features/shell/TopBar'
 import { motionClass } from '@/renderer/platform/lib/motion'
 
-/** The dashboard layout route (ADR 0014): the TopBar/scroll-region/StatusBar
- * strip around the seven section views. Settings is full-bleed (its own
- * header and nav rail) and skips this strip. */
+/** Settings is full-bleed and skips this strip (ADR 0014). */
 export function DashboardLayout() {
   return (
     <>

@@ -17,7 +17,7 @@ import {
   runCheckoutAction,
 } from './checkout-actions-atoms.js'
 
-/** One toast slot for stage, unstage and commit, so a repeated failure updates the visible toast. */
+/** One toast slot, so a repeated failure updates the visible toast. */
 const CHECKOUT_ACTION_TOAST_ID = 'workspace:checkout:action'
 
 function statusFailure(result: AsyncResult.AsyncResult<unknown, unknown>): string | null {
@@ -26,7 +26,6 @@ function statusFailure(result: AsyncResult.AsyncResult<unknown, unknown>): strin
   return cause instanceof Error ? cause.message : 'Could not read Git status.'
 }
 
-/** Resolves true once a change is confirmed; a failure shows the shared toast and resolves false. */
 function confirmed(change: Promise<unknown>): Promise<boolean> {
   return change.then(
     () => true,
@@ -41,10 +40,7 @@ function confirmed(change: Promise<unknown>): Promise<boolean> {
   )
 }
 
-/**
- * The checkout's Git status and the changes that stage, unstage and commit. `pending` is true while any change of this
- * checkout is in flight; a confirmed change refreshes the checkout.
- */
+/** `pending` is true while any change of this checkout is in flight. */
 export function useCheckoutActions(scope: CheckoutScope) {
   const registry = useContext(RegistryContext)
   const checkoutKey = checkoutInspectionKey(scope)

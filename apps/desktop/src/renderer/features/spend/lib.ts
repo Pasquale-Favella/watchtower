@@ -2,8 +2,7 @@ import type { SankeyLinkData, SankeyNodeData, SpendRow } from '@watchtower/share
 import type { SpendDayEntry, SpendFlow } from '@watchtower/shared/schemas/spend'
 export type { SankeyLinkData, SankeyNodeData, SpendRow }
 
-/** "all" or empty -> "All models"; otherwise each hyphen/space-split token is
- * title-cased (provider-label convention). */
+/** "all" or empty becomes "All models"; other tokens are title-cased. */
 export function providerLabel(provider: string): string {
   if (provider === 'all' || provider === '') return 'All models'
   return provider
@@ -13,17 +12,14 @@ export function providerLabel(provider: string): string {
     .join(' ')
 }
 
-/** Date-only key ("2026-07-11") rendered at local noon so the calendar day
- * never rolls across time zones. */
+/** Local noon keeps the calendar day of a date-only key in every time zone. */
 export function formatDayLabel(dateKey: string): string {
   const [year, month, day] = dateKey.split('-').map(Number)
   if (!year || !month || !day) return '—'
   return new Date(year, month - 1, day).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-/** Flatten the main-process daily payload into recharts stacked-bar rows plus
- * the ordered series list (total cost descending, ties by name) used both for
- * the Bars and the legend. */
+/** `series` is ordered by total cost descending, ties by name, for both bars and legend. */
 export function stackedRows(days: SpendDayEntry[]): { rows: SpendRow[]; series: string[] } {
   const totals = new Map<string, number>()
   for (const day of days) {
@@ -40,8 +36,6 @@ export function stackedRows(days: SpendDayEntry[]): { rows: SpendRow[]; series: 
   return { rows, series }
 }
 
-/** Convert the main-process SpendFlow into recharts' native Sankey input:
- * model nodes first, then project nodes, links referencing them by index. */
 export function sankeyData(flow: SpendFlow): { nodes: SankeyNodeData[]; links: SankeyLinkData[] } {
   const nodes: SankeyNodeData[] = [
     ...flow.models.map(node => ({ name: node.label, kind: 'model' as const })),

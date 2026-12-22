@@ -1,11 +1,6 @@
 import type { HarnessSpec } from './types.js'
 
-/**
- * Goose — Block's coding agent. Speaks ACP with its own binary
- * (`goose acp`); the same executable is both the PATH probe and the spawn
- * target. Launch command verified from the official ACP registry (agent id
- * `goose`).
- */
+/** Launch command from the official ACP registry (agent id `goose`). */
 const goose: HarnessSpec = {
   kind: 'goose',
   displayName: 'Goose',

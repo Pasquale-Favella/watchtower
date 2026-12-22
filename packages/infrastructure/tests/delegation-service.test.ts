@@ -75,7 +75,6 @@ const request = (overrides: Partial<StartDelegationRequest> = {}): StartDelegati
   ...overrides,
 })
 
-/** Drives a Run through claim and acceptance, the path the execution service takes before a Run is live. */
 const acceptRun = (store: WorkspaceStore['Service'], command: BeginRunCommand) =>
   Effect.gen(function* () {
     yield* store.beginRun(command)
@@ -94,14 +93,9 @@ interface HarnessOptions {
   readonly settleChildOnLaunch?: boolean
   /** Cancels each new delegation right after it is created and before its child is launched. */
   readonly cancelAfterCreate?: boolean
-  /** Replaces store operations, such as a read that returns an older record. */
   readonly wrapStore?: (store: WorkspaceStore['Service']) => WorkspaceStore['Service']
 }
 
-/**
- * The real delegation services over a real SQLite store. The execution service is a recording stub that accepts each
- * child Run, so children stay live until a test settles them.
- */
 function buildHarness(options: HarnessOptions = {}) {
   const starts: Array<BeginRunCommand> = []
   const interrupts: Array<string> = []
@@ -217,7 +211,6 @@ function buildHarness(options: HarnessOptions = {}) {
 
 type Built = ReturnType<typeof buildHarness>
 
-/** Opens the store and seeds a live parent Run, which the start path requires. */
 async function openParent(built: Built, isCoach = false) {
   const store = await built.runtime.runPromise(WorkspaceStore)
   const service = await built.runtime.runPromise(DelegationService)
@@ -447,7 +440,6 @@ describe('DelegationService', () => {
       const record = await built.runtime.runPromise(store.getDelegation(settled.delegationId))
       expect(record).toMatchObject({ childRunId: second?.runId, parentRunId: parentCommand.runId, wake: 'always' })
 
-      // A retried send with the same key does not launch a third Run.
       await built.runtime.runPromise(
         service.send(parentCaller, settled.delegationId, { message: 'Now fix them', clientRequestId: 'follow-1' }),
       )

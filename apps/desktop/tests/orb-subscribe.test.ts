@@ -32,7 +32,6 @@ import { runRoleLifecycle } from '../src/renderer/platform/lib/rpc-events.js'
 let registry: AtomRegistry.AtomRegistry
 const placement = { expanded: false, peek: false, horizontal: 'left', vertical: 'top' } satisfies OrbPlacement
 
-/** The renderer API exposes only the versioned RPC transport and runtime metadata. */
 function orbWindow() {
   const storage = new Map<string, string>()
   const events = new Map<string, (event: unknown) => void>()

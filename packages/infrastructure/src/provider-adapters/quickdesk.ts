@@ -148,7 +148,6 @@ function nonNegativeNumber(value: unknown): number | undefined {
   return number !== undefined && number >= 0 ? number : undefined
 }
 
-/** The Quick home for a factory: its explicit override, else the pinned or configured record's. */
 function resolveQuickworkHome(
   quickworkHomeOverride: string | undefined,
   paths: AppPaths | undefined,
@@ -474,7 +473,7 @@ const allMetricSessionIds = Effect.fnUntraced(function* (
   return ids
 })
 
-/** Lazy decoded reads shared only by the current scan's parsers. */
+/** Shared only by the parsers of the current scan. */
 export const createQuickdeskScanData = Effect.fnUntraced(function* (): Effect.fn.Return<QuickdeskScanData> {
   const metrics = yield* Cache.make({
     capacity: Infinity,

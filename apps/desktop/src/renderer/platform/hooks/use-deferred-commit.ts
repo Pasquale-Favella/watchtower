@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 
 /**
- * Holds the latest value of a stream of changes and reports it once, after the changes have rested for `delayMs`.
- * `flush` reports it now; `cancel` drops it. Unmounting flushes, so a pending change is finished, not lost.
- * `schedule`, `flush` and `cancel` are stable and meant for event handlers.
+ * Reports once, after the changes have rested for `delayMs`. Unmounting flushes, so a pending change is not lost. The
+ * returned functions are stable and meant for event handlers.
  */
 export function useDeferredCommit<Value>(
   onCommit: (value: Value) => void,
@@ -13,7 +12,7 @@ export function useDeferredCommit<Value>(
   readonly flush: () => void
   readonly cancel: () => void
 } {
-  // Handlers and the timer call the latest callback; it is written before any passive Effect or unmount cleanup runs.
+  // Written before any passive Effect or unmount cleanup runs, so they call the latest callback.
   const latest = useRef(onCommit)
   useLayoutEffect(() => {
     latest.current = onCommit

@@ -3,7 +3,6 @@ import * as React from 'react'
 
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** A centred placeholder for a region with nothing to show yet: loading, empty or failed. */
 function Empty({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div

@@ -83,7 +83,7 @@ const DIFF_CSS = `${REVIEW_CODE_CSS}
 const CODE_THEMES = { light: 'github-light', dark: 'github-dark' } as const
 const ITEM_METRICS = { diffHeaderHeight: 32, hunkSeparatorHeight: 24, spacing: 0, paddingTop: 0, paddingBottom: 8 }
 const VIEW_LAYOUT = { paddingTop: 0, paddingBottom: 0, gap: 0 }
-/** The next batch of patches is requested while the end of the list is still this far below the view. */
+/** How far below the view the end of the list may be when the next batch of patches is requested. */
 const LOAD_AHEAD_MARGIN = '600px'
 
 type DiffViewOptions = CodeViewProps<ReviewAnnotationGroup, undefined>['options']
@@ -99,9 +99,8 @@ function appendAnnotation(
 }
 
 /**
- * The continuous diff. The code view re-lays out whenever its items, options or slot renderers change identity, so
- * those are memoized on what they show and every callback the parent passes must be stable: a parent render that
- * changes nothing here (a keystroke in the composer, an agent event) then skips this whole subtree.
+ * The code view re-lays out whenever its items, options or slot renderers change identity: memoize those, and keep
+ * every callback passed here stable.
  */
 export const DiffReviewCodeView = memo(function DiffReviewCodeView(props: Props): React.JSX.Element {
   return (
@@ -416,7 +415,7 @@ function DiffReviewContent({ viewerRef, ...props }: Props): React.JSX.Element {
       )}
       <ContextMenu>
         <ContextMenuTrigger
-          // The diff stays selectable: the trigger's default select-none is for menu-only areas.
+          // The trigger's default select-none is for menu-only areas; the diff stays selectable.
           className="select-auto"
           render={
             <div
@@ -515,7 +514,6 @@ function DiffReviewContent({ viewerRef, ...props }: Props): React.JSX.Element {
   )
 }
 
-/** Notes after a file name: a failed read to retry, truncation, limited context, binary or whitespace-only changes. */
 function DiffFileNotes({
   file,
   state,
@@ -556,7 +554,6 @@ function DiffFileNotes({
   )
 }
 
-/** Change counts, copy path and reference-in-prompt for one file header. */
 function DiffFileActions({
   file,
   onReferencePath,

@@ -1,14 +1,12 @@
 /**
- * Reply links: a Markdown link naming one assistant turn (an Agent Run) of a chat, put at the start of a message that
- * answers it. The composer and the sent message show it as a chip; the agent reads a note naming the turn and how it
- * began. Like a chat link it carries identity only, and the turn's text is never copied into the prompt (ADR 0056).
+ * Names one assistant turn. The link carries identity only; the turn's text is never copied into
+ * the prompt (ADR 0056).
  */
 
 export const REPLY_LINK_SCHEME = 'watchtower-reply'
 const REPLY_LINK_PREFIX = `${REPLY_LINK_SCHEME}://`
-/** The opening a reply chip shows and the agent's note quotes. */
 export const REPLY_LABEL_MAX = 80
-/** Replies one message can carry into the agent's note; more stay plain links in the text. */
+/** Replies listed in the agent's note; more stay plain links in the text. */
 const MAX_REPLIES = 5
 
 export interface ReplyLinkTarget {
@@ -17,7 +15,7 @@ export interface ReplyLinkTarget {
   readonly runId: string
 }
 
-/** Ids are opaque; each one is percent-encoded so a slash or colon inside it cannot split the path. */
+/** Ids are opaque: encoded so a slash or colon inside one cannot split the path. */
 const encodeSegment = (value: string) =>
   encodeURIComponent(value).replace(/[!'()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)
 
@@ -26,8 +24,8 @@ export function replyLinkHref(target: ReplyLinkTarget): string {
 }
 
 /**
- * The chip label: how the response begins, on one line, without Markdown markers or the brackets and backslashes that
- * would end or escape a Markdown label, cut to REPLY_LABEL_MAX characters.
+ * Drops Markdown markers and the brackets and backslashes that would end or escape a Markdown
+ * label.
  */
 export function replyLinkLabel(text: string): string {
   const flat = text
@@ -44,7 +42,7 @@ export function replyLinkLabel(text: string): string {
     .trimEnd()}…`
 }
 
-/** The composer token for a reply, followed by the space every chip needs. */
+/** With the trailing space every composer chip needs. */
 export function replyLinkToken(opening: string, target: ReplyLinkTarget): string {
   return `[${replyLinkLabel(opening)}](${replyLinkHref(target)}) `
 }
@@ -52,7 +50,6 @@ export function replyLinkToken(opening: string, target: ReplyLinkTarget): string
 const SEGMENT = '[A-Za-z0-9._~%-]+'
 const HREF_PATTERN = new RegExp(`^${REPLY_LINK_SCHEME}://(${SEGMENT})/(${SEGMENT})/(${SEGMENT})/?$`)
 
-/** The turn a reply link names, or null for any other destination. A malformed encoding is not a reply link. */
 export function parseReplyLinkHref(href: string): ReplyLinkTarget | null {
   const match = HREF_PATTERN.exec(href.trim())
   if (!match?.[1] || !match[2] || !match[3]) return null
@@ -76,7 +73,6 @@ export interface ReplyLinkMatch extends ReplyLinkTarget {
 
 const LINK_PATTERN = /\[((?:\\.|[^\]\\\n]){0,512})\]\((watchtower-reply:\/\/[^\s)]{1,900})\)/g
 
-/** Every reply link in Markdown text, in order. */
 export function findReplyLinks(text: string): readonly ReplyLinkMatch[] {
   if (!text.includes(REPLY_LINK_PREFIX)) return []
   const matches: ReplyLinkMatch[] = []
@@ -95,7 +91,7 @@ export function findReplyLinks(text: string): readonly ReplyLinkMatch[] {
   return matches
 }
 
-/** Removes every reply link, and the space after it, from a draft. */
+/** Also removes the space after each link. */
 export function withoutReplyLinks(text: string): string {
   let result = ''
   let cursor = 0
@@ -110,10 +106,7 @@ export function withoutReplyLinks(text: string): string {
 const attribute = (value: string) =>
   value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
-/**
- * Appends the note an agent reads for a message that replies to earlier turns: which turn, and how it began. The link
- * stays in the text, so the stored message keeps its chip; only the text the agent receives gains the note.
- */
+/** Only the text the agent receives gains the note; the stored message keeps its chip. */
 export function withReplyContext(prompt: string, conversationId: string): string {
   const seen = new Set<string>()
   const replies = findReplyLinks(prompt).filter(link => {

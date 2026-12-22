@@ -1,19 +1,12 @@
-// Ensures the Electron binary is present after `pnpm install`.
-//
-// Electron downloads its ~100 MB binary via its own postinstall script.
-// In corporate/proxied environments (Zscaler etc.) that download can be
-// interrupted or silently skipped, leaving `node_modules/electron/dist`
-// missing — which makes `pnpm dev` fail with "Error: Electron uninstall".
-// This script runs after every install and re-runs Electron's installer
-// whenever the binary is missing. It is a no-op (and instant) when the
-// binary is already present.
+// Corporate proxies can interrupt or silently skip Electron's postinstall download, leaving
+// `node_modules/electron/dist` missing. Runs after every install and downloads it again only when missing.
 'use strict'
 
 const { existsSync, readFileSync } = require('fs')
 const { dirname, join } = require('path')
 const { execSync } = require('child_process')
 
-// Resolved through Node so the workspace's hoisted node_modules is found from apps/desktop.
+// Resolved through Node to find the workspace's hoisted node_modules.
 const electronDir = dirname(require.resolve('electron/package.json'))
 const pathFile = join(electronDir, 'path.txt')
 const distDir = join(electronDir, 'dist')

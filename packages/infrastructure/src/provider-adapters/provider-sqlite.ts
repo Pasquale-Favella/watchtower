@@ -5,17 +5,12 @@ import type * as Scope from 'effect/Scope'
 
 import { isSqliteBusyError, openDatabase, type SqliteDatabase } from '../ingestion/sqlite.js'
 
-/// Shared database access for the providers that read a tool's SQLite store.
-/// Each adapter builds one handle with `makeProviderSqlite(provider)` and keeps
-/// its own control flow (when to close early, which failures to swallow); this
-/// module owns only opening, reading and closing, and the error they fail with.
-
 type Row = Record<string, unknown>
 
 export class ProviderDatabaseError extends Schema.TaggedError<ProviderDatabaseError>()('ProviderDatabaseError', {
   provider: Schema.String,
   operation: Schema.Literals(['open', 'read', 'close']),
-  /// The SQLite result code of the underlying error, when the driver gave one.
+  // SQLite result code, when the driver gave one.
   code: Schema.optional(Schema.String),
   errcode: Schema.optional(Schema.Number),
   cause: Schema.Defect(),
@@ -27,8 +22,7 @@ export class ProviderDatabaseError extends Schema.TaggedError<ProviderDatabaseEr
 
 export type ProviderDatabaseOperation = ProviderDatabaseError['operation']
 
-/// A connection that may be closed early on the success path and again by its
-/// scope's finalizer; `closeOwned` closes it once.
+// May be closed early and again by its scope's finalizer; `closeOwned` closes it once.
 export type OwnedDatabase = { readonly db: SqliteDatabase; closed: boolean }
 
 export function toError(cause: unknown): Error {
@@ -42,18 +36,9 @@ export function isProviderDatabaseError(
   return value instanceof ProviderDatabaseError && (operation === undefined || value.operation === operation)
 }
 
-/// Whether a table exists AND can be read, from a COMPLETE statement the caller
-/// supplied. It takes a finished statement rather than a table name so no name
-/// is in scope to be concatenated into a query.
-///
-/// A `SELECT 1 … LIMIT 1` rather than a bare `sqlite_master` lookup, for two
-/// reasons: a table can be listed while its btree is corrupt, and one row costs
-/// the same on an empty table and a multi-million-row one, which
-/// `SELECT COUNT(*)` does not.
-///
-/// A locked DB is not an empty one. Swallowing the busy error here would mark a
-/// live-but-busy schema as absent, so the whole scan for the file would be
-/// recorded as an empty (fully scanned) period — hence the re-throw.
+// Takes a complete statement, never a table name to splice into SQL. Selecting a row also catches a listed table
+// with a corrupt btree.
+// A busy error is thrown again: treating a locked database as empty would record the period as scanned.
 export function tableIsReadable(db: SqliteDatabase, statement: string): boolean {
   try {
     db.query<{ one: number }>(statement)
@@ -66,26 +51,21 @@ export function tableIsReadable(db: SqliteDatabase, statement: string): boolean 
 
 export interface ProviderSqlite {
   readonly provider: string
-  /// The tagged error for `operation`, keeping the original exception as its cause.
   readonly error: (operation: ProviderDatabaseOperation, cause: unknown) => ProviderDatabaseError
-  /// Opens the file read-only (`openDatabase`); the caller closes it.
+  // Read-only; the caller must close it.
   readonly open: (path: string) => Effect.Effect<SqliteDatabase, ProviderDatabaseError>
   readonly close: (db: SqliteDatabase) => Effect.Effect<void, ProviderDatabaseError>
   readonly openOwned: (path: string) => Effect.Effect<OwnedDatabase, ProviderDatabaseError>
-  /// Closes an owned connection once; later calls succeed without touching it.
   readonly closeOwned: (owned: OwnedDatabase) => Effect.Effect<void, ProviderDatabaseError>
-  /// Opens an owned connection whose scope closes it if the caller has not. A
-  /// close failure in that finalizer is a defect: callers that need to see it
-  /// close explicitly with `closeOwned` first.
+  // A close failure in the scope finalizer is a defect: call `closeOwned` first to handle it.
   readonly acquire: (path: string) => Effect.Effect<OwnedDatabase, ProviderDatabaseError, Scope.Scope>
-  /// Runs a synchronous read, failing with a `read` error when it throws.
   readonly read: <A>(evaluate: () => A) => Effect.Effect<A, ProviderDatabaseError>
   readonly query: <A extends Row = Row>(
     db: SqliteDatabase,
     sql: string,
     params?: ReadonlyArray<unknown>,
   ) => Effect.Effect<A[], ProviderDatabaseError>
-  /// Queries and keeps the rows that decode with `schema`, dropping the rest.
+  // Rows that do not decode are dropped.
   readonly rows: <S extends Schema.Decoder<unknown>>(
     schema: S,
   ) => (
@@ -93,13 +73,10 @@ export interface ProviderSqlite {
     sql: string,
     params?: ReadonlyArray<unknown>,
   ) => Effect.Effect<Array<S['Type']>, ProviderDatabaseError>
-  /// Whether every probe runs, each a COMPLETE statement such as
-  /// `SELECT 1 FROM sessions WHERE 0` (never a table name spliced into SQL).
-  /// Any failure, a busy database included, reads as `false`; use
-  /// `tableIsReadable` where a busy database must surface.
+  // Probes are complete statements. Any failure reads as `false`, a busy database included; use `tableIsReadable`
+  // when that must surface.
   readonly hasTables: (db: SqliteDatabase, probes: ReadonlyArray<string>) => Effect.Effect<boolean>
-  /// Opens `path`, runs `read` and closes it. A read failure wins over a close
-  /// failure; a close failure after a successful read fails the effect.
+  // A read failure wins over a close failure.
   readonly withDatabase: <A>(path: string, read: (db: SqliteDatabase) => A) => Effect.Effect<A, ProviderDatabaseError>
 }
 

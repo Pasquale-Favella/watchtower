@@ -73,7 +73,6 @@ function FailureMarker({ count }: { readonly count: number }): React.JSX.Element
   )
 }
 
-/** One agent call, with literal input/output and explicit native metadata. */
 export function ToolRow({
   tool,
   animateRunning = true,

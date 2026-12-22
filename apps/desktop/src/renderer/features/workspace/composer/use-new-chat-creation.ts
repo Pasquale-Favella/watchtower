@@ -10,13 +10,13 @@ type NewChatCreationInput = Pick<
   NewChatCreationDeps,
   'attachments' | 'reviewComments' | 'resources' | 'draftRef' | 'draft' | 'currentProject' | 'onStarted'
 > & {
-  /** A Coach chat: created in the Coach Project, with no panels to hand over, and told when its start is in flight. */
+  /** A Coach chat has no panels to hand over, and is told when its start is in flight. */
   readonly coach: { readonly onStartingChange: (starting: boolean) => void } | undefined
 }
 
 /**
- * A new chat's first send. One creation runs at a time: `creating` until its Task exists, then `starting` until its
- * first Run is admitted. A failed creation keeps its `intent` for `retry`, which reuses the same command ids.
+ * `creating` until the Task exists, then `starting` until its first Run is admitted. A failed creation keeps its
+ * `intent`, so `retry` reuses the same command ids.
  */
 export function useNewChatCreation({ coach, ...input }: NewChatCreationInput) {
   const [intent, setIntent] = useState<CreationIntent | null>(null)

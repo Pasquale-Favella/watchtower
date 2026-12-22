@@ -4,10 +4,9 @@ import { harnessArgumentsSchema } from './harness-connections.js'
 import type { HarnessDriver } from './harness-drivers.js'
 
 /**
- * Per-driver Harness Instance configuration (ADR 0049). Each driver declares the `config` fields it accepts as
- * a Schema struct whose keys carry a `harnessSettingsForm` annotation, so the Providers page renders the form
- * from the schema. Secret fields (`secret: true`) are stored as safeStorage ciphertext in main, shown to the
- * renderer as `{ redacted: true }` and accepted back either as a new plaintext value or as that marker.
+ * The settings form is rendered from the `harnessSettingsForm` annotations. Secret fields are
+ * ciphertext in main and `{ redacted: true }` in the renderer, which sends back a new value or that
+ * marker (ADR 0049).
  */
 
 export const HARNESS_SETTINGS_LIMITS = {
@@ -39,7 +38,7 @@ export const harnessDisplayNameSchema = harnessBoundedTextSchema(HARNESS_SETTING
 export const harnessAccentColorSchema = Schema.String.check(
   Schema.makeFilter((value: string) => /^#[0-9a-fA-F]{6}$/.test(value) || 'Must be a #rrggbb colour.'),
 )
-/** Absolute path or `~`-prefixed path; main expands `~` and validates the file at detection time. */
+/** Absolute or `~`-prefixed; main expands and validates it at detection time. */
 export const harnessBinaryPathSchema = harnessBoundedTextSchema(HARNESS_SETTINGS_LIMITS.binaryPath)
 export const harnessLaunchArgsSchema = harnessArgumentsSchema
 export const harnessModelSlugSchema = harnessBoundedTextSchema(HARNESS_SETTINGS_LIMITS.modelSlug)
@@ -68,15 +67,13 @@ export const harnessEncryptedValueSchema = Schema.Struct({
 })
 export const harnessRedactedValueSchema = Schema.Struct({ redacted: Schema.Literal(true) })
 export const HARNESS_REDACTED_VALUE = { redacted: true } as const
-/** A plaintext secret on its way to main. Only the write request carries it. */
+/** Plaintext: only the write request to main carries it. */
 export const harnessSecretValueSchema = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(HARNESS_SETTINGS_LIMITS.secretValue),
   noNul,
 )
 export const harnessSecretInputSchema = Schema.Union([harnessSecretValueSchema, harnessRedactedValueSchema])
-
-// ── Form annotations ─────────────────────────────────────────────────────────
 
 export type HarnessSettingsFormControl = 'text' | 'password' | 'select' | 'switch' | 'textarea' | 'args'
 
@@ -85,24 +82,20 @@ export interface HarnessSettingsFormOption {
   readonly label: string
 }
 
-/** How the Providers page renders one config field. */
 export interface HarnessSettingsFormAnnotation {
   readonly control: HarnessSettingsFormControl
   readonly label: string
   readonly description?: string | undefined
   readonly placeholder?: string | undefined
-  /** Ascending render order within the driver's form. */
   readonly order: number
-  /** Kept in config but not rendered by the generic form (model preferences, wizard-owned fields). */
+  /** Kept in config but not rendered by the generic form. */
   readonly hidden?: boolean | undefined
   /** `omit` removes the key when the field is emptied; `persist` keeps an explicit empty choice. */
   readonly clearWhenEmpty?: 'omit' | 'persist' | undefined
-  /** Encrypted at rest and redacted on every read (control is then `password`). */
+  /** Encrypted at rest and redacted on every read. */
   readonly secret?: boolean | undefined
   readonly options?: ReadonlyArray<HarnessSettingsFormOption> | undefined
 }
-
-// ── Field value schemas ──────────────────────────────────────────────────────
 
 export const ANTIGRAVITY_AUTH_METHODS = [
   { value: 'oauth-personal', label: 'Google account' },
@@ -137,13 +130,13 @@ const gcpLocationSchema = harnessBoundedTextSchema(HARNESS_SETTINGS_LIMITS.gcpLo
 const authMethodIdSchema = harnessBoundedTextSchema(HARNESS_SETTINGS_LIMITS.authMethodId)
 
 /**
- * Every config key any driver accepts, unannotated. `secret` is the representation of secret fields:
- * ciphertext (stored), redaction marker (view) or plaintext-or-marker (input).
+ * `secret` is how secret fields look in this variant: ciphertext, redaction marker, or
+ * plaintext-or-marker.
  */
 export const harnessConfigFields = <S extends Schema.Top>(secret: S) => ({
   binaryPath: Schema.optionalKey(harnessBinaryPathSchema),
   launchArgs: Schema.optionalKey(harnessLaunchArgsSchema),
-  /** Claude: CLAUDE_CONFIG_DIR. Codex: CODEX_HOME. */
+  /** CLAUDE_CONFIG_DIR for Claude, CODEX_HOME for Codex. */
   homePath: Schema.optionalKey(harnessBinaryPathSchema),
   authMethod: Schema.optionalKey(antigravityAuthMethodSchema),
   apiKey: Schema.optionalKey(secret),
@@ -168,8 +161,6 @@ export type HarnessInstanceConfigView = typeof harnessInstanceConfigViewSchema.T
 export const harnessInstanceConfigInputSchema = Schema.Struct(harnessConfigFields(harnessSecretInputSchema))
 export type HarnessInstanceConfigInput = typeof harnessInstanceConfigInputSchema.Type
 export type HarnessConfigKey = keyof StoredHarnessInstanceConfig
-
-// ── Per-driver form schemas ──────────────────────────────────────────────────
 
 const field = <S extends Schema.Top>(schema: S, form: HarnessSettingsFormAnnotation) =>
   Schema.optionalKey(schema).annotateKey({ harnessSettingsForm: form })
@@ -339,7 +330,6 @@ export const acpRegistryConfigSchema = Schema.Struct({
   ...modelPreferenceFields,
 })
 
-/** Renderer-view form schema per driver (secret fields typed as the redaction marker). */
 export const HARNESS_DRIVER_CONFIG_SCHEMAS = {
   claude: claudeConfigSchema,
   codex: codexConfigSchema,
@@ -363,8 +353,7 @@ export interface HarnessConfigFormField extends HarnessSettingsFormAnnotation {
   readonly key: HarnessConfigKey
 }
 
-/** The driver's config keys with their form annotations, in render order. Hidden fields are included;
- *  callers filter on `hidden`. */
+/** In render order. Includes hidden fields; callers filter on `hidden`. */
 export function harnessConfigFormFields(driver: HarnessDriver): ReadonlyArray<HarnessConfigFormField> {
   const fields: Readonly<Record<string, Schema.Top>> = HARNESS_DRIVER_CONFIG_SCHEMAS[driver].fields
   return Object.entries(fields)
@@ -377,17 +366,15 @@ export function harnessConfigFormFields(driver: HarnessDriver): ReadonlyArray<Ha
     .sort((left, right) => left.order - right.order)
 }
 
-/** Config keys the driver accepts. Anything else is dropped when a config is stored. */
+/** Any other key is dropped when a config is stored. */
 export function harnessConfigKeys(driver: HarnessDriver): ReadonlyArray<HarnessConfigKey> {
   return Object.keys(HARNESS_DRIVER_CONFIG_SCHEMAS[driver].fields) as HarnessConfigKey[]
 }
 
-/** Config keys whose values are secrets for this driver (encrypted at rest, redacted on reads). */
 export function harnessSecretConfigKeys(driver: HarnessDriver): ReadonlyArray<HarnessConfigKey> {
   return harnessConfigFormFields(driver).flatMap(form => (form.secret ? [form.key] : []))
 }
 
-/** Keeps only the keys `driver` accepts. */
 export function pickHarnessDriverConfig<C extends Partial<Record<HarnessConfigKey, unknown>>>(
   driver: HarnessDriver,
   config: C,

@@ -11,11 +11,10 @@ import { type BrowserDiagnostics, createBrowserDiagnostics } from './browser-dia
 import { createPreviewAutomation } from './preview-automation.js'
 import { WorkspacePreviewManager, type WorkspacePreviewView, type WorkspacePreviewWindow } from './preview-manager.js'
 
-/** Diagnostics of each live page, by WebContents id: a session reports its requests once for all its pages. */
+/** Keyed by WebContents id, because a session reports the requests of all its pages. */
 const pageDiagnostics = new Map<number, BrowserDiagnostics>()
 const configuredSessions = new WeakSet<Electron.Session>()
 
-/** The persistent profile of a Project's pages, never the application's default session. */
 export function workspaceBrowserPartition(projectId?: string): string {
   if (!projectId) return 'persist:workspace-browser'
   return `persist:workspace-browser-${createHash('sha256').update(projectId).digest('hex').slice(0, 24)}`
@@ -70,7 +69,7 @@ function createView(projectId?: string): WorkspacePreviewView {
   const diagnostics = createBrowserDiagnostics()
   const contentsId = contents.id
   pageDiagnostics.set(contentsId, diagnostics)
-  // Recorded from the page's creation, so errors of the first load are there before an agent attaches.
+  // Recorded from creation, so errors of the first load are there before an agent attaches.
   contents.on('console-message', event => {
     diagnostics.record({
       kind: 'console',
@@ -248,10 +247,7 @@ export function createElectronWorkspacePreviewManager(): WorkspacePreviewManager
   return new WorkspacePreviewManager({ createView })
 }
 
-/**
- * The Workspace browser pages of the main isolate. Their native views close when the owning scope closes; the quit
- * sequence closes them earlier with `dispose` (a second call finds nothing open).
- */
+/** The quit sequence calls `dispose` before the owning scope closes; a second call finds nothing open. */
 export class WorkspacePreviews extends Context.Service<
   WorkspacePreviews,
   { readonly manager: WorkspacePreviewManager; readonly dispose: Effect.Effect<void> }
@@ -269,7 +265,7 @@ export class WorkspacePreviews extends Context.Service<
 
 const watchedWindows = new WeakMap<WorkspacePreviewManager, Set<number>>()
 
-/** Only the authenticated application's own window can attach and position a browser page. */
+/** Only the application's own window can attach and position a browser page. */
 export function workspacePreviewWindow(manager: WorkspacePreviewManager, sender: WebContents): WorkspacePreviewWindow {
   const window = BrowserWindow.fromWebContents(sender)
   if (!window || window.isDestroyed())

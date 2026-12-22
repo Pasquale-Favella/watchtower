@@ -1,5 +1,4 @@
-// A stand-in for the Watchtower server process: it speaks the launcher's stdio protocol and accepts any WebSocket.
-// The bootstrap's appVersion picks how it behaves.
+// Speaks the launcher's stdio protocol and accepts any WebSocket. The bootstrap's appVersion picks the behaviour.
 const { createHash } = require('node:crypto')
 const { existsSync, writeFileSync } = require('node:fs')
 const { createServer } = require('node:http')
@@ -31,7 +30,7 @@ createInterface({ input: process.stdin }).once('line', line => {
       `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: ${protocol}\r\n\r\n`,
     )
     upgrades += 1
-    // Crashes once, after the shell opened both of its connections.
+    // Crash only after the shell opened both connections.
     if (mode === 'crashes-once' && upgrades === 2 && !existsSync(crashed)) {
       writeFileSync(crashed, '')
       setTimeout(() => process.exit(3), 50)

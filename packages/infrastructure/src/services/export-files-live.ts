@@ -15,9 +15,10 @@ import { mapPlatformCloseCause } from '../platform/platform-file-errors.js'
 
 const EXPORT_MARKER_FILE = '.watchtower-export'
 
-/** Excel on Windows decodes BOM-less CSV as ANSI, garbling non-ASCII project
- * paths and shell commands; a UTF-8 BOM makes it pick the right encoding.
- * Applied to .csv files only (JSON parsers and README.txt must stay raw). */
+/**
+ * Excel on Windows decodes BOM-less CSV as ANSI and garbles non-ASCII text. For .csv files only: JSON parsers and
+ * README.txt must stay raw.
+ */
 const CSV_UTF8_BOM = String.fromCharCode(0xfeff)
 
 function fileError(reason: ExportFileErrorReason): ExportFileError {
@@ -33,11 +34,11 @@ function toFileError(): ExportFileError {
 }
 
 function io<A, R>(operation: Effect.Effect<A, PlatformError.PlatformError, R>): Effect.Effect<A, ExportFileError, R> {
-  // Each native operation drains on interruption; the next composed operation remains interruptible.
+  // Each native operation drains on interruption; the next composed one stays interruptible.
   return Effect.uninterruptible(operation).pipe(Effect.mapError(toFileError))
 }
 
-/** The portable FileSystem service has no lstat operation; keep no-follow policy at this narrow leaf. */
+/** The FileSystem service has no lstat operation. */
 const isSymbolicLink = Effect.fnUntraced(function* (path: string): Effect.fn.Return<boolean, ExportFileError> {
   return yield* Effect.uninterruptible(
     Effect.tryPromise({

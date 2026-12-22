@@ -9,8 +9,6 @@ import * as Layer from 'effect/Layer'
 
 import { AcpRegistry } from './service.js'
 
-/** The `acp-registry` half of `HarnessLaunchers`: registry agents from their prepare receipt, local agents from
- *  their command. The composition root combines it with the Antigravity resolver. */
 export class AcpRegistryLauncher extends Context.Service<
   AcpRegistryLauncher,
   { readonly resolve: (input: HarnessLauncherInput) => Effect.Effect<HarnessLaunch, HarnessLaunchUnavailable> }

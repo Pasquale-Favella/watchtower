@@ -27,7 +27,6 @@ export type PendingStartStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeI
 export const canClearCapturedDraft = (currentDraft: string, capturedDraft: string): boolean =>
   currentDraft === capturedDraft
 
-/** Reads the raw stored intents for the `hydrate` event. */
 export function readPendingStartStorage(storage: PendingStartStorage | null): PendingStartStoredValue {
   if (!storage) return { _tag: 'unavailable' }
   try {
@@ -37,7 +36,7 @@ export function readPendingStartStorage(storage: PendingStartStorage | null): Pe
   }
 }
 
-/** Performs a transition's storage writes and returns the store that results, which names any write that failed. */
+/** The returned store names any write that failed. */
 export function runPendingStartTransition(
   storage: PendingStartStorage | null,
   transition: PendingStartTransition,
@@ -54,7 +53,6 @@ export function runPendingStartTransition(
   return transition.state
 }
 
-/** Applies one event to `store` and performs its writes against `storage`. */
 export function dispatchPendingStart(
   storage: PendingStartStorage | null,
   store: PendingStartStore,

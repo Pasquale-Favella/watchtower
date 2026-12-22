@@ -16,16 +16,14 @@ const baseInput = {
   filePath: '/workspace/demo-project/.opencode/sess-1.jsonl',
 }
 
-/** Opens a raw second connection to the runtime's db file (WAL allows it). */
+/** A second connection to the same file, which WAL allows. */
 function rawDb(dbPath: string): DatabaseSync {
   return new DatabaseSync(dbPath)
 }
 
 describe('store seam under Effect Schema (ADR 0003: read-back parsing)', () => {
   it('a raw SQL row parses through the schema and transforms to the camelCase shape', () => {
-    // The schema's input is the snake_case SQL row; its codec produces the
-    // camelCase shape with JSON columns parsed. Asserted against a literal
-    // raw row so the expected value is independent of the store.
+    // A literal raw row keeps the expected value independent of the store.
     const rawRow = {
       source_id: 1,
       session_id: 'sess-0',
@@ -78,14 +76,10 @@ describe('store seam under Effect Schema (ADR 0003: read-back parsing)', () => {
       toolSequence: [],
       speed: 'standard',
     })
-    // And the whole-set decode accepts an array of such rows in one pass.
     expect(Schema.decodeUnknownSync(Schema.Array(ledgerCallRowSchema))([rawRow])).toHaveLength(1)
   })
 
   it('a malformed row fails in the ERROR channel, not as a defect', () => {
-    // The point of the Wave A migration: `Schema.decodeUnknownEffect` puts a bad
-    // row on `E` as a `SchemaError`, where the old `z.array(...).parse` threw
-    // into `Cause` as an unmodelled defect.
     const rawRow = { source_id: 1, session_id: 'sess-0', speed: 'turbo' }
     const result = Schema.decodeUnknownResult(ledgerCallRowSchema)(rawRow)
     expect(result._tag).toBe('Failure')
@@ -109,9 +103,7 @@ describe('store seam under Effect Schema (ADR 0003: read-back parsing)', () => {
       ),
     )
 
-    // Corrupt the stored tools_json column directly, bypassing the write path:
-    // read-back validation must catch it instead of hand-rolled casts silently
-    // passing garbage through.
+    // Corrupted directly, bypassing the write path, so only read-back validation can catch it.
     const db = rawDb(dbPath)
     db.prepare("UPDATE ledger_call SET tools_json = '{not-json' WHERE call_key = 'call-1'").run()
     db.close()
@@ -151,9 +143,7 @@ describe('port-in seam under Effect Schema (ADR 0002: mapping validation)', () =
   it('a mapping with a corrupted declared field is rejected before any ledger write', () => {
     const { runtime } = openLedgerFixture()
     const file = buildFixtureCachedFile()
-    // Corrupt a declared field at the mapping input: mcpInventory must be a
-    // string[], and it flows straight into MappedSession — the schema must
-    // reject the mapping loudly and nothing may land in the ledger.
+    // mcpInventory must be a string[]: the mapping must be rejected and nothing may land in the ledger.
     file.mcpInventory = 'not-an-array' as unknown as string[]
 
     expect(() =>

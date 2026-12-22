@@ -16,7 +16,7 @@ import {
   saveSkillAtom,
 } from './coach-chat-atoms.js'
 
-/** The one live coaching chat, found again after navigation and refreshed whenever the Workspace stream reconnects. */
+/** Refreshed whenever the Workspace stream reconnects. */
 export function useCoachChat() {
   const registry = useContext(RegistryContext)
   const chat = useRemote(coachChatSlot, coachChatRequest, undefined, coachChatKey)
@@ -30,7 +30,6 @@ export function useCoachChat() {
 
 const DISCARD_TOAST_ID = 'coach:discard-chat'
 
-/** New chat: interrupts and purges the live coaching chat, then reloads the lookup. Failures surface as a toast. */
 export function useDiscardCoachChat() {
   const registry = useContext(RegistryContext)
   const result = useAtomValue(discardCoachChatAtom)
@@ -54,10 +53,9 @@ export function useDiscardCoachChat() {
   return { discard, discarding: result.waiting }
 }
 
-/** Whether the first message of a new chat is still being created and admitted. */
 export const useCoachChatStarting = () => useAtomValue(coachChatStartingAtom)
 
-/** Reports the first-message start to New chat; the setter stays valid after the composer unmounts. */
+/** The setter stays valid after the composer unmounts. */
 export const useSetCoachChatStarting = () => useAtomSet(coachChatStartingAtom)
 
 export function useSaveSkill() {

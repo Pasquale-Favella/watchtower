@@ -45,9 +45,8 @@ const settledRunId = 'delegation-settled-run'
 const wakeRunId = 'delegation-wake-run'
 
 /**
- * A parent Task with two Delegated Tasks, written through the production store before Electron starts. The live child
- * was never claimed when the app reopens, so recovery settles it as failed with a wake. The settled child's wake was
- * already delivered, so the parent's wake Run shows a wake notice.
+ * The live child was never claimed, so recovery at reopen settles it as failed. The settled child's wake was already
+ * delivered.
  */
 export async function seedWorkspaceDelegation(profile: string, checkoutPath: string): Promise<void> {
   const runtime = ManagedRuntime.make(WorkspaceStoreLive({ filename: join(profile, 'workspace.db') }))
@@ -252,7 +251,6 @@ export async function seedWorkspaceDelegation(profile: string, checkoutPath: str
     })
     await parentEvent('parent-complete', { kind: 'turnCompleted', nativeTurnId: 'delegation-turn' })
 
-    // The wake Run starts once the parent is idle; its user message is the delegation wake the timeline shows as a notice.
     await run(
       store.beginRun(
         Schema.decodeUnknownSync(beginRunCommandSchema)({

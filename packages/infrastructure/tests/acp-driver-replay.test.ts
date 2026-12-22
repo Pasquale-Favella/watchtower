@@ -33,7 +33,6 @@ const context = {
 const runId = Schema.decodeUnknownSync(agentRunIdSchema)('run-replay')
 const turn = (content: string) => ({ runId, messages: [{ role: 'user' as const, content }], attachmentIds: [] })
 
-/** Connects the ACP driver to a replayed agent and opens one session on it. */
 const replayedSession = Effect.fnUntraced(function* (transcriptPath: string) {
   const replay = yield* makeJsonRpcReplay(yield* loadTranscript(transcriptPath))
   const driver = makeAcpDriver({ clientVersion: 'test', transportFactory: () => Effect.succeed(replay.transport) })

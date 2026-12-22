@@ -2,7 +2,7 @@ import { PluginKey } from '@tiptap/pm/state'
 import type { Editor } from '@tiptap/react'
 import { type RefObject, useEffect, useEffectEvent, useLayoutEffect } from 'react'
 
-/** Plugin state of the prompt editor's Markdown decorations; a transaction meta with a boolean switches them. */
+/** A transaction meta with a boolean switches the Markdown decorations. */
 export const markdownRichTextKey = new PluginKey<boolean>('prompt-markdown-rich-text')
 
 const PROMPT_EDITOR_CLASS =
@@ -31,17 +31,13 @@ export function editorAttributes(props: PromptEditorAttributeInput): Record<stri
   }
 }
 
-/**
- * Copies each committed value into a ref the editor's own callbacks and the imperative handle read. Layout timing
- * keeps the ref current before passive effects of the same commit run.
- */
+/** Layout timing keeps the ref current before passive effects of the same commit run. */
 export function usePromptEditorRefSync<T>(ref: RefObject<T>, value: T): void {
   useLayoutEffect(() => {
     ref.current = value
   }, [ref, value])
 }
 
-/** The controlled value of the prompt editor and the token catalog its document is built from. */
 export type PromptEditorValueInput<Skill, Attachment> = {
   readonly value: string
   readonly skills: readonly Skill[]
@@ -52,9 +48,7 @@ export type PromptEditorValueInput<Skill, Attachment> = {
 }
 
 /**
- * Writes the controlled value into the editor after each commit that changes it or its catalog: a draft the parent
- * cleared or restored, or a skill list that arrived later. Typing round-trips through `onChange` and comes back
- * equal, so `write` only touches the document when it differs. `write` always sees the latest render.
+ * Typing round-trips through `onChange` and comes back equal, so `write` must only touch the document when it differs.
  */
 export function usePromptEditorValueSync<Skill, Attachment>(
   editor: Editor | null,
@@ -68,7 +62,6 @@ export function usePromptEditorValueSync<Skill, Attachment>(
   }, [editor, value, skills, commands, attachments, hideFileMentions, connectionIds])
 }
 
-/** Keeps the editable element's ARIA attributes in step with the props that describe it. */
 export function usePromptEditorAttributes(editor: Editor | null, attributes: PromptEditorAttributeInput): void {
   const { placeholder, describedBy, controls, expanded, activeDescendant } = attributes
   useEffect(() => {
@@ -78,7 +71,7 @@ export function usePromptEditorAttributes(editor: Editor | null, attributes: Pro
   }, [editor, activeDescendant, controls, describedBy, expanded, placeholder])
 }
 
-/** Switches the Markdown decorations before paint, so toggling rich text never flashes the other rendering. */
+/** Before paint, so toggling rich text never flashes the other rendering. */
 export function usePromptEditorRichText(editor: Editor | null, richText: boolean): void {
   useLayoutEffect(() => {
     editor?.view.dispatch(editor.state.tr.setMeta(markdownRichTextKey, richText))

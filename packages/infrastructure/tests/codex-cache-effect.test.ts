@@ -14,7 +14,6 @@ import { appConfigWithPaths } from './support/app-config.js'
 
 let root = ''
 
-/** `AppConfig` whose cache dir is this case's temp dir, so no case touches the real cache. */
 function tempCacheConfig() {
   return appConfigWithPaths({ cacheDir: join(root, 'cache') })
 }
@@ -80,8 +79,7 @@ describe('Codex result cache Effects', () => {
     expect(persisted.version).toBe(8)
     expect(persisted.files[path]?.calls).toEqual(expected)
 
-    // Reload a fresh module so this assertion exercises the persisted Schema,
-    // rather than the in-memory entry populated above.
+    // A fresh module reads the persisted cache instead of the in-memory entry.
     vi.resetModules()
     const reloaded = await import('../src/ingestion/codex-cache.js')
     expect(await run(reloaded.lookupCachedCodexResultsEffect(path))).toEqual({

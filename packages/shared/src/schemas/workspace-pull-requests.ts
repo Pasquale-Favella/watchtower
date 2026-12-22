@@ -13,10 +13,7 @@ export const pullRequestNumberSchema = Schema.Number.check(Schema.isInt(), Schem
 const count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
 const url = Schema.String.check(Schema.isMaxLength(8192), Schema.isPattern(/^https?:\/\//))
 const revision = Schema.String.check(Schema.isPattern(/^[a-fA-F0-9]{7,64}$/))
-/**
- * The forge repository a checkout resolves to. `nameWithOwner` is the forge's own path: `owner/name`,
- * `group/sub/project` on GitLab, `organization/project/_git/repository` on Azure DevOps.
- */
+/** `nameWithOwner` is the forge's own path, such as `group/sub/project` on GitLab. */
 export const pullRequestRepositorySchema = Schema.Struct({
   kind: forgeKindSchema,
   host: forgeHostSchema,

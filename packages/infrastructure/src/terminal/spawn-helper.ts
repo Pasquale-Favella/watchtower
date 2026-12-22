@@ -4,7 +4,7 @@ import { posix } from 'node:path'
 
 import { isExecutable } from '../process/executable.js'
 
-/** The file operations the repair needs, injectable because Windows has no execute bits to test with. */
+/** Injectable because Windows has no execute bits to test with. */
 export interface SpawnHelperFiles {
   readonly exists: (file: string) => boolean
   readonly isExecutable: (file: string) => boolean
@@ -14,7 +14,7 @@ export interface SpawnHelperFiles {
 export interface SpawnHelperSource {
   readonly platform: NodeJS.Platform
   readonly arch: string
-  /** The installed node-pty package, which may be inside `app.asar`. */
+  /** May be inside `app.asar`. */
   readonly packageDirectory: () => string
   readonly files: SpawnHelperFiles
 }
@@ -27,9 +27,8 @@ const installed: SpawnHelperSource = {
 }
 
 /**
- * macOS: node-pty starts every shell through a `spawn-helper` binary, which its npm package ships without the execute
- * bit, so each spawn would fail. Returns a function that adds the missing bit before a spawn. It throws when it cannot,
- * and checks again on the next call until it has succeeded once.
+ * On macOS node-pty starts every shell through a `spawn-helper` binary, which its npm package ships without the
+ * execute bit, so each spawn would fail. Throws when it cannot add the bit and retries on the next call.
  */
 export function makeSpawnHelperRepair({ platform, arch, packageDirectory, files }: SpawnHelperSource = installed) {
   let ready = platform !== 'darwin'
@@ -37,7 +36,7 @@ export function makeSpawnHelperRepair({ platform, arch, packageDirectory, files 
     if (ready) return
     // node-pty is unpacked from the archive, and it runs the helper from there.
     const root = packageDirectory().replace(/app\.asar(?!\.unpacked)/, 'app.asar.unpacked')
-    // node-pty's own lookup order. The helper is the one beside the native binding it loads.
+    // node-pty's own lookup order; the helper is the one beside the native binding it loads.
     const directory = ['build/Release', 'build/Debug', `prebuilds/${platform}-${arch}`]
       .map(candidate => posix.join(root, candidate))
       .find(candidate => files.exists(posix.join(candidate, 'pty.node')))

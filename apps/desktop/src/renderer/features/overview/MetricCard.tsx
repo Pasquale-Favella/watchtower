@@ -4,12 +4,6 @@ import { InfoTip } from '@/renderer/components/blocks/InfoTip'
 import { Card } from '@/renderer/components/ui/card'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** MetricCard — a single-stat card, rebuilt on
- * the shadcn `Card` primitive: uppercase label, large tabular-nums value, an
- * optional caption, and an `accent` variant that highlights the value in the
- * app's brand color. With `subInline`, the caption sits on the value's
- * baseline instead of below it, for a two-row card. Pass `info` to append an
- * info icon with a tooltip explaining what the number means. */
 export function MetricCard({
   label,
   value,

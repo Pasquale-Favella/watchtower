@@ -6,11 +6,7 @@ export interface ErrorToastAction {
   readonly onClick: () => void
 }
 
-/**
- * Raises one error toast for a failed user action. The stable `id` makes a repeat of the same failure update the
- * visible toast in place instead of stacking duplicates. An error stays until the user closes it or a retry replaces
- * or dismisses it: a failure is never timed out before it could be read.
- */
+/** A repeat under the same `id` updates the toast in place. Errors never time out before they could be read. */
 export function showErrorToast(
   id: string,
   title: string,
@@ -26,11 +22,10 @@ export function showErrorToast(
 }
 
 /**
- * Reports a finished command at the place it was run: a failure raises the error toast under `id`, a success closes a
- * failure an earlier attempt left there. Use it instead of mirroring a command's stored error, which would be raised
- * again by every view that mounts over it.
+ * A success closes the failure an earlier attempt left. Do not mirror a stored error instead: every view that mounts
+ * over it would raise it again.
  */
-/** Runs a command and reports it with `reportCommandResult`; a rejection (the command was interrupted) is a failure. */
+/** A rejection means the command was interrupted, and counts as a failure. */
 export async function reportCommand(
   id: string,
   title: string,
@@ -55,15 +50,12 @@ export function reportCommandResult(
   return result.ok
 }
 
-/** Closes the error toast raised under `id`, if it is still up (a retry that is under way supersedes it). */
+/** For a retry that supersedes the failure. */
 export function dismissErrorToast(id: string): void {
   toast.dismiss(id)
 }
 
-/**
- * Mirrors an error held in component state into a toast: it appears when `error` becomes a message and is dismissed
- * when it clears. The action callback is read at click time, so a changing closure does not re-raise the toast.
- */
+/** The action callback is read at click time, so a changing closure does not re-raise the toast. */
 export function useErrorToast(
   id: string,
   title: string,
@@ -73,8 +65,7 @@ export function useErrorToast(
   const runAction = useEffectEvent(() => action?.onClick())
   const shown = useRef(false)
   const actionLabel = action?.label
-  // Keeps the toast in step with the error: shown (or updated in place under the same id) while there is one,
-  // dismissed once it clears. No cleanup between updates: a dismiss followed by a re-show would close the new toast.
+  // No cleanup between updates: a dismiss followed by a re-show would close the new toast.
   useEffect(() => {
     if (error) {
       shown.current = true

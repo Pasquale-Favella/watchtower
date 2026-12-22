@@ -74,7 +74,6 @@ export function PromptReferenceChip({
   readonly path?: string
   /** Replaces the kind's icon, such as the Harness mark of a model mention. */
   readonly icon?: ReactNode
-  /** Replaces the kind's tooltip. */
   readonly title?: string
 }): React.JSX.Element {
   return (

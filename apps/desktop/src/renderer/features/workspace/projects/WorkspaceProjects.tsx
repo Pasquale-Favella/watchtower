@@ -75,7 +75,6 @@ function projectLabel(project: WorkspaceProjectReadPage['items'][number] | undef
   return !project || project.isScratch === true ? NO_PROJECT_LABEL : project.name
 }
 
-/** Every loaded chat across Projects in one list, grouped by status; each card names its Project. */
 export function WorkspaceProjects({
   selectedProjectId,
   selectedTaskId,
@@ -134,8 +133,8 @@ export function WorkspaceProjects({
   }, [connectionsById, loadedTasks])
   const modelsByConnection = useSidebarModels(catalogConnectionIds)
 
-  // Project pages accumulate: each page that becomes ready (and each restored selection) is merged once, during
-  // render. Tracking the absent value too means a page that turns ready again, or a re-selected Project, merges again.
+  // Each page that becomes ready, and each restored selection, is merged once during render. Tracking the absent value
+  // too lets a page that turns ready again merge again.
   const readyProjectPage = projectsQuery._tag !== 'Loading' ? (projectPage ?? null) : null
   if (readyProjectPage !== mergedProjectPage) {
     setMergedProjectPage(readyProjectPage)
@@ -175,12 +174,12 @@ export function WorkspaceProjects({
       ? nextTaskCursorToRequest(selectedProjectGroup, cursorsFor(activeProjectId))
       : null
 
-  // A Delegated Task's parent row may sit on a later page: keep paging that Project until it is listed.
-  // Requesting the cursor makes nextTaskCursorToRequest return null, which ends the render-time update.
+  // A Delegated Task's parent may sit on a later page, so keep paging until it is listed. Requesting the cursor makes
+  // nextTaskCursorToRequest return null, which ends the render-time update.
   if (activeProjectId && delegatedParentCursor)
     setTaskCursors(current => withRequestedTaskCursor(current, activeProjectId, delegatedParentCursor))
 
-  // Selecting a Delegated Task expands the section that holds its parent row, once per selection.
+  // Expands the section that holds a Delegated Task's parent, once per selection.
   if (revealedFor.section !== revealSection || revealedFor.taskId !== selectedTaskId) {
     setRevealedFor({ section: revealSection, taskId: selectedTaskId })
     if (revealSection)
@@ -453,7 +452,7 @@ export function WorkspaceProjects({
   )
 }
 
-/** Sidebar chat-list placeholder: glyph-sized square + two text-bar lines, matching the chat cards. */
+/** Matches the layout of the chat cards. */
 function ChatRowsSkeleton({ rows, className }: { rows: number; className?: string }) {
   return (
     <div className={cn('flex flex-col gap-3', className)}>

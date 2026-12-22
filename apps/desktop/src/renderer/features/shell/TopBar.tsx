@@ -14,9 +14,6 @@ import { cn } from '@/renderer/platform/lib/utils'
 import { sectionForPath } from '@/renderer/platform/navigation'
 import { shortcutForAction } from '@/renderer/platform/shortcuts'
 
-/** TopBarShell — presentational top bar: title, scope caption, period SegTabs,
- * provider Select, and the custom-range picker slot. Maps the `.pop` (provider
- * picker) and `.dropdown` affordances onto shadcn Select. */
 export function TopBarShell({
   title,
   scope,
@@ -74,9 +71,6 @@ export function TopBarShell({
   )
 }
 
-/** TopBar — the store-driven top bar (ADR 0011): reads the section,
- * filters, and detected providers from the shell/scan stores; no more
- * 7-prop package from AppRoot. */
 export function TopBar() {
   const pathname = useRouterState({ select: s => s.location.pathname })
   const section = sectionForPath(pathname)

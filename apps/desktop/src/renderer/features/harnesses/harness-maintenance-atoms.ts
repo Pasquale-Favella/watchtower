@@ -30,9 +30,8 @@ export function createHarnessMaintenanceAtoms(client: typeof ApplicationClient =
       client.query('harnessMaintenance:list', undefined, { serializationKey: selectionId }),
   })
 
-  // Commands call the RPC client themselves and run on a private atom per call (`runIsolatedCommand`).
-  // `client.mutation(tag)` is one shared atom per tag, so concurrent calls through it interrupt each other and all
-  // resolve with the last result.
+  // `client.mutation(tag)` is one shared atom per tag: concurrent calls through it interrupt each other and all resolve
+  // with the last result. `runIsolatedCommand` uses a private atom per call.
 
   const checkEffect = (registry: AtomRegistry.AtomRegistry, request: HarnessMaintenanceCheckRequest) =>
     Effect.gen(function* () {
@@ -43,7 +42,6 @@ export function createHarnessMaintenanceAtoms(client: typeof ApplicationClient =
       registry.set(rowsSlot.refreshAtom, undefined)
       return { ok: true, rows: result.success } satisfies HarnessMaintenanceCheckResult
     })
-  /** Runs version checks for one Harness Instance, or every detected one when `instanceId` is omitted. */
   const checkHarnessVersions = (registry: AtomRegistry.AtomRegistry, request: HarnessMaintenanceCheckRequest) =>
     runIsolatedCommand(
       registry,
@@ -51,7 +49,7 @@ export function createHarnessMaintenanceAtoms(client: typeof ApplicationClient =
       request,
     )
 
-  /** Queues the update of one Harness Instance's CLI and refreshes the rows. Each call is independent of any other. */
+  /** Each call is independent of any other. */
   const updateHarnessEffect = (registry: AtomRegistry.AtomRegistry, instanceId: HarnessInstanceId) =>
     Effect.gen(function* () {
       const result = yield* Effect.result(
@@ -73,7 +71,7 @@ export function createHarnessMaintenanceAtoms(client: typeof ApplicationClient =
       request,
     )
 
-  /** Written by the app lifecycle on `HarnessMaintenanceChanged`; re-reads the rows query. */
+  /** Written by the app lifecycle on `HarnessMaintenanceChanged`. */
   const harnessMaintenanceChangedAtom = Atom.writable(
     get => get(rowsSlot.resultAtom),
     (context, _rows: HarnessMaintenanceRows) => context.set(rowsSlot.refreshAtom, undefined),

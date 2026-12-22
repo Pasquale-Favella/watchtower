@@ -16,7 +16,6 @@ import {
 
 const sqlite = makeProviderSqlite('example')
 
-/// A temp directory holding a database with a `sessions` table, removed with the test's scope.
 const fixtureDatabase = Effect.acquireRelease(
   Effect.sync(() => {
     const dir = mkdtempSync(join(tmpdir(), 'watchtower-provider-sqlite-'))

@@ -97,8 +97,7 @@ describe('queryExport', () => {
             Effect.gen(function* () {
               yield* TestClock.adjust(1_000)
               written.push(contents)
-              // This write commits after the currency snapshot. The current
-              // export remains EUR; the following query must observe JPY.
+              // Commits after the currency snapshot, so the current export stays EUR and the next query sees JPY.
               yield* actualConfig.setDisplayCurrency('JPY').pipe(Effect.orDie)
               return '/export/report.json'
             }),

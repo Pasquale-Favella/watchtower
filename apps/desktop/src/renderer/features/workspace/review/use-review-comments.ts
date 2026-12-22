@@ -24,7 +24,7 @@ const storageSchema = Schema.Record(Schema.String, Schema.Array(commentSchema))
 const decodeStorage = Schema.decodeUnknownOption(storageSchema)
 type Entries = Readonly<Record<string, readonly ReviewComment[]>>
 
-/** Comments saved by an earlier session; an unreadable or missing store starts empty. */
+/** An unreadable or missing store starts empty. */
 function readStoredEntries(): Entries {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -37,7 +37,7 @@ function readStoredEntries(): Entries {
   }
 }
 
-/** The atom starts from what storage holds, so the first read already has the saved comments. */
+/** Starts from storage, so the first read already has the saved comments. */
 const entriesAtom = Atom.keepAlive(
   Atom.writable(
     () => readStoredEntries(),

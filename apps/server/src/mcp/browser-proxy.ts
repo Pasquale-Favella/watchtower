@@ -10,7 +10,6 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js'
 
-/** Stdio-only Harnesses receive the same tool definitions and image results as HTTP clients. */
 export function createBrowserMcpProxy(client: Client, serverName: string = 'watchtower-browser'): Server {
   const hasLedgerContent = serverName === 'watchtower-ledger'
   const server = new Server(

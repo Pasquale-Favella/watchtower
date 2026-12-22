@@ -9,7 +9,6 @@ import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { encode, orInvalidData, safeError, type WorkspaceStoreContext } from './store-support.js'
 
-// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 const coachChatTargetRow = Schema.Struct({
   projectId: Schema.String,
   sideChat: Schema.BooleanFromBit,
@@ -21,8 +20,7 @@ const runIdRow = Schema.Struct({ id: agentRunIdSchema })
 export function makeCoachChats(ctx: WorkspaceStoreContext) {
   const { sql, guard } = ctx
 
-  // Queries are built once per store, over its connection. A failed row decode is a SchemaError: map it to a
-  // fixed store error where the operation names one, otherwise `guard` reports database-unavailable.
+  // A failed row decode is a SchemaError; left unmapped, `guard` reports it as database-unavailable.
   const findCoachChat = SqlSchema.findOneOption({
     Request: Schema.Void,
     Result: coachChatSchema,

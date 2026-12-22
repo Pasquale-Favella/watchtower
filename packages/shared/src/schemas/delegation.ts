@@ -25,7 +25,7 @@ const nonNegativeInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanO
 export const delegationIdSchema = boundedText(128).pipe(Schema.brand('DelegationId'))
 export type DelegationId = Schema.Schema.Type<typeof delegationIdSchema>
 
-/** The parent's view of the child. Derived from child Run and Task state, never a native status. */
+/** Derived from child Run and Task state, never a native status. */
 export const delegationStatusSchema = Schema.Literals([
   'queued',
   'running',
@@ -50,7 +50,7 @@ export type DelegationSettledStatus = Schema.Schema.Type<typeof delegationSettle
 export const delegationIsolationSchema = Schema.Literals(['shared', 'worktree'])
 export type DelegationIsolation = Schema.Schema.Type<typeof delegationIsolationSchema>
 
-/** The role a parent names for a child. Anything but `general` frames the child's task with it. */
+/** Any role but `general` frames the child's task. */
 export const delegationRoleSchema = Schema.Literals([
   'implementation',
   'research',
@@ -80,7 +80,7 @@ export const delegationTargetSchema = Schema.Struct({
 })
 export type DelegationTarget = Schema.Schema.Type<typeof delegationTargetSchema>
 
-/** Tool arguments. Caller identity is never read from here. */
+/** Tool arguments: never read the caller identity from here. */
 export const delegationStartRequestSchema = Schema.Struct({
   clientRequestId: Schema.optional(boundedText(128)),
   prompt: boundedText(DELEGATION_PROMPT_MAX_CHARS),
@@ -99,7 +99,7 @@ export const delegationStartRequestSchema = Schema.Struct({
 })
 export type DelegationStartRequest = Schema.Schema.Type<typeof delegationStartRequestSchema>
 
-/** Bound to one Agent Run by its endpoint credential. Built in the platform layer, never from arguments. */
+/** Built from the endpoint credential of one Agent Run, never from tool arguments. */
 export const delegationCallerSchema = Schema.Struct({
   projectId: projectIdSchema,
   taskId: taskIdSchema,
@@ -108,7 +108,6 @@ export const delegationCallerSchema = Schema.Struct({
 })
 export type DelegationCaller = Schema.Schema.Type<typeof delegationCallerSchema>
 
-/** Durable record. Hot fields are columns in the store; this shape is the decoded view. */
 export const delegationRecordSchema = Schema.Struct({
   id: delegationIdSchema,
   commandId: boundedText(128),
@@ -137,7 +136,7 @@ export const delegationRecordSchema = Schema.Struct({
   status: delegationStatusSchema,
   wake: delegationWakeSchema,
   wakeState: delegationWakeStateSchema,
-  /** Wake deliveries lost because their promoted parent Run never launched. Absent means none. */
+  /** Wakes lost because their parent Run never launched. Absent means none. */
   wakeAttempts: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
   pendingRequest: Schema.NullOr(delegationPendingRequestSchema),
   resultText: Schema.NullOr(Schema.String.check(Schema.isMaxLength(DELEGATION_RESULT_MAX_CHARS))),
@@ -155,7 +154,6 @@ export const delegationListSchema = Schema.Struct({
 })
 export type DelegationList = Schema.Schema.Type<typeof delegationListSchema>
 
-/** What an Agent Run reads back through the orchestration tools. */
 export const delegationSummarySchema = Schema.Struct({
   delegationId: delegationIdSchema,
   childTaskId: taskIdSchema,
@@ -176,7 +174,6 @@ export const delegationSummarySchema = Schema.Struct({
 })
 export type DelegationSummary = Schema.Schema.Type<typeof delegationSummarySchema>
 
-/** A model the connection's catalog lists, with the effort levels (modes) it offers for that model. */
 export const delegationModelChoiceSchema = Schema.Struct({
   id: boundedText(256),
   label: Schema.String,
@@ -192,7 +189,7 @@ export const delegationTargetChoiceSchema = Schema.Struct({
   driverId: boundedText(128),
   accessModes: Schema.Array(agentAccessModeSchema),
   models: Schema.Array(delegationModelChoiceSchema).check(Schema.isMaxLength(64)),
-  /** How many catalog models matched, which can exceed the models listed. */
+  /** All catalog matches; can exceed the models listed. */
   modelCount: Schema.optional(nonNegativeInt),
   modelsKnown: Schema.Boolean,
 })
@@ -226,7 +223,6 @@ export class DelegationError extends Schema.TaggedError<DelegationError>()('Dele
   message: Schema.String,
 }) {}
 
-/** The wake text is built from a record; the tool result never includes wake state. */
 export const delegationWakeMessageSchema = Schema.Struct({
   delegationId: delegationIdSchema,
   childTaskId: taskIdSchema,

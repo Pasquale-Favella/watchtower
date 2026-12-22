@@ -8,7 +8,7 @@ import { build } from 'vite'
 import { dismissOnboarding, launchApp } from './app'
 import { switchVertical } from './verticals'
 
-/** Records what the renderer writes to the clipboard, whether or not the native clipboard is readable here. */
+/** The native clipboard may not be readable here. */
 async function recordClipboardWrites(window: Page): Promise<void> {
   await window.evaluate(() => {
     const original = navigator.clipboard.writeText.bind(navigator.clipboard)
@@ -49,11 +49,9 @@ test('a chat card context menu copies the chat link and id, renames from the key
     const planRow = sidebar.getByRole('button', { name: /^Plan the sidebar menu, Menu fixture,/ })
     const reviewRow = sidebar.getByRole('button', { name: /^Review the menu copy, Menu fixture,/ })
     await expect(planRow).toBeVisible()
-    // Copying the link lives in the context menu, not in a hover button.
     await planRow.hover()
     await expect(sidebar.getByRole('button', { name: /^Copy link to chat/ })).toHaveCount(0)
 
-    // Right-click: Copy link writes the chat token that a composer turns into a chat chip.
     await planRow.click({ button: 'right' })
     const menu = window.getByRole('menu', { name: 'Chat actions for Plan the sidebar menu', exact: true })
     await expect(menu).toBeVisible()
@@ -63,7 +61,6 @@ test('a chat card context menu copies the chat link and id, renames from the key
     await expect.poll(() => clipboardWrite(window)).toBe('[Plan the sidebar menu](watchtower-chat://menu-task-plan) ')
     await expect(window.getByText('Chat link copied', { exact: true })).toBeVisible()
 
-    // Pasted into another chat's composer, the link becomes a chat chip.
     await reviewRow.click()
     const prompt = window
       .getByRole('region', { name: 'Conversation composer' })
@@ -78,13 +75,11 @@ test('a chat card context menu copies the chat link and id, renames from the key
     }, copiedLink)
     await expect(prompt.locator('[data-composer-reference]')).toContainText('Plan the sidebar menu')
 
-    // The submenu copies the raw chat id.
     await planRow.click({ button: 'right' })
     await menu.getByRole('menuitem', { name: 'Copy other', exact: true }).hover()
     await window.getByRole('menuitem', { name: 'Chat ID', exact: true }).click()
     await expect.poll(() => clipboardWrite(window)).toBe('menu-task-plan')
 
-    // Shift+F10 opens the same menu on the focused card; Rename… is reachable without a pointer.
     await planRow.focus()
     await window.keyboard.press('Shift+F10')
     await expect(menu).toBeVisible()
@@ -98,7 +93,6 @@ test('a chat card context menu copies the chat link and id, renames from the key
     const shippedRow = sidebar.getByRole('button', { name: /^Ship the sidebar menu, Menu fixture,/ })
     await expect(shippedRow).toBeVisible()
 
-    // F2 on a focused card starts renaming too; Escape leaves the title as it was.
     await reviewRow.focus()
     await window.keyboard.press('F2')
     const reviewRename = sidebar.getByRole('textbox', { name: 'Rename chat Review the menu copy', exact: true })
@@ -106,7 +100,6 @@ test('a chat card context menu copies the chat link and id, renames from the key
     await reviewRename.press('Escape')
     await expect(reviewRow).toBeVisible()
 
-    // Archive moves the chat to the Archived section, where the menu offers Unarchive.
     await shippedRow.click({ button: 'right' })
     const shippedMenu = window.getByRole('menu', { name: 'Chat actions for Ship the sidebar menu', exact: true })
     await shippedMenu.getByRole('menuitem', { name: 'Archive', exact: true }).click()

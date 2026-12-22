@@ -62,7 +62,7 @@ import {
 } from './checkout-inspector-paths.js'
 
 interface RepositoryState {
-  /** Canonical checkout path. Git commands run here. */
+  /** Canonical path; Git commands run here. */
   readonly root: string
   /** True only when the checkout is the top level of a Git work tree. */
   readonly repository: boolean
@@ -119,7 +119,6 @@ const verifiedCommit = Effect.fn('CheckoutInspection.verifiedCommit')(function* 
   return result.exitCode === 0 && !result.truncated ? result.stdout.trim() : null
 })
 
-/** origin/HEAD first, then the conventional local defaults. */
 const defaultBaseName = Effect.fn('CheckoutInspection.defaultBaseName')(function* (
   runner: CommandRunnerService,
   cwd: string,
@@ -157,7 +156,6 @@ const mergeBaseOf = Effect.fn('CheckoutInspection.mergeBaseOf')(function* (
   return result.stdout.trim()
 })
 
-/** The base a branch range compares from: the merge-base of HEAD and the chosen base branch. */
 const branchRangeBase = Effect.fn('CheckoutInspection.branchRangeBase')(function* (
   runner: CommandRunnerService,
   cwd: string,
@@ -170,7 +168,7 @@ const branchRangeBase = Effect.fn('CheckoutInspection.branchRangeBase')(function
   return { base, revision }
 })
 
-/** Counts added lines the way `git diff --numstat` does: a final unterminated line also counts. */
+/** Like `git diff --numstat`, a final unterminated line also counts. */
 const countTextFile = (absolute: string) =>
   Effect.tryPromise({
     try: async () => {
@@ -201,7 +199,7 @@ const countTextFile = (absolute: string) =>
     catch: () => fail('path-not-found', 'The untracked file could not be read'),
   })
 
-/** Untracked files are added content. Symbolic links report their target text without being followed. */
+/** Symbolic links report their target text without being followed. */
 const untrackedChange = Effect.fn('CheckoutInspection.untrackedChange')(function* (
   cwd: string,
   path: string,
@@ -339,7 +337,6 @@ const patchBaseRevision = Effect.fn('CheckoutInspection.patchBaseRevision')(func
   return (yield* branchRangeBase(runner, cwd, head, source.baseRef)).revision
 })
 
-/** Builds the unified diff Git would print for a new file, bounded to the patch budget. */
 function addedFilePatch(path: string, text: string, mode: '100644' | '120000', truncated: boolean): string {
   const header = `diff --git a/${path} b/${path}\nnew file mode ${mode}\n`
   if (text === '') return header
@@ -373,7 +370,6 @@ const untrackedPatch = Effect.fn('CheckoutInspection.untrackedPatch')(function* 
   return includeContents && !patch.truncated ? { ...patch, oldContent: '', newContent: text } : patch
 })
 
-/** Caps the patch text to its byte budget; a cut at a multi-byte boundary decodes as a replacement character. */
 function toPatch(patch: string, truncated: boolean): FilePatch {
   const bytes = Buffer.from(patch, 'utf8')
   if (bytes.length <= CHECKOUT_PATCH_MAX_BYTES) return { binary: false, patch, truncated }
@@ -509,7 +505,6 @@ function parseLines(stdout: string): string[] {
   return stdout.split('\n').filter(line => line.length > 0)
 }
 
-/** Tracked files and untracked files Git does not ignore, limited to the pathspec. */
 function listedPaths(
   runner: CommandRunnerService,
   cwd: string,
@@ -518,7 +513,7 @@ function listedPaths(
   return runGit(runner, cwd, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...pathspec])
 }
 
-/** Git-visible names under one directory. Null means the checkout is not a repository, so nothing is hidden. */
+/** Null means the checkout is not a repository, so nothing is hidden. */
 const visibleChildren = Effect.fn('CheckoutInspection.visibleChildren')(function* (
   runner: CommandRunnerService,
   root: string,
@@ -591,7 +586,7 @@ const listEntries = Effect.fn('CheckoutInspection.listEntries')(function* (
   }
 })
 
-/** Files that the Files tab lists: tracked, or untracked and not ignored. Non-repositories have no ignore rules. */
+/** Non-repositories have no ignore rules, so everything is listed. */
 const isListedFile = Effect.fn('CheckoutInspection.isListedFile')(function* (
   runner: CommandRunnerService,
   root: string,
@@ -634,7 +629,7 @@ function imagePreviewDataUrl(bytes: Uint8Array, truncated: boolean, limit: numbe
   return mediaType ? `data:${mediaType};base64,${Buffer.from(bytes).toString('base64')}` : null
 }
 
-/** Passive preview formats. Active documents use octet-stream and are rendered in a sandbox by the UI. */
+/** Active documents use octet-stream and are rendered in a sandbox by the UI. */
 export function checkoutPreviewDataUrl(bytes: Uint8Array, truncated: boolean): string | null {
   if (truncated || bytes.byteLength === 0 || bytes.byteLength > CHECKOUT_PREVIEW_MAX_BYTES) return null
   const image = imagePreviewDataUrl(bytes, truncated, CHECKOUT_PREVIEW_MAX_BYTES)
@@ -715,8 +710,8 @@ const writeFile = Effect.fn('CheckoutInspection.writeFile')(function* (
     return yield* fail('conflict', 'The file changed before it could be saved')
   if (current.content === request.content) return current
   const metadata = yield* regularFileSize(target.absolute)
-  // Re-checked once the new content is staged and synced, just before the rename: a move or an outside edit since the
-  // first read fails the save as a conflict instead of being overwritten.
+  // Re-checked once the new content is staged, just before the rename: an outside edit since the first read fails
+  // the save as a conflict instead of being overwritten.
   const unchanged = Effect.gen(function* () {
     const rechecked = yield* resolveContainedPath(root, request.path)
     if (rechecked.absolute !== target.absolute)
@@ -733,7 +728,7 @@ const writeFile = Effect.fn('CheckoutInspection.writeFile')(function* (
   return yield* readFile(runner, root, request.path, request)
 })
 
-/** Checkout review and serialized text saves. Callers pass canonical checkout paths. */
+/** Callers pass canonical checkout paths. */
 export const CheckoutInspectionLive = Layer.effect(
   CheckoutInspection,
   Effect.gen(function* () {

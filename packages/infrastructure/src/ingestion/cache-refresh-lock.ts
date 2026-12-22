@@ -163,7 +163,6 @@ function sameObservation(a: Observation, b: Observation): boolean {
   return a.record.token === b.record.token && a.mtimeMs === b.mtimeMs
 }
 
-/** Native Effect workflow for the warm cache transaction's cross-process lock. */
 export const acquireCacheRefreshLockEffect = Effect.fn('acquireCacheRefreshLockEffect')(function* (
   options: RefreshLockOptions = {},
 ): Effect.fn.Return<RefreshLockOutcome, Error, AppConfig | FileSystem.FileSystem> {

@@ -10,7 +10,7 @@ import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import { downloadCheckoutFileAtom, openCheckoutFileAtom, revealCheckoutFileAtom } from './checkout-navigation-atoms.js'
 import { useExternalEditors } from './use-external-editors.js'
 
-/** One toast slot for open, reveal and download, so a repeated failure updates the visible toast. */
+/** One toast slot, so a repeated failure updates the visible toast. */
 const CHECKOUT_NAVIGATION_TOAST_ID = 'workspace:checkout:navigation'
 
 export function useOpenCheckoutFile() {
@@ -56,7 +56,7 @@ export function useCheckoutNavigation(scope: CheckoutScope, path: string | null)
         : false,
     editors,
     pending,
-    /** Opens the file in `selected` (remembered for the next open), else in the preferred editor. */
+    /** `selected` is remembered for the next open. */
     open: async (selected?: CheckoutEditor, position: EditorPosition = {}): Promise<boolean> => {
       if (!path) return false
       const editor = selected ?? editors.preferred?.id

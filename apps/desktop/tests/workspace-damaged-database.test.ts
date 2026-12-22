@@ -84,7 +84,7 @@ describe('a damaged workspace database', () => {
           code: 'database-damaged',
           message: WORKSPACE_DATABASE_DAMAGED,
         })
-        // The file is left exactly as it was: recovery is the user's call.
+        // The file is left untouched: recovery is the user's call.
         expect(yield* Effect.promise(() => readFile(filename, 'utf8'))).toBe(garbage)
       }),
     20_000,
@@ -113,7 +113,7 @@ describe('DamagedDatabasePanel', () => {
       expect(workspace).toContain(filename)
       expect(workspace).toContain('aria-label="Copy database file path"')
 
-      // The panel and its wire schema carry only the workspace store; a damaged ledger has its own degraded mode.
+      // A damaged ledger has its own degraded mode, so this schema carries only the workspace store.
       expect(Schema.is(damagedDatabaseSchema)({ store: 'ledger', filename: '/data/ledger.db' })).toBe(false)
       expect(Schema.is(damagedDatabaseSchema)({ store: 'workspace', filename })).toBe(true)
       expect(damagedDatabaseMessage({ store: 'ledger', filename: '/data/ledger.db' })).toContain('/data/ledger.db')

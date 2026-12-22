@@ -28,7 +28,7 @@ const repository = {
   defaultBranchRef: { name: 'main' },
 }
 const REMOTE_CONFIG_ARGS = ['config', '--get-regexp', '^remote\\..*\\.url$']
-/** A GitHub Enterprise host the user routed to GitHub in Settings › Source control. */
+/** A GitHub Enterprise host the user routed to GitHub in Settings. */
 const enterpriseSettings = JSON.stringify({
   version: 1,
   forges: { github: { hosts: { 'enterprise.example': { enabled: true } } } },
@@ -113,7 +113,7 @@ function harness(
         }
       }),
   )
-  // Only the gh CLI may reach GitHub: any HTTP request from another forge adapter fails the test.
+  // Only the gh CLI may reach GitHub: an HTTP request fails the test.
   const http = FetchHttpClient.layer.pipe(
     Layer.provide(
       Layer.succeed(FetchHttpClient.Fetch, (() => {
@@ -186,7 +186,7 @@ describe('workspace pull request services', () => {
       reviewers: ['reviewer'],
       assignees: ['maintainer'],
     })
-    // gh lists at most 100 files; the REST listing is read for the rest and still reports what is missing.
+    // gh lists at most 100 files, so the REST listing is read for the rest.
     expect(rig.calls.find(call => call.args[0] === 'api')?.args).toEqual(
       expect.arrayContaining(['--hostname', 'github.com', 'repos/owner/repository/pulls/7/files?per_page=100&page=1']),
     )
@@ -361,7 +361,7 @@ describe('workspace pull request services', () => {
     expect(rig.calls.find(call => call.args[1] === 'create')?.args).toEqual(
       expect.arrayContaining(['--title', 'New PR', '--base', 'main', '--head', 'feature', '--draft', '--body-file']),
     )
-    // The only git command is the read-only remote lookup: nothing is pushed or checked out.
+    // Only the read-only remote lookup: nothing is pushed or checked out.
     expect(rig.calls.filter(call => call.command === 'git').map(call => call.args)).toEqual([REMOTE_CONFIG_ARGS])
   })
 

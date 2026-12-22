@@ -8,7 +8,7 @@ import * as SqlClient from 'effect/sql/SqlClient'
 
 import { LedgerConfigLive } from '../src/sqlite/ledger-config-live.js'
 
-// The config tables of the ledger migrations, with untyped columns so a test can store a value of any type.
+// Untyped columns, so a test can store a value of any type.
 const configTables = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   yield* sql.unsafe('CREATE TABLE display_currency_config (id INTEGER PRIMARY KEY, code)')

@@ -34,10 +34,7 @@ const guardUpdate = rpcBoundary({
   unexpected: () => rpcError('unavailable'),
 }).effect
 
-/**
- * Read-only discovery of Git and the forge CLIs, and the main-owned source control settings. Each discovery spawns
- * the tools again: sign-in changes outside the app.
- */
+/** Each discovery spawns the tools again, because sign-in changes outside the app. */
 export const sourceControlHandlers = Layer.unwrap(
   Effect.gen(function* () {
     const runner = yield* CommandRunner

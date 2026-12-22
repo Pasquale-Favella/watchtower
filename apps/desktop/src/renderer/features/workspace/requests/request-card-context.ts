@@ -3,7 +3,6 @@ import { createContext, useContext } from 'react'
 
 import type { ResponseDeliveryState } from './request-controls.js'
 
-/** What every part of one request card reads: the request, its queue position and whether it can still be answered. */
 export interface RequestCardContextValue {
   readonly request: AgentRequest
   readonly runId: string

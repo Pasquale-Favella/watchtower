@@ -60,8 +60,7 @@ import {
   type WorkspaceStoreContext,
 } from './store-support.js'
 
-// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
-// Payload columns that are validated after membership checks stay JSON text and are decoded where the checks expect.
+// Payload columns validated after membership checks stay JSON text and are decoded where the checks expect.
 const beginMembershipRow = Schema.Struct({
   taskProject: Schema.String,
   archived: Schema.Number,
@@ -174,7 +173,6 @@ export function makeDispatch(
     releaseSideChatBringBacks,
   } = deps
 
-  // Queries are built once per store, over its connection.
   const findBeginMembership = SqlSchema.findOneOption({
     Request: Schema.Struct({ taskId: Schema.String, conversationId: Schema.String, checkoutId: Schema.String }),
     Result: beginMembershipRow,
@@ -333,7 +331,6 @@ export function makeDispatch(
             `,
   })
 
-  /** A stored event row; a row that fails its schema is reported like an event that fails validation. */
   const loadEvent = (sequence: number) => findEvent(sequence).pipe(orInvalidData(storedEventError))
 
   const beginRun = (command: BeginRunCommand) =>
@@ -402,7 +399,7 @@ export function makeDispatch(
             }
 
             yield* checkCheckoutAdmission(command.checkoutId)
-            // Unresolved outcomes retain their checkout/session fence. Active turns fence the whole Conversation.
+            // Unresolved outcomes keep their checkout and session fence. Active turns fence the whole Conversation.
             const sessionRuns = yield* sql`
         SELECT r.id FROM workspace_agent_run r
         JOIN workspace_dispatch_intent i ON i.run_id = r.id
@@ -492,7 +489,7 @@ export function makeDispatch(
               allocatedEpoch < 0
             )
               return yield* Effect.fail(safeError('invalid-data', 'Stored workspace owner epoch is invalid'))
-            // Keep the old caller-owned path only for databases that have never allocated an epoch here.
+            // Caller-owned epochs are accepted only by databases that have never allocated one here.
             if (ownerEpoch <= retiredEpoch || (allocatedEpoch > 0 && ownerEpoch !== allocatedEpoch))
               return yield* Effect.fail(safeError('stale-epoch', 'Worker epoch has already been retired'))
             const found = yield* findClaimIntent(runId)
@@ -963,8 +960,8 @@ export function makeDispatch(
               INSERT INTO workspace_driver_event_identity (run_id, event_id, fingerprint, sequence)
               VALUES (${runId}, ${command.eventId}, ${eventFingerprint}, ${sequence})
             `
-            // The committed event is returned as stored, the same as a replay of this event id reads it. The
-            // in-memory command can carry keys set to undefined, which the row drops and the worker RPC codec rejects.
+            // Returned as stored, like a replay reads it: the in-memory command can carry keys set to undefined,
+            // which the worker RPC codec rejects.
             return yield* decodeCommittedDriverEvent({
               sequence,
               schemaVersion: 1,

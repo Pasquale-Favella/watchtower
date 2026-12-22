@@ -51,15 +51,12 @@ import { type DelegationCallerScope, matchesModelSearch } from './delegation-ser
 import { ExecutionService } from './execution-service.js'
 
 const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
-/** The sender a `steerRecorded` event carries when another chat's agent steered the Run. */
 const decodeSteerSender = Schema.decodeUnknownOption(
   Schema.Struct({ chatSender: chatMessageSenderSchema, message: Schema.String }),
 )
 
-/** The alias a Delegated Task uses to address the chat that started it (ADR 0054). */
 export const PARENT_CHAT_ALIAS = 'parent'
 
-/** A chat another chat's agent addresses: a Task, and optionally one of its Conversations. */
 export interface ChatAddress {
   readonly chat: string
   readonly conversation?: string | undefined
@@ -70,7 +67,7 @@ export interface ChatSummary {
   readonly conversation: ConversationId
   readonly title: string
   readonly project: string
-  /** A Markdown link the agent repeats verbatim to name the chat in its reply. */
+  /** The agent repeats this Markdown link verbatim to name the chat in its reply. */
   readonly link: string
   readonly activity: ChatActivity
 }
@@ -82,7 +79,6 @@ export interface ChatListing {
 
 export interface ChatMessageView {
   readonly role: 'user' | 'agent'
-  /** The sending chat's title when another chat's agent wrote the message. */
   readonly from?: string | undefined
   readonly text: string
   readonly truncated: boolean
@@ -112,14 +108,15 @@ export interface ChatWaitResult extends ChatSummary {
   readonly next?: string | undefined
 }
 
-/** A message the parent chat sends to its running Delegated Task through `delegation_send`. */
 export interface DelegateMessageRequest {
   readonly message: string
-  /** Derived from the calling Run and the client request id, so a retry addresses the same delivery. */
+  /**
+   * Derived from the calling Run and the client request id, so a retry addresses the same delivery.
+   */
   readonly key: string
 }
 
-/** Normalized `chat_open` request. Every choice is optional and defaults to the opener's (ADR 0057). */
+/** An omitted choice inherits the opener's (ADR 0057). */
 export interface OpenChatRequest {
   readonly message: string
   readonly title?: string | undefined
@@ -133,7 +130,7 @@ export interface OpenChatRequest {
 }
 
 export interface ChatOpenResult extends ChatSummary {
-  /** `existing` when a retry with the same client request id found the chat its first call opened. */
+  /** `existing` when a retry with the same client request id found the chat already open. */
   readonly delivery: 'started' | 'existing'
   readonly accessMode: AgentAccessMode
   readonly connection: string
@@ -142,7 +139,6 @@ export interface ChatOpenResult extends ChatSummary {
   readonly next: string
 }
 
-/** What `chat_open` can target from the calling Run, and what an omitted choice inherits. */
 export interface ChatOpenCapabilities {
   readonly accessMode: AgentAccessMode
   readonly current: {
@@ -168,9 +164,9 @@ export interface ChatOpenCapabilities {
 }
 
 export interface ChatMessageServiceOptions {
-  /** The execution owner epoch, needed to steer a running chat. Absent means messages always queue. */
+  /** Needed to steer a running chat; absent means messages always queue. */
   readonly ownerEpoch?: number | undefined
-  /** Connections a chat opened by `chat_open` may run on, with their cached model catalogs. Absent means none. */
+  /** Absent means a chat cannot be opened on any connection. */
   readonly loadConnections?: (() => Effect.Effect<ReadonlyArray<OpenTargetConnection>>) | undefined
 }
 
@@ -200,11 +196,9 @@ const storeFailure = (error: WorkspaceStoreError) =>
 const notFound = () =>
   new ChatMessageError({ code: 'not-found', message: 'That chat was not found. Use chat_list to find chats.' })
 
-/** The Markdown link that names a chat in agent replies and renders as a chip in the timeline. */
 const chatLink = (title: string, taskId: string, conversationId: string) =>
   `[${chatLinkLabel(title)}](${chatLinkHref({ taskId, conversationId })})`
 
-/** A chat's activity in one Conversation, from its newest Run and its queued follow-ups. */
 export function chatActivity(snapshot: WorkspaceSnapshot, conversationId: ConversationId): ChatActivity {
   const contexts = new Map((snapshot.runContexts ?? []).map(context => [context.runId, context]))
   const latest = snapshot.runs
@@ -217,7 +211,6 @@ export function chatActivity(snapshot: WorkspaceSnapshot, conversationId: Conver
   return queued ? 'queued' : 'idle'
 }
 
-/** The status of the newest Run in one Conversation, or undefined when it has none in the snapshot. */
 export function latestRunStatus(
   snapshot: WorkspaceSnapshot,
   conversationId: ConversationId,
@@ -232,13 +225,11 @@ interface TranscriptMessage {
   role: 'user' | 'agent'
   runId: string | null
   from?: string
-  /** The chat whose agent sent a user message, when another chat's agent wrote it. */
   senderTaskId?: string
   text: string
   sequence: number
 }
 
-/** Messages of a Conversation page, oldest first, with each Run's streamed text joined into one agent message. */
 function transcriptMessages(
   items: ReadonlyArray<{
     readonly event: {
@@ -293,10 +284,8 @@ function boundedMessage(message: { role: 'user' | 'agent'; from?: string; text: 
 }
 
 /**
- * Chat messages: one chat's agent lists, reads and messages another chat in Watchtower through the orchestration
- * tools (ADR 0051). The caller is the Run bound to the endpoint, never a tool argument. A message enters the target
- * Conversation on its follow-up queue, so it follows the same hold rule as any follow-up, and its Run never runs with
- * broader access than the Run that sent it.
+ * The caller is the Run bound to the endpoint, never a tool argument, and the started Run never has
+ * broader access than the sender's (ADR 0051).
  */
 export class ChatMessageService extends Context.Service<
   ChatMessageService,
@@ -321,28 +310,20 @@ export class ChatMessageService extends Context.Service<
       caller: DelegationCallerScope,
       request: ChatAddress & { readonly timeoutMs: number },
     ) => Effect.Effect<ChatWaitResult, ChatMessageError>
-    /**
-     * Delivers the parent's message to its running Delegated Task (ADR 0054): a steer into the running turn when the
-     * child's session declares steering, otherwise a follow-up that the Delegation's next child Run carries.
-     */
     readonly sendToDelegate: (
       caller: DelegationCallerScope,
       record: DelegationRecord,
       request: DelegateMessageRequest,
     ) => Effect.Effect<ChatDelivery, ChatMessageError>
-    /** Opens a new top-level chat with a first message from the calling chat's agent and starts its first Run. */
     readonly open: (
       caller: DelegationCallerScope,
       request: OpenChatRequest,
     ) => Effect.Effect<ChatOpenResult, ChatMessageError>
-    /** Projects, connections, models and efforts `open` accepts, and what an omitted choice inherits. */
     readonly capabilities: (
       caller: DelegationCallerScope,
       search?: string | undefined,
     ) => Effect.Effect<ChatOpenCapabilities, ChatMessageError>
-    /** Every committed execution event. A waiter on the event's Task re-reads that chat; nothing else is read. */
     readonly observe: (event: WorkspaceExecutionEvent) => Effect.Effect<void>
-    /** A Run left its worker, including a launch that failed before any event; waiters on its Task re-read it. */
     readonly runFinished: (claim: { readonly taskId: TaskId }) => Effect.Effect<void>
   }
 >()('watchtower/core/application/ChatMessageService') {
@@ -358,8 +339,8 @@ export class ChatMessageService extends Context.Service<
         const now = Effect.map(DateTime.now, DateTime.formatIso)
 
         /**
-         * `chat_wait` callers, by the Task they wait on. A committed event or a finished Run on that Task completes
-         * every signal registered for it; each waiter then reads the chat again and registers anew if it still works.
+         * An event or finished Run completes every signal of its Task; a waiter that must keep
+         * waiting registers again.
          */
         const waiters = new Map<TaskId, Set<Deferred.Deferred<undefined>>>()
         const register = (taskId: TaskId, signal: Deferred.Deferred<undefined>) =>
@@ -394,10 +375,7 @@ export class ChatMessageService extends Context.Service<
             Effect.mapError(storeFailure),
           )
 
-        /**
-         * The calling Run must still be live; a Coach run does not message chats. A Delegated Task is returned with its
-         * Delegation: it reaches only the chat that started it (ADR 0054).
-         */
+        /** A Delegated Task may reach only the chat that started it (ADR 0054). */
         const liveCaller = Effect.fn('ChatMessageService.liveCaller')(function* (caller: DelegationCallerScope) {
           const snapshot = yield* store.readTaskSnapshot(caller.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
           const run = snapshot.runs.find(item => item.id === caller.runId)
@@ -415,10 +393,7 @@ export class ChatMessageService extends Context.Service<
             message: `A delegated task reaches only the chat that started it: use chat "${PARENT_CHAT_ALIAS}".`,
           })
 
-        /**
-         * The address a caller means. A Delegated Task's `parent` (or its parent's id) is its parent Conversation, and
-         * any other chat is refused; for any other caller `parent` names nothing.
-         */
+        /** `parent` is an alias only for a Delegated Task, which may address no other chat. */
         const addressFor = (address: ChatAddress, delegation: DelegationRecord | null) => {
           const chat = address.chat.trim()
           if (!delegation) {
@@ -436,8 +411,8 @@ export class ChatMessageService extends Context.Service<
         }
 
         /**
-         * The hop of a message this Run sends: one past the highest hop among the chat messages that reached it (the one
-         * that started it and any steered into its turn), or 1. Progress reports alone never raise it; an exchange does.
+         * One past the highest hop among the messages that reached this Run, so progress reports
+         * alone never raise it; an exchange does.
          */
         const nextHop = Effect.fn('ChatMessageService.nextHop')(function* (caller: DelegationCallerScope) {
           const page = yield* store
@@ -466,7 +441,6 @@ export class ChatMessageService extends Context.Service<
           return yield* store.readTaskDetail(taskId).pipe(Effect.mapError(storeFailure))
         })
 
-        /** Finds the named Conversation by paging the Task's Conversations. */
         const findConversation = Effect.fn('ChatMessageService.findConversation')(function* (
           first: WorkspaceTaskDetail,
           conversationId: string,
@@ -480,13 +454,12 @@ export class ChatMessageService extends Context.Service<
         })
 
         /**
-         * Resolves an address to a Task and Conversation the caller may reach. Without a Conversation, the chat's
-         * newest Run decides it, so a message goes where the chat last worked.
+         * Without a Conversation, the chat's newest Run decides it, so a message goes where the
+         * chat last worked.
          */
         const resolve = Effect.fn('ChatMessageService.resolve')(function* (
           address: ChatAddress,
           purpose: 'read' | 'send',
-          /** A Delegated Task reporting to its parent: the side-chat and delegated-chat refusals do not apply. */
           toParent = false,
         ) {
           const taskId = address.chat.trim() as TaskId
@@ -637,7 +610,6 @@ export class ChatMessageService extends Context.Service<
           } satisfies ChatTranscript
         })
 
-        /** The calling Run's own connection, model, effort and checkout, which an omitted choice inherits. */
         const openerContext = (snapshot: WorkspaceSnapshot, runId: AgentRunId) => {
           const context = snapshot.runContexts?.find(item => item.runId === runId)
           if (!context)
@@ -645,7 +617,6 @@ export class ChatMessageService extends Context.Service<
           return Effect.succeed(context)
         }
 
-        /** Whether a Conversation has no history and nothing queued: a chat created but never sent to. */
         const neverRan = Effect.fn('ChatMessageService.neverRan')(function* (
           snapshot: WorkspaceSnapshot,
           conversationId: ConversationId,
@@ -655,10 +626,7 @@ export class ChatMessageService extends Context.Service<
           return history.items.length === 0
         })
 
-        /**
-         * Starts the first Run of a chat that never ran, with a chat message as its prompt. False when a first Run
-         * started meanwhile (the user sent the chat's first message), so the message queues behind it instead.
-         */
+        /** False when the user started the first Run meanwhile, so the message queues behind it. */
         const startFirstRun = Effect.fn('ChatMessageService.startFirstRun')(function* (input: {
           readonly caller: DelegationCallerScope
           readonly detail: WorkspaceTaskDetail
@@ -709,7 +677,7 @@ export class ChatMessageService extends Context.Service<
             )
         })
 
-        /** Steers the target's running Run. Null when nothing runs there or the driver cannot take a steer. */
+        /** Null when nothing runs there or the driver cannot take a steer. */
         const steer = Effect.fn('ChatMessageService.steer')(function* (
           snapshot: WorkspaceSnapshot,
           conversationId: ConversationId,
@@ -723,8 +691,8 @@ export class ChatMessageService extends Context.Service<
             item => item.status === 'running' && contexts.get(item.id)?.conversationId === conversationId,
           )
           if (ownerEpoch === undefined || !run?.sessionId) return null
-          // A steer is tried only on a session that declares it. Recording one the driver then refuses would leave an
-          // undelivered steer behind and deliver the message a second time through the queue.
+          // Tried only on a session that declares steering: a recorded steer the driver refuses
+          // would stay undelivered and the queue would deliver the message twice.
           const sessions = yield* store
             .listNativeAgentSessions(snapshot.task.id, { limit: 50 })
             .pipe(Effect.mapError(storeFailure))
@@ -776,7 +744,7 @@ export class ChatMessageService extends Context.Service<
             .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt))
             .map(run => contexts.get(run.id))
             .find(context => context?.conversationId === summary.conversation)
-          // The message's Run never runs broader than the Run that sent it, nor broader than the chat last ran.
+          // Never broader than the sending Run, nor than the chat last ran.
           const targetMode = targetContext?.accessMode ?? DEFAULT_AGENT_ACCESS_MODE
           const ceiling =
             ACCESS_MODE_RANK[targetMode] <= ACCESS_MODE_RANK[caller.accessMode] ? targetMode : caller.accessMode
@@ -796,7 +764,6 @@ export class ChatMessageService extends Context.Service<
             runId: caller.runId,
             title: senderTitle.slice(0, 200),
             hop,
-            // A Delegated Task's report names its Delegation, so the parent sees which delegate is talking.
             ...(parent && delegation ? { delegation: { id: delegation.id, from: 'delegate' as const } } : {}),
           }
           const prompt = chatMessagePrompt(sender, request.message)
@@ -824,8 +791,8 @@ export class ChatMessageService extends Context.Service<
               return result('started', chatActivity(snapshot, summary.conversation))
           }
 
-          // A chat that has never run has no earlier Run for its queue to follow, so the message starts its first
-          // Run, on the sender's connection, model and effort, as a chat the user starts would.
+          // A chat that never ran has no Run for its queue to follow, so the message must start
+          // one.
           if (!targetContext && (yield* neverRan(snapshot, summary.conversation))) {
             const started = yield* startFirstRun({
               caller,
@@ -874,14 +841,13 @@ export class ChatMessageService extends Context.Service<
                   : new ChatMessageError({ code: 'unavailable', message: 'The message could not be delivered.' }),
               ),
             )
-          // A queued message commits no execution event, so a wait on that chat is woken here.
+          // Queueing commits no execution event, so waiters must be woken here.
           yield* signalTask(summary.chat)
           const after = yield* store.readTaskSnapshot(summary.chat, RUN_SCAN).pipe(Effect.mapError(storeFailure))
           const queued = (after.queuedFollowUps ?? []).find(item => item.commandId === queueCommandId)
           const activity = chatActivity(after, summary.conversation)
           if (!queued) return result('started', activity)
-          // The pump holds the queue behind a Run that did not complete; it may not have done so yet, so the sender
-          // reads the same rule here instead of the row's held flag alone.
+          // The pump may not have set the held flag yet, so apply its rule here too.
           const held = queued.held || queuedHeadDisposition(latestRunStatus(after, summary.conversation)) === 'hold'
           return result(held ? 'held' : 'queued', activity)
         })
@@ -924,7 +890,8 @@ export class ChatMessageService extends Context.Service<
               .listNativeAgentSessions(record.childTaskId, { limit: 50 })
               .pipe(Effect.mapError(storeFailure))
             const session = sessions.items.find(item => item.id === run.sessionId)
-            // Only a session that declares it cannot steer queues; one that declares nothing is steered, as before.
+            // Only a session that declares it cannot steer queues; one that declares nothing is
+            // steered.
             if (session?.capabilities?.steer.support !== 'unsupported') {
               yield* execution
                 .steer({
@@ -940,7 +907,6 @@ export class ChatMessageService extends Context.Service<
               return 'steered' as const
             }
           }
-          // The message waits for the child's turn to end; the Delegation's next child Run carries it (ADR 0054).
           const commandId = `delegation-message:${request.key}`
           yield* execution
             .enqueueFollowUp({
@@ -961,16 +927,12 @@ export class ChatMessageService extends Context.Service<
           const after = yield* store.readTaskSnapshot(record.childTaskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
           const queued = (after.queuedFollowUps ?? []).find(item => item.commandId === commandId)
           if (!queued) return 'started' as const
-          // The same rule chat_send reports: behind a child Run that did not complete, the message waits for the user.
+          // Behind a child Run that did not complete, the message waits for the user.
           const held =
             queued.held || queuedHeadDisposition(latestRunStatus(after, record.childConversationId)) === 'hold'
           return held ? ('held' as const) : ('queued' as const)
         })
 
-        /**
-         * Chat messages the agent of `senderTaskId` sent into a Conversation, oldest first: delivered, steered into a
-         * turn, or still queued (with the queue entry, so a reader can take it).
-         */
         const messagesFrom = Effect.fn('ChatMessageService.messagesFrom')(function* (
           conversationId: ConversationId,
           senderTaskId: TaskId,
@@ -1010,8 +972,8 @@ export class ChatMessageService extends Context.Service<
           const target = yield* resolve((yield* addressFor(request, delegation)).address, 'read')
           const conversationId = target.summary.conversation
           const taskId = target.summary.chat
-          // A parent chat and its Delegated Task answer each other with messages of their own (ADR 0054), so their wait
-          // also ends when the other side messaged the caller after the caller's latest message to it.
+          // A parent and its delegate answer with messages of their own, so the wait also ends when
+          // the other side messages the caller (ADR 0054).
           const paired =
             delegation?.parentTaskId === taskId || target.detail.delegatedFrom?.parentTaskId === caller.taskId
           const asked = paired ? ((yield* messagesFrom(conversationId, caller.taskId)).at(-1)?.at ?? '') : ''
@@ -1026,7 +988,8 @@ export class ChatMessageService extends Context.Service<
           while (!incoming && (activity === 'running' || activity === 'queued')) {
             const remaining = deadline - (yield* Clock.currentTimeMillis)
             if (remaining <= 0) break
-            // The signal is registered before the chat is read, so an event committed in between still wakes the wait.
+            // Registered before the chat is read, so an event committed in between still wakes the
+            // wait.
             const signal = yield* Deferred.make<undefined>()
             yield* register(taskId, signal)
             if (paired) yield* register(caller.taskId, signal)
@@ -1035,13 +998,12 @@ export class ChatMessageService extends Context.Service<
               const current = chatActivity(snapshot, conversationId)
               incoming = yield* answer
               if (incoming || (current !== 'running' && current !== 'queued')) return current
-              // Woken by the chat's own event, the loop reads it again; on timeout the deadline ends the loop.
               yield* Deferred.await(signal).pipe(Effect.timeoutOption(remaining))
               return current
             }).pipe(Effect.ensuring(Effect.andThen(unregister(taskId, signal), unregister(caller.taskId, signal))))
           }
           if (incoming) {
-            // A message still queued for the caller is read here, so it does not start another turn later.
+            // Read here, so remove it from the queue or it would start another turn.
             if (incoming.queued !== undefined)
               yield* execution.cancelQueuedFollowUp(caller.conversationId, incoming.queued).pipe(Effect.ignore)
             return {
@@ -1053,7 +1015,7 @@ export class ChatMessageService extends Context.Service<
           }
           const timedOut = activity === 'running' || activity === 'queued'
           const { messages } = yield* messagesOf(conversationId)
-          // The answer is what the chat said after the caller's latest message; before that, it answered someone else.
+          // Only what the chat said after the caller's latest message is an answer to the caller.
           const askedIndex = messages.findLastIndex(
             message => message.role === 'user' && message.senderTaskId === caller.taskId,
           )
@@ -1067,7 +1029,7 @@ export class ChatMessageService extends Context.Service<
           } satisfies ChatWaitResult
         })
 
-        /** Every Project but Coach, archived ones included so a refusal can say why. */
+        /** Archived projects are included so a refusal can say why. */
         const allProjects = Effect.fn('ChatMessageService.allProjects')(function* () {
           const projects: Array<OpenTargetProject> = []
           let cursor: string | undefined
@@ -1086,7 +1048,6 @@ export class ChatMessageService extends Context.Service<
             Effect.map(connections => connections.slice(0, CONNECTION_SCAN_MAX)),
           )
 
-        /** How deep a chat this Run opens sits: one past the calling chat's own opening, or 1. */
         const openingDepth = Effect.fn('ChatMessageService.openingDepth')(function* (caller: DelegationCallerScope) {
           const detail = yield* readDetail(caller.taskId)
           return { detail, depth: (detail.openedFrom?.depth ?? 0) + 1 }
@@ -1222,8 +1183,7 @@ export class ChatMessageService extends Context.Service<
                 : { code: 'invalid-request', message: narrowing.message },
             )
 
-          // A chat in this project shares this chat's checkout; in another project it starts where a new chat there
-          // would: its main checkout, or a folder of its own for a chat without a project.
+          // Another project's chat starts where a new chat there would, not in this checkout.
           const project = projectChoice.project
           const target = yield* store.getProject(project.id as ProjectId).pipe(Effect.mapError(storeFailure))
           const checkoutId = projectChoice.sameAsOpener ? context.checkoutId : target.mainCheckout.id

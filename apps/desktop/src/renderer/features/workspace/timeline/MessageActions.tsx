@@ -8,11 +8,7 @@ import { cn } from '@/renderer/platform/lib/utils'
 import { formatMessageTime } from './message-time.js'
 import { useCopyStatus } from './use-copy-status.js'
 
-/**
- * The action row under a chat message. Compose it from `MessageActionsTime`, `MessageActionsCopy` and, under a
- * finished response, `MessageActionsReply` and `MessageActionsFork`. Hover or focus reveals the row; it stays out of
- * the reading flow until the reader asks for it.
- */
+/** Hover or focus reveals the row. */
 function MessageActions({ className, ...props }: React.ComponentProps<'div'>): React.JSX.Element {
   return (
     <div
@@ -26,7 +22,6 @@ function MessageActions({ className, ...props }: React.ComponentProps<'div'>): R
   )
 }
 
-/** When the message was written; the tooltip gives the full timestamp. */
 function MessageActionsTime({ timestamp }: { readonly timestamp: string }): React.JSX.Element {
   return (
     <TextTooltip
@@ -40,7 +35,7 @@ function MessageActionsTime({ timestamp }: { readonly timestamp: string }): Reac
   )
 }
 
-/** Copies the message text. Empty text, as while a response streams, leaves the action out. */
+/** Empty text, as while a response streams, leaves the action out. */
 function MessageActionsCopy({
   text,
   label,
@@ -49,11 +44,10 @@ function MessageActionsCopy({
   readonly label: string
 }): React.JSX.Element | null {
   if (!text) return null
-  // The button sits directly in the row, so it is hidden and revealed with the row.
+  // Sits directly in the row, so it is hidden and revealed with it.
   return <CopyTextButton text={text} label={label} slot="message-actions-copy" />
 }
 
-/** One icon action of the row, named by its tooltip and accessible label. */
 function MessageActionsButton({
   label,
   busyLabel,
@@ -64,7 +58,6 @@ function MessageActionsButton({
   slot,
 }: {
   readonly label: string
-  /** The label while the action runs. */
   readonly busyLabel?: string
   readonly busy?: boolean
   readonly disabled?: boolean
@@ -94,7 +87,6 @@ function MessageActionsButton({
   )
 }
 
-/** Quotes the response into the composer as a reply chip. */
 function MessageActionsReply({ onReply }: { readonly onReply: (trigger: HTMLElement) => void }): React.JSX.Element {
   return (
     <MessageActionsButton
@@ -107,16 +99,13 @@ function MessageActionsReply({ onReply }: { readonly onReply: (trigger: HTMLElem
   )
 }
 
-/** Starts a new chat holding the conversation through this response. */
 function MessageActionsFork({
   onFork,
   busy = false,
   disabled = false,
 }: {
   readonly onFork: () => void
-  /** This response is being forked. */
   readonly busy?: boolean
-  /** Another response of the chat is being forked. */
   readonly disabled?: boolean
 }): React.JSX.Element {
   return (
@@ -136,8 +125,8 @@ function MessageActionsFork({
 export { MessageActions, MessageActionsCopy, MessageActionsFork, MessageActionsReply, MessageActionsTime }
 
 /**
- * A function text is read when the button is pressed, for text that is not at hand yet. While it loads the button is
- * busy, and a failed read reports why instead of copying something else.
+ * A function text is read on press, for text not loaded yet; a failed read reports why instead of copying something
+ * else.
  */
 export function CopyTextButton({
   text,
@@ -146,7 +135,6 @@ export function CopyTextButton({
 }: {
   readonly text: string | (() => Promise<string>)
   readonly label: string
-  /** The `data-slot` of the button, when a compound places it. */
   readonly slot?: string
 }): React.JSX.Element {
   const [status, setStatus] = useCopyStatus()

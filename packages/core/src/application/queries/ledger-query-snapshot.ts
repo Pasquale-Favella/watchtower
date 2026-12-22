@@ -11,7 +11,6 @@ import {
 import type { ProxyPathConfig } from '../../domain/sessions/proxy-paths.js'
 import { LedgerQueries, type LedgerRequestSnapshotData } from '../../ports/repository.js'
 
-/** The immutable inputs captured for one request-level ledger calculation. */
 export type LedgerQuerySnapshot = {
   sources: readonly LedgerSourceRow[]
   sessions: readonly LedgerSessionRow[]
@@ -50,7 +49,6 @@ export function makeLedgerQuerySnapshot(input: LedgerQuerySnapshotInputs): Ledge
   }
 }
 
-/** Load decoded facts and explicitly captured application config for a request. */
 export const loadLedgerQuerySnapshotEffect = Effect.fn('LedgerQuerySnapshot.load')(function* (
   input: {
     catalogue: PricingCatalogue

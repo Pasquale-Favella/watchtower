@@ -30,7 +30,6 @@ import { makeGuard, safeError, type WorkspaceStoreContext } from './store-suppor
 import { makeTasks } from './tasks.js'
 import { makeWorkerRecovery } from './worker-recovery.js'
 
-// Each aggregate builds its operations from the shared context; later modules take what they need from earlier ones.
 const makeService = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -141,7 +140,6 @@ const makeService = Effect.gen(function* () {
   })
 })
 
-/** The store over a SQL client the caller provides; `WorkspaceStoreLive` opens that client on a file. */
 export const WorkspaceStoreFromSqlClient = Layer.effect(WorkspaceStore, makeService)
 
 export const WorkspaceStoreLive = (options: { readonly filename: string }) => {

@@ -17,12 +17,7 @@ import { SpendView } from '@/renderer/features/spend/SpendView'
 import { WorkspaceView } from '@/renderer/features/workspace/WorkspaceView'
 import { setRouter } from '@/renderer/platform/navigation'
 
-// Code-based route tree on memory history (ADR 0014): created once at module
-// scope so StrictMode's double-render shares one router. The root route is
-// the shared app frame. Analytics owns its provider and dashboard layouts;
-// Workspace uses the shared sidebar without Analytics controls. Layout routes
-// use `id` and consume no URL segment. The router handles navigation without
-// loaders; feature stores keep driving every view.
+// Created once at module scope so StrictMode's double render shares one router (ADR 0014).
 const rootRoute = createRootRoute({ component: AppRoot })
 
 const analyticsRoute = createRoute({ getParentRoute: () => rootRoute, id: 'analytics', component: AnalyticsProvider })
@@ -79,8 +74,6 @@ export const router = createRouter({
   history: createMemoryHistory({ initialEntries: ['/workspace'] }),
 })
 
-// Navigation goes through platform/navigation.ts (module-level, works during the
-// splash) instead of importing the router there — keeps it headless-testable.
 setRouter((to, sourceId) => {
   void router.navigate({ to, search: sourceId === undefined ? {} : { sourceId } })
 })

@@ -3,8 +3,7 @@ import { executeSqliteScript, type SqliteMigration } from '../../sqlite-migratio
 export const migration: SqliteMigration = {
   version: 21,
   name: 'chat_openings',
-  // The link from a chat another chat's agent opened (chat_open) to the Run that opened it. The opened chat is an
-  // ordinary Task; this row is the only thing that marks it, so both chats can show the link.
+  // An opened chat is an ordinary Task; this row is the only thing that marks it as opened by another chat's agent.
   up: executeSqliteScript(`
       CREATE TABLE IF NOT EXISTS workspace_chat_opening (
         opened_task_id TEXT PRIMARY KEY REFERENCES workspace_task(id),

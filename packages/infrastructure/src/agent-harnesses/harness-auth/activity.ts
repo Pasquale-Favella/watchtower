@@ -11,7 +11,6 @@ interface Session {
   readonly stop: Effect.Effect<void, unknown>
 }
 
-/** Coordinates native sessions, sign-in and runtime maintenance in the main isolate. */
 export class HarnessSetupActivity extends Context.Service<
   HarnessSetupActivity,
   {

@@ -1,20 +1,14 @@
 'use strict'
-// Electron entry for icon generation (spawned by generate-icons.cjs): renders
-// assets/watchtower-logo.svg into a square 1024×1024 PNG with a transparent
-// background, centered, in the app's brand cyan — legible on both light and
-// dark taskbars/docks.
+// Electron entry, spawned by generate-icons.cjs.
 
 const { app, BrowserWindow, nativeImage } = require('electron')
 const { mkdirSync, readFileSync, writeFileSync } = require('fs')
 const { dirname, join } = require('path')
 
 const SIZE = 1024
-// Dark-theme primary cyan (src/renderer/assets/main.css): pops on light
-// and dark system chrome alike.
+// Dark-theme primary cyan (main.css); legible on light and dark system chrome.
 const BRAND = '#06b6d4'
-// Square option box for the icon canvas, centered on the logo's artwork
-// (viewBox 190 44 960 1008 → center 670/548, side 1152 = 960/1008 scaled to a
-// square), so the glyph is centered with a small optical pad on the square.
+// Centered on the artwork: viewBox 190 44 960 1008, side 1152 for a small optical pad.
 const SQUARE_VIEWBOX = '94 -28 1152 1152'
 
 const root = join(__dirname, '..')
@@ -30,8 +24,6 @@ app.whenReady().then(async () => {
   const svg = readFileSync(join(root, '..', '..', 'assets', 'watchtower-logo.svg'), 'utf8')
   if (!/<svg/.test(svg)) return fail('source is not an SVG')
 
-  // Frame the artwork: square viewBox, explicit canvas size, brand fill
-  // inherited by the paths (the source paths carry no fill attribute).
   const framed = svg.replace(
     /<svg[^>]*>/,
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${SQUARE_VIEWBOX}" width="${SIZE}" height="${SIZE}" fill="${BRAND}">`,
@@ -62,9 +54,7 @@ app.whenReady().then(async () => {
 
   try {
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
-    // Give the offscreen renderer a beat to decode the image and paint the
-    // canvas (img.decode + drawImage + toDataURL are synchronous once ready,
-    // but the load and script tick need a frame).
+    // Decoding and painting need a frame after load.
     let dataUrl = await win.webContents.executeJavaScript('window.__iconResult')
     for (let i = 0; i < 20 && !dataUrl; i++) {
       await new Promise(resolve => setTimeout(resolve, 100))
@@ -80,8 +70,7 @@ app.whenReady().then(async () => {
       return fail(`rasterized to ${size.width}×${size.height}, expected ${SIZE}²`)
     }
 
-    // Sanity-check the corner is transparent (BGRA), so the icon isn't a
-    // white square in the taskbar.
+    // The corner must be transparent (BGRA), or the taskbar shows a white square.
     const bgra = image.toBitmap()
     const alpha = bgra[3]
     if (alpha > 0) {

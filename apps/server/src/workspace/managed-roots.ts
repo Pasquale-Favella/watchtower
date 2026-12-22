@@ -11,8 +11,7 @@ import * as Effect from 'effect/Effect'
 
 import { COACH_PROJECT_ID } from './coach-project.js'
 
-/** No project and Coach work in plain managed folders. Git never runs below their roots, even when a legacy
- *  Git-backed folder still has a repository. */
+/** Git never runs below these roots, even when an old Git-backed folder still has a repository. */
 const MANAGED_ROOTS = [
   {
     projectId: SCRATCH_PROJECT_ID,
@@ -26,13 +25,12 @@ const MANAGED_ROOTS = [
   },
 ] as const
 
-/** Whether `path` is `root` or below it. */
 export function isWithinRoot(root: string, path: string): boolean {
   const fromRoot = relative(root, path)
   return fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot)
 }
 
-/** Checkout inspection that refuses the Git reads (diff, patch, branches, commits) below a managed root. */
+/** Refuses the Git reads below a managed root. */
 export function withoutManagedRootGit(
   store: WorkspaceStore['Service'],
   inspection: CheckoutInspection['Service'],
@@ -68,7 +66,7 @@ export function withoutManagedRootGit(
   })
 }
 
-/** The refusal for a Git operation on No project or Coach, or null for any other Project. */
+/** Null for any Project other than No project and Coach. */
 export function managedProjectGitRefusal(projectId: ProjectId): CheckoutResolverError | null {
   return projectId === SCRATCH_PROJECT_ID || projectId === COACH_PROJECT_ID
     ? new CheckoutResolverError({
@@ -78,7 +76,6 @@ export function managedProjectGitRefusal(projectId: ProjectId): CheckoutResolver
     : null
 }
 
-/** Workspace checkouts that refuse branches, branch switches and worktrees for No project and Coach. */
 export function withoutManagedProjectGit(checkouts: WorkspaceCheckouts['Service']): WorkspaceCheckouts['Service'] {
   return WorkspaceCheckouts.of({
     branches: request => {

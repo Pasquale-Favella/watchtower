@@ -99,7 +99,6 @@ function expectInterrupted(exit: Exit.Exit<unknown, unknown>): void {
   expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
 }
 
-/** Forks the Gateway parser on the runtime; interrupting the returned fiber stops the scan. */
 function forkParser(
   runtime: ManagedRuntime.ManagedRuntime<GatewayReports, never>,
   seenKeys: Set<string>,
@@ -142,7 +141,6 @@ describe('Vercel Gateway stop ownership', () => {
       await requestStarted.promise
       fiber.interruptUnsafe()
       expectInterrupted(await exit)
-      // Interruption aborts the HttpClient request; the native fetch settles with that abort.
       await fetcher.requestFinished
       expect(fetcher.requestSettled()).toBe(true)
       await socketFinished.promise

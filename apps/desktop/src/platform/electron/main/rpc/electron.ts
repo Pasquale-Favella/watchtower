@@ -29,12 +29,10 @@ export interface RegisterElectronRpcOptions {
   readonly createChannel?: () => { readonly port1: MessagePortMain; readonly port2: MessagePortMain }
 }
 
-/** What answers a window's connection, once the app can serve it. */
 export interface ElectronRpcHandlers {
-  /** Installs the existing main-runtime server and returns its scoped teardown. */
+  /** Returns the scoped teardown. */
   readonly onConnection: (port: RpcMessagePort, role: RpcWindowRole, webContents: WebContents) => () => void
-  /** The window's Watchtower server connection (ADR 0060), handed to its preload with the port; undefined while the
-   *  server is not listening. */
+  /** Undefined while the server is not listening. */
   readonly serverEndpoint?: (role: RpcWindowRole) => { readonly url: string; readonly token: string } | undefined
 }
 
@@ -124,13 +122,13 @@ const createRpcMessagePort = (native: MessagePortMain): RpcMessagePort => {
 }
 
 /**
- * Registers the fixed, versioned MessagePort handshake on Electron's main IPC endpoint. The window loads while the server
- * still starts, so a request that arrives before `serve` is held instead of refused; the preload's timeout bounds it.
+ * The window loads while the server still starts, so a request that arrives before `serve` is held instead of refused;
+ * the preload's timeout bounds it.
  */
 export const registerElectronRpc = (options: RegisterElectronRpcOptions): ElectronRpcRegistration => {
   const channels = new Map<number, NativeConnection>()
   const generations = new WeakMap<WebContents, number>()
-  /** Each window's latest request while nothing serves yet; answering it checks the sender again. */
+  /** Each window's latest request; answering it checks the sender again. */
   const held = new Map<number, () => void>()
   let handlers: ElectronRpcHandlers | undefined
   let disposed = false

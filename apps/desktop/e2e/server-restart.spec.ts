@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test'
 import { dismissOnboarding, waitForAnyVisible, withApp } from './app'
 import { switchVertical } from './verticals'
 
-/** The server holds its pid in the data directory's lock while it runs; NaN while there is none. */
+/** The server holds its pid in the data directory's lock while it runs. */
 function serverPid(dataDir: string): number {
   try {
     return Number.parseInt(readFileSync(join(dataDir, 'server.lock'), 'utf8'), 10)
@@ -15,7 +15,6 @@ function serverPid(dataDir: string): number {
   }
 }
 
-/** ADR 0060: a crashed server is restarted by the shell, and the open window reconnects to it. */
 test('a crashed server is restarted and the window reconnects', async () => {
   await withApp(async ({ app, window }) => {
     await dismissOnboarding(window)
@@ -35,7 +34,6 @@ test('a crashed server is restarted and the window reconnects', async () => {
       )
       .toBe('restarted')
 
-    // A view that was not loaded before the crash reads its data from the new server.
     await window.getByRole('button', { name: 'Sessions', exact: true }).click()
     await waitForAnyVisible([
       window.getByRole('textbox', { name: 'Search sessions' }),

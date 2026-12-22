@@ -108,10 +108,8 @@ function workspaceErrorFromCause(cause: Cause.Cause<unknown>): WorkspaceStoreErr
 }
 
 /**
- * The error of one request. A typed failure is the worker's answer, and an `RpcClientError` is a broken protocol, so
- * the transport failure that retires the generation. A defect with no failure is the worker answering this request
- * with a defect, such as a response its codec rejected: the worker and the protocol still serve, so the request fails
- * alone, with an error the supervisor does not read as a dead worker.
+ * An `RpcClientError` is a broken protocol and retires the generation. A defect, such as a response
+ * its codec rejected, fails only this request: the worker still serves.
  */
 function requestErrorFromCause(cause: Cause.Cause<unknown>): WorkspaceStoreError {
   const error = Cause.findErrorOption(cause)
@@ -132,7 +130,7 @@ function withTimeout<A, E>(effect: Effect.Effect<A, E>, timeoutMs: number): Effe
   })
 }
 
-/** True when `effect` completes within `budgetMs` on the Clock; an exhausted budget is false. */
+/** An exhausted budget is false. */
 function completesWithin(effect: Effect.Effect<unknown, unknown>, budgetMs: number): Effect.Effect<boolean> {
   if (budgetMs <= 0) return Effect.succeed(false)
   return effect.pipe(
@@ -142,8 +140,10 @@ function completesWithin(effect: Effect.Effect<unknown, unknown>, budgetMs: numb
   )
 }
 
-/** Ask for native termination and report whether the isolate is confirmed gone within the budget.
- * Termination starts even when the budget is already spent. */
+/**
+ * True when the isolate is confirmed gone. Termination starts even when the budget is already
+ * spent.
+ */
 function terminateWithin(worker: Worker, budgetMs: number): Effect.Effect<boolean> {
   return Effect.suspend(() => {
     if (worker.threadId === -1) return Effect.succeed(true)
@@ -171,12 +171,8 @@ interface ResolvedOptions {
 }
 
 /**
- * One workspace worker generation: the native thread, the official RPC
- * protocol over it and the ready handshake, all bounded by the initialization
- * deadline. The protocol runs on a fiber whose lifetime this generation ends
- * explicitly under a deadline: when native termination cannot be confirmed,
- * joining it could wait forever, so the generation reports a cleanup failure
- * instead of holding a scope open on it.
+ * The protocol fiber is not scope-owned: when termination cannot be confirmed, joining it could
+ * wait forever, so the generation reports a cleanup failure instead.
  */
 const openGeneration = (
   options: ResolvedOptions,
@@ -217,8 +213,8 @@ const openGeneration = (
         const client = yield* RpcClient.make(WorkspaceWorkerRpcGroup).pipe(
           Effect.provideService(RpcClient.Protocol, Context.get(context, RpcClient.Protocol)),
         )
-        // A typed refusal settles `opened` at once: closing the protocol below ends the worker, and its exit must not
-        // be read as a transport failure first.
+        // Settles `opened` at once: closing the protocol ends the worker, whose exit would
+        // otherwise be read first as a transport failure.
         yield* client['workspace-worker:ready'](undefined).pipe(
           Effect.tapError(error => (error instanceof WorkspaceStoreError ? Deferred.fail(opened, error) : Effect.void)),
         )
@@ -233,11 +229,10 @@ const openGeneration = (
         ),
       ),
     )
-    // Not scope-owned on purpose: see the generation comment above.
+    // Not scope-owned on purpose: see openGeneration.
     const protocolFiber = yield* Effect.forkDetach(protocol)
 
-    // A handshake the worker answered with a typed error (a damaged store) settles `opened` before `failed`: report
-    // that error rather than a generic transport failure.
+    // Prefers the typed handshake error (a damaged store) over a generic transport failure.
     const startup = yield* Effect.raceFirst(
       Deferred.await(opened),
       Effect.andThen(
@@ -314,7 +309,6 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
       )
         return yield* Effect.fail(invalidRequestFailure())
 
-      // The worker reports the cause of a request it answered with a generic error; it is logged here, in main.
       yield* listenForWorkspaceWorkerFailures
       const supervised = yield* SupervisedRpcWorker.make({
         spawn: () =>
@@ -325,8 +319,8 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
             initializationTimeoutMs,
           }),
         capacity: WORKSPACE_WORKER_REQUEST_CAPACITY,
-        // Callers beyond the transport capacity wait for a slot. The deadline starts once the request is sent, so
-        // waiting here never reads as a stalled worker, and overload is never reported to the caller.
+        // Extra callers wait for a slot. Their deadline starts when the request is sent, so waiting
+        // never reads as a stalled worker.
         overflow: 'wait',
         drainTimeout: Duration.millis(closeTimeoutMs),
         shutdown: client => client['workspace-worker:shutdown'](undefined),
@@ -368,7 +362,7 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
                 Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.fail(requestErrorFromCause(cause)),
               ),
             )
-            // The worker refuses work only while an interrupted request still runs there, so a refusal is retried.
+            // The worker refuses work only while an interrupted request still runs there, so retry.
             return withTimeout(
               send.pipe(
                 Effect.retry({
@@ -382,8 +376,8 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
         })
 
       const store: WorkspaceStore['Service'] = {
-        // The worker protocol carries only data, so a missing folder is created here, in the main process,
-        // after the managed-folder check and before the registration crosses to the worker.
+        // The worker protocol carries only data, so a missing folder is created here, after the
+        // managed-folder check and before the registration.
         registerProject: input =>
           Effect.gen(function* () {
             const prepared = 'prepareDirectory' in input ? (input as RegisterProjectWithPreparation) : null

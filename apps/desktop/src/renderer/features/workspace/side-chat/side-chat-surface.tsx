@@ -11,7 +11,6 @@ import { SideChatPane } from './SideChatPane.js'
 import { SideChatTabLabel } from './SideChatTabLabel.js'
 import { sideChatTabName } from './status.js'
 
-/** Side chats about the parent conversation. Available once the parent has a Task. */
 export function useSideChatSurface({
   parent,
   parentTitle,

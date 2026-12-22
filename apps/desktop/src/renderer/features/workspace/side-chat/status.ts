@@ -20,7 +20,7 @@ export type SideChatStatus =
   | 'needsAttention'
   | 'recovering'
 
-/** Prefer the active attempt; otherwise report the latest durable attempt. */
+/** Prefers the active attempt, then the latest durable one. */
 export function sideChatStatus(runs: readonly AgentRun[]): SideChatStatus {
   if (runs.length === 0) return 'notStarted'
   const sorted = [...runs].sort(
@@ -53,7 +53,7 @@ export function sideChatStatus(runs: readonly AgentRun[]): SideChatStatus {
 
 export type SideChatTabState = 'needsApproval' | 'needsInput' | 'running'
 
-/** Tab dot state; null means no dot. A pending approval or question outranks the Run's own status. */
+/** Null means no dot. A pending approval or question outranks the Run's own status. */
 export function sideChatTabState(input: {
   readonly runs: readonly AgentRun[]
   readonly pendingRequestKind: 'approval' | 'question' | null | undefined
@@ -65,7 +65,7 @@ export function sideChatTabState(input: {
   return status === 'queued' || status === 'running' || status === 'stopping' ? 'running' : null
 }
 
-/** Composer rule: a side chat cannot start another side chat, and it carries text only. */
+/** A side chat cannot start another side chat, and it carries text only. */
 export function sideChatCommandBlock(input: {
   readonly embedded: boolean
   readonly attachmentCount: number
@@ -107,7 +107,6 @@ const tabStateLabel: Record<SideChatTabState, string> = {
   running: 'running',
 }
 
-/** The tab's accessible name: its live title, followed by its state when one applies. */
 export function sideChatTabName(title: string, state: SideChatTabState | null): string {
   return state ? `${title}, ${tabStateLabel[state]}` : title
 }

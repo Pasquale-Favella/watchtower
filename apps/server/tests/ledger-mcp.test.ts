@@ -34,10 +34,10 @@ import { createLedgerMcpServer } from '../src/mcp/server.js'
 import { buildLedgerTools } from '../src/mcp/tools.js'
 import { fixtureLedgerMcpQueries } from './fixtures/ledger-mcp-queries.js'
 
-/** Seeds the real migrated ledger DB and fixture
- *  rows across two providers/sessions plus one call OUTSIDE any windowed
- *  scope (January) — so a scope-filtered query sees 2 sessions / 3 calls and
- *  the lifetime view sees all 3 sessions / 4 calls. */
+/**
+ * Two providers, three sessions and four calls; one session with one call (January) falls outside
+ * `scope`.
+ */
 function seedLedger(dbPath: string): void {
   const db = new DatabaseSync(dbPath)
   try {
@@ -86,9 +86,6 @@ function seedLedger(dbPath: string): void {
     db.prepare(
       "INSERT INTO ledger_call (source_id, session_id, turn_index, call_index, provider, model, timestamp, base_cost_usd, input_tokens, output_tokens, tools_json) VALUES (?, 'sess-b', 0, 0, 'opencode', 'opencode-default', '2026-07-02T10:00:00.000Z', 0.7, 2000, 1000, '[\"Edit\"]')",
     ).run(sourceOpencode)
-    // sess-c is OUTSIDE any windowed scope (January): its own session, so the
-    // scope boundary is clean across all the UI views' semantics — and the
-    // LIFETIME view proves the server really serves everything.
     db.prepare(
       "INSERT INTO ledger_call (source_id, session_id, turn_index, call_index, provider, model, timestamp, base_cost_usd, input_tokens, output_tokens, tools_json) VALUES (?, 'sess-c', 0, 0, 'opencode', 'opencode-default', '2026-01-01T10:00:00.000Z', 9.0, 1, 1, '[]')",
     ).run(sourceOpencode)
@@ -100,8 +97,7 @@ function seedLedger(dbPath: string): void {
 
 const cleanups: Array<() => void | Promise<void>> = []
 const httpServers: HttpServer[] = []
-/** A windowed scope — passed to the tools as their optional `scope` argument.
- *  3 in-scope calls (0.5 + 0.3 + 0.7), 2 sessions. */
+/** 3 calls (0.5 + 0.3 + 0.7) in 2 sessions. */
 const scope: OverviewScope = { period: '30days', range: { since: '2026-07-01', until: '2026-07-31' } }
 
 async function openStore() {
@@ -130,8 +126,6 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup()
 })
 
-/** A real SDK Client stream bridge for tests: the server uses the official
- *  newline-delimited StdioServerTransport, with isolated in-memory streams. */
 class StdioClientBridge implements Transport {
   onclose?: () => void
   onerror?: (error: Error) => void
@@ -179,7 +173,7 @@ describe('Ledger MCP tools (ADR 0020) — lifetime-serving over the shared seam'
     const scopeTool = buildLedgerTools(queries).find(t => t.name === 'ledger_scope')!
     const out = (await scopeTool.run({})) as { scope: OverviewScope; sessions: number; calls: number }
     expect(out.scope).toEqual({ period: 'lifetime' })
-    expect(out.sessions).toBe(3) // the January session is in scope now
+    expect(out.sessions).toBe(3)
     expect(out.calls).toBe(4)
   })
 
@@ -195,7 +189,7 @@ describe('Ledger MCP tools (ADR 0020) — lifetime-serving over the shared seam'
     }
     expect(out.scope).toEqual(scope)
     expect(out.sessions).toBe(2)
-    expect(out.calls).toBe(3) // the January call is out of the window
+    expect(out.calls).toBe(3)
     expect(out.providers).toEqual(['claude', 'opencode'])
     expect(out.range.startMs).toBeGreaterThan(0)
   })
@@ -204,7 +198,7 @@ describe('Ledger MCP tools (ADR 0020) — lifetime-serving over the shared seam'
     const { queries, dbPath } = await openStore()
     const preparedSelections = vi.spyOn(DatabaseSync.prototype, 'prepare')
     const writer = new DatabaseSync(dbPath)
-    // Close the writer before the fixture cleanup removes the SQLite directory.
+    // Close the writer before the cleanup removes the SQLite directory.
     cleanups.push(() => writer.close())
     writer
       .prepare(
@@ -242,8 +236,7 @@ describe('Ledger MCP tools (ADR 0020) — lifetime-serving over the shared seam'
     const { queries } = await openStore()
     const tool = buildLedgerTools(queries).find(t => t.name === 'ledger_overview')!
     const out = await tool.run({ scope })
-    // The renderer's own schema validates the MCP output byte-for-byte — the
-    // agent sees exactly what the Overview view shows for that window.
+    // The renderer's own schema validates the MCP output.
     const payload = decode(overviewPayloadSchema, out)
     expect(payload.kpis.calls).toBe(3)
     expect(payload.kpis.cost).toBeCloseTo(1.5)
@@ -268,7 +261,7 @@ describe('Ledger MCP tools (ADR 0020) — lifetime-serving over the shared seam'
     if (decoded._tag === 'Failure') throw new Error('MCP session rows did not match the UI schema')
     const rows = decoded.success
     expect(rows).toHaveLength(2)
-    expect(rows[0]!.sessionId).toBe('sess-b') // newest first
+    expect(rows[0]!.sessionId).toBe('sess-b')
   })
 
   it('ledger_models returns the UI ModelsPayload with the live config applied', async () => {
@@ -301,7 +294,7 @@ describe('Ledger MCP tools (ADR 0020) — lifetime-serving over the shared seam'
       bash_commands: string[]
     }>
     expect(rows).toHaveLength(3)
-    expect(rows[0]!.timestamp).toBe('2026-07-02T10:00:00.000Z') // newest first
+    expect(rows[0]!.timestamp).toBe('2026-07-02T10:00:00.000Z')
 
     const bashRows = (await tool.run({ scope, tool: 'Bash' })) as Array<{ model: string }>
     expect(bashRows).toHaveLength(1)
@@ -314,11 +307,9 @@ describe('Ledger MCP tools (ADR 0020) — lifetime-serving over the shared seam'
     const limited = (await tool.run({ scope, limit: 1 })) as unknown[]
     expect(limited).toHaveLength(1)
 
-    // No scope arg → lifetime: the January call joins the drill-down.
     const lifetimeRows = (await tool.run({})) as unknown[]
     expect(lifetimeRows).toHaveLength(4)
 
-    // The Bash call carries its parsed tool/skill/bash evidence.
     const bashCall = rows.find(r => r.bash_commands.includes('git commit'))!
     expect(bashCall.tools).toEqual(['Read', 'Bash'])
     expect(bashCall.skills).toEqual(['git-commit'])
@@ -331,8 +322,7 @@ describe('Ledger MCP server (ADR 0020) — official SDK over an in-memory transp
     const server = createLedgerMcpServer(queries)
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     const client = new Client({ name: 'ledger-mcp-test', version: '1.0.0' }, { capabilities: {} })
-    // The in-memory transport delivers only once both peers read — the server
-    // must connect before the client sends its initialize handshake.
+    // The server must connect before the client sends its initialize handshake.
     await server.connect(serverTransport)
     await client.connect(clientTransport)
 
@@ -351,15 +341,13 @@ describe('Ledger MCP server (ADR 0020) — official SDK over an in-memory transp
     const payload = JSON.parse(text) as unknown
     expect(decode(overviewPayloadSchema, payload)).toBeDefined()
 
-    // Scoped over the wire: the harness filters autonomously via `scope`.
     const scopeResult = await client.callTool({ name: 'ledger_scope', arguments: { scope } }, CallToolResultSchema)
     const scopeText = textContent(scopeResult.content) ?? ''
     expect(JSON.parse(scopeText)).toMatchObject({ calls: 3, sessions: 2 })
 
     await client.close()
     await server.close()
-    // Closing the protocol connection must leave the borrowed query runtime
-    // available to its owner.
+    // Closing the protocol connection must leave the borrowed query runtime open.
     expect((await queries.scope({ period: 'lifetime' })).sessions).toBe(3)
   })
 
@@ -371,7 +359,7 @@ describe('Ledger MCP server (ADR 0020) — official SDK over an in-memory transp
     await server.connect(serverTransport)
     await client.connect(clientTransport)
 
-    // The SDK answers an unknown tool as an isError RESULT (never a crash).
+    // The SDK answers an unknown tool with an isError result, not a protocol error.
     const result = await client.callTool({ name: 'ghost', arguments: {} })
     expect(result.isError).toBe(true)
 
@@ -422,8 +410,7 @@ describe('Ledger MCP server (ADR 0020) — official SDK over an in-memory transp
       expect(JSON.parse(textContent(result.content) ?? 'null')).toBeDefined()
     }
 
-    // SDK-level unknown-tool lookup and Effect argument failures are tool
-    // results. They do not become JSON-RPC protocol errors.
+    // Unknown tools and argument failures are tool results, not JSON-RPC errors.
     expect((await client.callTool({ name: 'ghost', arguments: {} })).isError).toBe(true)
     expect((await client.callTool({ name: 'ledger_scope', arguments: { scope: { period: 'nope' } } })).isError).toBe(
       true,
@@ -441,7 +428,7 @@ describe('Ledger MCP server (ADR 0020) — official SDK over an in-memory transp
     })
     expect((await client.callTool({ name: 'ledger_models', arguments: {} })).isError).toBe(true)
 
-    // Resource and prompt lookup failures remain SDK InvalidParams errors.
+    // Resource and prompt lookup failures stay InvalidParams errors.
     await expect(client.readResource({ uri: 'ledger://missing' })).rejects.toMatchObject({ code: -32602 })
     await expect(client.getPrompt({ name: 'missing', arguments: {} })).rejects.toMatchObject({ code: -32602 })
     await expect(
@@ -515,8 +502,7 @@ describe('Ledger MCP server (ADR 0020) — stateless Streamable HTTP transport',
     expect((await client.getPrompt({ name: 'coach-orient', arguments: {} })).messages).toHaveLength(1)
 
     await client.close()
-    // initialize + initialized notification + six list/call/read/get requests
-    // each own one stateless transport, all closed after their response.
+    // initialize, the initialized notification and six requests each own one stateless transport.
     expect(closeTransport).toHaveBeenCalledTimes(8)
     expect((await queries.scope({ period: 'lifetime' })).sessions).toBe(3)
   })
@@ -533,7 +519,6 @@ describe('Ledger MCP prompts (ADR 0020) — reusable preambles over the SDK', ()
     expect(text).toContain('ledger_overview')
     expect(text).toContain('Never invent numbers')
     expect(text).toContain('Call this FIRST')
-    // The served prompt also carries the state-the-window transparency rule.
     expect(text).toContain('Say which window you queried')
   })
 
@@ -542,8 +527,6 @@ describe('Ledger MCP prompts (ADR 0020) — reusable preambles over the SDK', ()
     const text = prompt.render()
     expect(text).toContain('TWO scopes')
     expect(text).toContain('Skill authoring')
-    // Evidence-first authoring: the ledger tools ride the prompt, the shape
-    // is the harness's own conventions (no section template).
     expect(text).toContain('ledger_calls')
     expect(text).toContain('no template needed here')
     expect(text).not.toContain('## Description')
@@ -575,7 +558,6 @@ describe('Ledger MCP resources (ADR 0020) — read-only documents behind stable 
     expect(text).toContain('ledger_call')
     expect(text).toContain('ledger_scope')
     expect(text).toContain('coach-orient')
-    // The build-skill prompt is gone — the schema resource no longer lists it.
     expect(text).not.toContain('build-skill')
   })
 })
@@ -590,8 +572,6 @@ describe('Ledger MCP server (ADR 0020) — prompts + resources over the in-memor
     await client.connect(clientTransport)
 
     const { prompts } = await client.listPrompts()
-    // The build-skill prompt was deleted — the one coach briefing serves both
-    // scopes, so only coach-orient remains.
     expect(prompts.map(p => p.name)).toEqual(['coach-orient'])
 
     const orient = await client.getPrompt({ name: 'coach-orient', arguments: {} })

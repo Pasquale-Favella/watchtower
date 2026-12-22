@@ -11,8 +11,8 @@ import {
 import { agentAccessModeSchema } from './execution.js'
 
 /**
- * Chat tools of the `watchtower-orchestrator` MCP server. As with the delegation tools, each schema is both the argument
- * validator and the advertised JSON Schema. Keep descriptions terse: the model reads them on every turn.
+ * Each schema is both the validator and the advertised JSON Schema. Keep descriptions terse: the
+ * model reads them on every turn.
  */
 
 export const CHAT_TOOL_LIST_MAX = 50
@@ -201,7 +201,6 @@ export const chatToolCapabilitiesInputSchema = Schema.Struct({
 
 export const chatToolCapabilitiesOutputSchema = Schema.Struct({
   accessMode: agentAccessModeSchema,
-  /** What an omitted choice inherits. */
   current: Schema.Struct({
     project: Schema.String,
     connection: Schema.String,

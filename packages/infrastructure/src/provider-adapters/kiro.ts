@@ -23,10 +23,7 @@ import { readDirectoryOrEmpty, scanIo } from '../ingestion/scan-io.js'
 import { captureScanPricing } from '../pricing/models.js'
 import type { ParsedProviderCall, Provider, ProviderScanContext, SessionParser, SessionSource } from './types.js'
 
-// Kiro bills in credits: individual plans are $20/mo for 1,000 credits and
-// overage is billed at $0.04 per additional credit. We price credits at the
-// public overage rate (the marginal price), mirroring the Codebuff provider's
-// USD_PER_CREDIT approach, so we never understate real cost.
+// The public overage rate per credit. Plans cost less ($20 for 1,000), so cost is never understated.
 const USD_PER_KIRO_CREDIT = 0.04
 const MIN_REASONABLE_TIMESTAMP_MS = 1_000_000_000_000
 const MODERN_CONVERSATION_KEYS = ['messages', 'conversation', 'chat', 'transcript', 'entries', 'events']
@@ -369,8 +366,7 @@ function parseModernExecution(data: KiroModernExecution, sourcePath: string): Ki
     allTools.push(...directTools)
   }
 
-  // Check both data.context[key] and data[key] for conversation arrays.
-  // Kiro IDE stores messages at data.context.messages in current builds.
+  // Current Kiro IDE builds keep messages in data.context.messages; older ones directly in data.
   const context = asRecord(data['context'])
   const conversationSources = context ? [context, data] : [data]
 
@@ -404,10 +400,7 @@ function parseModernExecution(data: KiroModernExecution, sourcePath: string): Ki
     if (found) break
   }
 
-  // Extract tools and metered credits from usageSummary (reliable structured
-  // data in current Kiro builds). usageSummary is an array of per-turn entries
-  // with optional usedTools and usage (credits, unit "credit") fields — the
-  // v1 predecessor of v2's usage_summary.promptTurnSummaries.
+  // usageSummary has one entry per turn with optional `usedTools` and `usage` in credits.
   let executionCredits = 0
   const usageSummary = data['usageSummary']
   if (Array.isArray(usageSummary)) {
@@ -420,7 +413,6 @@ function parseModernExecution(data: KiroModernExecution, sourcePath: string): Ki
       if (Array.isArray(usedTools)) {
         for (const tool of usedTools) {
           if (typeof tool === 'string' && tool) {
-            // Strip mcp_ prefix for cleaner display (e.g. mcp_aws_sentral_mcp_search_accounts -> aws_sentral_mcp_search_accounts)
             const cleaned = tool.startsWith('mcp_') ? tool.slice(4) : tool
             allTools.push(toolNameMap[cleaned] ?? cleaned)
             hasOutputActivity = true
@@ -441,9 +433,7 @@ function parseModernExecution(data: KiroModernExecution, sourcePath: string): Ki
 
   const inputTokens = estimateTokensFromChars(inputChars)
   const outputTokens = estimateTokensFromChars(outputChars)
-  // Prefer real metered credits at the public overage rate; fall back to
-  // token-estimated pricing when the execution has no usage data — same
-  // contract as the CLI and v2 parsers.
+  // Metered credits first; token estimates only when the execution has no usage data.
   results.push(
     callCandidate(
       {
@@ -474,7 +464,6 @@ function parseModernExecution(data: KiroModernExecution, sourcePath: string): Ki
   return results
 }
 
-// --- Kiro CLI session parser ---
 function createCliCandidateParser(meta: Record<string, unknown>): {
   push: (entry: Record<string, unknown>) => KiroCandidate[]
   finish: () => KiroCandidate[]
@@ -494,7 +483,6 @@ function createCliCandidateParser(meta: Record<string, unknown>): {
   const rawTurns = conversation?.['user_turn_metadatas']
   const turns = Array.isArray(rawTurns) ? rawTurns.map(asRecord) : []
 
-  // Walk through JSONL entries grouping by prompt turns
   let turnIndex = 0
   let pendingUserMessage = ''
   let outputChars = 0
@@ -519,12 +507,8 @@ function createCliCandidateParser(meta: Record<string, unknown>): {
     }
     const inputTokens = estimateTokensFromChars(inputChars)
     const outputTokens = estimateTokensFromChars(outputChars)
-    // metering_usage values are credits (unit: "credit"), not dollars —
-    // convert at the public overage rate. Gate on credits > 0, not array
-    // presence: real sessions carry empty metering_usage arrays (turn still
-    // in flight when the meta was written), which must fall back to
-    // token-estimated pricing — same contract as the v1-execution and v2
-    // parsers.
+    // Values are credits, not dollars. Tests credits > 0 because an in-flight turn has an empty array and must fall
+    // back to token pricing.
     const usage = turnMeta?.['metering_usage']
     const turnCredits: number | string = Array.isArray(usage)
       ? usage.reduce<number | string>((sum, item) => {
@@ -614,7 +598,6 @@ function createCliCandidateParser(meta: Record<string, unknown>): {
         }
       }
     } else if (kind === 'ToolResults') {
-      // Tool results count as input context
       const content = data['content']
       if (Array.isArray(content)) {
         for (const item of content) {
@@ -628,10 +611,8 @@ function createCliCandidateParser(meta: Record<string, unknown>): {
   return { push, finish: flushTurn }
 }
 
-// --- Kiro IDE workspace-session parser (workspace-sessions/<b64>/<sessionId>.json) ---
-// Newer v1-era Kiro builds store session state here: history[] carries user prompts
-// and assistant messages, some of which are stubs referencing per-execution files
-// (parsed separately by parseModernExecution).
+// In workspace-sessions/<b64>/<sessionId>.json some assistant messages are stubs that point to execution files,
+// which parseModernExecution reads.
 function parseWorkspaceSession(
   record: Record<string, unknown>,
   source: SessionSource,
@@ -657,7 +638,6 @@ function parseWorkspaceSession(
     const rec = asRecord(item)
     if (!rec) continue
 
-    // Track if this session references execution files (which are parsed separately)
     const execBacked = typeof rec['executionId'] === 'string'
     if (execBacked) hasExecutionRefs = true
 
@@ -669,26 +649,19 @@ function parseWorkspaceSession(
       inputChars += text.length
       pendingUserMessage = text.slice(0, 500)
     } else if (role === 'assistant' && !execBacked && text && text !== 'On it.') {
-      // An item carrying an executionId is execution-backed: its content is
-      // counted from the execution file, so counting it here would double-count.
-      // 'On it.' is the observed placeholder text Kiro writes for such stubs
-      // when the executionId rides a separate history item.
+      // Content of an item with an executionId is counted from the execution file. 'On it.' is the placeholder Kiro
+      // writes for such stubs.
       outputChars += text.length
       hasRealAssistantContent = true
     }
   }
 
-  // Skip workspace-session entries that are pure execution stubs:
-  // they reference executionIds (parsed separately as execution files)
-  // and have no real assistant content beyond "On it." placeholders.
-  // This avoids double-counting input tokens from both paths.
+  // Only stubs: the execution files already count this input.
   if (hasExecutionRefs && !hasRealAssistantContent) return results
 
-  // Skip sessions with no meaningful content
   if (inputChars === 0 && outputChars === 0) return results
 
-  // Use file mtime as timestamp (workspace-session files don't carry startTime).
-  // No stat means no usable timestamp: drop the call like the other parse paths.
+  // These files carry no start time, so the mtime is used; without it the call is dropped.
   if (modifiedAt === undefined) return results
   const timestamp = new Date(modifiedAt).toISOString()
 
@@ -726,25 +699,19 @@ function parseWorkspaceSession(
   return results
 }
 
-// --- Kiro IDE v2 session types & parser (~/.kiro/sessions/<hash>/sess_*/) ---
-// v2 is a self-contained, event-sourced store: one directory per session holding
-// session.json (metadata incl. the real modelId) + messages.jsonl (append-only
-// event log). Unlike v1 it does NOT use separate execution files — assistant
-// content is inline. Usage is billed in credits with no token counts, so tokens
-// and cost are estimated from transcript text priced at the real model.
+// v2 (~/.kiro/sessions/<hash>/sess_*/) keeps metadata in session.json and an append-only log in messages.jsonl,
+// with assistant content inline. It records credits but no token counts, so tokens are estimated from text.
 
 function createV2CandidateParser(
   source: SessionSource,
   metadata: Record<string, unknown> | null,
 ): { push: (raw: string, event: Record<string, unknown>) => KiroCandidate[]; finish: () => KiroCandidate[] } {
-  // Companion session.json carries the real model + session metadata.
   const sessionId = rawStringField(metadata, 'id') || basename(dirname(source.path))
   const malformedModel = hasMalformedSelectedModelField(metadata, ['modelId'])
   let modelId = normalizeModelId(rawStringField(metadata, 'modelId') ?? '')
   if (modelId === 'auto' || !modelId) modelId = 'kiro-auto'
 
-  // In-flight turn state. A turn spans turn_start..turn_end sharing an
-  // executionId; the preceding `user` event carries its prompt.
+  // A turn runs from turn_start to turn_end; its prompt is in the `user` event before it.
   let pendingUserMessage = ''
   let pendingUserChars = 0
 
@@ -775,7 +742,6 @@ function createV2CandidateParser(
 
   const pushTool = (raw: string) => {
     if (!raw) return
-    // Strip mcp_ prefix for cleaner display, matching the modern-execution parser.
     const cleaned = raw.startsWith('mcp_') ? raw.slice(4) : raw
     tools.push(toolNameMap[cleaned] ?? cleaned)
   }
@@ -797,19 +763,13 @@ function createV2CandidateParser(
           resetTurn()
           return [candidate]
         }
-        // Tool results are fed back to the model as input context, so count them
-        // toward input tokens — same treatment as the CLI parser's ToolResults.
+        // Tool results go back to the model as input.
         const inputTokens = estimateTokensFromChars(turnUserChars + toolResultChars)
-        // outputTokens and reasoningTokens are kept disjoint — downstream
-        // aggregation (models-report, audit-report, parser) sums the two
-        // fields, so folding reasoning into outputTokens would double-count.
+        // Kept separate from output: reports add the two.
         const reasoningTokens = estimateTokensFromChars(reasoningChars)
         const outputTokens = estimateTokensFromChars(outputChars)
-        // Prefer real metered credits (converted at the public overage rate)
-        // over token estimation; fall back to token pricing when the turn has
-        // no usage_summary (e.g. still in progress or null usage). Kiro's
-        // reported output does not cover the reasoning text, so the shared
-        // helper combines them for pricing only.
+        // Metered credits first; token pricing when the turn has no usage_summary. Kiro's output excludes
+        // reasoning, so the two are combined for pricing only.
         candidate = callCandidate(
           {
             provider: 'kiro',
@@ -857,8 +817,7 @@ function createV2CandidateParser(
     const ts = rawStringField(evt, 'timestamp')
 
     if (type === 'user') {
-      // New prompt: close any in-flight turn defensively, then stash the text
-      // for the upcoming turn_start.
+      // Closes a turn left open.
       if (inTurn) candidates.push(...flushTurn())
       const text = rawStringField(payload, 'content') ?? extractText(payload['content'])
       pendingUserMessage = text.slice(0, 500)
@@ -881,14 +840,11 @@ function createV2CandidateParser(
     } else if (type === 'tool_call') {
       pushTool(stringField(payload, ['toolName', 'name']))
     } else if (type === 'tool_result') {
-      // Tool output re-enters the model as context on the next inference call.
-      // content is a plain string in observed logs; extractText covers nesting.
+      // `content` is a plain string in observed logs; extractText covers nested shapes.
       const text = rawStringField(payload, 'content') ?? extractText(payload['content'])
       toolResultChars += text.length
     } else if (type === 'usage_summary') {
-      // usedTools is a reliable per-turn tool list. Credits are the real billed
-      // usage (promptTurnSummaries[].usage with unit "credit") — harvest them
-      // for credit-based cost. usage can be null on some turns.
+      // The billed usage is `promptTurnSummaries[].usage` with unit "credit"; it can be null.
       const summaries = payload['promptTurnSummaries']
       if (Array.isArray(summaries)) {
         for (const s of summaries) {
@@ -899,8 +855,7 @@ function createV2CandidateParser(
           if (usage !== undefined && usage !== null) {
             const decodedUsage = decodeKiroFinite(usage)
             if (Result.isSuccess(decodedUsage)) turnCredits += decodedUsage.success
-            // Malformed optional credit values were ignored by the legacy
-            // parser; valid token-derived pricing remains available.
+            // A malformed credit value is ignored; token pricing still applies.
           }
         }
       }
@@ -1073,8 +1028,6 @@ function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause), { cause })
 }
 
-// --- Discovery ---
-
 function getKiroAgentDir(override?: string): string[] {
   if (override) return [override]
   if (process.platform === 'darwin') {
@@ -1083,10 +1036,7 @@ function getKiroAgentDir(override?: string): string[] {
   if (process.platform === 'win32') {
     return [join(homedir(), 'AppData', 'Roaming', 'Kiro', 'User', 'globalStorage', 'kiro.kiroagent')]
   }
-  // On Linux, scan both ~/.kiro-server/data/... (remote dev boxes) and
-  // ~/.config/Kiro/... (local installs). Both can have data simultaneously
-  // if the user switches between local and remote, or if .kiro-server exists
-  // but is stale while .config/Kiro has current sessions.
+  // Remote (~/.kiro-server) and local (~/.config/Kiro) installs can both hold data.
   const kiroServer = join(homedir(), '.kiro-server', 'data', 'User', 'globalStorage', 'kiro.kiroagent')
   const kiroConfig = join(homedir(), '.config', 'Kiro', 'User', 'globalStorage', 'kiro.kiroagent')
   return [kiroServer, kiroConfig]
@@ -1156,7 +1106,6 @@ const discoverSessions = Effect.fnUntraced(function* (
 ): Effect.fn.Return<SessionSource[], Error> {
   const sources: SessionSource[] = []
 
-  // --- Kiro CLI sessions (~/.kiro/sessions/cli/) ---
   const cliEntries = yield* readDirentsOrEmpty(cliSessionsDir)
   for (const entry of cliEntries) {
     if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue
@@ -1168,7 +1117,6 @@ const discoverSessions = Effect.fnUntraced(function* (
     sources.push({ path: jsonlPath, project, provider: 'kiro' })
   }
 
-  // --- Kiro IDE sessions ---
   const entries = yield* readDirentsOrEmpty(agentDir)
   const workspaceDirs = entries.filter(e => e.isDirectory() && e.name.length === 32).map(e => e.name)
 
@@ -1197,19 +1145,17 @@ const discoverSessions = Effect.fnUntraced(function* (
     }
   }
 
-  // --- Kiro IDE workspace-sessions (newer builds store session state here) ---
-  // These files contain history[].message with user prompts and assistant stubs
-  // plus executionId references. They capture sessions not written as per-execution files.
+  // Sessions that newer builds do not write as execution files.
   {
     const wsSessionsDir = join(agentDir, 'workspace-sessions')
     const wsSessionDirs = yield* readDirentsOrEmpty(wsSessionsDir)
     for (const dir of wsSessionDirs) {
       if (!dir.isDirectory()) continue
-      // Directory name is base64-encoded workspace path
+      // The folder name is the base64 workspace path.
       let project = 'kiro-ide'
       const decoded = Buffer.from(dir.name.replace(/_/g, '='), 'base64').toString('utf-8')
       if (decoded) project = basename(decoded)
-      // Skip bare homedir as project name
+      // The bare home directory is not a project name.
       if (project === basename(homedir())) project = 'kiro-ide'
 
       const sessionFiles = yield* readDirentsOrEmpty(join(wsSessionsDir, dir.name))
@@ -1223,9 +1169,6 @@ const discoverSessions = Effect.fnUntraced(function* (
   return sources
 })
 
-// Discover v2 IDE sessions under ~/.kiro/sessions/<workspaceHash>/sess_*/.
-// Each session is a self-contained directory (session.json + messages.jsonl);
-// the emitted source points at messages.jsonl and routes to parseV2Session.
 const discoverV2Sessions = Effect.fnUntraced(function* (
   sessionsRoot: string,
 ): Effect.fn.Return<SessionSource[], Error> {
@@ -1233,7 +1176,7 @@ const discoverV2Sessions = Effect.fnUntraced(function* (
   const hashDirs = yield* readDirentsOrEmpty(sessionsRoot)
 
   for (const hd of hashDirs) {
-    // Skip the CLI store (scanned separately) and any stray files.
+    // The CLI store is scanned separately.
     if (!hd.isDirectory() || hd.name === 'cli') continue
     const hashPath = join(sessionsRoot, hd.name)
 
@@ -1245,7 +1188,6 @@ const discoverV2Sessions = Effect.fnUntraced(function* (
       const messagesPath = join(sessDir, 'messages.jsonl')
       if (!(yield* isFile(messagesPath))) continue
 
-      // Project from session.json workspacePaths; fall back to a generic label.
       let project = 'kiro-ide'
       const sessionMeta = yield* readCompanionRecord(join(sessDir, 'session.json'))
       const workspacePaths = sessionMeta?.['workspacePaths']
@@ -1286,8 +1228,7 @@ export function createKiroProvider(
       (agentDirOverride
         ? join(agentDirOverride, '..', 'cli-sessions')
         : join(overrideFor(yield* resolveAppPaths(paths), 'KIRO_HOME') || join(homedir(), '.kiro'), 'sessions', 'cli'))
-    // v2 IDE sessions live beside the CLI store. When only agentDirOverride is
-    // set (tests), its derived CLI path must not imply a v2 root.
+    // With only agentDirOverride set, the derived CLI path must not imply a v2 root.
     const v2Root =
       v2SessionsRootOverride ??
       (cliSessionsDirOverride ? dirname(cliSessionsDirOverride) : agentDirOverride ? undefined : dirname(cliDir))
@@ -1297,7 +1238,7 @@ export function createKiroProvider(
       for (const path of configuredAgentDirs) {
         if (yield* isDirectory(path)) existing.push(path)
       }
-      // Preserve the original config fallback when neither Linux root exists.
+      // Keep one root even when none exists.
       const fallback = configuredAgentDirs.at(-1)
       agentDirs = existing.length > 0 ? existing : fallback ? [fallback] : []
     }

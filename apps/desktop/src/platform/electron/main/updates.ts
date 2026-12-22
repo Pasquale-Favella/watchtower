@@ -25,7 +25,7 @@ import {
   writeInstallRecord,
 } from '@/platform/electron/main/update-install-record.js'
 
-/** Automatic checks run this long after the service starts or the machine resumes, then every interval (ADR 0061). */
+/** Delay after the service starts or the machine resumes (ADR 0061). */
 export const AUTOMATIC_CHECK_STARTUP_DELAY = Duration.seconds(15)
 export const AUTOMATIC_CHECK_INTERVAL = Duration.hours(1)
 /** A failed automatic check is tried once more after this long. */
@@ -46,7 +46,7 @@ export class UpdateError extends Schema.TaggedError<UpdateError>()('UpdateError'
   }
 }
 
-/** A completed check. The release fields are already sanitized by the adapter (see release-notes.ts). */
+/** The adapter must sanitize the release fields first (see release-notes.ts). */
 export interface UpdateCheckResult extends Partial<ReleaseInfo> {
   readonly version: string
   readonly available: boolean
@@ -64,7 +64,7 @@ export interface UpdateDriver {
 export interface UpdateSource {
   /** Null when this installation cannot even check. */
   readonly driver: UpdateDriver | null
-  /** Why updates cannot be installed in the app. With a driver, the app still checks and points to the release page. */
+  /** With a driver, the app still checks and points to the release page. */
   readonly unavailableReason: string | null
 }
 
@@ -73,20 +73,16 @@ export interface UpdatesOptions {
   readonly source: Effect.Effect<UpdateSource, never, FileSystem.FileSystem>
   /** Where the record of a started install is kept. */
   readonly installRecordPath: string
-  /** Emits each time the machine resumes from sleep. */
   readonly resumed: Stream.Stream<unknown>
   readonly requestInstall: (install: () => void) => void
 }
 
-/**
- * Whether automatic update checks are on, as it changes. The toggle is a Harness Setting the server owns (ADR 0060);
- * the shell reads it over its host connection.
- */
+/** The toggle is a Harness Setting the server owns; the shell reads it over its host connection (ADR 0060). */
 export class AutomaticUpdateChecks extends Context.Service<
   AutomaticUpdateChecks,
   { readonly enabled: Stream.Stream<boolean> }
 >()('watchtower/main/AutomaticUpdateChecks') {
-  /** Reads the toggle from a Harness Settings store in the same process. */
+  /** For a Harness Settings store in the same process. */
   static readonly fromHarnessSettings: Layer.Layer<AutomaticUpdateChecks, never, HarnessSettingsStore> = Layer.effect(
     AutomaticUpdateChecks,
     Effect.map(HarnessSettingsStore, settings =>
@@ -103,7 +99,6 @@ export class AppUpdates extends Context.Service<
   AppUpdates,
   {
     readonly status: Effect.Effect<UpdateStatus>
-    /** The current status, then every change. */
     readonly changes: Stream.Stream<UpdateStatus>
     readonly check: Effect.Effect<UpdateStatus>
     readonly download: Effect.Effect<UpdateStatus>
@@ -164,7 +159,6 @@ function messageOf(phase: UpdatePhase, unavailableReason: string | null): string
   }
 }
 
-/** What the windows see of the updater's state. */
 function statusOf(
   { revision, phase, checkedAt }: UpdateState,
   currentVersion: string,
@@ -199,9 +193,7 @@ function phaseAfterCheck(phase: UpdatePhase, offer: Release | null): UpdatePhase
   return UpdatePhase.Available({ release: offer, downloadFailed })
 }
 
-/**
- * Needs the automatic-check toggle (AutomaticUpdateChecks): a change restarts or stops the schedule.
- */
+/** A change of the automatic-check toggle restarts or stops the schedule. */
 export function updatesLayer(
   options: UpdatesOptions,
 ): Layer.Layer<AppUpdates, never, FileSystem.FileSystem | AutomaticUpdateChecks | NetworkCost> {
@@ -267,7 +259,7 @@ export function updatesLayer(
 
       const gate = yield* Semaphore.make(1)
       const flights = yield* Ref.make<ReadonlyMap<string, Deferred.Deferred<UpdateStatus, UpdateError>>>(new Map())
-      /** Runs one action at a time, in the layer's scope; callers of an action already asked for share its result. */
+      /** One action at a time; callers of an action already asked for share its result. */
       const shared = (op: 'check' | 'download', work: Effect.Effect<UpdateStatus, UpdateError>) =>
         Effect.uninterruptibleMask(restore =>
           Effect.gen(function* () {
@@ -348,7 +340,7 @@ export function updatesLayer(
         )
       const download = downloadOffer(true)
 
-      /** The last version a background download was tried for: one attempt per version and run. */
+      /** One background download attempt per version and run. */
       const attempted = yield* Ref.make<string | null>(null)
       const downloadInBackground = Effect.gen(function* () {
         const offered = yield* phase

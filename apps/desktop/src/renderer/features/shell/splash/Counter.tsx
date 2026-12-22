@@ -6,8 +6,7 @@ import { motionEnabled } from '@/renderer/platform/lib/motion'
 
 const numberFormat = new Intl.NumberFormat()
 
-/** A number that rolls toward its new value instead of jumping. GSAP owns the
- * text node (React renders the span empty), so the two never fight over it. */
+/** GSAP owns the text node: React renders the span empty, so the two never fight over it. */
 export function Counter({ value, className }: { value: number; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null)
   const shown = useRef({ value: 0 })

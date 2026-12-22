@@ -1118,7 +1118,7 @@ describe('workspace worker RPC client', () => {
               startImmediately: true,
             }),
           )
-          // Time spent waiting for a slot is not request time, so no waiter fails and nothing more is sent.
+          // Time spent waiting for a slot is not request time.
           yield* TestClock.adjust(30_000)
           expect(settled).toBe(0)
           expect(held).toHaveLength(capacity)
@@ -1196,8 +1196,8 @@ describe('workspace worker driver events over the worker protocol', () => {
             nativeTurnId: 'native-turn',
             acknowledgedAt: timestamp,
           })
-          // The event a Claude Run produced for its first successful tool. Its response used to fail the protocol
-          // codec, which the client read as a dead worker.
+          // A successful Claude tool once completed with an undefined `error`, which failed the
+          // protocol codec and read as a dead worker.
           const committed = yield* store.recordDriverEvent(beginRun.runId, {
             ownerEpoch: 7,
             generation: 1,

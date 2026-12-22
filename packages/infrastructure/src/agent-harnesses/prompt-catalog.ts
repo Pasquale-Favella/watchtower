@@ -146,7 +146,6 @@ async function readSettings(path: string): Promise<ClaudeSettings | undefined> {
   return decodeClaudeSettings(parseLenientJson(contents))
 }
 
-/** The environment Claude Code itself reads to find its configuration, as raw values. */
 export interface ClaudeCatalogEnvironment {
   readonly configDirectory: string | undefined
   readonly pluginCacheDirectory: string | undefined

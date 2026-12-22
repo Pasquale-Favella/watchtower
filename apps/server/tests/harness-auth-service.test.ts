@@ -303,7 +303,7 @@ describe('Harness sign-in service', () => {
           yield* service.start({ instanceId: 'localDemo' })
           expect(yield* waitFor('failed')).toMatchObject({ message: expect.stringContaining('DEMO_KEY') })
           expect(spawned).toBe(1)
-          // A new settings object with the same runtime key keeps the cache; a state read still spawns nothing.
+          // A new settings object with the same runtime key keeps the cache.
           yield* store.apply({
             _tag: 'set-identity',
             instanceId: 'localDemo',

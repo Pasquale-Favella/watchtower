@@ -87,10 +87,7 @@ function getFactoryDir(paths: AppPaths): string {
   return overrideFor(paths, 'FACTORY_DIR') ?? join(homedir(), '.factory')
 }
 
-// Strip Droid-specific wrapper to get the model's display name.
-// e.g. "custom:GLM-5.1-[Proxy]-0" -> "GLM-5.1"
-// Cost lookup is handled by the pipeline's existing calculateCost/getCanonicalName
-// which normalizes case and strips date suffixes automatically.
+// For example "custom:GLM-5.1-[Proxy]-0" -> "GLM-5.1".
 function stripModelPrefix(raw: string): string {
   return raw
     .replace(/^custom:/, '')
@@ -114,7 +111,6 @@ function parseModelForDisplay(raw: string): string {
   return stripped
 }
 
-/** Extract the primary shell command from the first logical line. */
 function extractDroidBashCommands(command: string): string[] {
   if (!command || !command.trim()) return []
   return extractBashCommands(command.split('\n').at(0)?.trim() ?? '')
@@ -223,8 +219,6 @@ function createParser(source: SessionSource, seenKeys: Set<string>, pricing: Sca
 
     yield* Stream.runForEach(
       readSessionLinesStream(source.path, undefined, {
-        // Preserve the old capped readSessionFile behavior; the shared reader
-        // also queues its standard oversize notice when this limit is exceeded.
         maxBytes: MAX_SESSION_FILE_BYTES,
       }),
       lineValue =>
@@ -282,8 +276,8 @@ function createParser(source: SessionSource, seenKeys: Set<string>, pricing: Sca
     const usage = settings.tokenUsage
     if (!usage) return Stream.empty
 
-    // Droid records token usage only at session level. Allocate across every
-    // accepted assistant call before deduplication so cached calls keep their share.
+    // Droid records usage per session only. It is split before deduplication, so calls already seen keep their
+    // share.
     const totalInput = usage.inputTokens ?? 0
     const totalOutput = usage.outputTokens ?? 0
     const totalCacheCreation = usage.cacheCreationTokens ?? 0

@@ -3,7 +3,6 @@ import { sanitizeOperationalRecord } from '@watchtower/shared/logging'
 
 import type { DbWorkerEvent } from './protocol.js'
 
-/** Forward sanitized records to the main-owned writer over the existing channel. */
 export function makeWorkerOperationalLogSink(emit: (event: DbWorkerEvent) => void): OperationalLogSink {
   return {
     emit(level, logEvent, fields) {

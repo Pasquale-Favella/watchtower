@@ -4,16 +4,7 @@ import { dirname, relative, resolve } from 'node:path'
 import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 
-/**
- * Lint boundary regression test for the process seams.
- *
- * `eslint.config.mjs` enforces the process seams — sandboxed renderer
- * (ADR 0005), db-worker data plane with no view dependency (ADR 0023) — with
- * `no-restricted-imports`/`no-restricted-globals`. A probe `import` must fail
- * `pnpm lint`; this test pins that contract so a future config edit can't
- * silently open the seam. Virtual file paths (no files are written): only the
- * path decides which config block applies.
- */
+/** Virtual paths, no files are written: only the path decides which config block applies. */
 
 const eslint = new ESLint()
 
@@ -29,7 +20,6 @@ const preloadProbe = 'apps/desktop/src/platform/electron/preload/__boundary-prob
 const deeplyNestedRendererProbe = 'apps/desktop/src/renderer/features/account/overview/__boundary-probe.ts'
 const engineProbe = 'packages/core/src/application/queries/nested/__boundary-probe.ts'
 
-/** The package specifier a workspace package exposes `target` under, when it lives in one. */
 function packageImport(target: string): string[] {
   const match = /^packages\/([^/]+)\/src\/(.+)\.ts$/.exec(target)
   return match ? [`@watchtower/${match[1]}/${match[2]}`] : []
@@ -60,7 +50,8 @@ describe('engine dependency boundaries (ADR 0038)', () => {
         }
       }
     }
-    // The desktop app is no dependency of the engine packages, so even its package name is out of reach.
+    // The desktop app is no dependency of the engine packages, so even its package name is out of
+    // reach.
     expect(
       await errorRules(
         "import * as dependency from 'watchtower-desktop/src/renderer/platform/lib/utils'\nexport { dependency }\n",
@@ -70,7 +61,6 @@ describe('engine dependency boundaries (ADR 0038)', () => {
   })
 
   it('limits each package to the dependencies its package.json declares', async () => {
-    // Core does not depend on the infrastructure package, and infrastructure does not depend on React.
     expect(
       await errorRules(
         "import * as dependency from '@watchtower/infrastructure/runtime/engine-runtime'\nexport { dependency }\n",
@@ -181,8 +171,8 @@ describe('process boundaries (ADR 0005 / ADR 0023)', () => {
       ),
     ).not.toContain('no-restricted-syntax')
     expect(
-      // A real file is linted with its own text: type-aware rules parse it from the
-      // program on disk, so a different in-memory text would not match the AST.
+      // Type-aware rules parse the program on disk, so a real file must be linted with its own
+      // text.
       await errorRules(readFileSync(resolve(rendererRoot), 'utf8'), rendererRoot),
     ).not.toContain('no-restricted-syntax')
   })

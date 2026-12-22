@@ -5,23 +5,14 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 
 /**
- * The exit watchdog: a diagnostic for a process that stays alive after the quit released it.
- *
- * Once the quit coordinator has closed every owned resource and handed the quit back to Electron, the process should be
- * gone well inside a second. If it is still alive {@link EXIT_STALL_MS} later, one `app.exit.stalled` record lists what
- * could hold it: windows and web contents, worker threads, Chromium child processes, the active Node handles by type
- * and the child processes Node still owns. It never forces the exit (that would skip Chromium's flush of saved data),
- * and its timer is unref'd, so the watchdog itself never keeps the process alive.
- *
- * Its timer only fires while the main event loop still runs. After Electron's `quit` event the loop stops and the
- * process tears down native state (worker threads are joined there), so a stall in that teardown leaves no stall
- * record: the `app.exit.quit` record written at `quit` is what marks it.
+ * A diagnostic for a process that stays alive after the quit released it. It never forces the exit, which would skip
+ * Chromium's flush of saved data. Its timer only fires while the event loop runs, so a stall in native teardown after
+ * `quit` leaves only the `app.exit.quit` record.
  */
 
 /** Below the 15-second close limit of the e2e harness, so a stalled launch is recorded before it is killed. */
 export const EXIT_STALL_MS = 5_000
 
-/** How far Electron's own quit got after the coordinator released it. */
 export type QuitStage = 'released' | 'will-quit' | 'quit'
 
 export interface ExitWindow {
@@ -43,33 +34,29 @@ export interface ExitWebContents {
 
 export interface ExitChild {
   readonly pid: number
-  /** The executable's name, without its directory. */
+  /** Without its directory. */
   readonly file: string
 }
 
-/** What could still hold the process, read when the watchdog fires. */
 export interface ExitState {
   readonly stage: QuitStage
   readonly windows: ReadonlyArray<ExitWindow>
   readonly webContents: ReadonlyArray<ExitWebContents>
-  /** Thread ids of the worker threads that have not exited. */
   readonly workers: ReadonlyArray<number>
-  /** Chromium's own child processes by type (`GPU`, `Utility`, `Tab`, ...), the browser process excluded. */
   readonly processes: ReadonlyArray<string>
-  /** `process.getActiveResourcesInfo()`: the handles and requests that keep the event loop alive. */
+  /** From `process.getActiveResourcesInfo()`. */
   readonly resources: ReadonlyArray<string>
   readonly children: ReadonlyArray<ExitChild>
 }
 
-/** Reads the live state when the watchdog fires; a seam so tests read fakes. */
 export interface ExitProbe {
   readonly read: () => ExitState
 }
 
-/** The executable's file name: `win32.basename` splits on both separators, so a Windows path reads the same on every OS. */
+/** `win32.basename` splits on both separators, so a Windows path reads the same on every OS. */
 const executableName = (path: string): string => win32.basename(path)
 
-/** The page a URL shows, without its path or query: a host, `file:<name>` for a bundled page, else the scheme. */
+/** Never the path or query: a host, `file:<name>` for a bundled page, else the scheme. */
 export function pageOf(url: string): string {
   try {
     const parsed = new URL(url)
@@ -100,9 +87,8 @@ function processSummary(state: ExitState): string {
 }
 
 /**
- * The `app.exit.quit` record, written when Electron emits `quit`: the last moment JavaScript runs. Its `location`
- * names the worker threads and child processes still alive then. A child that outlives Electron keeps the handles it
- * inherited (stdio pipes, sockets) open, so a parent waiting for them (the e2e harness) can wait well past the exit.
+ * Written at `quit`, the last moment JavaScript runs. A surviving child keeps inherited handles open, so a parent
+ * waiting for them can wait well past the exit.
  */
 export function exitQuitRecord(
   state: ExitState,
@@ -123,9 +109,8 @@ export function exitQuitRecord(
 }
 
 /**
- * The one `app.exit.stalled` record. The operational log keeps allowlisted fields only (ADR 0012), so the summary
- * rides three of them, each capped at 200 characters: `label` holds the windows and web contents, `kind` the Node
- * handles by type, `location` the workers and processes. `count` is how many of those are still alive.
+ * The operational log keeps allowlisted fields only (ADR 0012), each capped at 200 characters: `label` holds windows
+ * and web contents, `kind` the Node handles, `location` workers and processes, `count` how many of those are alive.
  */
 export function exitStallRecord(
   state: ExitState,
@@ -155,9 +140,7 @@ export function exitStallRecord(
   }
 }
 
-/**
- * Waits {@link EXIT_STALL_MS} on the Effect Clock and, unless `exited` completes first, records the probe's state once.
- */
+/** Records once, unless `exited` completes first. */
 export const watchExit = Effect.fnUntraced(function* (
   probe: ExitProbe,
   record: (state: ExitState, stalledMs: number) => void,
@@ -171,10 +154,7 @@ export const watchExit = Effect.fnUntraced(function* (
   if (stalled) yield* Effect.sync(() => record(probe.read(), stallMs))
 })
 
-/**
- * The live clock with an unref'd sleep: a pending sleep never keeps the event loop alive, so the watchdog cannot be
- * the reason the process stays up.
- */
+/** The unref'd sleep never keeps the event loop alive, so the watchdog cannot be what holds the process. */
 export const unrefSleepClock = (clock: Clock.Clock): Clock.Clock => ({
   ...clock,
   sleep: duration =>
@@ -185,7 +165,6 @@ export const unrefSleepClock = (clock: Clock.Clock): Clock.Clock => ({
     }),
 })
 
-/** Completes when Node emits `exit`: the process is going away, so there is nothing left to watch. */
 const processExit = Effect.callback<undefined>(resume => {
   const onExit = (): void => resume(Effect.succeed(undefined))
   process.once('exit', onExit)
@@ -194,10 +173,7 @@ const processExit = Effect.callback<undefined>(resume => {
   })
 })
 
-/**
- * Starts the watchdog outside any runtime (the main runtime is already disposed when the quit releases), on the live
- * clock with an unref'd sleep. Never throws.
- */
+/** Runs outside any runtime: the main runtime is already disposed when the quit releases. Never throws. */
 export function startExitWatchdog(probe: ExitProbe, record: (state: ExitState, stalledMs: number) => void): void {
   try {
     Effect.runFork(
@@ -210,7 +186,10 @@ export function startExitWatchdog(probe: ExitProbe, record: (state: ExitState, s
   }
 }
 
-/** Live worker threads, tracked from Node's `worker` event: neither Node nor Electron can list them. */
+/**
+ * Tracked from Node's `worker` event, because neither Node nor Electron can list them. Call `trackLiveWorkers` before
+ * the first worker starts.
+ */
 export interface LiveWorkers {
   readonly threadIds: () => ReadonlyArray<number>
 }
@@ -224,7 +203,6 @@ interface WorkerSource {
   on(event: 'worker', listener: (worker: WorkerLike) => void): unknown
 }
 
-/** Tracks every worker thread created after this call until it exits. Call it before the first worker starts. */
 export function trackLiveWorkers(source: WorkerSource = process): LiveWorkers {
   const live = new Set<WorkerLike>()
   source.on('worker', worker => {
@@ -236,10 +214,7 @@ export function trackLiveWorkers(source: WorkerSource = process): LiveWorkers {
   return { threadIds: () => [...live].map(worker => worker.threadId) }
 }
 
-/**
- * The child processes Node still owns: the ChildProcess objects among the active handles. `_getActiveHandles` is
- * undocumented, so anything unexpected reads as no children rather than failing the record.
- */
+/** `_getActiveHandles` is undocumented, so anything unexpected reads as no children. */
 export function ownedChildren(handles: () => ReadonlyArray<unknown>): ReadonlyArray<ExitChild> {
   try {
     const children: ExitChild[] = []

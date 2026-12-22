@@ -10,11 +10,10 @@ export interface QuerySelectionState<Request, Selection extends QuerySelection<R
   readonly requestAtom: Atom.Writable<Request | null, Request | null>
 }
 
-/** Shared one-current-selection identity state for native AtomRpc query slots. */
 export function createQuerySelectionState<Request, Selection extends QuerySelection<Request>>(
   keyOf: (request: Request) => string,
   makeSelection: (request: Request, key: string) => Selection,
-  /** Called with the selection a write replaces or clears, before the next one is made. */
+  /** Called with the replaced or cleared selection, before the next one is made. */
   onLeave?: (selection: Selection) => void,
 ): QuerySelectionState<Request, Selection> {
   const selectionAtom = Atom.keepAlive(Atom.make<Selection | undefined>(undefined))

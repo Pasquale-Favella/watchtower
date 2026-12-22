@@ -48,7 +48,6 @@ async function restorePosition(
   }
 }
 
-/** The list owns measurement, prepend anchoring and live following. React owns the reader controls. */
 export function TimelineScroller<Row extends { readonly id: string }>({
   conversationId,
   rows,
@@ -66,7 +65,7 @@ export function TimelineScroller<Row extends { readonly id: string }>({
   readonly getRowType: (row: Row) => string
   readonly extraData?: unknown
   readonly historyExhausted?: boolean
-  /** Rendered above the oldest row, inside the list so it scrolls with the history (e.g. the load-earlier control). */
+  /** Inside the list, so it scrolls with the history. */
   readonly header?: React.ReactNode
   readonly minimapItems?: readonly TimelineMinimapItem[]
   /** Asked while the remembered row is not loaded yet and older history remains; repeated asks are harmless. */
@@ -105,7 +104,7 @@ export function TimelineScroller<Row extends { readonly id: string }>({
   useTimelineFollowSubscription(listRef, dispatch, rememberPosition)
   useScrollPillDelay(follow.pill, dispatch)
 
-  // An older page can supply a remembered row that was outside the opening page, so restoration asks for older pages.
+  // The remembered row can be outside the opening page, so restoration asks for older pages.
   const restoreAnchor = useCallback(() => {
     if (!readyRef.current || restoredRef.current || restoringRef.current || !remembered) return
     if (!rows.some(row => row.id === remembered.messageId)) {
@@ -141,7 +140,6 @@ export function TimelineScroller<Row extends { readonly id: string }>({
     dispatch({ type: 'scrolledUp' })
     list.cancelScroll()
     const inset = TIMELINE_MINIMAP_JUMP_INSET_PX
-    // Prefer the rendered row; fall back to the list's estimate (plus the header it excludes) until it renders.
     const target = (): number | null => {
       const rendered = rowPosition(list, item.id)
       if (rendered) return rendered.viewport.scrollTop + rendered.offset - inset

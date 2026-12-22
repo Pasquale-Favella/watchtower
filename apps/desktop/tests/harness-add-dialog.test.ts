@@ -220,9 +220,8 @@ describe('wizardIdsInUse', () => {
     expect(used.has('grok')).toBe(false)
     expect(suggestInstanceId('grok', '', used)).toBe('grok')
     expect(isDriverDefaultInstance('grok', 'grok')).toBe(true)
-    // Listed, the same stored default keeps its id.
     expect(wizardIdsInUse('grok', toggled, new Set(['grok'])).has('grok')).toBe(true)
-    // Other drivers never take it.
+    // Only the driver itself may take its default id.
     expect(wizardIdsInUse('claude', toggled, new Set()).has('grok')).toBe(true)
   })
 
@@ -315,7 +314,7 @@ describe('ACP Registry', () => {
     })
     const claude = entry('claude_2', { driver: 'claude' })
     expect(registryAgentToRelease([mine, claude], 'acp-registry_mine')).toBe('mine')
-    // A local command never counts as running a registry agent, so it does not keep the files in use.
+    // A local command never counts as running a registry agent.
     expect(registryAgentToRelease([mine, local], 'acp-registry_mine')).toBe('mine')
     expect(registryAgentToRelease([mine, twin], 'acp-registry_mine')).toBeNull()
     expect(registryAgentToRelease([mine, local], 'acp-registry_local')).toBeNull()

@@ -94,7 +94,7 @@ test('chat virtualizes variable heights and holds the reader through streaming, 
     await expect.poll(gap).toBeGreaterThan(200)
     const rail = page.getByRole('button', { name: /^Jump to message:/ })
     await expect(rail).toBeVisible()
-    // The user message aligned at the jump inset, once the glide has settled.
+    // Aligned at the jump inset.
     const aligned = () =>
       messages.evaluate(viewport => {
         const top = viewport.getBoundingClientRect().top
@@ -106,7 +106,7 @@ test('chat virtualizes variable heights and holds the reader through streaming, 
       })
     const previous = page.getByRole('button', { name: 'Previous message', exact: true })
     const next = page.getByRole('button', { name: 'Next message', exact: true })
-    // Real pointer input at the control, the way a reader clicks it.
+    // Real pointer input, not a synthetic click.
     const press = async (control: Locator) => {
       const box = await control.boundingBox()
       if (!box) throw new Error('Minimap control is not laid out')
@@ -144,7 +144,6 @@ test('chat virtualizes variable heights and holds the reader through streaming, 
     }
     await pressWithoutShifting(previous)
     const first = await settled()
-    // Rapid presses keep stepping from the destination instead of re-targeting mid-glide.
     await press(previous)
     await press(previous)
     expect(await settled()).toBe(first - 50)

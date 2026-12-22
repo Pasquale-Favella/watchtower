@@ -21,7 +21,7 @@ const source = { id: 'working-tree', kind: 'working-tree', baseRef: null, headRe
 const file = (path: string) => ({ path }) as DiffFile
 const patchOf = (path: string, version: number) => ({ path, version }) as unknown as FilePatch
 
-/** Every read waits until the test answers it; `answer` settles the oldest open read of a path. */
+/** `answer` settles the oldest open read of a path. */
 const setup = Effect.gen(function* () {
   const registry = yield* Effect.acquireRelease(
     Effect.sync(() => AtomRegistry.make()),
@@ -50,7 +50,7 @@ const setup = Effect.gen(function* () {
       if (!read) throw new Error(`no open read for ${path}`)
       read.resolve(patchOf(path, version))
     })
-  /** Lets every promise chain started so far run to its end: reads settle through a few promise steps. */
+  /** Reads settle through a few promise steps. */
   const settle = Effect.promise(async () => {
     for (let step = 0; step < 20; step++) await Promise.resolve()
   })

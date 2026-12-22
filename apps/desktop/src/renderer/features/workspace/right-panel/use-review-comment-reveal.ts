@@ -10,12 +10,11 @@ import {
 
 export type { ReviewCommentRevealRequest } from './review-comment-reveal-atoms.js'
 
-/** Asks the owner's panel to show a review comment. */
 export function useRequestReviewCommentReveal(): (request: ReviewCommentRevealRequest) => void {
   return useAtomSet(requestReviewCommentRevealAtom)
 }
 
-/** Calls `onReveal` for each reveal request made for `ownerKey` while mounted; earlier requests are not replayed. */
+/** Requests made before mounting are not replayed. */
 export function useReviewCommentReveal(
   ownerKey: string | undefined,
   onReveal: (request: DeliveredReviewCommentReveal) => void,

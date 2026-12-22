@@ -6,7 +6,7 @@ import { RIGHT_PANEL_WIDE_BREAKPOINT } from './right-panel-state.js'
 
 const WIDE_QUERY = `(min-width: ${RIGHT_PANEL_WIDE_BREAKPOINT}px)`
 
-/** While `enabled`, the platform close-tab shortcut (Cmd+W / Ctrl+W) outside terminals and menus calls `onClose`. */
+/** Leaves the shortcut to terminals and menus. */
 export function usePanelCloseShortcut(enabled: boolean, onClose: () => void): void {
   const close = useEffectEvent(onClose)
   useEffect(() => {
@@ -48,7 +48,7 @@ function subscribeWideViewport(onChange: () => void): () => void {
   return () => media.removeEventListener('change', onChange)
 }
 
-/** Server render and tests without matchMedia default to the wide layout, as before. */
+/** Server render and tests without matchMedia use the wide layout. */
 function readWideViewportOnServer(): boolean {
   return true
 }
@@ -57,7 +57,6 @@ function readWideViewport(): boolean {
   return canMatchMedia() ? window.matchMedia(WIDE_QUERY).matches : true
 }
 
-/** Inline placement needs the wide layout; narrower windows use the sheet. */
 export function useWideViewport(): boolean {
   return useSyncExternalStore(subscribeWideViewport, readWideViewport, readWideViewportOnServer)
 }

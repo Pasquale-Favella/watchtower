@@ -6,10 +6,9 @@ import { isConfiguredRegistryAgent } from './harness-add-dialog-logic'
 type ConfiguredInstances = Parameters<typeof isConfiguredRegistryAgent>[0]
 
 /**
- * A registry agent is downloaded when it is chosen, before any instance runs it. One that ends up unused (the wizard
- * closes, or another choice replaces it) has its files removed again. Main refuses to remove an agent an instance
- * still runs, so a stale answer here is harmless and a refusal is not worth reporting.
- * Returns `releaseAgent` for handlers that replace the chosen agent; the wizard's unmount releases the last unused one.
+ * An agent is downloaded when chosen, before any instance runs it, so an unused one has its files removed. Main refuses
+ * to remove one in use, so a stale answer is harmless.
+ * Call `releaseAgent` when replacing the chosen agent; unmount releases the last one.
  */
 export function useReleaseUnusedAcpAgent(
   uninstallAgent: (input: { readonly agentId: string }) => unknown,

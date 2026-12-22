@@ -4,7 +4,7 @@ import { createRpcBridge } from '@/platform/electron/preload/rpc.js'
 import { createServerRoutedBridge } from '@/platform/electron/preload/server-route.js'
 
 const rpcOwner = createRpcBridge(ipcRenderer)
-// Each request goes to the desktop shell or the Watchtower server, whichever serves it (ADR 0060).
+// Each request goes to the shell or the Watchtower server, whichever serves it (ADR 0060).
 const rpcBridge = createServerRoutedBridge(rpcOwner.bridge, (url, protocols) => new WebSocket(url, [...protocols]))
 const preloadWindow = globalThis as typeof globalThis & {
   addEventListener(type: 'unload', listener: () => void, options: { once: boolean }): void

@@ -31,9 +31,7 @@ export function useOrbBeaconBootstrap(): void {
 
 const DRAG_THRESHOLD_PX = 4
 
-/** Pointer handling for the orb: a press that travels past the threshold
- * drags the window (the main process moves it — the page only reports the
- * screen-space delta, one IPC per frame); anything shorter is a click. */
+/** The main process moves the window; the page only reports the screen-space delta, one IPC per frame. */
 export function useOrbDrag(onClick: () => void): {
   onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void
   onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void

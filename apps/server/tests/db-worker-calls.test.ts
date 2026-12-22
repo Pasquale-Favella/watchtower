@@ -54,7 +54,6 @@ describe('typed db-worker calls', () => {
   )
 })
 
-/** A started client whose transport echoes each typed call back; terminated with the test scope. */
 const echoClient = Effect.acquireRelease(
   Effect.gen(function* () {
     const controlled = makeControlledDbWorker((transport, call, index) =>

@@ -16,7 +16,6 @@ const claude: HarnessInfo = {
   scrubEnv: [],
 }
 
-/** Detection is immediate; each probe is counted when it starts. */
 function countingSnapshot(detect: Effect.Effect<HarnessInfo[]> = Effect.succeed([claude])) {
   const probes = { started: 0 }
   const layer = harnessSnapshotLayer({

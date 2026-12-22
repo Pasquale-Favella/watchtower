@@ -85,14 +85,14 @@ type WorkspaceComposerProps = {
   readonly task: Task
   readonly conversationId: ConversationId
   readonly allowInitialCheckoutChoice?: boolean | undefined
-  /** Coach & Skills chat: hides folder-bound controls, side chats and delegations. */
+  /** Hides folder-bound controls, side chats and delegations. */
   readonly coach?: boolean | undefined
   readonly onSideChatCreated?: ((id: string) => void) | undefined
-  /** A side chat's own composer: it shares the parent's checkout, starts no side chat and takes no focus. */
+  /** A side chat's composer: it shares the parent's checkout, starts no side chat and takes no focus. */
   readonly embedded?: boolean | undefined
 }
 
-/** Pinned prompt controls for one Conversation; execution ownership remains with the application. */
+/** The application, not this component, owns execution. */
 export function WorkspaceComposer(props: WorkspaceComposerProps): React.JSX.Element {
   return (
     <WorkspaceComposerContent
@@ -153,8 +153,7 @@ function WorkspaceComposerContent({
   const [branchError, setBranchError] = useState<string | null>(null)
   const savedSubmission = pendingStarts.submissions[conversationId] ?? null
   const pendingStart = pendingStarts.store.records[conversationId] ?? null
-  // A start an earlier window could not confirm is resent once with its original command id, so a Run the
-  // application already admitted is not started twice.
+  // Resent once with its original command id, so a Run the application already admitted is not started twice.
   useUncertainStartRecovery(conversationId, record => {
     const captured = pendingStarts.capture(record)
     if (captured.error) return
@@ -166,7 +165,7 @@ function WorkspaceComposerContent({
       })
       .catch(() => {})
   })
-  // Same page the request drawer reads, so the composer knows what the agent waits for without another read.
+  // The same page the request drawer reads, so this adds no read.
   const pendingRequests = useWorkspacePendingRequests(firstPendingRequest(task.id))
 
   const target = composerTarget({
@@ -623,7 +622,7 @@ function WorkspaceComposerContent({
                 setPreferences({ configValues: { ...controls.configValues, [id]: value } })
               }}
             />
-            {/* The picker's footer always holds permissions; the chip only shows a mode that differs from the default. */}
+            {/* The picker's footer always holds permissions, so the chip only shows a non-default mode. */}
             {access.mode !== defaultAccessMode && (
               <ComposerPermissionsChip mode={access.mode} options={access.options} onChange={changeAccessMode} />
             )}

@@ -25,7 +25,7 @@ export function ToolOutputPanel({
   readonly terminal?: boolean
   readonly running?: boolean
   readonly error?: boolean
-  /** Replaces the displayed text as what Copy takes, for output that shows only part of the whole. */
+  /** What Copy takes instead of the displayed text, for output that shows only part of the whole. */
   readonly copySource?: CopySource | undefined
 }): React.JSX.Element {
   const [wrapped, setWrapped] = useState(false)

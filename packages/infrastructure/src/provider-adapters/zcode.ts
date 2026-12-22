@@ -13,12 +13,8 @@ import { captureScanPricing } from '../pricing/models.js'
 import { makeProviderSqlite, toError } from './provider-sqlite.js'
 import type { ParsedProviderCall, Provider, ProviderScanContext, SessionParser, SessionSource } from './types.js'
 
-/// ZCode (CLI v0.14.x) records usage in a single SQLite database at
-/// ~/.zcode/cli/db/db.sqlite. We read it because the other on-disk sources are
-/// unusable for billing: the JSONL activity log redacts token counts, and no
-/// source stores a dollar cost (GLM-5.2 runs on z.ai's start-plan subscription).
-/// Tokens are exact; cost is computed from the pricing table. Schema verified
-/// against db v0.14.8 on 2026-06-20.
+// Schema checked against db v0.14.8. The JSONL activity log redacts token counts, so only the database is usable;
+// it stores exact tokens but no cost.
 
 const nullableFinite = Schema.NullOr(Schema.Finite)
 const nullableString = Schema.NullOr(Schema.String)
@@ -120,8 +116,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
 
     const materialized = yield* sourceRows(dbPath, db => {
       if (!validateSchema(db)) return null
-      // Materialize the minimal projections and close the native connection
-      // before any calls are priced or emitted from the downstream stream.
+      // Read everything and close the connection before pricing.
       const toolRows = db.query(
         'SELECT turn_id, tool_name FROM tool_usage\n' +
           '           WHERE session_id = ? AND turn_id IS NOT NULL\n' +
@@ -174,9 +169,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
           const cacheCreation = row.cache_creation_input_tokens ?? 0
           const output = row.output_tokens ?? 0
           const reasoning = row.reasoning_tokens ?? 0
-          // ZCode folds cached tokens into input_tokens (OpenAI-style). Split
-          // them back out so fresh input bills at the input rate and cached at
-          // the cache-read rate, matching the pricing table's Anthropic-style semantics.
+          // ZCode includes cached tokens in input_tokens.
           const freshInput = Math.max(0, (row.input_tokens ?? 0) - cacheRead - cacheCreation)
           if (freshInput === 0 && output === 0 && reasoning === 0 && cacheRead === 0 && cacheCreation === 0) {
             return Result.fail(undefined)

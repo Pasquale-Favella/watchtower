@@ -15,7 +15,7 @@ function readStashes(): readonly PromptStashEntry[] {
   }
 }
 
-/** Writes the saved prompts; false when storage refused them. */
+/** False when storage refused them. */
 function saveStashes(entries: readonly PromptStashEntry[]): boolean {
   try {
     writePromptStash(localStorage, PROMPT_STASH_STORAGE_KEY, entries)
@@ -33,7 +33,7 @@ interface PromptStashInput {
   readonly onError: (message: string | null) => void
 }
 
-/** Saved prompts (Ctrl+S): stashes the current draft and its attachments, or restores one when the draft is empty. */
+/** One shortcut (Ctrl+S): stashes a draft, or restores one when the draft is empty. */
 export function usePromptStash({ value, attachments, inputRef, working, onError }: PromptStashInput) {
   const [stashes, setStashes] = useState(readStashes)
   const [open, setOpen] = useState(false)

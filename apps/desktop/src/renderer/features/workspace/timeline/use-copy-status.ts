@@ -4,7 +4,6 @@ export type CopyStatus = 'idle' | 'copying' | 'copied' | 'failed'
 
 const COPIED_FEEDBACK_MS = 1500
 
-/** Copy button status. Once it settles on copied or failed it returns to idle after a short feedback window. */
 export function useCopyStatus(): readonly [CopyStatus, Dispatch<SetStateAction<CopyStatus>>] {
   const [status, setStatus] = useState<CopyStatus>('idle')
   useEffect(() => {

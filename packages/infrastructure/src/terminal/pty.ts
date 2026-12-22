@@ -10,7 +10,7 @@ export interface PtyProcess {
   readonly onExit: (listener: (exit: { readonly exitCode: number }) => void) => void
   readonly write: (data: string) => void
   readonly resize: (cols: number, rows: number) => void
-  /** Asks the pseudo-terminal to hang up; the host force-kills the tree when it does not exit in time. */
+  /** Asks for a hang-up; the host force-kills the tree when it does not exit in time. */
   readonly kill: () => void
 }
 
@@ -21,14 +21,13 @@ export interface PtySpawnOptions {
   readonly env: Readonly<Record<string, string>>
 }
 
-/** Port over the native pseudo-terminal binding, so the host can run under a fake in tests. */
 export interface PtySpawner {
   readonly spawn: (file: string, args: ReadonlyArray<string>, options: PtySpawnOptions) => PtyProcess
 }
 
 let nodePty: typeof NodePty | undefined
 
-/** Loads the native binding on first use, so importing the host never touches the native module. */
+/** Loaded on first use, so importing the host never touches the native module. */
 function loadNodePty(): typeof NodePty {
   nodePty ??= createRequire(import.meta.url)('node-pty') as typeof NodePty
   return nodePty
@@ -37,8 +36,8 @@ function loadNodePty(): typeof NodePty {
 const repairSpawnHelper = makeSpawnHelperRepair()
 
 /**
- * Windows uses ConPTY through the bundled conpty.dll: its kill path never forks a helper, which an
- * Electron main process could not run as plain Node.
+ * ConPTY through the bundled conpty.dll, because its kill path never forks a helper, which an Electron main process
+ * could not run as plain Node.
  */
 export const nodePtySpawner: PtySpawner = {
   spawn(file, args, options) {

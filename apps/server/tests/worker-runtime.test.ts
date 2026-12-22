@@ -1,31 +1,3 @@
-/**
- * `WorkerLive` — the db-worker composition root (ADR 0032, F10/F11/F13/F14).
- *
- * The db-worker isolate used to have NO composition root: `context.ts` provided
- * layers inside each call site (`performScan`, `startBackgroundFx`,
- * `currency:set`, `pricing:refresh`), so `ambientAppConfig` was rebuilt on every scan
- * and nothing was a memoised singleton. The consequences were measurable and
- * are what this file pins:
- *
- *  1. `ambientAppConfig` is constructed EXACTLY ONCE per worker lifetime — proven with
- *     a counting fake layer, not asserted. This is `ManagedRuntime`'s memoised
- *     build, so the property is worth proving rather than assuming.
- *  2. `context.ts` builds no service layers at its call sites. Its one service
- *     provision is limited to the `EngineRuntime` graph captured for the
- *     worker lifetime — proven by reading the module source.
- *  3. A SUBSTITUTED layer reaches a dispatch arm. Before the root this was
- *     structurally impossible: the layer was welded at the arm, so no test could
- *     drive `currency:set` or `pricing:refresh` against a fake. This is the
- *     whole point of the slice, and it is the case that would have caught a
- *     regression immediately.
- *  4. the operational Effect logger is installed in a production root (F14: it was
- *     referenced only by `tests/operational-log.test.ts`).
- *
- * Fakes come from the existing seams — `appConfigWithValues`,
- * `HttpFetch.layerWithFetch`, `OperationalLog.layerWithSink`,
- * `FxRates.layerWithRates` — so no `process.env` is mutated anywhere in this
- * file.
- */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -116,7 +88,6 @@ afterEach(async () => {
   }
 })
 
-/** Boots the worker root and context with optional service overrides. */
 function worker<Overrides extends EngineOverrides = never>(layerFor?: () => Layer.Layer<Overrides>) {
   const dir = tempDir()
   const dbPath = join(dir, 'ledger.db')
@@ -218,12 +189,8 @@ describe('WorkerLive: AppConfig is constructed once per worker lifetime', () => 
       ),
     )
 
-    // The constructor primes background FX through the runtime, so the graph is
-    // already built here — once, for the whole worker lifetime.
+    // The constructor primes background FX through the runtime, so the graph is already built.
     expect(builds).toBe(1)
-    // Every subsequent arm reuses that instance. This is the memoisation the
-    // old per-call `Effect.provide` could not provide: it rebuilt the config on
-    // every scan, every FX tick, and every FX/currency dispatch.
     await ctx.dispatch('cadence:get', [])
     await ctx.dispatch('cadence:set', ['5m'])
     await ctx.dispatch('store:status', [])
@@ -236,8 +203,7 @@ describe('WorkerLive: AppConfig is constructed once per worker lifetime', () => 
   it('the live graph exposes its application capabilities and ledger ports with no R', async () => {
     const dir = tempDir()
     const live = makeEngineLive(join(dir, 'ledger.db'))
-    // `Layer.Layer<EngineServices>` has `never` in the R slot, so this only
-    // compiles if the flat merge needs nothing from the outside.
+    // Compiles only if the merge needs nothing from the outside.
     const services: Layer.Layer<EngineServices, SqlError, never> = live
     const resolved = await Effect.runPromise(
       Effect.gen(function* () {
@@ -253,9 +219,8 @@ describe('WorkerLive: AppConfig is constructed once per worker lifetime', () => 
       }).pipe(Effect.provide(services)),
     )
     removeTempDir(dir)
-    // The two live config values are env-derived, so assert their TYPES and the
-    // real parser default rather than a value this test cannot control without
-    // mutating `process.env` (which no test here may do).
+    // Both values come from the environment, which no test here may change, so only their types are
+    // asserted.
     expect(typeof resolved.ttl).toBe('number')
     expect(resolved.gateway === null || Redacted.isRedacted(resolved.gateway)).toBe(true)
     expect(resolved.services).toBe(3)
@@ -267,9 +232,8 @@ describe('the runtime is released with the worker', () => {
     const ctx = worker()
     await ctx.dispatch('cadence:get', [])
     await expect(ctx.close()).resolves.toBeUndefined()
-    // A disposed `ManagedRuntime` answers every runner with
-    // `Effect.die("ManagedRuntime disposed")` — by design, and exactly why the
-    // teardown must not close the store or the runtime a second time.
+    // A disposed `ManagedRuntime` answers every runner with a defect, so teardown must not close
+    // anything twice.
     await expect(ctx.close()).resolves.toBeUndefined()
   })
 })
@@ -282,8 +246,6 @@ describe('WorkerLive: a substituted layer reaches a dispatch arm', () => {
         appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity }),
         OperationalLog.layer,
         HttpFetch.layerWithFetch(okFetch({ rates: { EUR: 0.9 } })),
-        // Currency writes resolve FxRates from the worker graph, so replacing
-        // that service changes the dispatch path.
         FxRates.layerWithRates({
           getCurrencyRate: () => Effect.succeed(null),
           setCurrencyRate: () => Effect.void,
@@ -296,8 +258,7 @@ describe('WorkerLive: a substituted layer reaches a dispatch arm', () => {
       ),
     )
 
-    // The fake keeps reporting USD after a write. Both reads and writes must
-    // use that substituted service, including the cached selection response.
+    // The fake keeps reporting USD after a write, so the response proves reads use it too.
     await expect(ctx.dispatch('currency:set', ['EUR'])).resolves.toMatchObject({ code: 'USD' })
     expect(writes).toEqual(['EUR'])
   })
@@ -346,8 +307,7 @@ describe('WorkerLive: a substituted layer reaches a dispatch arm', () => {
       ),
     )
 
-    // An empty provider filter keeps the case fast and deterministic (no real
-    // provider dirs walked) while still exercising the scan's filing path.
+    // A provider that matches nothing, so no real provider folder is walked.
     await expect(ctx.dispatch('scan:start', [{ provider: '__worker-runtime-empty-provider__' }])).resolves.toEqual({
       ok: true,
     })
@@ -474,9 +434,7 @@ describe('F12/ADR 0032 §A3: WorkerLive supplies the three ledger ports', () => 
     const dbPath = join(dir, 'ledger.db')
     const runtime = openRuntimeFixture(dir, dbPath)
 
-    // If any of the three were missing from the merge, the `yield*` below DIES
-    // with `Service not found: watchtower/store/<Name>` — so reaching all three
-    // is the proof, not a comment claiming they are there.
+    // A service missing from the merge would die here with `Service not found`.
     try {
       const resolved = await runtime.runPromise(
         Effect.gen(function* () {
@@ -489,15 +447,13 @@ describe('F12/ADR 0032 §A3: WorkerLive supplies the three ledger ports', () => 
             aliases: yield* config.getModelAliases(),
             sources: yield* queries.getSources(),
             calls: yield* queries.getCalls(),
-            // `LedgerIngest` is reached too — a live no-op delete on an absent
-            // source, which must not throw.
+            // Deleting an absent source is a no-op and must not throw.
             cleared: yield* ingest.deleteSource('opencode', 'env-none', 'never-ported.jsonl'),
           }
         }),
       )
 
-      // Same connection: the config write is visible through the same native
-      // worker graph. A second `SqliteClient` here would be a second writer.
+      // A second `SqliteClient` would be a second writer and would not show this write.
       expect(await runtime.runPromise(Effect.flatMap(LedgerConfig, config => config.getModelAliases()))).toEqual(
         resolved.aliases,
       )
@@ -507,8 +463,6 @@ describe('F12/ADR 0032 §A3: WorkerLive supplies the three ledger ports', () => 
       expect(resolved.calls).toEqual([])
       expect(resolved.cleared).toBeUndefined()
 
-      // The exported `R` union names all seven capabilities; the counted set is
-      // asserted through the graph, since `tests/` is in neither tsconfig.
       const ports = await runtime.runPromise(
         Effect.gen(function* () {
           const [env, log, http, rates, ing, qry, cfg] = yield* Effect.all([
@@ -578,8 +532,6 @@ describe('F12/ADR 0032 §A3: WorkerLive supplies the three ledger ports', () => 
         appConfigWithValues({ vercelGatewayApiKey: null, pricingCacheTtlMs: Infinity }),
         OperationalLog.layer,
         HttpFetch.layerWithFetch(okFetch({})),
-        // The three ports are substitutable at the SAME seam as every other
-        // worker capability — the property §A3 exists for.
         countingConfig,
         Layer.succeed(
           LedgerIngest,
@@ -594,8 +546,7 @@ describe('F12/ADR 0032 §A3: WorkerLive supplies the three ledger ports', () => 
       ),
     )
 
-    // The constructor primes background FX through the runtime, so the graph is
-    // already built here — once, for the whole worker lifetime.
+    // The constructor primes background FX through the runtime, so the graph is already built.
     expect(builds).toBe(1)
     await ctx.dispatch('cadence:get', [])
     await ctx.dispatch('cadence:set', ['5m'])
@@ -609,11 +560,7 @@ describe('F12/ADR 0032 §A3: WorkerLive supplies the three ledger ports', () => 
 describe('F14: the operational Effect logger is installed in a production root', () => {
   it('WorkerLive provides the Effect logger refs, not just the loggers', async () => {
     const dir = tempDir()
-    // The operational logger layer adds NO service to `R` (it sets the
-    // `CurrentLoggers` / `MinimumLogLevel` references), so the check is
-    // structural: the live graph is still exactly `EngineServices`, and the
-    // layer is in the merge. A comment cannot prove that; the exported symbol
-    // list and the `R` type can.
+    // The logger layer adds no service to `R`, so its presence can only be checked in the source.
     const live: Layer.Layer<EngineServices, SqlError, never> = makeEngineLive(join(dir, 'ledger.db'))
     const source = readFileSync(
       join(repoRoot, '..', '..', 'packages', 'infrastructure', 'src', 'runtime', 'engine-runtime.ts'),
@@ -621,18 +568,14 @@ describe('F14: the operational Effect logger is installed in a production root',
     )
     removeTempDir(dir)
 
-    // The bridge is composed, not merely re-exported: it is inside `mergeAll`.
-    // Scoped to the merge body, because the import line also names it (and a
-    // sibling layer, `OperationalLogTracerLayer`, sorts right after it there).
+    // Only the merge body: the import line names the layer too.
     const mergeBody = source.slice(source.indexOf('Layer.mergeAll('))
     expect(mergeBody).toContain("operationalLogLoggerLayerWithSink(sink, 'worker')")
     expect(live).toBeDefined()
   })
 
   it('A7: the Tracer layer is installed in BOTH production roots', () => {
-    // The `Tracer` half of the same bridge. A worker-only install would leave
-    // every main-isolate span dangling and merely relocate the problem, so
-    // BOTH roots are asserted — each names its own `LogContext`.
+    // Installing it only in the worker would leave every main-isolate span dangling.
     const workerSource = readFileSync(
       join(repoRoot, '..', '..', 'packages', 'infrastructure', 'src', 'runtime', 'engine-runtime.ts'),
       'utf8',
@@ -648,16 +591,12 @@ describe('F14: the operational Effect logger is installed in a production root',
 describe('F10/P2: context dispatch uses the worker-owned service graph', () => {
   it('provisions only services captured by the runtime and constructs no layers', () => {
     const source = readFileSync(join(repoRoot, 'src', 'workers', 'context.ts'), 'utf8')
-    // Comments and string bodies are blanked so the guard only checks code.
     const code = stripCommentsAndStrings(source)
 
-    // The context may provide captured services to the caller's Effect, but
-    // that provision must stay inside the runtime bridge.
+    // The one allowed provision is the runtime bridge.
     expect(code.match(/\bEffect\.provide\s*\(/g) ?? []).toHaveLength(1)
     expect(code).toMatch(/this\.runtime\.contextEffect,\s*services\s*=>\s*Effect\.provide\(effect,\s*services\)/)
 
-    // Former live layer seams are gone as functions and the module has no
-    // Layer import or layer construction.
     expect(code).not.toContain('liveFetchLayer')
     expect(code).not.toContain('liveFxLayer')
     expect(source).not.toMatch(/from\s+['"]effect\/Layer['"]/)
@@ -667,19 +606,12 @@ describe('F10/P2: context dispatch uses the worker-owned service graph', () => {
   it('run* remains only at the composition boundaries the ADR names', () => {
     const source = readFileSync(join(repoRoot, 'src', 'workers', 'context.ts'), 'utf8')
     const code = stripCommentsAndStrings(source)
-    // `Effect.runSync` / `Effect.runPromise` / `Effect.runFork` survive ONLY
-    // where a fiber or a Promise boundary genuinely needs one: the scan fork,
-    // the FX fork, the runtime's own runners, the `cadence:set` reschedule, and
-    // the shutdown/join path. `Effect.runPromise(Effect.sync(...))` — ceremony
-    // with no composition in it — is gone.
+    // A runner is only for a fiber or a Promise boundary; wrapping plain sync code in one composes nothing.
     expect(code).not.toContain('Effect.runPromise(Effect.sync(')
   })
 })
 
-/** Removes comments and string/template literal BODIES, keeping newlines so a
- * failure still names a plausible line. Comments must go: this file's own
- * header discusses the very tokens the guard looks for, and a guard a sentence
- * could satisfy is not a guard. */
+/** Keeps newlines, so a failure still names a plausible line. */
 function stripCommentsAndStrings(source: string): string {
   let out = ''
   let i = 0

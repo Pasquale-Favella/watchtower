@@ -13,7 +13,6 @@ import {
   startExitWatchdog,
 } from '@/platform/electron/main/exit-watchdog.js'
 
-/** One section of the state; a section that cannot be read is empty rather than costing the whole record. */
 function read<A>(section: () => ReadonlyArray<A>): ReadonlyArray<A> {
   try {
     return section()
@@ -66,10 +65,8 @@ function electronExitProbe(stage: () => QuitStage, workers: LiveWorkers): ExitPr
 }
 
 /**
- * Arms the exit watchdog once the quit coordinator released the quit. It follows Electron's own quit (`will-quit`,
- * then `quit`), writes an `app.exit.quit` record naming the workers and child processes still alive when `quit` is
- * reached (after it the event loop stops, so the watchdog cannot fire for a stall in native teardown), and writes `app.exit.stalled` if the process is still running
- * JavaScript {@link EXIT_STALL_MS} later. Both records go through the closed operational log's late writer.
+ * Follows Electron's own quit (`will-quit`, then `quit`). `app.exit.quit` is written at `quit`, because after it the
+ * event loop stops and the watchdog can no longer fire.
  */
 export function armExitWatchdog(workers: LiveWorkers): void {
   let stage: QuitStage = 'released'

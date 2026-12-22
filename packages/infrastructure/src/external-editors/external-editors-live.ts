@@ -17,18 +17,15 @@ import { EDITOR_CATALOG, type EditorDefinition } from './catalog.js'
 import { type DetectedEditor, detectEditors, type EditorHost } from './detection.js'
 import { editorLaunchArgs, isLaunchablePath } from './launch-args.js'
 
-/** Starts `command` with `args` as a detached process that outlives the call; fails when it cannot start. */
+/** The process is detached and outlives the call. */
 export type EditorLauncher = (command: string, args: ReadonlyArray<string>) => Effect.Effect<void, unknown>
 
 export interface ExternalEditorsOptions {
-  /** The machine detection reads: environment values and read-only file lookups. */
   readonly host: EditorHost
-  /** Starts the editor process. Tests pass a recorder, so no editor is ever launched by a test. */
   readonly launch: EditorLauncher
   readonly catalog?: readonly EditorDefinition[] | undefined
 }
 
-/** The service over an explicit host and launcher; the detected list is kept until a caller asks for a refresh. */
 export const makeExternalEditors = Effect.fn('ExternalEditors.make')(function* (options: ExternalEditorsOptions) {
   const [cached, invalidate] = yield* Effect.cachedInvalidateWithTTL(
     detectEditors(options.host, options.catalog ?? EDITOR_CATALOG),
@@ -61,7 +58,6 @@ export const makeExternalEditors = Effect.fn('ExternalEditors.make')(function* (
 
 const optionalVariable = (name: string) => Config.String(name).pipe(Config.option)
 
-/** The variables detection reads; Windows names are matched without regard to case by the host. */
 const editorEnvironment = Config.all({
   PATH: optionalVariable('PATH'),
   HOME: optionalVariable('HOME'),
@@ -78,13 +74,10 @@ const editorEnvironment = Config.all({
   ),
 )
 
-/** Variables an Electron parent sets that would turn the editor's own Electron executable into plain Node. */
+/** An Electron parent sets these, and they would turn the editor's own Electron executable into plain Node. */
 const SCRUBBED_ENVIRONMENT = { ELECTRON_RUN_AS_NODE: undefined, ELECTRON_NO_ATTACH_CONSOLE: undefined }
 
-/**
- * Detection over the real file system and environment, launches through the main isolate's `ChildProcessSpawner`:
- * no shell, argv as an array, detached and unreferenced so the editor outlives the request and Watchtower.
- */
+/** No shell, argv as an array; detached and unreferenced so the editor outlives Watchtower. */
 export const ExternalEditorsLive: Layer.Layer<
   ExternalEditors,
   never,

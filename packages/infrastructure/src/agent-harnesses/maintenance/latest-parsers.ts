@@ -4,8 +4,6 @@ import * as Schema from 'effect/Schema'
 
 import { parseVersion } from './versions.js'
 
-/** Parsers for the latest version the user's own package manager reports (ADR 0048 §4). */
-
 const nonEmpty = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
 
@@ -18,13 +16,15 @@ const decodeOutdated = Schema.decodeUnknownOption(
 export type OutdatedAnswer =
   /** The manager names a newer release. */
   | { readonly _tag: 'newer'; readonly version: string }
-  /** The manager answered and has nothing newer: the installed version is the latest. */
+  /** Nothing newer: the installed version is the latest. */
   | { readonly _tag: 'current' }
   /** No usable answer (registry error, unparsable output). */
   | { readonly _tag: 'unknown' }
 
-/** `npm outdated -g --json <pkg>` and `pnpm outdated -g --format json <pkg>`: `{}` when current,
- *  `{ "<pkg>": { latest } }` (or an array of those) when behind, `{ "error": ... }` when the registry failed. */
+/**
+ * npm and pnpm print `{}` when current, `{ "<pkg>": { latest } }` (or an array of those) when behind and `{ "error":
+ * ... }` when the registry failed.
+ */
 export function parseOutdatedJson(output: string, packageName: string): OutdatedAnswer {
   const trimmed = output.trim()
   if (trimmed === '') return { _tag: 'unknown' }
@@ -93,7 +93,7 @@ const decodeBrewInfo = Schema.decodeUnknownOption(
   ),
 )
 
-/** `brew info --json=v2 [--cask] <name>`. A cask `version` may carry a build suffix after a comma. */
+/** A cask `version` may carry a build suffix after a comma. */
 export function parseBrewInfo(output: string, kind: 'formula' | 'cask'): string | null {
   const decoded = decodeBrewInfo(output)
   if (Option.isNone(decoded)) return null

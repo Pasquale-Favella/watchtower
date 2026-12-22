@@ -27,7 +27,6 @@ import {
 } from './fixtures/cached-file.js'
 import { openLedgerFixture } from './fixtures/ledger-runtime.js'
 
-/** Parity introspection seam: a worker fixture plus a direct read-only handle. */
 function withTempLedgerReadOnly(fn: (ro: DatabaseSync) => void): void {
   const fixture = openLedgerFixture()
   const ro = new DatabaseSync(fixture.dbPath, { readOnly: true })
@@ -38,12 +37,8 @@ function withTempLedgerReadOnly(fn: (ro: DatabaseSync) => void): void {
   }
 }
 
-// Effect Schema shape introspection for the parity gates below. The row schemas
-// are `Schema.Struct` schemas composed with `Schema.encodeKeys` (or, for
-// `ledgerSourceRowSchema`, a `Schema.decodeTo` pair), so the storage-side input
-// shape is `SchemaAST.toEncoded(schema.ast)` — the encoded AST, carrying the
-// snake_case DDL column names and each column's stored AST. A JSON column is one
-// stored as TEXT that decodes to something which is not text.
+// The storage-side shape of a row schema is `SchemaAST.toEncoded(schema.ast)`: snake_case DDL names with each stored
+// type. A JSON column is TEXT that decodes to something else.
 type RowSchemaAst = { readonly ast: SchemaAST.AST }
 
 interface RowColumn {
@@ -57,11 +52,8 @@ function rowColumns(schema: RowSchemaAst): RowColumn[] {
   const encoded = SchemaAST.toEncoded(schema.ast)
   if (!SchemaAST.isObjects(encoded)) throw new Error('encoded row schema AST is not a struct')
   const decoded = schema.ast.propertySignatures
-  // `encodeKeys` builds the encoded struct in the decoded field order, so the two
-  // lists pair by position. `ledgerSourceRowSchema` also GROUPS four flat
-  // `fingerprint_*` columns into one nested field, so it has no pair; its JSON
-  // set is then decided by the `_json` suffix, which the DDL column list below
-  // independently confirms.
+  // `encodeKeys` keeps the decoded field order, so the lists pair by position. `ledgerSourceRowSchema` groups four
+  // `fingerprint_*` columns into one field and has no pair, so its JSON columns are found by the `_json` suffix.
   const pairs = encoded.propertySignatures.length === decoded.length
   return encoded.propertySignatures.map((property, index) => {
     const decodedField = pairs ? decoded[index] : undefined
@@ -353,10 +345,8 @@ describe('ledger repository ports (port-in → read back)', () => {
 
   it('an unchanged file whose source was never ported (warm cache met by an empty ledger) ports its rows', () => {
     const fixture = openLedgerFixture()
-    // The post-migration case: the on-disk session cache is warm (fingerprints
-    // match) but the ledger has never seen this source — e.g. an existing
-    // install whose cache predates the ledger. The `unchanged` verdict must be
-    // a first port, not a no-op, or those providers vanish from the app.
+    // The session cache is warm but the ledger has never seen this source, so `unchanged` must be a first port, not
+    // a no-op.
     const result = fixture.runtime.runSync(
       Effect.flatMap(LedgerIngest, port =>
         port.portIn({ ...baseInput, verdict: 'unchanged', cachedFile: buildFixtureCachedFile() }),
@@ -367,8 +357,7 @@ describe('ledger repository ports (port-in → read back)', () => {
     expect(fixture.runtime.runSync(Effect.flatMap(LedgerQueries, port => port.getSources()))).toHaveLength(1)
     expect(fixture.runtime.runSync(Effect.flatMap(LedgerQueries, port => port.getCalls()))).toHaveLength(1)
 
-    // A later warm scan now finds the source present: `unchanged` is a no-op
-    // again — the ledger is its own resume marker, nothing double-counts.
+    // The source is present now, so `unchanged` is a no-op and nothing double-counts.
     const again = fixture.runtime.runSync(
       Effect.flatMap(LedgerIngest, port =>
         port.portIn({ ...baseInput, verdict: 'unchanged', cachedFile: buildFixtureCachedFile() }),
@@ -380,12 +369,8 @@ describe('ledger repository ports (port-in → read back)', () => {
 
   it('uses the cached turn’s sessionId and the discovery-time project when the cache carries no project metadata', () => {
     const fixture = openLedgerFixture()
-    // The real Copilot case: `events.jsonl` under a session-UUID directory with
-    // NO canonicalProjectName/canonicalCwd/workingDirectory on the cached file
-    // (only Claude worktrees populate those). The discovery-time `project`
-    // (the OTel repo name) and `workingDirectory` (workspace.yaml cwd) must
-    // win over the directory-UUID fallback, and the session id must come from
-    // the cached turns, not the file basename ('events').
+    // Copilot writes `events.jsonl` under a session-UUID directory with no canonical names on the cached file, so
+    // the discovery `project` and `workingDirectory` must win and the session id must come from the turns.
     const file = buildFixtureCachedFile()
     delete (file as { canonicalProjectName?: string }).canonicalProjectName
     delete (file as { canonicalCwd?: string }).canonicalCwd
@@ -425,9 +410,8 @@ describe('ledger repository ports (port-in → read back)', () => {
 
   it('reads back a source whose fingerprint dev/ino exceed Number.MAX_SAFE_INTEGER (NTFS inode) without throwing', () => {
     const fixture = openLedgerFixture()
-    // Windows NTFS inode numbers routinely exceed 2^53. node:sqlite throws
-    // ERR_OUT_OF_RANGE when a stored INTEGER can't be represented as a JS
-    // number, so getSources() must read them back as digit-exact text.
+    // Windows NTFS inode numbers can exceed 2^53, where node:sqlite throws ERR_OUT_OF_RANGE, so they are read back
+    // as text.
     const file = buildFixtureCachedFile()
     file.fingerprint = { ...file.fingerprint, dev: 2 ** 53, ino: 2 ** 53 + 2 }
     fixture.runtime.runSync(
@@ -549,12 +533,9 @@ describe('ledger repository ports (port-in → read back)', () => {
     fixture.runtime.runSync(clearLedger())
 
     expect(fixture.runtime.runSync(Effect.flatMap(LedgerQueries, port => port.getSources()))).toEqual([])
-    // Without VACUUM + WAL checkpoint the file keeps its freelist pages and
-    // statSync reports the same size — the Privacy & data pane then looks
-    // untouched after a clear.
+    // Without VACUUM and a WAL checkpoint the file keeps its freelist pages and its size.
     expect(statSync(fixture.dbPath).size).toBeLessThan(before)
 
-    // The store stays usable after the reclaim.
     fixture.runtime.runSync(
       Effect.flatMap(LedgerIngest, port =>
         port.portIn({ ...baseInput, verdict: 'new', cachedFile: buildFixtureCachedFile() }),
@@ -572,9 +553,7 @@ describe('ledger repository ports (port-in → read back)', () => {
     )
     expect(fixture.runtime.runSync(Effect.flatMap(LedgerQueries, port => port.getSources()))).toHaveLength(1)
 
-    // Force the best-effort reclaim path: a VACUUM that cannot take its
-    // exclusive lock (transient file lock, I/O error) must not fail the
-    // clear — the DELETEs are already committed.
+    // A VACUUM that cannot take its exclusive lock must not fail the clear: the DELETEs are already committed.
     const maintenanceFailure = Effect.provideService(
       clearLedger(),
       LedgerMaintenance,
@@ -767,7 +746,6 @@ describe('ledger repository ports (port-in → read back)', () => {
       ['bash', 'git commit', 'one-off'],
     ])
 
-    // Re-dismissing the same pattern overwrites the reason, never appends.
     fixture.runtime.runSync(
       Effect.flatMap(LedgerConfig, port =>
         port.dismissSkill('skill', 'data-fetch', 'not-a-skill', '2026-07-01T00:00:00.000Z'),
@@ -785,13 +763,8 @@ describe('ledger repository ports (port-in → read back)', () => {
 })
 
 describe('DDL-schema parity: table and column shape (#97)', () => {
-  // The ledger's database shape is defined twice by hand: the DDL in
-  // Ledger DDL and the validation schemas in shared/schemas/ledger. This
-  // gate locks the two together at the observable seam — a temporary store's
-  // live shape read back through a direct read-only handle — so any column
-  // added, renamed, retyped, or re-defaulted fails naming the table+column.
-  // No production code changes: pure introspection (PRAGMA table_xinfo),
-  // never text snapshots, so harmless SQL reformatting stays green.
+  // The DDL and the row schemas are written separately by hand; this locks them together by introspecting a real
+  // store.
   type ExpectedColumn = {
     name: string
     type: string
@@ -823,9 +796,7 @@ describe('DDL-schema parity: table and column shape (#97)', () => {
       { name: 'file_path', type: 'TEXT', dflt: null, nullable: false, hidden: 0, pk: 0 },
       { name: 'repo_url', type: 'TEXT', dflt: null, nullable: true, hidden: 0, pk: 0 },
       { name: 'project', type: 'TEXT', dflt: null, nullable: true, hidden: 0, pk: 0 },
-      // Stored as INTEGER but read back as digit-exact TEXT via CAST (NTFS
-      // identifiers exceed 2^53): the schemas expect strings, the DDL keeps
-      // integers. The parity contract is the column presence + INTEGER type.
+      // Stored as INTEGER but read back as text via CAST, because NTFS identifiers exceed 2^53.
       { name: 'fingerprint_dev', type: 'INTEGER', dflt: null, nullable: true, hidden: 0, pk: 0 },
       { name: 'fingerprint_ino', type: 'INTEGER', dflt: null, nullable: true, hidden: 0, pk: 0 },
       { name: 'fingerprint_mtime_ms', type: 'REAL', dflt: null, nullable: true, hidden: 0, pk: 0 },
@@ -870,10 +841,7 @@ describe('DDL-schema parity: table and column shape (#97)', () => {
       { name: 'user_modified', type: 'INTEGER', dflt: '0', nullable: false, hidden: 0, pk: 0 },
       { name: 'tool_errors', type: 'INTEGER', dflt: '0', nullable: false, hidden: 0, pk: 0 },
       { name: 'edit_failed', type: 'INTEGER', dflt: '0', nullable: false, hidden: 0, pk: 0 },
-      // Generated STORED idempotency key: introspection reports notnull 0, so
-      // the nullability rule sees it as nullable — but it is always populated
-      // (COALESCE). The lock here is presence + TEXT type + hidden flag; the
-      // expression + uniqueness coverage belong to the #98 constraint gate.
+      // A generated STORED column reports notnull 0 although it is always populated.
       { name: 'call_key', type: 'TEXT', dflt: null, nullable: true, hidden: 3, pk: 0 },
     ],
     ledger_mcp_config: [
@@ -963,7 +931,6 @@ describe('DDL-schema parity: table and column shape (#97)', () => {
   }
 
   function readColumns(ro: DatabaseSync, table: string): XinfoRow[] {
-    // Quote the identifier: table names are a fixed allow-list above.
     return ro.prepare(`PRAGMA table_xinfo("${table}")`).all() as XinfoRow[]
   }
 
@@ -987,11 +954,9 @@ describe('DDL-schema parity: table and column shape (#97)', () => {
           expect(col, `[${table}.${exp.name}] present`).toBeDefined()
           if (!col) continue
           expect(col.type, `[${table}.${exp.name}] type`).toBe(exp.type)
-          // Literal-aware defaults: quoted text stays quoted ('[]' !== []),
-          // numeric defaults arrive as their literal text ('0').
+          // Defaults arrive as literal text: '[]' stays quoted, numbers do not.
           expect(col.dflt_value, `[${table}.${exp.name}] default`).toBe(exp.dflt)
-          // The engine reports PK columns as nullable unless explicitly
-          // constrained, so a PK counts as NOT NULL by position alone.
+          // SQLite reports PK columns as nullable unless explicitly constrained.
           const effectivelyNotNull = col.notnull === 1 || col.pk > 0
           expect(effectivelyNotNull, `[${table}.${exp.name}] nullability`).toBe(!exp.nullable)
           expect(col.hidden, `[${table}.${exp.name}] hidden`).toBe(exp.hidden)
@@ -1017,12 +982,8 @@ describe('DDL-schema parity: table and column shape (#97)', () => {
   })
 
   it('locks the row schemas to the column catalog (schema-only drift fails)', () => {
-    // The shape gate above locks live DDL against EXPECTED_COLUMNS. This
-    // locks EXPECTED_COLUMNS against the row schemas' encoded (storage-side)
-    // shapes, so a column added or renamed on either side alone turns red. JSON
-    // helper coverage (S8) is locked the same way: every `*_json` DDL column
-    // must be a JSON-parsing schema, and vice versa. Behavioural proof plus the
-    // per-column exercise forcing live in #99.
+    // Locks EXPECTED_COLUMNS against the row schemas, so a column added or renamed on either side fails. Every
+    // `*_json` column must also have a JSON-parsing schema.
     const linked = {
       ledger_source: ledgerSourceRowSchema,
       ledger_session: ledgerSessionRowSchema,
@@ -1038,19 +999,13 @@ describe('DDL-schema parity: table and column shape (#97)', () => {
       const dbJson = dbColumns.filter(name => name.endsWith('_json'))
       expect(rowJsonKeys(schema), `[${table}] JSON columns use JSON helpers`).toEqual(dbJson)
     }
-    // refresh_cadence_config, display_currency_config, ledger_mcp_config and
-    // skills_dismissal_config have no row schemas (scalar reads); the shape gate
-    // above owns them.
+    // The single-value config tables have no row schemas.
   })
 })
 
 describe('DDL-schema parity: indexes and constraints (#98)', () => {
-  // The constraint gate: performance indexes, uniqueness and primary-key
-  // coverage, plus the spots introspection cannot see. Named (`origin = 'c'`)
-  // indexes are distinguished from implicit constraint auto-indexes
-  // (`origin = 'u'`/`'pk'`); full-definition text is used ONLY where
-  // introspection is blind (generated-column expression, singleton CHECKs).
-  // Test-only, same seam as #97: worker fixture + direct read-only handle.
+  // Named indexes have `origin = 'c'`, constraint auto-indexes 'u' or 'pk'. Definition text is used only where
+  // introspection is blind (generated expressions, singleton CHECKs).
   type IndexListRow = {
     seq: number
     name: string
@@ -1085,9 +1040,7 @@ describe('DDL-schema parity: indexes and constraints (#98)', () => {
     skills_dismissal_config: [{ origin: 'pk', columns: ['source', 'name'] }],
   }
 
-  // INTEGER PRIMARY KEY is a rowid alias: no separate index entry exists.
-  // PK position itself is locked by the #97 column gate; here we lock the
-  // absence of an auto-index plus the singleton CHECK via definition text.
+  // INTEGER PRIMARY KEY is a rowid alias, so it has no index entry.
   const ROWID_PK_TABLES = ['refresh_cadence_config', 'display_currency_config', 'ledger_mcp_config']
 
   function readIndexList(ro: DatabaseSync, table: string): IndexListRow[] {
@@ -1139,8 +1092,6 @@ describe('DDL-schema parity: indexes and constraints (#98)', () => {
           expect(entry.unique, `[${table}.${entry.name}] unique`).toBe(1)
         }
       }
-      // The idempotency guarantee is database-enforced: the call uniqueness
-      // spans the generated call_key (COALESCE over dedup_key).
       const callUnique = readIndexList(ro, 'ledger_call').find(i => i.origin === 'u')!
       expect(
         readIndexColumns(ro, callUnique.name),
@@ -1168,15 +1119,6 @@ describe('DDL-schema parity: indexes and constraints (#98)', () => {
 })
 
 describe('DDL-schema parity: adversarial round-trip (#99)', () => {
-  // The behavioral proof for what shape assertions cannot see: one fixture
-  // ports non-default payloads through every `*_json` column, exercises
-  // nullable columns both empty and set plus both speed values, and asserts
-  // the API-shaped (snake_case→camelCase, digit-exact fingerprint strings,
-  // null→undefined source shaping) read-back deep-equal to the input mapping
-  // — so a broken data-format helper, name remapping, or default-shaping rule
-  // fails on the wire contract, not silently. Call/session INTEGER and NULL
-  // passthrough is asserted exactly as the schemas define it.
-  // Test-only, same seam: worker fixture port-in → typed port reads.
   it('round-trips adversarial payloads through every JSON column with exact API shaping', () => {
     const fixture = openLedgerFixture()
     const file = buildFixtureCachedFile({
@@ -1261,7 +1203,6 @@ describe('DDL-schema parity: adversarial round-trip (#99)', () => {
       },
     ])
 
-    // Session: all four JSON columns non-default, nullable set, remapped.
     expect(fixture.runtime.runSync(Effect.flatMap(LedgerQueries, port => port.getSessions()))).toEqual([
       {
         sourceId,
@@ -1283,8 +1224,7 @@ describe('DDL-schema parity: adversarial round-trip (#99)', () => {
       },
     ])
 
-    // Turns: nullable git_branch/pr_refs/spawn ids empty on turn 0 side and
-    // set on turn 1 side (branch carry-forward needs the null first).
+    // Branch carry-forward needs the turn without a branch first.
     const turns = fixture.runtime.runSync(Effect.flatMap(LedgerQueries, port => port.getTurns()))
     expect(turns).toHaveLength(2)
     expect(turns[0]).toEqual({
@@ -1297,8 +1237,7 @@ describe('DDL-schema parity: adversarial round-trip (#99)', () => {
       prRefs: ['https://github.com/acme/demo-project/pull/7'],
       spawnToolUseIds: ['tooluse-parity-1'],
       category: 'refactoring',
-      // The classifier derives the turn's sub-category from the invoked
-      // skill: the parity skill invocation above reclassifies the turn.
+      // The classifier derives the sub-category from the invoked skill.
       subCategory: 'parity-skill',
       retries: 0,
       hasEdits: 1,
@@ -1318,8 +1257,6 @@ describe('DDL-schema parity: adversarial round-trip (#99)', () => {
       hasEdits: 1,
     })
 
-    // Calls: all six JSON columns non-default on call 0, default-shaped on
-    // call 1; both speeds; nullable loc set/null; remapped + shaped.
     const calls = fixture.runtime.runSync(Effect.flatMap(LedgerQueries, port => port.getCalls()))
     expect(calls).toHaveLength(2)
     expect(calls[0]).toEqual({
@@ -1409,10 +1346,7 @@ describe('DDL-schema parity: adversarial round-trip (#99)', () => {
       editFailed: 0,
     })
 
-    // S8 forcing: every `*_json` column derived from the Zod shapes must
-    // carry a non-default payload in this fixture — a future JSON column
-    // wired through DDL + schemas but never exercised here fails naming
-    // the table+column instead of shipping unproven.
+    // Fails for a `*_json` column that this fixture never exercises.
     const jsonTables = {
       ledger_session: ledgerSessionRowSchema,
       ledger_turn: ledgerTurnRowSchema,
@@ -1422,8 +1356,6 @@ describe('DDL-schema parity: adversarial round-trip (#99)', () => {
     try {
       for (const [table, schema] of Object.entries(jsonTables)) {
         for (const column of rowJsonKeys(schema)) {
-          // Identifiers come from the fixed table map above plus the encoded shape
-          // keys — never from fixture input.
           const values = probe.prepare(`SELECT "${column}" AS v FROM "${table}"`).all() as Array<{ v: string }>
           expect(values.length, `[${table}.${column}] rows probed`).toBeGreaterThan(0)
           expect(
@@ -1436,9 +1368,6 @@ describe('DDL-schema parity: adversarial round-trip (#99)', () => {
       probe.close()
     }
 
-    // Null→undefined shaping: a source ported without discovery metadata
-    // (no repoUrl/project) reads its nullable columns back shaped to
-    // undefined — never null — so a broken default-shaping rule fails here.
     fixture.runtime.runSync(
       Effect.flatMap(LedgerIngest, port =>
         port.portIn({
@@ -1459,15 +1388,7 @@ describe('DDL-schema parity: adversarial round-trip (#99)', () => {
 })
 
 describe('DDL-schema parity: targeted edge tests (#100)', () => {
-  // What neither the shape gates (#97/#98) nor the round trip (#99) reach:
-  // platform identifier precision, enum closedness, and read-query column
-  // coverage. Test-only, same seams as the file's existing tests.
   it('reads fingerprint identifiers back as digit-exact strings, never arithmetized', () => {
-    // Companion to the existing oversized-identifier test (which proves reads
-    // beyond 2^53 never throw): this locks the TEXT contract itself — even
-    // small identifiers come back as strings, while mtime/size stay numeric —
-    // and re-anchors one oversized round trip so this gate owns the criterion
-    // directly instead of by reference.
     const fixture = openLedgerFixture()
     fixture.runtime.runSync(
       Effect.flatMap(LedgerIngest, port =>
@@ -1505,11 +1426,7 @@ describe('DDL-schema parity: targeted edge tests (#100)', () => {
   })
 
   it('rejects an unknown speed value at the schema boundary', () => {
-    // The database cannot anchor the enum (speed is plain TEXT with a
-    // 'standard' default and no CHECK), so the schema is the only closed
-    // gate: a value smuggled past port-in must fail the read-back parse.
-    // A raw second handle injects the invalid value while the worker runtime
-    // remains the owner of the query connection.
+    // `speed` is plain TEXT without a CHECK, so the schema is the only gate.
     const fixture = openLedgerFixture()
     fixture.runtime.runSync(
       Effect.flatMap(LedgerIngest, port =>
@@ -1526,12 +1443,8 @@ describe('DDL-schema parity: targeted edge tests (#100)', () => {
   })
 
   it('covers every mapped field in the read-back queries (no forgotten column)', () => {
-    // A read query that forgets a column still parses whenever the schema
-    // field is optional — so port a fully-populated fixture and assert every
-    // read-back field: exact values (a forgotten column reads back as its
-    // default/undefined instead of the populated value) plus a recursive
-    // undefined scan that names the path. Any dropped selected column fails
-    // one of the two with its field named.
+    // A read query that forgets a column still parses when the schema field is optional, so every field is asserted
+    // on a fully populated fixture.
     const fixture = openLedgerFixture()
     const file = buildFixtureCachedFile({
       title: 'Coverage probe',

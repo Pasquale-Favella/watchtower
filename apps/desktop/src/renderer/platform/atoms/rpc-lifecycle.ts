@@ -56,26 +56,22 @@ export interface LifecycleCursor {
 export type AppLifecycleSnapshotState = Extract<AppLifecycleFrame, { _tag: 'Snapshot' }>['state']
 
 /**
- * Feature-owned reactions to the app lifecycle stream. The platform applies scan, store, config and currency events
- * itself; features export a handler for the rest and the window composition root registers it, so this module never
- * imports a feature.
+ * Implemented by features and registered by the composition root, so the platform never imports a feature. The platform
+ * applies scan, store, config and currency events itself.
  */
 export interface AppLifecycleHandler {
-  /** Applies one lifecycle event to feature atoms. Handlers run in registration order. */
   readonly onEvent?: (registry: AtomRegistry.AtomRegistry, event: LifecycleEvent) => void
-  /** Applies the authoritative state a versions snapshot carries. */
   readonly onSnapshot?: (registry: AtomRegistry.AtomRegistry, state: AppLifecycleSnapshotState) => void
-  /** Re-reads feature state over RPC after each snapshot. */
   readonly resync?: (
     registry: AtomRegistry.AtomRegistry,
   ) => Effect.Effect<void, never, InstanceType<typeof ApplicationClient>>
-  /** Restarts feature ledger queries after a successful ledger clear. */
+  /** Runs after a successful ledger clear. */
   readonly resetLedger?: (registry: AtomRegistry.AtomRegistry) => void
 }
 
 const lifecycleHandlers = new Set<AppLifecycleHandler>()
 
-/** Registers a feature lifecycle handler; the returned function unregisters it. Registering twice is a no-op. */
+/** Handlers run in registration order. Registering twice is a no-op. */
 export function registerAppLifecycleHandler(handler: AppLifecycleHandler): () => void {
   lifecycleHandlers.add(handler)
   return () => {
@@ -120,7 +116,7 @@ export function dispatchAppLifecycleEvent<R = never>(
     case 'HarnessMaintenanceChanged':
     case 'HarnessInstallChanged':
     case 'HarnessAuthChanged':
-      // Feature-owned: applied by the registered lifecycle handlers above.
+      // Applied by the registered feature handlers.
       return Effect.void
     case 'LedgerReset':
       registry.set(rehydrateScanAtom, undefined)
@@ -149,7 +145,7 @@ const setReadiness = (
   registry.set(atom, { state, message })
 }
 
-/** Applies one app lifecycle frame; callers reuse the cursor across reconnects. */
+/** Reuse the cursor across reconnects. */
 export function applyLifecycleFrame<R = never>(
   cursor: LifecycleCursor,
   callbacks: LifecycleFrameCallbacks<R>,
@@ -216,7 +212,6 @@ export function applyLifecycleFrame<R = never>(
 
 export interface RpcLifecycleOptions {
   readonly runtime?: Atom.RegistryRuntimeFactory
-  /** Injectable event source and connection layer for lifecycle tests. */
   readonly layer?: Layer.Layer<RendererConnection>
   readonly events?: () => Stream.Stream<AppLifecycleFrame, unknown>
   readonly readinessAtom?: Atom.Writable<AppLifecycleReadiness, AppLifecycleReadiness>
@@ -226,7 +221,6 @@ export interface RpcLifecycleOptions {
   readonly onEvent?: (event: LifecycleEvent) => Effect.Effect<void, never, InstanceType<typeof ApplicationClient>>
 }
 
-/** Creates one root-scoped application-event subscriber over the stable RPC client. */
 export function createRpcLifecycleAtom(options: RpcLifecycleOptions = {}) {
   const runtime = options.runtime ?? sharedRuntime
   const layer = (get: Atom.AtomContext) => Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer)
@@ -328,7 +322,7 @@ export function createRpcLifecycleAtom(options: RpcLifecycleOptions = {}) {
       const delay = Math.min(MAX_RETRY_DELAY_MS, FIRST_RETRY_DELAY_MS * 2 ** Math.min(retryCount, 5))
       retryCount += 1
       yield* Effect.sleep(delay)
-      // Re-read connection state after the bounded delay; if disconnected, wait for its next Connected state.
+      // Re-read connection state after the delay; if disconnected, wait for the next Connected state.
       const state = yield* connection.current
       if (state._tag !== 'Connected') setReadiness(registry, readinessAtom, 'pending')
     }

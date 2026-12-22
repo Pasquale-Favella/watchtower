@@ -36,7 +36,7 @@ const setup = Effect.gen(function* () {
       return visible
     },
   })
-  /** Stands in for a pull request read: it counts the refreshes of its key. */
+  /** Counts the refreshes of its key. */
   const reads = Atom.family((key: string) =>
     factory.withReactivity([key])(
       Atom.readable(get => Option.match(get.self<number>(), { onNone: () => 0, onSome: count => count + 1 })),

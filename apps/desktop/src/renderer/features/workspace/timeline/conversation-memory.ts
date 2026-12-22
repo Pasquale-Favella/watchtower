@@ -9,7 +9,7 @@ interface ConversationMemory {
   scrollAnchor: TimelineScrollAnchor | null
 }
 
-/** Session memory is bounded: the least recently used Conversations are forgotten first. */
+/** The least recently used Conversations are forgotten first. */
 const MAX_REMEMBERED_CONVERSATIONS = 50
 const memories = new Map<string, ConversationMemory>()
 
@@ -49,7 +49,6 @@ export function writeScrollAnchor(conversationId: string, anchor: TimelineScroll
   memoryFor(conversationId).scrollAnchor = anchor
 }
 
-/** Test seam: clears every remembered Conversation. */
 export function resetTimelineMemory(): void {
   memories.clear()
 }

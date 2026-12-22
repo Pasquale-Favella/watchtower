@@ -63,7 +63,6 @@ export function rememberConversationDetailsOpen(
   return bounded
 }
 
-/** Inline visibility is remembered per Conversation; popover visibility is always transient. */
 export function initialConversationDetailsOpen(
   key: string,
   mode: ConversationDetailsMode,

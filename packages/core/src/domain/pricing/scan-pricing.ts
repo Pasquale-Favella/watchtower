@@ -17,7 +17,7 @@ export type ScanCostCalculation = (
   oneHourCacheCreationTokens?: number,
 ) => number
 
-/** Pricing inputs owned by one scan. Calculations never recapture live state. */
+/** Captured once per scan; calculations never re-read live state. */
 export interface ScanPricing {
   readonly calculateCost: ScanCostCalculation
   readonly calculateLocalModelSavings: (...usage: Parameters<ScanCostCalculation>) => {

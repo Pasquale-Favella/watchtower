@@ -27,20 +27,17 @@ import * as Schema from 'effect/Schema'
 import { type EnvironmentDraft, environmentDraftsToInput } from './harness-environment-drafts'
 import { binaryPathIssue, isAccentColor, launchArgsIssue, normalizeLaunchArgs } from './harness-runtime-config'
 
-/** The ACP driver behind registry agents and local ACP commands; it never appears in the driver grids. */
+/** Never shown in the driver grids: it backs registry agents and local ACP commands. */
 export const ACP_DRIVER: HarnessDriver = 'acp-registry'
 
 /** Ids of the Provider step's two entry fields, so the wizard can move focus to the one a swap reveals. */
 export const REGISTRY_SEARCH_INPUT_ID = 'add-harness-registry-search'
 export const LOCAL_COMMAND_INPUT_ID = 'add-harness-command'
 
-/** How long typing must pause before the ACP Registry is searched. */
+/** Typing pause before the ACP Registry is searched. */
 export const REGISTRY_SEARCH_DEBOUNCE_MS = 300
 
-// ── Steps ────────────────────────────────────────────────────────────────────
-
-/** `standard`: a driver with a config form. `registry`: an ACP Registry agent, which ends on sign-in. `local`: a
- *  command the user typed, which ends on identity. */
+/** `registry` ends on sign-in, `local` (a typed command) on identity. */
 export type WizardFlow = 'standard' | 'registry' | 'local'
 
 export const WIZARD_STEPS: Readonly<Record<WizardFlow, readonly string[]>> = {
@@ -57,8 +54,7 @@ export function wizardFlow(driver: HarnessDriver, localCommand: boolean): Wizard
   return localCommand ? 'local' : 'registry'
 }
 
-/** The step that creates the instance: the last one, except that a registry agent creates it on the step before
- *  Sign in. */
+/** The last step, except that a registry agent is created before Sign in. */
 export function creationStep(flow: WizardFlow): number {
   return flow === 'registry' ? IDENTITY_STEP : WIZARD_STEPS[flow].length - 1
 }
@@ -67,8 +63,6 @@ export const wizardFeaturedDrivers = (): ReadonlyArray<HarnessDriverInfo> =>
   FEATURED_HARNESS_DRIVERS.filter(info => info.driver !== ACP_DRIVER)
 export const wizardMoreDrivers = (): ReadonlyArray<HarnessDriverInfo> =>
   MORE_HARNESS_DRIVERS.filter(info => info.driver !== ACP_DRIVER)
-
-// ── Navigation ───────────────────────────────────────────────────────────────
 
 export type WizardNavigation =
   | { readonly kind: 'navigate'; readonly step: number }
@@ -81,8 +75,8 @@ export interface WizardGate {
 }
 
 /**
- * Resolves a request to move to `requestedStep`. The target is clamped to the steps that exist. Moving forward past
- * a gate whose error is set stays on the gate's step and reports the error; going back is always allowed.
+ * Clamps the target to existing steps. A failing gate stops a forward move on the gate's step; going back is always
+ * allowed.
  */
 export function resolveWizardNavigation(
   currentStep: number,
@@ -99,13 +93,11 @@ export function resolveWizardNavigation(
   return { kind: 'navigate', step: target }
 }
 
-// ── Identity ─────────────────────────────────────────────────────────────────
-
 export interface IdentityDraft {
   readonly label: string
-  /** A `#rrggbb` colour, or '' for none. */
+  /** `#rrggbb`, or '' for none. */
   readonly accentColor: string
-  /** The id the user typed; null follows the label. */
+  /** Null follows the label. */
   readonly instanceIdOverride: string | null
 }
 
@@ -123,13 +115,12 @@ export function updateIdentityDraft(
   return { ...drafts, [driver]: { ...getIdentityDraft(drafts, driver), ...update } }
 }
 
-/** The lowercase `#rrggbb` form of a valid colour, otherwise null. */
 export function normalizeAccentColor(value: string): string | null {
   const color = value.trim()
   return isAccentColor(color) ? color.toLowerCase() : null
 }
 
-/** The first free id built from the driver kind: the kind itself, then `<kind>_2`, `<kind>_3`. */
+/** The kind itself, then `<kind>_2`, `<kind>_3`. */
 export function fallbackInstanceId(driver: HarnessDriver, existing: ReadonlySet<string>): HarnessInstanceId {
   if (!existing.has(driver)) return driver
   for (let suffix = 2; ; suffix += 1) {
@@ -139,8 +130,8 @@ export function fallbackInstanceId(driver: HarnessDriver, existing: ReadonlySet<
 }
 
 /**
- * The id offered while the user has not typed one: derived from the label, or from the driver kind while the label
- * is empty, unchanged from the driver's own name or has no usable characters. Never a taken id.
+ * Falls back to the driver kind when the label is empty, unchanged from the driver's name or has no usable characters.
+ * Never a taken id.
  */
 export function suggestInstanceId(
   driver: HarnessDriver,
@@ -154,10 +145,8 @@ export function suggestInstanceId(
 }
 
 /**
- * The ids a new `driver` instance must not take: every stored instance, every default instance the Providers list
- * shows, and the default ids of other drivers. The driver's own default id stays free while the list hides that
- * default (not detected, and not stored or only switched off), so choosing the driver sets up, or re-enables, that
- * default instead of adding an extra `<kind>_2`.
+ * The driver's own default id stays free while the list hides that default, so choosing the driver sets it up instead
+ * of adding `<kind>_2`.
  */
 export function wizardIdsInUse(
   driver: HarnessDriver,
@@ -176,22 +165,18 @@ export function wizardIdsInUse(
   )
 }
 
-/** True when `instanceId` is the default instance of `driver`, which `create` refuses (it is synthesized) and
- *  `upsert` materializes. */
+/** `create` refuses a default instance because it is synthesized; `upsert` materializes it. */
 export function isDriverDefaultInstance(driver: HarnessDriver, instanceId: string): boolean {
   return isDefaultInstanceId(instanceId) && instanceId === driver
 }
 
-/** Null when `instanceId` is valid and free, otherwise a fixed reason. */
 export function instanceIdIssue(instanceId: string, existing: ReadonlySet<string>): string | null {
   return (
     validateInstanceId(instanceId) ?? (existing.has(instanceId) ? 'An instance with this id already exists.' : null)
   )
 }
 
-// ── ACP Registry ─────────────────────────────────────────────────────────────
-
-/** Registry agents that are the same agent as a driver of their own; the wizard lists those as drivers. */
+/** The wizard lists these agents as drivers instead. */
 export const FIRST_CLASS_REGISTRY_AGENT_IDS: ReadonlySet<string> = new Set(
   [...FEATURED_HARNESS_DRIVERS, ...MORE_HARNESS_DRIVERS].flatMap(info => info.acpRegistryAgentIds ?? []),
 )
@@ -206,13 +191,13 @@ export function registrySearchRequest(text: string): AcpRegistrySearchInput {
   return query === '' ? { query: '', limit: ACP_REGISTRY_LIMITS.maxAgents } : { query }
 }
 
-/** The ACP Registry agent an instance runs, or null for any other instance (including a local command). */
+/** Null for any other instance, including a local command. */
 function registryAgentIdOf(entry: HarnessInstanceEntry<HarnessInstanceView>): string | null {
   const config = entry.instance.config
   return entry.driver === ACP_DRIVER && config?.source !== 'local' ? (config?.agentId ?? null) : null
 }
 
-/** True when a registry agent (not a local command) with this id is already configured. */
+/** Local commands do not count. */
 export function isConfiguredRegistryAgent(
   entries: ReadonlyArray<HarnessInstanceEntry<HarnessInstanceView>>,
   agentId: string,
@@ -221,9 +206,8 @@ export function isConfiguredRegistryAgent(
 }
 
 /**
- * The registry agent whose managed files become unused when `instanceId` goes away: the agent that instance runs,
- * unless another instance runs it too. Null for any other instance. Main refuses to uninstall an agent in use, so a
- * stale answer is harmless.
+ * Null when another instance still runs the agent. Main refuses to uninstall an agent in use, so a stale answer is
+ * harmless.
  */
 export function registryAgentToRelease(
   entries: ReadonlyArray<HarnessInstanceEntry<HarnessInstanceView>>,
@@ -240,12 +224,10 @@ export function registryAgentToRelease(
     : agentId
 }
 
-/** What the Add button says while a registry agent is being fetched: a download for a binary, else an install. */
 export function registryProgressLabel(distribution: AcpRegistryAgent['distribution']): string {
   return distribution === 'binary' ? 'Downloading' : 'Preparing'
 }
 
-/** Why the Provider step cannot continue for an ACP choice, or null. */
 export function acpSelectionIssue(
   flow: WizardFlow,
   choice: { readonly agentId: string | null; readonly commandPath: string },
@@ -256,9 +238,7 @@ export function acpSelectionIssue(
   return null
 }
 
-// ── Config form ──────────────────────────────────────────────────────────────
-
-/** Config values as typed into the form. Arguments are one per line; a switch is 'true' or ''. */
+/** Arguments are one per line; a switch is 'true' or ''. */
 export type ConfigDraft = Readonly<Record<string, string>>
 
 export function setConfigValue(draft: ConfigDraft, key: string, value: string): ConfigDraft {
@@ -269,8 +249,10 @@ export function setConfigValue(draft: ConfigDraft, key: string, value: string): 
 const ANTIGRAVITY_KEY_METHODS: ReadonlySet<string> = new Set(['gemini-api-key', 'agent-platform'])
 const ANTIGRAVITY_GCP_METHODS: ReadonlySet<string> = new Set(['oauth-business', 'agent-platform'])
 
-/** The driver's config fields the wizard shows: hidden fields are left out, secrets only when they can be stored
- *  encrypted, and Antigravity's key and project fields only for the sign-in methods that use them. */
+/**
+ * Secrets show only when they can be stored encrypted, and Antigravity's key and project fields only for the sign-in
+ * methods that use them.
+ */
 export function visibleConfigFields(
   driver: HarnessDriver,
   draft: ConfigDraft,
@@ -297,15 +279,13 @@ export interface BuildInstanceInput {
   readonly accentColor: string
   readonly config: ConfigDraft
   readonly encryptionAvailable: boolean
-  /** The chosen ACP Registry agent (registry flow). */
   readonly agentId: string | null
-  /** The typed command (local flow). */
+  /** Local flow only. */
   readonly local: { readonly commandPath: string; readonly argsText: string }
-  /** Environment variables of a local command, as edited. */
   readonly environment: ReadonlyArray<EnvironmentDraft>
 }
 
-/** The Provider-step control a local command's failure belongs to. */
+/** The control a local command's failure belongs to. */
 export type LocalCommandField = 'commandPath' | 'args' | 'environment'
 
 export type BuildInstanceResult =
@@ -345,7 +325,6 @@ function standardConfig(
   return { ok: true, config }
 }
 
-/** Validates the wizard's drafts and builds the instance `create` writes. */
 export function buildHarnessInstance(input: BuildInstanceInput): BuildInstanceResult {
   let config: Record<string, unknown> = {}
   let environment: ReturnType<typeof environmentDraftsToInput> = { ok: true, environment: [] }

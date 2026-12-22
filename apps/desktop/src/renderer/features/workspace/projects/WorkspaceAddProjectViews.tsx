@@ -110,7 +110,7 @@ export function SourcesView({
   )
 }
 
-/** Local folders and clone destinations share one browser; a clone keeps its folder name pinned as the leaf. */
+/** A clone keeps its folder name pinned as the leaf. */
 export function BrowseView({
   query,
   onQueryChange,

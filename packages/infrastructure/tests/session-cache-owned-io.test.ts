@@ -11,7 +11,6 @@ import { withAppPaths } from './support/app-config.js'
 
 type Hook = (fs: FileSystem.FileSystem) => FileSystem.FileSystem
 
-/** Runs a cache Effect against this case's temp cache dir (`AppConfig.paths.cacheDir`) on a hooked filesystem. */
 function withFileSystem<A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | AppConfig>,
   hook: Hook,

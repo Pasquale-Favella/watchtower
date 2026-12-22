@@ -16,7 +16,7 @@ import {
 } from '../schemas/terminal.js'
 import { taskIdSchema, workspaceCheckoutIdSchema } from '../schemas/workspace.js'
 
-/** The fixed message for each failure code. Messages never include paths, process output or platform error text. */
+/** Must never include paths, process output or platform error text. */
 export const terminalRpcMessages = {
   'invalid-request': 'Terminal request is invalid.',
   'not-found': 'Terminal was not found.',
@@ -30,7 +30,6 @@ export const terminalRpcMessages = {
   failed: 'Terminal operation failed.',
 } as const
 
-/** Sanitized terminal failures. Messages never include paths, process output or platform error text. */
 export class TerminalRpcError extends Schema.TaggedError<TerminalRpcError>()('TerminalRpcError', {
   code: Schema.Literals([
     'invalid-request',
@@ -46,7 +45,6 @@ export class TerminalRpcError extends Schema.TaggedError<TerminalRpcError>()('Te
   ]),
   message: Schema.Literals(Object.values(terminalRpcMessages)),
 }) {
-  /** The error for a code, with its fixed message. */
   static of(code: TerminalRpcError['code']): TerminalRpcError {
     return new TerminalRpcError({ code, message: terminalRpcMessages[code] })
   }
@@ -54,7 +52,7 @@ export class TerminalRpcError extends Schema.TaggedError<TerminalRpcError>()('Te
 
 const error = TerminalRpcError
 
-/** Terminal sessions are scoped to one Task. The server resolves the working directory from that Task's checkout. */
+/** The server resolves the working directory from the Task's checkout. */
 export const TerminalRpcGroup = RpcGroup.make(
   Rpc.make('terminal:open', {
     payload: openTerminalRequestSchema,

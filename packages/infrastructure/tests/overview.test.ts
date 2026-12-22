@@ -27,8 +27,7 @@ const CATEGORIES: TaskCategory[] = [
   'general',
 ]
 
-/** Local-constructed ISO timestamp: both the fixture and the builder interpret
- * dates in the machine's local timezone, so assertions stay timezone-robust. */
+/** Built from local time, so assertions do not depend on the timezone. */
 function ts(y: number, m: number, d: number, h: number): string {
   return new Date(y, m - 1, d, h, 0, 0).toISOString()
 }
@@ -61,15 +60,10 @@ function zeroedCategoryBreakdown(): SessionSummary['categoryBreakdown'] {
 }
 
 /**
- * Three sessions spanning 2026-07-01..2026-07-03 across two providers:
- *  - sess1: opencode/demo-model, one one-shot coding edit turn (cost 0.50)
- *  - sess2: claude/Sonnet 4.5, an edit turn that retried (cost 1.20) plus a
- *    follow-up "that's not what I meant" correction turn (cost 0.30), an MCP
- *    tool, a skill, a subagent, and a reworked file
- *  - sess3: opencode/demo-model local-model savings call (cost $0, saved 0.80)
- * Breakdowns are keyed with the SHORT model names / mcp server ids the parser's
- * buildSessionSummary would produce, so re-slicing via filterProjectsByDateRange
- * is idempotent.
+ * - sess1: opencode/demo-model, one one-shot edit turn (cost 0.50)
+ * - sess2: claude/Sonnet 4.5, an edit turn that retried (1.20) plus a correction turn (0.30), with an MCP tool, a
+ * skill, a subagent and a reworked file
+ * - sess3: opencode/demo-model local-model savings call (cost $0, saved 0.80)
  */
 function buildOverviewFixture(): ProjectSummary[] {
   const sess1: SessionSummary = {
@@ -279,9 +273,6 @@ function buildOverviewFixture(): ProjectSummary[] {
   ]
 }
 
-/** The pure payload calculation receives the same captured pricing inputs as
- * the application query. `dataStart` spans this session set, matching the old
- * unscoped data start for the lifetime scope these fixtures use. */
 function payloadFor(projects: ProjectSummary[], scope: OverviewScope, now: Date = NOW): OverviewPayload {
   const sessions = projects.flatMap(project => project.sessions)
   return calculateOverviewPayload({
@@ -326,9 +317,9 @@ describe('buildOverview KPI row', () => {
   it('computes the aggregate one-shot rate and cache-hit percent', () => {
     const payload = payloadFor(buildOverviewFixture(), LIFETIME, NOW)
 
-    // 2 one-shot edit turns / 3 edit turns (sess1, sess2 feature retried, sess3)
+    // 2 one-shot edit turns of 3.
     expect(payload.kpis.oneShotRate).toBeCloseTo(2 / 3, 6)
-    // 60 cache-read / (60 + 600 input)
+    // 60 cache-read / (60 + 600 input).
     expect(payload.kpis.cacheHitPercent).toBeCloseTo((60 / 660) * 100, 6)
   })
 
@@ -383,8 +374,7 @@ describe('buildOverview daily chart', () => {
     }
     const payload = payloadFor([{ ...project, sessions: [...project.sessions, old] }], { period: 'all' }, NOW)
 
-    // 2026-05-01 predates the trailing-30-day default start (2026-06-06), so the
-    // window must reach back to it rather than stay a flat 30 days.
+    // 2026-05-01 predates the trailing 30-day default start, so the window must reach back to it.
     expect(payload.daily[0]).toEqual({ date: '2026-05-01', costUSD: 0.5, calls: 1, sessions: 1 })
     expect(payload.daily.at(-1)!.date).toBe('2026-07-05')
   })
@@ -414,7 +404,7 @@ describe('buildOverview rankings', () => {
     expect(payload.activities.map(a => a.name)).toEqual(['Feature Dev', 'Coding', 'Debugging'])
     expect(payload.activities[0]).toMatchObject({ cost: 1.2, turns: 1, oneShotRate: 0 })
     expect(payload.activities[1]).toMatchObject({ cost: 0.5, turns: 2, oneShotRate: 1 })
-    // No edit turns: rate stays null rather than claiming 100%
+    // No edit turns: the rate stays null rather than claiming 100%.
     expect(payload.activities[2]).toMatchObject({ cost: 0.3, turns: 1, oneShotRate: null })
   })
 
@@ -436,7 +426,7 @@ describe('buildOverview efficiency signals', () => {
   it('computes retry tax from per-model retry spend', () => {
     const payload = payloadFor(buildOverviewFixture(), LIFETIME, NOW)
 
-    // Only Sonnet 4.5 retried (1 retry over its single edit turn at 1.20/edit).
+    // Only Sonnet 4.5 retried: 1 retry over one edit turn at 1.20.
     expect(payload.efficiency.retryTax).toMatchObject({
       totalUSD: 1.2,
       retries: 1,
@@ -454,7 +444,7 @@ describe('buildOverview efficiency signals', () => {
   it('computes the composite efficiency score and grade', () => {
     const payload = payloadFor(buildOverviewFixture(), LIFETIME, NOW)
 
-    // oneShot 2/3, cacheFrac 60/660, retrySpendFraction 1.2/2 => retryPenalty 1
+    // oneShot 2/3, cacheFrac 60/660, retrySpendFraction 1.2/2, so retryPenalty 1.
     const score = 100 * (0.45 * (2 / 3) + 0.3 * (60 / 660) + 0.25 * 0)
     expect(payload.efficiency.score).toBeCloseTo(score, 6)
     expect(payload.efficiency.grade).toBe('F')
@@ -463,16 +453,14 @@ describe('buildOverview efficiency signals', () => {
   it('returns a neutral score when one-shot data is missing', () => {
     const payload = payloadFor([], LIFETIME, NOW)
 
-    // No data: oneShot falls back to 0.6, cache 0, no retry tax (retry term
-    // keeps its full 0.25 weight since there is nothing penalized).
+    // No data: oneShot falls back to 0.6, cache is 0, and the retry term keeps its full 0.25 weight.
     expect(payload.efficiency.oneShotRate).toBeNull()
     expect(payload.efficiency.score).toBeCloseTo(100 * (0.45 * 0.6 + 0.25), 6)
     expect(payload.efficiency.retryTax.byModel).toEqual([])
   })
 
   it('computes routing waste against the cheapest reliable model', () => {
-    // cheap-model: 5 one-shot edit turns at $0.02/edit (reliable baseline)
-    // spendy-model: 2 one-shot edit turns at $1.00/edit
+    // cheap-model: 5 one-shot edit turns at $0.02/edit. spendy-model: 2 at $1.00/edit.
     const cheapCall = (ts: string, key: string): SessionSummary['turns'][number]['assistantCalls'][number] => ({
       provider: 'opencode',
       model: 'cheap-model',
@@ -627,8 +615,7 @@ describe('buildOverview efficiency signals', () => {
 
     const payload = payloadFor(projects, LIFETIME, NOW)
 
-    // 3 cost-bearing model rows (demo-model, Sonnet 4.5, strange-unknown) with
-    // calls 2+2+1; the unknown $0 row is the only unpriced one.
+    // demo-model 2 calls, Sonnet 4.5 2, strange-unknown 1; only the last is unpriced.
     expect(payload.unpricedModels).toEqual([{ model: 'strange-unknown-model-xyz', calls: 1, tokens: 150 }])
     expect(payload.efficiency.pricingCoverage).toBeCloseTo(4 / 5, 6)
   })
@@ -669,7 +656,7 @@ describe('buildOverview scoping', () => {
   })
 
   it('slices sessions to the selected period window', () => {
-    // today = July 2 keeps only sess2 (sess1 on July 1 and sess3 on July 3 fall out).
+    // July 2 keeps only sess2.
     const payload = payloadFor(buildOverviewFixture(), { period: 'today' }, new Date(2026, 6, 2, 12, 0, 0))
 
     expect(payload.kpis.cost).toBeCloseTo(1.5, 6)

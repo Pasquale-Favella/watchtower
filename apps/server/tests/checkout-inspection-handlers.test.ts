@@ -24,11 +24,10 @@ const emptyFile = { path: 'x', size: 0, binary: false, content: '', truncated: f
 const clientEffect = RpcTest.makeClient(CheckoutInspectionRpcGroup)
 type Client = Effect.Success<typeof clientEffect>
 
-/** The typed failure in an exit. Defects and request-decoding throws carry none. */
+/** Defects and request-decoding throws carry none. */
 const typedFailure = (exit: Exit.Exit<unknown, unknown>): unknown =>
   Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
 
-/** Every operation fails with diagnostic text unless a test overrides it. */
 function fakeInspection(overrides: Partial<CheckoutInspection['Service']> = {}) {
   const diagnostic = (code: CheckoutInspectionError['code']) =>
     Effect.fail(new CheckoutInspectionError({ code, message: leaked }))
@@ -52,7 +51,6 @@ const resolveCheckoutPath = (request: { readonly checkoutId?: string | undefined
     ? Effect.fail(new CheckoutInspectionRpcError({ code: 'not-found', message: 'Checkout record was not found.' }))
     : Effect.succeed({ path: '/canonical/checkout', directory: request.checkoutId === siblingCheckout })
 
-/** Runs one body against the real RPC group, with handlers wired to the fake service and resolver. */
 function run<A, E>(
   inspection: Layer.Layer<CheckoutInspection>,
   body: (client: Client) => Effect.Effect<A, E>,

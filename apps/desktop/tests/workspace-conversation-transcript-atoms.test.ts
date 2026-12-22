@@ -48,7 +48,7 @@ async function sha256Hex(text: string): Promise<string> {
   return [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-/** A workspace RPC server over `events` 1..lastSequence that serves only the two reads these atoms make. */
+/** Serves only the two reads these atoms make. */
 async function startHarness() {
   const server = { lastSequence: 250, failNextPage: false, pages: [] as PageRequest[] }
   const payloadEvent = event(7)

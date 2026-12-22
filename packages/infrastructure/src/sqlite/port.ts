@@ -30,19 +30,12 @@ export type {
 } from '@watchtower/shared/schemas/port'
 
 /**
- * Port-in mapping (ADR 0002): a provider session file's cached
- * turns become flat ledger rows. The classifier + pricing seam is exactly the
- * pipeline's `cachedTurnToClassified` (branch carry-forward included), so the
- * persisted classification and `base_cost_usd`/savings figures match what the
- * pipeline would compute on a re-parse — computed once at port-in, never on
- * every read.
+ * Uses the same classifier and pricing seam as a re-parse, computed once at port-in and never on a read (ADR 0002).
  */
-
 export function mapFileToLedgerRows(input: PortInput, pricing: ScanPricing): MappedFile {
   const { provider, envFingerprint, filePath, cachedFile, repoUrl, project, workingDirectory } = input
 
-  // Branch carry-forward across the full turn list, mirroring the pipeline so
-  // the persisted per-turn branch matches what a re-parse would derive.
+  // The branch carries forward across the full turn list, so the stored branch matches a re-parse.
   let carriedBranch: string | undefined
   const classifiedTurns = cachedFile.turns.map(turn => {
     if (turn.gitBranch) carriedBranch = turn.gitBranch
@@ -50,18 +43,12 @@ export function mapFileToLedgerRows(input: PortInput, pricing: ScanPricing): Map
   })
   const everHadBranch = carriedBranch !== undefined
 
-  // The provider's canonical session id lives on the cached turns (the file
-  // basename is only a faithful id for Claude's `project/session.jsonl` layout;
-  // Copilot OTel files are `events.jsonl` under a UUID dir, OpenCode keys are
-  // `opencode.db:ses_xxx`, etc.). Mirrors the pipeline's query-time assembly,
-  // which keyed sessions by `turn.sessionId`.
+  // The canonical session id lives on the cached turns: the file basename is an id only in Claude's layout (Copilot
+  // OTel files are `events.jsonl` under a UUID directory, OpenCode keys are `opencode.db:ses_xxx`).
   const sessionId = classifiedTurns[0]?.sessionId || basename(filePath, '.jsonl')
   const dirName = basename(dirname(filePath)) || sessionId
-  // Call-level fallback (codex pattern): generic providers stamp the absolute
-  // checkout on each call but never on the file, and discovery may not forward
-  // `workingDirectory`. Without consulting the calls, such sessions degrade to
-  // the directory fallback (a day number, a slug) and bucket as orphans
-  // downstream even though every call knows the real checkout.
+  // Generic providers stamp the absolute checkout on each call but never on the file, and discovery may not forward
+  // `workingDirectory`.
   let firstCallWorkingDirectory: string | undefined
   let firstCallProjectPath: string | undefined
   for (const turn of cachedFile.turns) {
@@ -76,15 +63,13 @@ export function mapFileToLedgerRows(input: PortInput, pricing: ScanPricing): Map
     }
     if (firstCallWorkingDirectory && firstCallProjectPath) break
   }
-  // Discovery-time metadata beats the cache fallbacks: `canonicalProjectName`/
-  // `canonicalCwd` are set only for Claude worktrees, so without `project`/`workingDirectory`
-  // every other provider degrades to the directory UUID — the pre-fix symptom.
+  // `canonicalProjectName` and `canonicalCwd` are set only for Claude worktrees; other providers need the discovery
+  // metadata or they degrade to a directory name.
   const projectPath =
     cachedFile.canonicalCwd ?? workingDirectory ?? firstCallWorkingDirectory ?? firstCallProjectPath ?? dirName
   const projectName = project ?? cachedFile.canonicalProjectName ?? dirName
 
-  // Session PR links = union of every turn's resolved refs + the file's native
-  // links (no date filter at port-in; range slicing is a query-time concern).
+  // No date filter at port-in: range slicing happens at query time.
   const prLinks = new Set<string>()
   for (const turn of classifiedTurns) {
     for (const ref of turn.prRefs ?? []) prLinks.add(ref)
@@ -140,8 +125,7 @@ export function mapFileToLedgerRows(input: PortInput, pricing: ScanPricing): Map
     fingerprint: cachedFile.fingerprint,
   }
 
-  // Validate the assembled mapping at the seam before any ledger write: a bad
-  // mapping fails loudly here, never as a silently corrupt ledger row.
+  // A bad mapping must fail here, never become a corrupt ledger row.
   return decodeMappedFile({ source, session, turns, calls })
 }
 
@@ -184,9 +168,8 @@ function mapCallToLedgerRow(
     subagentTypes: call.subagentTypes,
     bashCommands: call.bashCommands,
     toolSequence: call.toolSequence ?? [],
-    // Rich-session-capture fields are dropped by cachedCallToApiCall, so they
-    // are read straight off the cached call (same values the pipeline stored).
-    // tool_errors / edit_failed are NOT NULL in the DDL: absent = 0.
+    // cachedCallToApiCall drops these fields, so they are read off the cached call. tool_errors and edit_failed are
+    // NOT NULL: absent means 0.
     locAdded: raw.locAdded ?? null,
     locRemoved: raw.locRemoved ?? null,
     interrupted: raw.interrupted ?? false,

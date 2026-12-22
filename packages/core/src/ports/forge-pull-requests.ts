@@ -6,9 +6,7 @@ import type * as Effect from 'effect/Effect'
 import type { ForgeHostCredentials } from './source-control-settings.js'
 import type { WorkspacePullRequestError } from './workspace-pull-requests.js'
 
-/** A checkout resolved to its forge repository, with the credentials the user configured for that host. */
 export interface ForgeTarget extends ForgeRemote {
-  /** The checkout root every CLI runs in. */
   readonly root: string
   readonly remoteName: string
   readonly credentials: ForgeHostCredentials
@@ -17,12 +15,12 @@ export interface ForgeTarget extends ForgeRemote {
 type Op<A> = Effect.Effect<A, WorkspacePullRequestError>
 
 /**
- * One forge's pull request operations. The router resolves the target, refuses disabled hosts, operations the forge's
- * capabilities exclude and mutations whose expected repository differs, so an adapter only talks to its forge.
+ * The router resolves the target and refuses disabled hosts, unsupported operations and mismatched
+ * repositories, so an adapter only talks to its forge.
  */
 export interface ForgePullRequestAdapter {
   readonly kind: ForgeKind
-  /** Repository facts the list header shows; `currentBranch` is read by the router. */
+  /** `currentBranch` is read by the router. */
   readonly repository: (target: ForgeTarget) => Op<{ readonly defaultBranch: string | null }>
   readonly list: (
     target: ForgeTarget,
@@ -43,11 +41,10 @@ export interface ForgePullRequestAdapter {
   ) => Op<void>
   readonly action: (target: ForgeTarget, request: Requests.WorkspacePullRequestActionRequest) => Op<void>
   readonly update: (target: ForgeTarget, request: Requests.WorkspacePullRequestUpdateRequest) => Op<void>
-  /** Returns the number of the created pull request. */
+  /** Returns the pull request number. */
   readonly create: (target: ForgeTarget, request: Requests.WorkspacePullRequestCreateRequest) => Op<number>
 }
 
-/** A detail without the fields the router adds (repository identity and forge). */
 export type ForgePullRequestDetail = Omit<Requests.WorkspacePullRequestDetail, 'repository' | 'repositoryIdentity'>
 
 export class ForgePullRequestAdapters extends Context.Service<

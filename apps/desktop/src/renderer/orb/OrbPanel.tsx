@@ -13,24 +13,18 @@ import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
 import { cn } from '@/renderer/platform/lib/utils'
 import { displayShortcutForAction } from '@/renderer/platform/shortcuts'
 
-/** The first-close peek's note (the main process decides when it shows). */
+/** The main process decides when this first-close note shows. */
 const BACKGROUNDED_PEEK = 'Still watching in the background'
 
-/** The KpiBento's metric label style. */
 const LABEL = 'text-muted-foreground text-[10px] font-medium tracking-wide uppercase'
 
-/** Values fade in over their skeleton instead of popping in. */
 const FADE_IN = 'animate-in fade-in-0 duration-300 motion-reduce:animate-none'
 
-/** A fixed-height row: the skeleton and the value it becomes measure the
- * same, so data arriving never shifts the layout. */
+/** Fixed height: the skeleton and its value measure the same, so arriving data never shifts the layout. */
 function Slot({ className, children }: { className?: string; children: ReactNode }) {
   return <div className={cn('flex items-center', className)}>{children}</div>
 }
 
-/** The unfolded orb: the Overview's economics in miniature — today's spend,
- * the 30-day total with its week-over-week trend, local-model savings, and
- * the same daily-spend chart — plus the way back into the full app. */
 export function OrbPanel({ className }: { className?: string }) {
   const {
     currency,
@@ -46,9 +40,7 @@ export function OrbPanel({ className }: { className?: string }) {
   } = useOrbPanelStore()
   const today = remoteData(todayQuery)
   const recent = remoteData(recentQuery)
-  // One failure policy: a failed load shows ONE error state in place of the
-  // stats and chart. A slice that settled with nothing to show (no ledger
-  // yet) shows a dash — never a skeleton that would not resolve.
+  // A settled slice with nothing to show (no ledger yet) shows a dash, never a skeleton that would not resolve.
   const todaySettled = todayQuery._tag !== 'Loading'
   const recentSettled = recentQuery._tag !== 'Loading'
   const loadError = remoteErrorMessage(recentQuery) ?? remoteErrorMessage(todayQuery)
@@ -187,8 +179,7 @@ export function OrbPanel({ className }: { className?: string }) {
                   See overview ›
                 </Button>
               </div>
-              {/* The chart fills whatever height is left — it can never push the
-              footer, whatever the header and stats measure. */}
+              {/* The chart takes the remaining height, so it can never push the footer. */}
               <div className="relative mt-1 min-h-0 flex-1">
                 {recent === null && !recentSettled ? (
                   <SkeletonBars className="absolute inset-0" />
@@ -251,7 +242,6 @@ function IconAction({
   )
 }
 
-/** A settled value that has nothing to show. */
 function Empty() {
   return <span className="text-muted-foreground font-mono text-[16px]">—</span>
 }

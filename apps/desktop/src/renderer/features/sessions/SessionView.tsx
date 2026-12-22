@@ -23,10 +23,7 @@ function formatDate(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-// PR links open in the default browser through the guarded `open-external`
-// IPC channel (http/https only, main-process enforced) — the same pattern
-// the pull requests section uses. A bare <a href target="_blank"> would
-// navigate the Electron window away from the app / open an in-app window.
+// A bare <a target="_blank"> would open inside the app; `open-external` allows http/https only, enforced in main.
 function openPr(event: MouseEvent<HTMLAnchorElement>, url: string, open: (url: string) => void): void {
   event.preventDefault()
   event.stopPropagation()
@@ -174,9 +171,7 @@ export function SessionView(): React.JSX.Element {
   const request = useMemo(() => (sessionId ? { sessionId, sourceId } : null), [sessionId, sourceId])
   const { session: remote, openExternal } = useSessionStore(request)
 
-  // Owns its max-w-[1180px] column like every other section view (ADR 0014);
-  // the router no longer wraps session detail in a width container. The
-  // container always renders — error/loading/content all sit inside it.
+  // Owns its width: the router adds no container (ADR 0014).
   return (
     <div className="w-full max-w-[1180px] space-y-4">
       <RemoteBoundary

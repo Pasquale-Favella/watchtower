@@ -35,7 +35,7 @@ import {
 const disconnected = () =>
   new RpcClientError({ reason: new RpcClientDefect({ message: 'RPC port disconnected', cause: new Error('closed') }) })
 
-/** Renders `read` once inside `registry` and returns what it read. Static rendering runs no effects. */
+/** Static rendering runs no effects. */
 function readHook<A>(registry: AtomRegistry.AtomRegistry, read: () => A): A {
   const captured: A[] = []
   function Probe(): null {

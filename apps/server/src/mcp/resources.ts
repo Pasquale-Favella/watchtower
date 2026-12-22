@@ -3,9 +3,10 @@ import { scopeWindowLabel } from '@watchtower/infrastructure/agent-harnesses/pro
 import type { LedgerMcpQueries } from './query-api.js'
 import { LIFETIME_SCOPE } from './tools.js'
 
-/** MCP resources are read-only documents. Query-backed resources read current
- *  ledger state on every request, so a long-lived server never serves stale
- *  counts or an old overview payload. */
+/**
+ * Query-backed resources read the ledger on every request, so a long-lived server never serves
+ * stale counts.
+ */
 export interface LedgerResourceDef {
   name: string
   uri: string
@@ -55,7 +56,7 @@ export function buildLedgerResources(queries: LedgerMcpQueries, signal?: AbortSi
       description:
         "The ledger's underlying tables and what each MCP tool returns — orienting context before crafting tool calls.",
       mimeType: 'text/markdown',
-      // Keep this static document aligned with buildLedgerTools and prompts.ts.
+      // Keep aligned with buildLedgerTools and prompts.ts.
       read: () =>
         [
           '# Watchtower ledger schema',

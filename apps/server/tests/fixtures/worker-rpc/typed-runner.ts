@@ -10,7 +10,6 @@ import * as Stream from 'effect/Stream'
 
 if (!parentPort) throw new Error('typed RPC fixture must run in a worker thread')
 
-/** Stores a counter value and wakes the test waiting on it. */
 const signal = (count: Int32Array, value: number): void => {
   Atomics.store(count, 0, value)
   Atomics.notify(count, 0)

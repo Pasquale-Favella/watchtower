@@ -179,7 +179,7 @@ const checkBucket = (status: string) => {
   }
 }
 
-/** Where an inline comment sits: Forgejo puts a new-side line in `position` and an old-side one in `original_position`. */
+/** Forgejo puts a new-side line in `position` and an old-side one in `original_position`. */
 function anchorOf(comment: ReviewComment): { readonly side: 'LEFT' | 'RIGHT'; readonly line: number | null } {
   const position = count(comment.position)
   const original = count(comment.original_position)
@@ -197,8 +197,8 @@ interface Thread {
 }
 
 /**
- * Forgejo's API has no thread object: every inline comment belongs to a review, and the web page shows the comments
- * on one line of one file as one conversation. Threads are rebuilt the same way and named by their first comment.
+ * The API has no thread object. Threads are rebuilt as the web page shows them, one per line of a file, and named
+ * by their first comment.
  */
 function groupThreads(comments: readonly ReviewComment[]): readonly Thread[] {
   const groups = new Map<string, ReviewComment[]>()
@@ -218,10 +218,7 @@ function groupThreads(comments: readonly ReviewComment[]): readonly Thread[] {
   })
 }
 
-/**
- * Forgejo and Gitea through their REST API (Codeberg and self-hosted instances). A token saved in Settings wins over
- * FORGEJO_TOKEN and GITEA_TOKEN; without one, reads go out anonymously and changes are refused as signed out.
- */
+/** A token saved in Settings wins over FORGEJO_TOKEN and GITEA_TOKEN; without one, reads go out anonymously. */
 export const makeForgejoAdapter = Effect.gen(function* () {
   const context = yield* Effect.context<ForgeServices>()
 
@@ -247,7 +244,7 @@ export const makeForgejoAdapter = Effect.gen(function* () {
     const value = yield* token(target)
     return value ? ({ _tag: 'token', token: value } satisfies ForgeAuthorization) : null
   })
-  /** Changes need a token; an anonymous write would only come back as a 401 or 404. */
+  /** An anonymous write would only come back as a 401 or 404. */
   const writeAuthorization = Effect.fnUntraced(function* (target: ForgeTarget) {
     const value = yield* authorization(target)
     if (!value) return yield* forgeFailure('unauthenticated')
@@ -263,7 +260,7 @@ export const makeForgejoAdapter = Effect.gen(function* () {
   const write = (target: ForgeTarget, request: Request) =>
     Effect.flatMap(writeAuthorization(target), auth => forgeHttp({ ...request, authorization: auth }))
 
-  /** Follows `Link` pages on the forge's own origin until `max` rows; a link elsewhere is never sent the token. */
+  /** Follows `Link` pages only on the forge's own origin, so the token is never sent elsewhere. */
   const pages = Effect.fnUntraced(function* <S extends Schema.Top & { readonly DecodingServices: never }>(
     target: ForgeTarget,
     schema: S,
@@ -333,7 +330,7 @@ export const makeForgejoAdapter = Effect.gen(function* () {
       [
         getPull(target, number),
         pages(target, fileSchema, `${pullApi(target, number)}/files`, MAX_FILES),
-        // Issue comments come back whole; this endpoint ignores paging.
+        // This endpoint ignores paging and returns every comment.
         read(target, Schema.NullOr(Schema.Array(commentSchema)), { url: `${issueApi(target, number)}/comments` }),
         listReviews(target, number),
       ],

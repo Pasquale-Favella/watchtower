@@ -48,7 +48,6 @@ afterAll(async () => {
   if (tempRoot) await rm(tempRoot, { recursive: true, force: true })
 })
 
-/** Runs `use` on an engine runtime over `dbPath`, disposed afterwards. */
 const withEngine = <A, E>(dbPath: string, use: Effect.Effect<A, E, EngineServices>) =>
   Effect.acquireUseRelease(
     Effect.sync(() => openEngineRuntime(dbPath)),
@@ -77,8 +76,6 @@ const seedLedger = (directory: string) =>
 const rejectedSnapshot = (dbPath: string) =>
   withEngine(dbPath, Effect.flip(Effect.flatMap(LedgerQueries, queries => queries.getRequestSnapshotData())))
 
-/** Opens the production db-worker over `dbPath` and its typed transport; the
- * transport and the thread close with the enclosing scope. */
 const productionWorker = (dbPath: string) =>
   Effect.gen(function* () {
     const token = Math.random().toString(16).slice(2)
@@ -108,7 +105,6 @@ const productionWorker = (dbPath: string) =>
     return { client: transport.client, events }
   })
 
-/** The outcome of a `store:views` read, with the events applied when it settled. */
 const storeViewsOutcome = (dbPath: string) =>
   Effect.gen(function* () {
     const scope = yield* Scope.make()
@@ -116,7 +112,6 @@ const storeViewsOutcome = (dbPath: string) =>
     const outcome = yield* client['store:views'](undefined).pipe(
       Effect.match({
         onSuccess: value => ({ value }),
-        // The tests assert the error class before reading its fields.
         onFailure: error => ({ error: error as WorkerRpcError, eventsAtRejection: [...events] }),
       }),
     )

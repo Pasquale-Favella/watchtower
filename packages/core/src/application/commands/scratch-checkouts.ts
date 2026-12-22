@@ -57,8 +57,8 @@ export const resolveScratchRoot = Effect.fnUntraced(function* (
   const root = resolved.canonicalPath
   if (resolved.kind !== 'directory')
     return yield* new ScratchProjectInsideGitError({ message: SCRATCH_INSIDE_GIT_MESSAGE })
-  // Directory mode canonicalizes without invoking Git. Check the physical ancestors for Git's
-  // directory or worktree marker. An existing legacy checkout is allowed its own marker.
+  // Finds Git's directory or worktree marker without running Git. A legacy checkout may hold its
+  // own marker.
   for (let current = legacy ? dirname(root) : root; ; current = dirname(current)) {
     if (yield* hasGitMarker(current))
       return yield* new ScratchProjectInsideGitError({ message: SCRATCH_INSIDE_GIT_MESSAGE })
@@ -122,7 +122,7 @@ const claimFolder = Effect.fnUntraced(function* (
       ),
     )
     if (claimed) {
-      // A missing folder can still belong to an existing chat. Its stored path stays reserved.
+      // A missing folder can still belong to a chat, so its stored path stays reserved.
       const receipt = yield* register(path).pipe(
         Effect.catch(error =>
           error.code === 'membership-conflict' && error.message === 'Checkout path is already registered'
@@ -136,7 +136,7 @@ const claimFolder = Effect.fnUntraced(function* (
   }
 })
 
-// Keep a conversation's checkout lookup, folder claim and registration in order.
+// Serializes a conversation's checkout lookup, folder claim and registration.
 const scratchAdmission = Semaphore.makeUnsafe(1)
 
 export const prepareScratchCheckout = Effect.fnUntraced(function* (

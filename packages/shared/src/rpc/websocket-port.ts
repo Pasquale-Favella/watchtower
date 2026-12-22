@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect'
 
 import { type RpcMessagePort, RpcPortError } from './port-protocol.js'
 
-/** The WHATWG WebSocket surface both a sandboxed preload and Node's global WebSocket provide. */
+/** The part shared by a sandboxed preload's WebSocket and Node's global one. */
 export interface WebSocketLike {
   readonly readyState: number
   send(data: string): void
@@ -15,7 +15,7 @@ export interface WebSocketLike {
 
 const OPEN = 1
 
-/** Adapts one open WebSocket to the shared RPC port (ADR 0060). Text frames only: binary frames close the port. */
+/** Text frames only: a binary frame closes the port. */
 export const rpcMessagePortFromWebSocket = (socket: WebSocketLike): RpcMessagePort => {
   let closed = false
   const closeListeners = new Set<() => void>()
@@ -34,7 +34,8 @@ export const rpcMessagePortFromWebSocket = (socket: WebSocketLike): RpcMessagePo
     }
     closeListeners.clear()
   }
-  // Frames that arrive before the protocol subscribes are held, so a peer that speaks first loses nothing.
+  // Frames that arrive before the protocol subscribes are held, so a peer that speaks first loses
+  // nothing.
   const receivers = new Set<(frame: string) => void>()
   let pending: Array<string> | undefined = []
   const onMessage = (event: { readonly data: unknown }): void => {

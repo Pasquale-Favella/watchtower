@@ -49,7 +49,7 @@ type Verify = (executable: string, version: string, staging: string) => Effect.E
 
 export interface HarnessInstallOptions {
   readonly userData: string
-  /** Runs the effect only if no Antigravity sessions exist and prevents admission until it finishes. */
+  /** Runs the effect only when no Antigravity session exists and blocks new ones until it ends. */
   readonly withRuntimeIdle?: (
     effect: Effect.Effect<void, HarnessInstallRpcError>,
   ) => Effect.Effect<boolean, HarnessInstallRpcError>
@@ -71,7 +71,6 @@ export class HarnessInstallService extends Context.Service<
   }
 >()('watchtower/infrastructure/HarnessInstallService') {}
 
-/** The automatic manifest check (ADR 0049). */
 export const MANIFEST_CHECK_INTERVAL = '4 hours'
 
 const installError = (code: HarnessInstallRpcError['code']) =>
@@ -402,7 +401,7 @@ export function harnessInstallServiceLayer(options: HarnessInstallOptions) {
           Effect.mapError(verificationFailed),
         )
         if (!verified) return yield* verificationFailed()
-        // Commit point. Never interrupt between moving the verified tree and replacing the active record.
+        // Never interrupt between moving the verified tree and replacing the active record.
         const writeRecord = (file: string, contents: string) =>
           writeFileAtomic(file, contents, { mode: 0o600 }).pipe(
             Effect.provideService(FileSystem.FileSystem, fs),

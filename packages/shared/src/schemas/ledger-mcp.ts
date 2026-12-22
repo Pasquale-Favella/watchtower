@@ -2,13 +2,11 @@ import * as Schema from 'effect/Schema'
 
 const writable = Schema.mutableKey
 
-/** How the local HTTP ledger MCP sidecar is started. The server is always
- * available on demand; `at-launch` only changes when the first boot happens. */
+/** The server always starts on demand; `at-launch` only makes the first start earlier. */
 export const ledgerMcpStartupModeSchema = Schema.Literals(['on-demand', 'at-launch'])
 export type LedgerMcpStartupMode = Schema.Schema.Type<typeof ledgerMcpStartupModeSchema>
 
-/** Safe status exposed to the renderer. The bearer token is deliberately not
- * included here; it is returned only by the explicit copy-config action. */
+/** The bearer token is excluded on purpose: only the explicit copy-config action returns it. */
 export const ledgerMcpStatusSchema = Schema.Struct({
   startupMode: writable(ledgerMcpStartupModeSchema),
   running: writable(Schema.Boolean),
@@ -16,8 +14,7 @@ export const ledgerMcpStatusSchema = Schema.Struct({
 })
 export type LedgerMcpStatus = Schema.Schema.Type<typeof ledgerMcpStatusSchema>
 
-/** A provider-neutral JSON config that local MCP clients can adapt directly
- * or paste into their own mcpServers configuration. */
+/** JSON config to paste into the `mcpServers` of any MCP client. */
 export const ledgerMcpConnectionSchema = Schema.Struct({
   url: writable(Schema.String),
   config: writable(Schema.String),

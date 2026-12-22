@@ -8,16 +8,14 @@ import * as Effect from 'effect/Effect'
 import { createBrowserMcpProxy } from './browser-proxy.js'
 
 export interface HttpMcpStdioProxyOptions {
-  /** The MCP server name the stdio harness sees. */
   readonly serverName: 'watchtower-browser' | 'watchtower-orchestrator' | 'watchtower-ledger'
-  /** Environment variables the harness passes to this process: the loopback URL and its bearer token. */
   readonly urlVariable: string
   readonly tokenVariable: string
 }
 
 /**
- * Bridges a stdio MCP server to a loopback HTTP endpoint. Used by harnesses that accept only stdio servers. The bridge
- * forwards tool definitions and results unchanged, and ends when the harness closes stdin or either side closes.
+ * For harnesses that accept only stdio servers. Ends when the harness closes stdin or either side
+ * closes.
  */
 export const runHttpMcpStdioProxy = (options: HttpMcpStdioProxyOptions) =>
   Effect.scoped(

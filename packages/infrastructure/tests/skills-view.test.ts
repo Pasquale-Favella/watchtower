@@ -296,8 +296,6 @@ describe('findGhostSkills', () => {
   })
 })
 
-// ── Application Skills query ──────────────────────────────────────────────
-
 function cachedCall(
   index: number,
   opts: {
@@ -363,8 +361,7 @@ describe('querySkillsView (aggregation seam scope)', () => {
     const payload = await skillsView(runtime, { period: 'lifetime' }, tempHome())
     expect(payload.summary.sessions).toBe(2)
     expect(payload.summary.calls).toBe(6)
-    // 6 per-call invocations + 2 classifier subCategory turns (the classifier
-    // mirrors a call's skills into the turn capability — pipeline behavior).
+    // 6 per-call invocations + 2 turns, because the classifier mirrors a call's skills into the turn.
     expect(payload.summary.skillEvents).toBe(8)
     expect(payload.drafts).toHaveLength(1)
     expect(payload.drafts[0]!).toMatchObject({
@@ -421,9 +418,7 @@ describe('querySkillsView (aggregation seam scope)', () => {
       ),
     )
     const payload = await skillsView(runtime, { period: 'lifetime' }, tempHome())
-    // The dismissed candidate is filtered before the gate, so its events stop
-    // counting as skill signals (a dismissed pattern is "not a skill") and it
-    // never resurfaces as a draft or opportunity.
+    // A dismissed candidate is filtered first, so its events stop counting as skill signals.
     expect(payload.summary.bashEvents).toBe(0)
     expect(payload.summary.sessions).toBe(2)
     expect(payload.opportunities).toEqual([])

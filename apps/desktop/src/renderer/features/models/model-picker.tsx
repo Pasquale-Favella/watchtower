@@ -21,13 +21,11 @@ import { formatUsd } from '@/renderer/platform/lib/currency'
 import { providerTitle } from '@/renderer/platform/lib/models'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** Dedupes aliases by their priced target so each target appears once. */
+/** Keeps the last alias per priced target. */
 export function uniqueAliasTargets(aliases: ModelAlias[]): ModelAlias[] {
   return [...new Map(aliases.map(alias => [alias.aliasOf, alias] as const)).values()]
 }
 
-/** One row of the model picker: a value, its display label, an optional
- * series-color dot, and an optional muted detail line. */
 export type ModelPickerItem = {
   id: string
   value: string
@@ -41,9 +39,7 @@ export type ModelPickerGroup = {
   items: ModelPickerItem[]
 }
 
-/** Filters a list of picker groups so each item value appears exactly once —
- * the first group that mentions a value wins (used by the Settings panes to
- * keep a model from showing under multiple groups). */
+/** The first group that mentions a value wins, so a model never shows twice. */
 export function dedupeGroups(groups: ModelPickerGroup[]): ModelPickerGroup[] {
   const seen = new Set<string>()
   return groups.map(group => {
@@ -53,9 +49,6 @@ export function dedupeGroups(groups: ModelPickerGroup[]): ModelPickerGroup[] {
   })
 }
 
-/** One recognized-model row (from the lifetime usage payload) shaped for
- * the model picker's item contract — the "Recognized models" candidates the
- * Settings › Aliases/Pricing panes offer. */
 export function usagePickerItem(model: ModelReportRow, currency: Parameters<typeof formatUsd>[1]): ModelPickerItem {
   return {
     id: `known:${model.provider}:${model.model}`,
@@ -66,11 +59,7 @@ export function usagePickerItem(model: ModelReportRow, currency: Parameters<type
   }
 }
 
-/** The popup-pattern model combobox — trigger button showing the current
- * pick, search inside the popup, grouped results — shared by the Models
- * quick-add and the Settings › Aliases/Pricing panes. Base UI filters each
- * group against the search (empty groups drop), and a custom name can be
- * picked via the "Use 'query'" fallback. */
+/** A custom name can be picked through the "Use 'query'" fallback. */
 export function ModelPickerCombobox({
   groups,
   value,
@@ -92,9 +81,8 @@ export function ModelPickerCombobox({
   const [open, setOpen] = useState(false)
   const trimmedQuery = query.trim()
 
-  // Empty groups are dropped so Base UI hides a group only when its items
-  // are filtered out. Built from the caller's memoized groups to keep item
-  // references stable for Base UI's selection comparison.
+  // Memoized to keep item references stable for Base UI's selection comparison. Base UI does not drop groups that start
+  // empty.
   const groupedOptions = useMemo(() => groups.filter(group => group.items.length > 0), [groups])
   const selected = groupedOptions.flatMap(group => group.items).find(item => item.value === value) ?? null
 

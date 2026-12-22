@@ -3,14 +3,13 @@ import { eachDayOfInterval, endOfDay, startOfDay, startOfMonth, subDays, subMont
 
 import type { DateRange, SessionSummary } from '../observations/types.js'
 
-// Local calendar dates keep period windows and daily bucketing aligned with the user's calendar.
+// Local dates, so windows and daily buckets follow the user's calendar.
 export function localDateKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 const ALL_TIME_MONTHS = 6
 
-/** Inclusive lower bound (date key) of the selected period's window. */
 export function periodWindowStart(period: OverviewPeriod, now = new Date()): string {
   return localDateKey(periodStartDate(period, now))
 }
@@ -37,7 +36,6 @@ function parseLocalDateKey(key: string): Date {
   return new Date(year, month - 1, day)
 }
 
-/** The scope's window as a DateRange on the aggregation seam, inclusive in local time. */
 export function overviewDateRange(scope: OverviewScope, now = new Date()): DateRange {
   if (scope.range) {
     return { start: parseLocalDateKey(scope.range.since), end: endOfDay(parseLocalDateKey(scope.range.until)) }
@@ -45,7 +43,7 @@ export function overviewDateRange(scope: OverviewScope, now = new Date()): DateR
   return { start: periodStartDate(scope.period, now), end: endOfDay(now) }
 }
 
-/** Calculations always have a window; lifetime reads must retain the unfiltered SQL path. */
+/** Calculations always need a window, but lifetime reads must keep the unfiltered SQL path. */
 export function overviewQueryRanges(
   scope: OverviewScope,
   now: Date,
@@ -55,7 +53,7 @@ export function overviewQueryRanges(
   return { range, readRange: range }
 }
 
-/** Local calendar keys for zero-filled charts, including both endpoints. */
+/** Includes both endpoints. */
 export function localDateKeys(fromKey: string, toKey: string): string[] {
   if (fromKey > toKey) return []
   const start = parseLocalDateKey(fromKey)
@@ -64,7 +62,7 @@ export function localDateKeys(fromKey: string, toKey: string): string[] {
   return eachDayOfInterval({ start, end }).map(localDateKey)
 }
 
-/** Detector periods end at the captured instant, or the custom range's final local day. */
+/** Ends at `now`, or at the end of a custom range's last local day. */
 export function scopeDateRange(scope: OverviewScope, now: Date): DateRange | null {
   if (scope.range) {
     return {
@@ -80,7 +78,7 @@ export function sessionFirstDateKey(sess: SessionSummary): string {
   return Number.isNaN(ms) ? '' : localDateKey(new Date(ms))
 }
 
-/** A session is in scope when its first local date is in range and it used the optional provider. */
+/** A session belongs to the range of its first local date. */
 export function inScope(sess: SessionSummary, scope: OverviewScope, now: Date, provider: string | undefined): boolean {
   if (provider) {
     const matched = sess.turns.some(t => t.assistantCalls.some(c => c.provider === provider))
@@ -94,7 +92,6 @@ export function inScope(sess: SessionSummary, scope: OverviewScope, now: Date, p
   return first >= start && first <= today
 }
 
-/** Earliest recorded local day across the session set, or null when empty. */
 export function dataStartForSessions(sessions: SessionSummary[]): string | null {
   let earliest: string | null = null
   for (const sess of sessions) {

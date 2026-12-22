@@ -22,14 +22,14 @@ import {
   rememberPayload,
 } from './payload-cache.js'
 
-/** Pure state for one mounted Conversation transcript and its on-demand payloads. The atoms in atoms.ts drive it. */
+/** Pure transcript state, driven by the transcript atoms. */
 
 export const TRANSCRIPT_PAGE_SIZE = 100
 export const PAYLOAD_CHUNK_SIZE = 65_536
 
 export type TranscriptPageRequest = WorkspaceRequest<'workspace:readConversationPage'>
 
-/** One mounted view of a Conversation: its pages and payloads start fresh for every mount, as component state did. */
+/** Pages and payloads start fresh for every mount. */
 export function conversationInstanceKey(conversationId: ConversationId, instance: string): string {
   return JSON.stringify([conversationId, instance])
 }
@@ -38,7 +38,7 @@ export function conversationIdOfInstanceKey(key: string): ConversationId {
   return (JSON.parse(key) as readonly [ConversationId, string])[0]
 }
 
-/** Mirrors `remoteErrorOf`'s messages, so a read failure reads the same as it does through a query slot. */
+/** Mirrors `remoteErrorOf`'s messages. */
 export function readFailureMessage(error: unknown): string {
   if (error instanceof RpcClientError) return 'Application connection unavailable. Reconnecting.'
   return error instanceof Error ? error.message : 'Unable to load data. Try again.'
@@ -48,11 +48,11 @@ export interface ConversationTranscript {
   readonly items: readonly WorkspaceConversationPageItem[]
   /** Highest sequence the loaded pages cover; catch-up reads start after it. */
   readonly highWatermark: number
-  /** Cursor of the next older page; null before the tail page lands and once the oldest page is loaded. */
+  /** Null before the tail page lands and once the oldest page is loaded. */
   readonly olderRequest: TranscriptPageRequest | null
-  /** The page being read, kept while its read fails so it can be retried; null when idle. */
+  /** Kept while its read fails so it can be retried; null when idle. */
   readonly activeRequest: TranscriptPageRequest | null
-  /** The last page read has landed and no new read (catch-up or older page) has started since. */
+  /** The last page landed and no read has started since. */
   readonly settled: boolean
   readonly failure: { readonly error: unknown } | null
 }
@@ -95,7 +95,7 @@ export function landTranscriptPage(
   }
 }
 
-/** What an idle transcript reads next: an older page the reader asked for, else events past its watermark. */
+/** An older page the reader asked for comes first, then events past the watermark. */
 export function nextIdleTranscriptRequest(
   state: ConversationTranscript,
   conversationId: ConversationId,
@@ -106,7 +106,7 @@ export function nextIdleTranscriptRequest(
   return conversationCatchupRequest(conversationId, state.highWatermark, liveWatermark, false, TRANSCRIPT_PAGE_SIZE)
 }
 
-/** Asking for an older page is a no-op when none is left or one is already loading. */
+/** False when no older page is left or one is already loading. */
 export function canAskOlderPage(state: ConversationTranscript): boolean {
   return state.olderRequest !== null && state.activeRequest?.direction !== 'backward'
 }
@@ -126,7 +126,7 @@ export interface PayloadTarget {
 }
 
 export interface ConversationPayloads {
-  /** The payload most recently asked for; the load-content button of that payload shows progress. */
+  /** The payload most recently asked for; its button shows progress. */
   readonly active: PayloadTarget | null
   readonly results: PayloadCache<PayloadResult>
 }
@@ -171,7 +171,7 @@ export type PayloadChunkStep =
   | { readonly _tag: 'more'; readonly assembly: PayloadAssembly; readonly afterOffset: number }
   | { readonly _tag: 'complete'; readonly assembly: PayloadAssembly }
 
-/** Appends one chunk, enforcing the display limit and the advertised length before anything is parsed. */
+/** Enforces the display limit and the advertised length before anything is parsed. */
 export function appendPayloadChunk(assembly: PayloadAssembly, page: WorkspacePayloadPage): PayloadChunkStep {
   const chunkBytes = new TextEncoder().encode(page.json).byteLength
   if (payloadExceedsDisplayLimit(assembly.bytes, chunkBytes, page.total, MAX_DISPLAY_PAYLOAD_BYTES))
@@ -184,7 +184,7 @@ export function appendPayloadChunk(assembly: PayloadAssembly, page: WorkspacePay
   return { _tag: 'complete', assembly: next }
 }
 
-/** The canonical bytes whose SHA-256 must equal the reference digest, or null when the JSON does not parse. */
+/** Their SHA-256 must equal the reference digest. Null when the JSON does not parse. */
 export function canonicalPayloadBytes(json: string): Uint8Array<ArrayBuffer> | null {
   try {
     return new TextEncoder().encode(canonicalPayload(JSON.parse(json)))

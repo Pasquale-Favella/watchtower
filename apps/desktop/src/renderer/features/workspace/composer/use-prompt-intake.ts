@@ -75,7 +75,7 @@ function scopeRequest(scope: PromptIntakeScope) {
   }
 }
 
-/** Imports files as attachments and inserts one chip per file at the caret. Throws the first limit it breaks. */
+/** Throws the first limit it breaks. */
 async function importFiles(files: readonly globalThis.File[], context: PromptIntakeContext): Promise<void> {
   const { attachments, inputRef, maxLength } = context
   let count = attachments.items.length
@@ -99,7 +99,7 @@ async function importFiles(files: readonly globalThis.File[], context: PromptInt
   }
 }
 
-/** Re-attaches the context records and file references of copied composer content. */
+/** For copied composer content. */
 async function restoreContext(
   records: readonly PromptAttachment[],
   paths: readonly string[],
@@ -133,17 +133,14 @@ interface PromptIntakeInput extends PromptIntakeContext {
   readonly onError: (message: string | null) => void
 }
 
-/**
- * Context intake for the composer: dropped, picked and pasted files, copied composer content, and slow reference
- * reads. `working` is true while any of them runs; the send key waits for it, since a send captures the prompt.
- */
+/** A send captures the prompt, so the send key waits while `working` is true. */
 export function usePromptIntake(input: PromptIntakeInput) {
   const { inputRef, hideFileMentions, onError } = input
   const [working, setWorking] = useState(false)
   const intakeLock = useRef(false)
   const forcePlainPaste = useRef(false)
 
-  /** Runs one context read, showing `working` until it settles; a failure shows its message, else `fallback`. */
+  /** A failure shows its own message, else `fallback`. */
   function run(work: () => Promise<void>, fallback: string): Promise<void> {
     setWorking(true)
     onError(null)
@@ -152,7 +149,7 @@ export function usePromptIntake(input: PromptIntakeInput) {
       .finally(() => setWorking(false))
   }
 
-  /** Like `run`, but one at a time: a second intake while one runs is dropped. */
+  /** A second intake while one runs is dropped. */
   function runExclusive(work: () => Promise<void>, fallback: string, focusAfter: boolean): Promise<void> {
     if (intakeLock.current) return Promise.resolve()
     intakeLock.current = true

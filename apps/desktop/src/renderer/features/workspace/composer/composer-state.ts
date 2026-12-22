@@ -24,7 +24,7 @@ export function shouldSubmitComposerKey(input: {
 
 export type ComposerDispatch = 'send' | 'queue' | 'steer'
 
-/** While a Run is active a prompt queues; the alternate modifier steers when the running agent supports it. */
+/** While a Run is active a prompt queues; the alternate modifier steers when the agent supports it. */
 export function resolveComposerDispatch(input: {
   readonly busy: boolean
   readonly canSteer: boolean
@@ -43,7 +43,7 @@ export function isStopPrimary(input: {
   return input.busy && input.canStop && !input.hasContent
 }
 
-/** The picker stays closed until its queue read and pending submissions are known. */
+/** Stays closed until the queue read and pending submissions are known. */
 export function canOpenAgentPicker(input: {
   readonly queueExhaustive: boolean
   readonly pendingStart: boolean
@@ -66,24 +66,21 @@ export function canSwitchAgentConnection(input: {
   )
 }
 
-/** Keys the composer reacts to: Enter submits (queues while a Run is active), Shift+Enter is a new line,
- * the platform modifier with Enter (or a click) steers. No key stops a Run. */
+/** No key stops a Run. */
 const SUBMIT_HOTKEY: Hotkey = 'Enter'
 const NEW_LINE_HOTKEY: Hotkey = 'Shift+Enter'
 const STEER_HOTKEY: Hotkey = 'Mod+Enter'
 
 export interface ComposerActionHintRow {
   readonly label: string
-  /** The formatted key chip, absent for an informational line. */
   readonly keys?: string
-  /** A formatted pointer alternative to the key, such as `Ctrl+click`. */
+  /** A formatted pointer alternative, such as `Ctrl+click`. */
   readonly orClick?: string
-  /** A short explanation shown below the label. */
+  /** Shown below the label. */
   readonly detail?: string
   readonly muted?: boolean
 }
 
-/** What the submit button's tooltip says about sending, queueing and steering. */
 export function composerActionHintRows(input: {
   readonly busy: boolean
   readonly canSteer: boolean
@@ -114,7 +111,7 @@ export function composerActionHintRows(input: {
 
 export type ComposerAwaiting = 'approval' | 'question' | null
 
-/** Placeholder that points at what the agent is waiting for, or how a follow-up will be delivered. */
+/** Points at what the agent waits for, or how a follow-up will be delivered. */
 export function composerPlaceholder(input: {
   readonly busy: boolean
   readonly awaiting: ComposerAwaiting
@@ -152,8 +149,8 @@ export function currentConversationRuns(
 }
 
 /**
- * The checkout the server bound the Conversation's newest Run to. A "No project" chat starts from the
- * scratch root but runs in its own folder, so this, not the saved preference, names where it works.
+ * A "No project" chat starts from the scratch root but runs in its own folder, so the newest Run names where it works,
+ * not the saved preference.
  */
 export function latestConversationCheckoutId(
   runs: readonly AgentRun[],
@@ -171,9 +168,8 @@ export function latestConversationCheckoutId(
 }
 
 /**
- * The model and effort a chat last ran with: the composer shows it
- * until the user picks another. A Delegated Task's chat saves no picker choice, so this is how its composer shows
- * the model the parent agent chose. It does not carry over to another connection.
+ * A Delegated Task's chat saves no picker choice, so its last Run shows the model the parent agent chose. It does not
+ * carry over to another connection.
  */
 export function conversationAgentChoice(input: {
   readonly runs: readonly AgentRun[]
@@ -192,8 +188,7 @@ export function conversationAgentChoice(input: {
   return { modelId: context.modelId ?? '', modeId: context.modeId ?? '' }
 }
 
-/** Only the newest attempt can make the current composer state uncertain. Older terminal
- * uncertainty remains in history, but must not shadow a newer completed attempt. */
+/** Only the newest attempt counts: older uncertainty must not shadow a newer completed attempt. */
 export function latestUnresolvedRun(runs: readonly AgentRun[]): AgentRun | null {
   const latest = [...runs].sort(
     (left, right) => right.submittedAt.localeCompare(left.submittedAt) || right.id.localeCompare(left.id),
@@ -223,10 +218,7 @@ export function latestConversationSession(
   return null
 }
 
-/**
- * The native session a Conversation continues, whichever agent ran it, as long as that agent is still detected.
- * A started chat stays with that agent and resumes its context on every message.
- */
+/** A started chat stays with its agent while that agent is still detected, and resumes its context. */
 export function boundConversationSession(
   runs: readonly AgentRun[],
   sessions: readonly WorkspaceNativeAgentSession[],
@@ -254,7 +246,7 @@ export function connectionHandoffTarget(
     ? continuation
     : null
 }
-/** Why the requested agent cannot take the next message, or null while it can or is still being inspected. */
+/** Null while it can, or while it is still being inspected. */
 export function targetSelectionError(input: {
   readonly connectionId: string
   readonly detectedConnectionIds: ReadonlySet<string>
@@ -298,10 +290,7 @@ export function validateResumeSelection(
   )
 }
 
-/**
- * A draft that replies to one response: the reply chip leads the draft and replaces any earlier one, so a message
- * answers at most one response. The rest of the draft is kept as written.
- */
+/** Replaces any earlier reply chip, so a message answers at most one response. */
 export function withReplyReference(draft: string, replyToken: string): string {
   const rest = withoutReplyLinks(draft).replace(/^\s+/, '')
   return `${replyToken.trimEnd()} ${rest}`

@@ -16,13 +16,13 @@ import {
 import { downloadUpdateAtom, installUpdateAtom, updatesMachineAtom } from '@/renderer/features/updates/updates-atoms'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 
-/** The "Update everything" run in flight (or waiting for a restart decision); null when none is running. */
+/** Null when no run is in flight or waiting for a restart decision. */
 export const updateEverythingRunAtom = Atom.keepAlive(Atom.make<UpdateEverythingRun | null>(null))
 
 export interface UpdateEverythingRequest {
   readonly selection: UpdateSelection
   readonly plan: UpdateEverythingPlan
-  /** Display names by kind, for failure lines. */
+  /** For failure lines. */
   readonly names: Partial<Record<HarnessKind, string>>
 }
 
@@ -46,8 +46,8 @@ const appPhase = (registry: AtomRegistry.AtomRegistry): string | undefined => {
 }
 
 /**
- * Harnesses first (in parallel, each its own `harnessMaintenance:update` call), then the app download and a
- * short user-cancellable countdown before the install. A failed Harness never blocks the app step.
+ * Harnesses first, in parallel, then the app: a failed Harness never blocks the app step. The user can cancel the
+ * install during the countdown.
  */
 export const startUpdateEverythingAtom = ApplicationClient.runtime.fn<UpdateEverythingRequest>()((request, get) =>
   Effect.gen(function* () {
@@ -97,7 +97,7 @@ export const startUpdateEverythingAtom = ApplicationClient.runtime.fn<UpdateEver
   }),
 )
 
-/** Cancels the countdown: the downloaded update waits until the user restarts from the Update button. */
+/** The downloaded update waits until the user restarts from the Update button. */
 export const postponeRestartAtom = Atom.writable(
   get => get(updateEverythingRunAtom),
   context => {
@@ -107,7 +107,7 @@ export const postponeRestartAtom = Atom.writable(
   },
 )
 
-/** Ends the run's restart wait once the user dismisses the notice or starts the install themselves. */
+/** Leaves a run that is still updating Harnesses or downloading. */
 export const clearUpdateRunAtom = Atom.writable(
   get => get(updateEverythingRunAtom),
   context => {
@@ -117,7 +117,7 @@ export const clearUpdateRunAtom = Atom.writable(
   },
 )
 
-/** Installs right away, skipping the rest of the countdown. */
+/** Skips the rest of the countdown. */
 export const restartNowAtom = ApplicationClient.runtime.fn<undefined>()((_, get) =>
   Effect.gen(function* () {
     const registry = get.registry

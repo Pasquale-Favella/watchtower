@@ -10,7 +10,6 @@ import {
 } from '@/renderer/components/ui/dialog'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** A dialog sized for a multi-step flow: header and footer stay put while the panel scrolls. */
 function WizardPopup({
   className,
   size = 'default',
@@ -64,10 +63,7 @@ function WizardFooter({ className, ...props }: ComponentProps<typeof DialogFoote
   return <DialogFooter data-slot="wizard-footer" className={className} {...props} />
 }
 
-/**
- * The step indicator. Without `onStepChange` it is a plain list; with it, every step is a button, so a step the
- * caller blocks stays reachable by keyboard and explains why.
- */
+/** With `onStepChange` every step is a button, so a blocked step stays reachable by keyboard and explains why. */
 function WizardSteps({
   steps,
   currentStep,
@@ -78,7 +74,7 @@ function WizardSteps({
 }: {
   readonly steps: readonly string[]
   readonly currentStep: number
-  /** A short description of the choice made on each step, spoken for the steps already passed. */
+  /** Spoken for the steps already passed. */
   readonly summaries?: ReadonlyArray<string | null>
   readonly isStepDisabled?: (step: number) => boolean
   readonly onStepChange?: (step: number) => void

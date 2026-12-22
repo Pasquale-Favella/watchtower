@@ -16,7 +16,7 @@ export function activeGoalControl(command: WorkspacePromptCommand | null): 'paus
   return null
 }
 
-/** Resolve standalone composer commands before dispatching a prompt to a Harness. */
+/** Resolve these before dispatching a prompt to a Harness. */
 export function parseWorkspacePromptCommand(
   value: string,
   nativeCommands: readonly NativePromptCommand[],

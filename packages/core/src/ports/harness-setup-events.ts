@@ -4,9 +4,6 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
-/** Pushes Managed Runtime install and Harness sign-in progress to the app windows (lifecycle
- *  `HarnessInstallChanged` and `HarnessAuthChanged`, ADR 0049). The install and auth services call it after
- *  every state change. */
 export class HarnessSetupEvents extends Context.Service<
   HarnessSetupEvents,
   {

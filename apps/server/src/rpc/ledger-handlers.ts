@@ -5,11 +5,10 @@ import * as Effect from 'effect/Effect'
 import { type LedgerRebuildError, LedgerWorker } from '../ledger-worker.js'
 
 export interface LedgerHandlerOptions {
-  /** Shows the ledger file in the system file manager (`shell.showItemInFolder`). */
   readonly revealFile: (filename: string) => Effect.Effect<void, unknown>
 }
 
-// A rebuild's typed failure is expected and already logged by the ledger owner; anything else is a main-side bug.
+// A typed failure is already logged by the ledger owner.
 const rebuildBoundary = rpcBoundary({
   op: 'rpc.ledger',
   expected: (error: LedgerRebuildError) => LedgerRpcError.of(error.code),
@@ -21,7 +20,6 @@ const revealBoundary = rpcBoundary({
   unexpected: () => LedgerRpcError.of('reveal-failed'),
 })
 
-/** The ledger's status and its recovery actions for the application window. */
 export function ledgerHandlers(options: LedgerHandlerOptions) {
   return LedgerRpcGroup.toLayer(
     Effect.gen(function* () {

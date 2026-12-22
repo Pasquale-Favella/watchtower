@@ -22,7 +22,6 @@ const rowSchema = Schema.Struct({
 export function makePromptConversationSearch(ctx: WorkspaceStoreContext) {
   const { sql } = ctx
 
-  /** The visible top-level Conversations other than the excluded one, with their display title. */
   const findCandidates = SqlSchema.findAll({
     Request: Schema.String,
     Result: rowSchema,
@@ -41,7 +40,7 @@ export function makePromptConversationSearch(ctx: WorkspaceStoreContext) {
     `,
   })
 
-  /** Rank titles inside the storage worker; only the best eight identities cross its RPC boundary. */
+  /** Ranked inside the storage worker so only the best identities cross its RPC boundary. */
   const searchPromptConversations = Effect.fn('WorkspaceStore.searchPromptConversations')(function* (
     request: Schema.Schema.Type<typeof promptConversationSearchSchema>,
   ) {

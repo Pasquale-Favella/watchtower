@@ -25,7 +25,6 @@ import {
 } from '../src/renderer/platform/lib/models.js'
 
 const NOW = new Date(2026, 6, 15)
-// ── Ledger-backed Models view (map 04) ─────────────────────────────────────
 
 type ModelsSessionSpec = {
   sessionId: string

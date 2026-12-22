@@ -12,7 +12,7 @@ import { withAppPaths } from './support/app-config.js'
 
 const ledger = LedgerPortsLayer.pipe(Layer.provideMerge(Sqlite.SqliteClient.layer({ filename: ':memory:' })))
 
-/** Ports one file whose only call is an unpriced model with no recorded cost, so port-in prices it. */
+/** An unpriced model with no recorded cost, so port-in prices it. */
 const portInUnpriced = (model: string) =>
   Effect.gen(function* () {
     yield* initializeLedger
@@ -27,7 +27,6 @@ const portInUnpriced = (model: string) =>
     })
   }).pipe(Effect.provide(ledger))
 
-/** The queued `pricing.unpriced` notices for `model`. */
 function unpriced(model: string): string[] {
   return takeQueuedLogRecords()
     .filter(record => record.logEvent === 'pricing.unpriced')
@@ -35,7 +34,7 @@ function unpriced(model: string): string[] {
     .filter(name => name === model)
 }
 
-// Every model name is unique: the notice is memoized per name for the life of the module.
+// Model names must be unique: the notice is memoized per name for the life of the module.
 describe('port-in without the scan pricing capture', () => {
   it.effect("logs the verbose unpriced notice under the caller's AppConfig", () =>
     Effect.gen(function* () {

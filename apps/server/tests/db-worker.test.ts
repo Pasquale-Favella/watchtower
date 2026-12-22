@@ -77,7 +77,7 @@ function okFetch(body: unknown): typeof fetch {
     })) as typeof fetch
 }
 
-/** A non-2xx answer: never a transient fetch error, so pricing falls back to the snapshot without a retry. */
+/** Never a transient fetch error, so pricing falls back to the snapshot without a retry. */
 function statusFetch(status: number): typeof fetch {
   return (async () => new Response(null, { status })) as typeof fetch
 }
@@ -94,7 +94,6 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
   let runtime: EngineRuntime | null = null
   const events: DbWorkerEvent[] = []
 
-  /** Uses the same runtime, client and migrations as worker boot. */
   function openWith<Overrides extends EngineOverrides = never>(runtimeLayer?: Layer.Layer<Overrides>): DbWorkerContext {
     dir = tempDataDir()
     const init = { dbPath: join(dir, 'ledger.db'), dataDir: dir, cacheDir: join(dir, 'cache') }
@@ -259,29 +258,15 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
   })
 
   it('emits oplog scan lifecycle records over the host channel (#128)', async () => {
-    // The scan refreshes pricing over HTTP; this test asserts the record shape, not pricing, so the fetch fails fast
-    // instead of reaching the network.
+    // The scan refreshes pricing over HTTP; fail fast instead of reaching the network.
     const c = openWith(HttpFetch.layerWithFetch(throwingFetch()))
-    // Scoped to a provider that matches nothing, the same idiom
-    // `lifetimeOptions()` already uses below. This test asserts the SHAPE of the
-    // lifecycle records over the host channel, not any count, so real provider
-    // discovery bought it nothing — while making it the slowest test in the
-    // suite: an unscoped scan walks every real provider dir on the host, which
-    // measured 116.6s here against the 120s `testTimeout`. That is 2.8% of
-    // headroom on an idle machine, so it tipped over under the full suite's
-    // parallel load and failed on machines that had nothing wrong with them. The
-    // cost also grew with however many sessions the host had accumulated, which
-    // is exactly the direction this test should not move in. A bounded scan
-    // still emits `scan.start` -> progress -> `scan.finish` and still exercises
-    // the host-channel relay; the per-provider counters are 0, and the shape
-    // assertions below hold unchanged.
+    // A provider that matches nothing: an unscoped scan walks every real session on the host and
+    // can exceed the test timeout.
     await expect(c.dispatch('scan:start', [{ provider: '__oplog-lifecycle-no-such-provider__' }])).resolves.toEqual({
       ok: true,
     })
     const oplogs = events.filter(event => event.event === 'oplog')
     expect(oplogs[0]).toMatchObject({ level: 'info', logEvent: 'scan.start', fields: { op: 'scan' } })
-    // Discovery reads the real provider dirs, so counts vary per machine —
-    // assert the shape (allowlisted totals), not the values.
     const finish = oplogs.find(
       event => event.event === 'oplog' && (event as { logEvent: string }).logEvent === 'scan.finish',
     )
@@ -497,8 +482,7 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
     let requestSignal: AbortSignal | undefined
     let scanSignalListener: ((signal: AbortSignal) => void) | undefined
     const scanResult = new Promise<ScanMetadata>((_resolve, reject) => {
-      // Model parser I/O that only returns when its Effect interruption reaches
-      // the Promise boundary.
+      // Parser I/O that returns only when the Effect interruption reaches the Promise boundary.
       const listen = (signal: AbortSignal): void => {
         requestSignal = signal
         signal.addEventListener('abort', () => reject(new ScanAbortedError({ message: 'scan aborted' })), {
@@ -573,7 +557,7 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
       'performScan',
     )
     let closeRequest: Promise<void> | undefined
-    // The event callback runs after owner admission and just before its fiber is registered.
+    // Runs after the owner is admitted and just before its fiber is registered.
     vi.spyOn(c as unknown as { emitScanStart: (provider?: string) => void }, 'emitScanStart').mockImplementation(() => {
       closeRequest = c.close()
     })
@@ -592,7 +576,7 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
       'performScan',
     )
     let abortRequest: Promise<unknown> | undefined
-    // Abort at the same synchronous boundary exercised by production admission.
+    // Runs after the owner is admitted and just before its fiber is registered.
     vi.spyOn(c as unknown as { emitScanStart: (provider?: string) => void }, 'emitScanStart').mockImplementation(() => {
       abortRequest = c.dispatch('scan:abort', [])
     })
@@ -607,14 +591,12 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
 
   it('ScanAbortedError TaggedError preserves instanceof, name, message, _tag (parser name-check)', () => {
     const err = new ScanAbortedError({ message: 'scan aborted' })
-    // instanceof (class NAME preserved) — Promise-boundary seams + context envelope
     expect(err).toBeInstanceOf(ScanAbortedError)
     expect(err).toBeInstanceOf(Error)
-    // parser.ts safeEmitDelta re-throws BY NAME (~lines 68-74, forbidden, never edited)
+    // The ingestion parser re-throws by this name.
     expect((err as Error).name).toBe('ScanAbortedError')
     expect((err as unknown as { _tag: string })._tag).toBe('ScanAbortedError')
     expect(err.message).toBe('scan aborted')
-    // Simulated parser check (mirrors `err?.name === 'ScanAbortedError'`)
     const rethrowsByName = (e: unknown): boolean => (e as Error | undefined)?.name === 'ScanAbortedError'
     expect(rethrowsByName(err)).toBe(true)
     expect(rethrowsByName(new Error('boom'))).toBe(false)
@@ -622,9 +604,8 @@ describe('DbWorkerContext ops (ADR 0023)', () => {
 
   it('typed ScanAbortedError maps to the unchanged envelope without aborting the owner', async () => {
     const c = open()
-    // Fail with the TAGGED error directly — flag stays false, proving the typed
-    // `_tag` path (Effect-native `catchTag` in `performScan`) maps without
-    // setting the per-scan owner abort state. Envelopes stay byte-identical.
+    // Fails with the tagged error directly, so the abort flag stays unset and only the typed path
+    // can map it.
     vi.spyOn(
       c as unknown as { performScan: (...args: never[]) => Effect.Effect<ScanMetadata, unknown> },
       'performScan',
@@ -748,9 +729,7 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     return { sink, records }
   }
 
-  // Pin the pricing cache to an empty temp dir: a developer's real
-  // `~/.cache/watchtower` pricing cache would otherwise decide whether the scan
-  // reaches the network, so these cases behaved differently on CI.
+  // A developer's real pricing cache would otherwise decide whether the scan reaches the network.
   const originalCacheDir = process.env['WATCHTOWER_CACHE_DIR']
   let pricingCacheDir = ''
 
@@ -767,9 +746,8 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
   })
 
   /**
-   * A 503 is a real answer, not a transient fetch error, so the pricing load
-   * falls back to the snapshot at once. A thrown fetch would be retried on the
-   * TestClock schedule, which these cases never advance.
+   * A thrown fetch would be retried on the TestClock schedule, which these cases never advance; a
+   * 503 falls back to the snapshot at once.
    */
   function scanFetchLayer(): Layer.Layer<HttpFetch> {
     return HttpFetch.layerWithFetch(statusFetch(503))
@@ -783,9 +761,7 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
   }
 
   function lifetimeOptions(): { range: { start: Date; end: Date }; provider: string } {
-    // Empty-provider filter keeps these unit tests fast + deterministic (no real
-    // provider dirs walked) while still exercising pricing + duration filing.
-    // Real-filesystem success is already covered by the `#128` oplog test.
+    // A provider that matches nothing, so no real provider folder is walked.
     return { range: { start: new Date(0), end: new Date() }, provider: '__wave5-empty-provider__' }
   }
 
@@ -806,7 +782,6 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     )
   }
 
-  /** Starts the scan, lets it reach its first asynchronous step, then interrupts it. */
   function interruptStartedScan<A, E>(program: Effect.Effect<A, E>): Effect.Effect<Exit.Exit<A, E>> {
     return Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(program, { startImmediately: true })
@@ -828,15 +803,11 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
     expect(metadata.aborted).toBe(false)
     expect(typeof metadata.scanId).toBe('string')
     expect(records[0]!.level).toBe('info')
-    // Amount is wall duration ms via Clock.currentTimeMillis (TestClock => virtual,
-    // deterministic 0 without concurrent adjust — proves Clock, not Date.now).
+    // Duration in ms from the Effect Clock.
     expect(typeof records[0]!.fields['count']).toBe('number')
     expect(Number(records[0]!.fields['count'])).toBeGreaterThanOrEqual(0)
-    // Outcome labels only (no payloads, no paths); `outcome` is a
-    // closed-vocabulary allowlisted field, so the label survives the sanitizer —
-    // this test proves the counter SEAM (it uses a fake sink and therefore
-    // bypasses `sanitizeOperationalRecord`); file-level survival is covered in
-    // `tests/operational-log.test.ts`.
+    // The fake sink bypasses `sanitizeOperationalRecord`; tests/operational-log.test.ts covers that
+    // the label survives it.
     expectDurationFiled(records, 'success')
   })
 
@@ -853,9 +824,8 @@ describe('SCAN_DURATION_COUNTER wiring (Wave 5, fake/throwing sinks, TestClock)'
 
   it('files failed with outcome label when the scan dies (defect stays in Cause)', async () => {
     const { sink, records } = makeFakeSink()
-    // Omit AppConfig on purpose: `loadPricingEffect` dies with a missing-service defect (the seeded cache file
-    // makes that happen even where the TTL is read lazily). `onExit` still files `failed` (defects are read for the
-    // label, never converted).
+    // AppConfig is left out on purpose: `loadPricingEffect` dies with a missing-service defect,
+    // which must still file `failed`.
     writeFileSync(join(pricingCacheDir, 'litellm-pricing.json'), JSON.stringify({ timestamp: 0, data: {} }))
     const program = runScan(lifetimeOptions()).pipe(
       Effect.provide(scanFetchLayer()),
@@ -949,10 +919,8 @@ describe('DbWorkerClient logical transport behavior', () => {
     const pending = client.call(overviewCall())
     fakes[0]!.emit('exit', 1)
     await expect(pending).rejects.toThrow(/exited unexpectedly/)
-    // Backoff (Wave 7 §4.4): the first post-ready crash respawns fast
-    // (~0.8–1.2s jittered), not synchronously — wait out the Clock delay.
+    // The first respawn waits about 0.8–1.2 s of jittered backoff.
     await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2), { timeout: 5000 })
-    // The respawned worker serves new requests once it is ready.
     transports[1]!.resolveReady()
     await expect(client.call(currencyGetCall)).resolves.toEqual({ tag: 'currency:get', payload: undefined })
     await client.terminate()
@@ -1001,7 +969,6 @@ describe('DbWorkerClient logical transport behavior', () => {
     const pending = client.call(overviewCall())
     fakes[0]!.emit('exit', 1)
     await expect(pending).rejects.toThrow('cannot open ledger.db')
-    // No hot loop: a worker that never lived is not recreated.
     expect(spawn).toHaveBeenCalledTimes(1)
     await client.terminate()
   })
@@ -1310,7 +1277,7 @@ describe('DbWorkerClient logical transport behavior', () => {
 describe('DbWorkerClient shutdown deadline (Effect Clock, §5.1)', () => {
   it('a hanging graceful ack resolves after the Clock deadline and terminates exactly once', async () => {
     const timeoutMs = 2000
-    // Hanging responder: the graceful `shutdown` ack never arrives.
+    // The graceful `shutdown` acknowledgement never arrives.
     const { client, fakes, transports } = makeClient(() => {})
     const worker = fakes[0]!
     transports[0]!.resolveReady()
@@ -1326,10 +1293,8 @@ describe('DbWorkerClient shutdown deadline (Effect Clock, §5.1)', () => {
       }).pipe(Effect.provide(TestClock.layer())),
     )
     await rejected
-    // The in-flight read went out first; the graceful close op follows it.
     expect(transports[0]!.calls).toContainEqual(expect.objectContaining({ tag: 'worker:shutdown' }))
     expect(terminateSpy).toHaveBeenCalledTimes(1)
-    // The Promise entry point stays idempotent on top: no second terminate.
     await client.shutdown()
     expect(terminateSpy).toHaveBeenCalledTimes(1)
     await expect(client.call(currencyGetCall)).rejects.toThrow(/shut down|unavailable/)
@@ -1352,12 +1317,10 @@ describe('DbWorkerClient shutdown deadline (Effect Clock, §5.1)', () => {
   it('still resolves when the graceful send itself fails (no live worker)', async () => {
     const { client, fakes, transports } = makeClient()
     const worker = fakes[0]!
-    // Boot failure, never lived: the exit leaves no worker behind.
     transports[0]!.rejectReady(new Error('cannot open ledger.db'))
     await expect(client.ready).rejects.toThrow('cannot open ledger.db')
     worker.emit('exit', 1)
     const terminateSpy = vi.spyOn(worker, 'terminate')
-    // `send('shutdown')` rejects (no worker) — teardown still runs, shutdown still resolves.
     await expect(client.shutdown()).resolves.toBeUndefined()
     expect(terminateSpy).not.toHaveBeenCalled()
     await expect(client.shutdown()).resolves.toBeUndefined()
@@ -1368,12 +1331,10 @@ describe('DbWorkerClient crash-respawn backoff (Wave 7 §4.4, TestClock)', () =>
   it('restarts the streak on the first crash and after sustained health', () => {
     const now = 1_000_000
     expect(nextRespawnAttempt(0, now, null)).toBe(1)
-    // Rapid follow-up crashes keep counting up the streak.
     expect(nextRespawnAttempt(1, now + 1_000, now)).toBe(2)
     expect(nextRespawnAttempt(4, now + 5_000, now)).toBe(5)
-    // A worker that stayed up past the quiet period clears the streak.
     expect(nextRespawnAttempt(7, now + RESPAWN_BACKOFF_RESET_AFTER_MS + 1, now)).toBe(1)
-    // Exactly at the boundary still counts — reset needs MORE than quiet.
+    // At the boundary the streak still counts.
     expect(nextRespawnAttempt(7, now + RESPAWN_BACKOFF_RESET_AFTER_MS, now)).toBe(8)
   })
 
@@ -1449,15 +1410,16 @@ describe('DbWorkerClient crash-respawn backoff (Wave 7 §4.4, TestClock)', () =>
       expect(ms).toBeGreaterThanOrEqual(expected * 0.8)
       expect(ms).toBeLessThanOrEqual(expected * 1.2)
     }
-    // Past the knee the delay pins to the cap band, never minutes of dead UI.
     const capped: number = Duration.toMillis(await Effect.runPromise(respawnBackoffDelayForAttempt(20)))
     expect(capped).toBeGreaterThanOrEqual(RESPAWN_BACKOFF_CAP_MS * 0.8)
     expect(capped).toBeLessThanOrEqual(RESPAWN_BACKOFF_CAP_MS * 1.2)
   })
 })
 
-/** Records each crash-respawn delay the default backoff draws, so a test can
- * await that exact sleep on the TestClock and check its band. */
+/**
+ * Records each delay the default backoff draws, so a test can await that exact sleep on the
+ * TestClock.
+ */
 const recordRespawnDelays = Effect.gen(function* () {
   const delays = yield* Queue.unbounded<number>()
   const respawnDelay = (attempt: number) =>
@@ -1468,7 +1430,7 @@ const recordRespawnDelays = Effect.gen(function* () {
 const nominalRespawnDelay = (attempt: number): number =>
   Math.min(RESPAWN_BACKOFF_BASE_MS * 2 ** (attempt - 1), RESPAWN_BACKOFF_CAP_MS)
 
-/** Crash the live worker and return the backoff it waits, once that sleep is registered. */
+/** Returns the backoff once its sleep is registered. */
 const crashAndAwaitBackoff = (
   worker: ControlledWorker,
   delays: Queue.Queue<number>,
@@ -1481,7 +1443,6 @@ const crashAndAwaitBackoff = (
     return delay
   })
 
-/** Release the backoff, then make the respawned worker ready and wait until it serves. */
 const respawnReady = (fake: ControlledDbWorker, delay: number): Effect.Effect<void> =>
   Effect.gen(function* () {
     const spawned = fake.workers.length
@@ -1521,13 +1482,12 @@ describe('DbWorkerClient crash-respawn on the supervisor (TestClock)', () => {
         const fake = yield* makeScopedControlledDbWorker(echoResponder, undefined, { respawnDelay })
         fake.transports[0]!.resolveReady()
         yield* Effect.promise(() => fake.client.ready)
-        // Four rapid crashes build the streak; the fifth waits attempt 5's backoff.
         for (let attempt = 1; attempt <= 4; attempt++) {
           const delay = yield* crashAndAwaitBackoff(fake.workers.at(-1)!, delays, sleeps)
           yield* respawnReady(fake, delay)
         }
         const delay = yield* crashAndAwaitBackoff(fake.workers.at(-1)!, delays, sleeps)
-        // Attempt 5: nominal 16s, so the draw lands in 12.8s–19.2s.
+        // Nominal 16 s, so the draw lands in 12.8–19.2 s.
         expect(delay).toBeGreaterThanOrEqual(nominalRespawnDelay(5) * 0.8)
         expect(delay).toBeLessThanOrEqual(nominalRespawnDelay(5) * 1.2)
         yield* TestClock.adjust(delay - 1)
@@ -1548,8 +1508,7 @@ describe('DbWorkerClient crash-respawn on the supervisor (TestClock)', () => {
         yield* Effect.promise(() => fake.client.ready)
 
         yield* respawnReady(fake, yield* crashAndAwaitBackoff(fake.workers[0]!, delays, sleeps))
-        // Sustained health past the reset window on the TestClock: the next
-        // crash counts as attempt 1 again (attempt 2 would wait 1.6s–2.4s).
+        // The next crash counts as attempt 1 again; attempt 2 would wait 1.6–2.4 s.
         yield* TestClock.adjust(RESPAWN_BACKOFF_RESET_AFTER_MS + 1)
         const delay = yield* crashAndAwaitBackoff(fake.workers[1]!, delays, sleeps)
         expect(delay).toBeLessThanOrEqual(nominalRespawnDelay(1) * 1.2)
@@ -1599,18 +1558,16 @@ describe('DbWorkerContext cadence jitter (Wave 7 §4.4)', () => {
         })
       await workerContext.dispatch('cadence:set', ['30s'])
       await vi.advanceTimersByTimeAsync(300_000)
-      // Every repeat gap is one independent jittered draw in [24s, 36s]
-      // (`Date` is real-walled under these fake timers, so gaps only —
-      // absolute first-tick exactness is the pre-existing timing test's job).
+      // Each gap is one jittered draw in [24 s, 36 s]. `Date` stays real under these fake timers,
+      // so only gaps can be checked.
       expect(tickTimes.length).toBeGreaterThan(1)
       for (let i = 1; i < tickTimes.length; i++) {
         const gap = tickTimes[i]! - tickTimes[i - 1]!
         expect(gap).toBeGreaterThanOrEqual(24_000)
         expect(gap).toBeLessThanOrEqual(36_000)
       }
-      // Closed-loop nominal rate: ~10 ticks per 300s (renewal std < 0.4, so
-      // [8, 12] is wide). `fixed+jittered` fails this (catch-up ticks ≈ 22);
-      // `spaced+jittered` holds it — the carrier verdict in `context.ts`.
+      // About 10 ticks per 300 s. A `fixed` schedule with jitter would give about 22 because of its
+      // catch-up ticks.
       expect(tickTimes.length).toBeGreaterThanOrEqual(8)
       expect(tickTimes.length).toBeLessThanOrEqual(12)
       expect(triggerScan.mock.calls.length).toBe(tickTimes.length)

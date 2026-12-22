@@ -17,7 +17,6 @@ const decodeSwitchBranchRequest = Schema.decodeUnknownEffect(switchBranchRequest
 
 const DEFAULT_BRANCH_NAMES = ['main', 'master', 'trunk', 'develop']
 
-/** Normalizes Windows separators and case so a worktree path can be compared with the inspected checkout. */
 const samePath = (left: string, right: string) => {
   const normalize = (value: string) =>
     process.platform === 'win32' ? value.replaceAll('\\', '/').toLowerCase() : value.replace(/\/+$/, '')

@@ -28,7 +28,7 @@ import { type ActionOutcome, useAction } from './harness-pane-hooks'
 import { SettingsSection } from './settings-row'
 import type { HarnessDiscoveredModels } from './use-settings-store'
 
-/** What the section says for each discovery state; `custom` is the sentence about custom models, if they apply. */
+/** `custom` is the sentence about custom models, if they apply. */
 function stateMessage(state: HarnessDiscoveredModels['state'], custom: string): string | null {
   switch (state) {
     case 'loading':
@@ -42,7 +42,7 @@ function stateMessage(state: HarnessDiscoveredModels['state'], custom: string): 
   }
 }
 
-/** Whether the Harness can list models at all: a disabled or missing one has no connection, which is not an error. */
+/** A disabled or missing Harness has no connection, which is not an error. */
 export type ModelsAvailability = 'available' | 'disabled' | 'not-installed'
 
 interface Props {
@@ -57,11 +57,10 @@ interface Props {
     readonly order: readonly string[]
   }) => Promise<ActionOutcome>
   readonly onSaveCustomModels: (next: readonly HarnessCustomModel[]) => Promise<ActionOutcome>
-  /** False for a driver that takes no custom model slugs (Antigravity): the Add model control and its note go away. */
+  /** False for a driver that takes no custom slugs (Antigravity). */
   readonly allowCustomModels?: boolean
 }
 
-/** Models the picker offers for this Harness: live discovery plus the user's favourites, order, hidden and custom ones. */
 export function HarnessModelsSection({
   kind,
   harnessName,

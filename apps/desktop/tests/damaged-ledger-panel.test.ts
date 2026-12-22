@@ -85,7 +85,7 @@ describe('DamagedLedgerState', () => {
       expect(html).toContain(filename)
       expect(html).toContain('Rebuild from sessions')
       expect(html).toContain('Open folder')
-      // The confirmation (with the ledger-only data warning) opens on demand.
+      // The confirmation opens on demand.
       expect(html).not.toContain(LEDGER_REBUILD_WARNING)
       expect(state({ ...damaged, reason: 'rebuild-failed' }, { rebuildError: 'The rebuild failed.' })).toContain(
         'The rebuild failed.',

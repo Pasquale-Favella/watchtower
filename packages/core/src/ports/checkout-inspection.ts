@@ -22,7 +22,7 @@ export class CheckoutInspectionError extends Schema.TaggedError<CheckoutInspecti
     'conflict',
     'failed',
   ]),
-  /** Diagnostic text for the operational log only. RPC handlers replace it with fixed messages. */
+  /** For the operational log only: RPC handlers replace it with fixed messages. */
   message: Schema.String,
 }) {}
 
@@ -45,7 +45,7 @@ export interface CheckoutWriteFileRequest extends CheckoutReadOptions {
   readonly expectedContent: string
 }
 
-/** Review and text editing of one checkout. `root` is the canonical checkout path chosen by the caller. */
+/** `root` is the canonical checkout path chosen by the caller. */
 export class CheckoutInspection extends Context.Service<
   CheckoutInspection,
   {

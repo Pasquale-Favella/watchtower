@@ -27,7 +27,7 @@ export const promptAttachmentSchema = Schema.Struct({
   ),
   source: Schema.Literals(['file', 'reference', 'skill', 'command']),
   annotation: Schema.optional(promptAnnotationSchema),
-  /** Captured invocation name for checkout-local aliases and nested commands. */
+  /** The captured invocation name of checkout-local aliases and nested commands. */
   token: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512))),
 })
 export const promptAttachmentsSchema = Schema.Array(promptAttachmentSchema).check(

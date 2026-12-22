@@ -20,8 +20,9 @@ const hasGitEntry = (directory: string) =>
     () => false,
   )
 
-/** Lists a directory's immediate subfolders, sorted; a missing or unreadable directory lists as empty.
- * `isRepository` only checks for a `.git` entry, a hint for the add action rather than checkout identity.
+/**
+ * A missing or unreadable directory lists as empty. `isRepository` only checks for a `.git` entry:
+ * a hint, not checkout identity.
  */
 export async function browseDirectories(directoryPath: string, home = homedir()): Promise<WorkspaceDirectoryListing> {
   const parentPath = resolve(expandHome(directoryPath, home))

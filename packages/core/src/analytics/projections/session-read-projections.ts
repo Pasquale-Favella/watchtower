@@ -2,7 +2,7 @@ import { modelAliasRowSchema, priceOverrideRowSchema } from '@watchtower/shared/
 import * as Schema from 'effect/Schema'
 import * as SchemaGetter from 'effect/SchemaGetter'
 
-// Match the canonical ledger codecs' Number coercion for SQLite numeric columns.
+// Same Number coercion as the ledger row codecs.
 export const finiteNumber = Schema.Unknown.pipe(
   Schema.decodeTo(Schema.Number.pipe(Schema.check(Schema.isFinite())), {
     decode: SchemaGetter.transform((value: unknown) => (typeof value === 'symbol' ? Number.NaN : Number(value))),
@@ -23,7 +23,6 @@ export const sessionProjectFields = {
   sourceProvider: Schema.String,
 }
 
-/** Narrow session facts used by project and session-list calculations. */
 export const sessionSummarySessionSchema = Schema.Struct({
   ...sessionProjectFields,
   title: nullableString,
@@ -39,7 +38,7 @@ export const sessionSummaryTurnSchema = Schema.Struct({
 })
 export type SessionSummaryTurn = Schema.Schema.Type<typeof sessionSummaryTurnSchema>
 
-/** Billing inputs are kept raw so current aliases/overrides/catalogue price the row at query time. */
+/** Kept raw so current aliases, overrides and rates price them at query time. */
 export const sessionSummaryCallFields = {
   sourceId: finiteNumber,
   sessionId: Schema.String,

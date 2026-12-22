@@ -18,7 +18,7 @@ import { AppConfig } from '../src/config/app-config.js'
 
 const encode = (text: string) => new TextEncoder().encode(text)
 
-/** A recorder writing into memory, with a clock that advances 5 ms per frame. */
+/** The clock advances 5 ms per frame. */
 function memoryRecorder() {
   const lines: string[] = []
   let time = 0

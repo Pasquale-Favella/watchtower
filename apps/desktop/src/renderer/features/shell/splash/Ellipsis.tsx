@@ -1,6 +1,5 @@
 import { motionClass } from '@/renderer/platform/lib/motion'
 
-/** Three dots that breathe in sequence after the status text. */
 export function Ellipsis() {
   return (
     <span aria-hidden className="ml-px inline-flex gap-px">

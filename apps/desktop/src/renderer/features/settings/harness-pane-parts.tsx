@@ -42,7 +42,6 @@ export function ToneDot({ tone, className }: { readonly tone: HarnessTone; reado
   )
 }
 
-/** The driver glyph with a small badge in the instance's accent colour (when it has one). */
 export function InstanceIcon({
   driver,
   accentColor,
@@ -69,7 +68,6 @@ export function InstanceIcon({
   )
 }
 
-/** Text that may name an email address: the address is masked until the user asks to see it. */
 export function MaskedEmailText({ text, className }: { readonly text: string; readonly className?: string }) {
   const [revealed, setRevealed] = useState(false)
   const email = splitAuthEmail(text)
@@ -93,7 +91,6 @@ export function MaskedEmailText({ text, className }: { readonly text: string; re
   )
 }
 
-/** An icon button that asks in a dialog before it runs a destructive or hard-to-undo action. */
 export function ConfirmIconButton({
   icon,
   label,
@@ -105,7 +102,6 @@ export function ConfirmIconButton({
   onConfirm,
 }: {
   readonly icon: ReactNode
-  /** Accessible name and tooltip of the button. */
   readonly label: string
   readonly title: string
   readonly description: string
@@ -156,7 +152,6 @@ export function ConfirmIconButton({
   )
 }
 
-/** A read-only label and value row of a settings card. */
 export function InfoRow({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
     <div className="flex items-start justify-between gap-4 px-3 py-2">
@@ -175,7 +170,7 @@ export function InlineError({ message }: { readonly message: string | null }) {
   )
 }
 
-/** Text input that edits a local draft and saves on blur or Enter; Escape reverts. */
+/** Saves on blur or Enter; Escape reverts. */
 export function DraftInput({
   id,
   value,
@@ -196,8 +191,8 @@ export function DraftInput({
   readonly className?: string | undefined
 }) {
   const [draft, setDraft] = useDraft(value)
-  // The draft last handed to onCommit during this focus. Enter commits and then the blur it causes would repeat the
-  // same save, because the saved value only follows once the first save returned.
+  // Enter commits, then its blur would repeat the same save, because the saved value only follows once the first save
+  // returned.
   const committed = useRef<string | null>(null)
   const commit = (force: boolean) => {
     if (draft === value || (!force && committed.current === draft)) return
@@ -235,7 +230,7 @@ export function DraftInput({
   )
 }
 
-/** A multi-line draft that saves on blur; used for launch arguments, one per line. Escape reverts. */
+/** Saves on blur; Escape reverts. */
 export function DraftTextarea({
   id,
   value,

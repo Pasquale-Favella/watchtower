@@ -18,8 +18,7 @@ export const pullRequestRowSchema = Schema.Struct({
   firstStarted: writable(Schema.String),
   lastEnded: writable(Schema.String),
   models: writable(mutableArray(Schema.String)),
-  /** Per-model raw feeders for Alias-merged models (`models` holds the merged
-   * identity). Present only when a merge happened. */
+  /** Raw model ids per merged model; present only when an Alias merge happened. */
   modelProvenance: writable(Schema.optional(Schema.Record(Schema.String, mutableArray(Schema.String)))),
   categories: writable(Schema.optional(mutableArray(pullRequestCategorySchema))),
 })

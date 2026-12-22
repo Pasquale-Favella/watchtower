@@ -506,7 +506,8 @@ describe('main lifecycle RPC hub', () => {
         const head = (categories?: Parameters<typeof hub.events>[1]) =>
           Stream.runHead(hub.events('app', categories, 'versions')).pipe(Effect.map(Option.getOrThrow))
         const beforeDetection = yield* head()
-        // Detection settled before this window subscribed: no further HarnessesChanged will reach it.
+        // Detection settled before this window subscribed, so no further HarnessesChanged will
+        // reach it.
         yield* hub.publish({ _tag: 'HarnessesChanged', rows: harnesses })
         return { beforeDetection, afterDetection: yield* head(), withoutHarnesses: yield* head(['store']) }
       }).pipe(

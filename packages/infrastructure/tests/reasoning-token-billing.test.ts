@@ -15,47 +15,29 @@ import { buildFixtureCachedCall } from './fixtures/cached-file.js'
 import { providerParserIterator } from './fixtures/provider-effects.js'
 import { appConfigWithPaths } from './support/app-config.js'
 
-// Reasoning is billed once, not twice (pricing-input correctness).
-//
-// The usage contracts split into two families. Anthropic and OpenAI report a
-// reasoning count that is a BREAKDOWN of the output count — the reasoning
-// tokens are already inside `outputTokens`/`completion_tokens` — so adding
-// `reasoningTokens` on top bills them a second time. Gemini-shaped providers
-// (`thoughtsTokenCount`, Hermes' `reasoning_tokens`, anything this app
-// estimates from characters) report a genuinely separate counter, and the fold
-// is correct there.
-//
-// `billableOutputTokens` is the single answer to that question, so the numbers
-// below are hand-written expectations from the contracts, not values
-// recomputed by the code under test.
+// Anthropic and OpenAI report reasoning as a breakdown of the output count, so adding it would bill twice.
+// Gemini-shaped providers (`thoughtsTokenCount`, Hermes) report a separate counter that must be added.
 
 describe('billableOutputTokens', () => {
   it('returns output alone for a provider whose output already includes reasoning', () => {
-    // claude: Anthropic bills thinking as output.
     expect(billableOutputTokens('claude', 500, 200)).toBe(500)
-    // codex + copilot: the OpenAI subset contract.
     expect(billableOutputTokens('codex', 246098, 115614)).toBe(246098)
     expect(billableOutputTokens('copilot', 300, 120)).toBe(300)
   })
 
   it('returns the sum for a provider whose reasoning sits outside its output', () => {
-    // gemini, hermes, qwen, kiro, cursor-agent, droid, antigravity, mux,
-    // open-design, lingtai-tui and the OpenCode-family stores all report a
-    // separate counter, so the fold is what makes them whole.
     expect(billableOutputTokens('gemini', 100, 40)).toBe(140)
     expect(billableOutputTokens('hermes', 100, 40)).toBe(140)
     expect(billableOutputTokens('opencode', 100, 40)).toBe(140)
   })
 
   it('treats an unknown provider as output-exclusive, so no reported reasoning is dropped', () => {
-    // A provider added later with no entry here keeps today's behavior rather
-    // than silently losing its reasoning tokens from the bill.
+    // An unlisted provider must not silently lose its reasoning tokens from the bill.
     expect(billableOutputTokens('a-provider-that-does-not-exist-yet', 100, 40)).toBe(140)
   })
 
   it('is total over the non-finite and negative counts calculateCost already clamps', () => {
-    // The helper adds no arithmetic of its own; calculateCost's per-operand
-    // clamp (ADR 0010) is the single place negatives/NaN/Infinity price to 0.
+    // calculateCost's per-operand clamp is the single place where bad counts price to 0 (ADR 0010).
     expect(billableOutputTokens('claude', -5, -5)).toBe(-5)
     expect(billableOutputTokens('gemini', Number.NaN, 1)).toBeNaN()
     expect(billableOutputTokens('gemini', 10, Number.POSITIVE_INFINITY)).toBe(Number.POSITIVE_INFINITY)
@@ -67,9 +49,8 @@ describe('billableOutputTokens', () => {
 
 describe('OUTPUT_INCLUSIVE_REASONING_PROVIDERS', () => {
   it('refuses runtime mutation so a later change cannot reprice history in place', () => {
-    // `Object.freeze` alone does not seal a Set (its contents live in an
-    // internal slot, not own properties), so the set overrides the mutators.
-    // `ReadonlySet` blocks it at compile time; this proves it at runtime.
+    // `Object.freeze` does not seal a Set, because its contents live in an internal slot, so the mutators are
+    // overridden.
     expect(() => (OUTPUT_INCLUSIVE_REASONING_PROVIDERS as Set<string>).add('a-new-provider')).toThrow(TypeError)
     expect(() => (OUTPUT_INCLUSIVE_REASONING_PROVIDERS as Set<string>).delete('claude')).toThrow(TypeError)
     expect(() => (OUTPUT_INCLUSIVE_REASONING_PROVIDERS as Set<string>).clear()).toThrow(TypeError)
@@ -84,11 +65,9 @@ describe('OUTPUT_INCLUSIVE_REASONING_PROVIDERS', () => {
 describe('codex through the real parser path', () => {
   it('bills the reported output alone instead of output + reasoning', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'tr-reasoning-codex-'))
-    // The Codex result cache and the pricing cache go to a temp dir, never the real one.
     const config = appConfigWithPaths({ cacheDir: mkdtempSync(join(tmpdir(), 'tr-reasoning-cache-')) })
     const filePath = join(dir, 'rollout-2026-07-20.jsonl')
-    // A Codex rollout `token_count` event in the OpenAI shape: 30 output tokens
-    // of which 10 are reasoning, so the two are nested, not additive.
+    // OpenAI shape: 30 output tokens, 10 of which are reasoning.
     const lines = [
       {
         type: 'session_meta',
@@ -131,20 +110,16 @@ describe('codex through the real parser path', () => {
 
     expect(calls).toHaveLength(1)
     const call = calls[0]!
-    // Token extraction is untouched: both counters are reported as observed.
     expect(call.outputTokens).toBe(30)
     expect(call.reasoningTokens).toBe(10)
 
-    // The billed output is 30, not 40. `gpt-5` prices output at 1e-5/token, so
-    // the 10 double-counted tokens are the whole 0.0001 gap.
+    // `gpt-5` output costs 1e-5 per token, so double-counting 10 tokens would add 0.0001.
     const billed = billableOutputTokens('codex', call.outputTokens, call.reasoningTokens)
     expect(billed).toBe(30)
     expect(call.costUSD).toBeCloseTo(calculateCost('gpt-5', 60, 30, 0, 0, 0), 12)
     expect(call.costUSD).not.toBeCloseTo(calculateCost('gpt-5', 60, 40, 0, 0, 0), 12)
 
-    // And the same answer survives the cache round-trip, where the parser
-    // re-derives cost from the cached counters (the seam the old
-    // `provider === 'claude'` ternary guarded).
+    // The parser re-derives the cost from the cached counters here.
     const turn = {
       timestamp: '2026-07-20T10:00:02.000Z',
       sessionId: 'sess-reasoning',
@@ -180,14 +155,13 @@ describe('refactor regression: a non-set provider still gets the fold', () => {
       timestamp: '2026-07-01T09:00:00.000Z',
       sessionId: 'sess-0',
       userMessage: 'Refactor the auth module',
-      // The shared fixture: opencode / demo-model, output 50 + reasoning 5.
+      // opencode / demo-model, output 50 + reasoning 5.
       calls: [buildFixtureCachedCall(0)],
     }
     const classified = cachedTurnToClassified(turn, undefined, captureScanPricing())
     const call = classified.assistantCalls[0]!
 
-    // The fixture pins a recorded costUSD, so the re-derivation is bypassed;
-    // assert the fold itself, which is the contract the refactor had to keep.
+    // The fixture records a costUSD, so the re-derivation is bypassed and only the fold is asserted.
     expect(billableOutputTokens('opencode', call.usage.outputTokens, call.usage.reasoningTokens)).toBe(55)
     expect(call.usage.outputTokens).toBe(50)
     expect(call.usage.reasoningTokens).toBe(5)
@@ -202,7 +176,7 @@ describe('refactor regression: a non-set provider still gets the fold', () => {
       calls: [{ ...base, costUSD: undefined }],
     }
     const call = cachedTurnToClassified(turn, undefined, captureScanPricing()).assistantCalls[0]!
-    // demo-model output 50 + reasoning 5 = 55 billed output tokens.
+    // Output 50 + reasoning 5 = 55 billed tokens.
     expect(call.costUSD).toBeCloseTo(calculateCost('demo-model', 100, 55, 0, 20, 0), 12)
   })
 })

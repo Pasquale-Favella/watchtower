@@ -9,7 +9,7 @@ import type { HarnessMaintenanceSpec } from '../harnesses/types.js'
 import type { MaintenanceHost } from './host.js'
 import { type LatestLookup, pathsFor } from './installation.js'
 
-/** Release channels of native installers, whose updaters have no check mode (ADR 0048 §4). */
+/** Native updaters have no check mode, so their release channels are read directly (ADR 0048). */
 
 const CLAUDE_RELEASES = 'https://downloads.claude.ai/claude-code-releases'
 const CODEX_CHANNEL = 'https://releases.openai.com/codex/channels/latest'
@@ -21,8 +21,10 @@ const decodeClaudeSettings = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ autoUpdatesChannel: Schema.optional(Schema.Literals(['latest', 'stable'])) })),
 )
 
-/** The channel `claude update` follows: the user's settings, then managed settings and their drop-ins; the last file
- *  that names one wins. The updater inherits Watchtower's environment, so CLAUDE_CONFIG_DIR is read from it. */
+/**
+ * The channel `claude update` follows: the user's settings, then managed settings and their drop-ins; the last file
+ * that names one wins. The updater inherits Watchtower's environment, so CLAUDE_CONFIG_DIR is read from it.
+ */
 export function claudeUpdateChannel(host: MaintenanceHost): 'latest' | 'stable' {
   const path = pathsFor(host)
   const managed =
@@ -47,7 +49,6 @@ export function claudeUpdateChannel(host: MaintenanceHost): 'latest' | 'stable' 
   return channels.findLast(channel => channel !== undefined) ?? 'latest'
 }
 
-/** Who names the latest version of a native installation. */
 export function nativeLatestLookup(spec: HarnessMaintenanceSpec, host: MaintenanceHost): LatestLookup {
   switch (spec.nativeLatest) {
     case 'claude-channel':
@@ -70,7 +71,7 @@ export function parseRelease(body: string, format: ReleaseFormat): string | null
   return /^rust-v(\d+\.\d+\.\d+)$/.exec(release?.tag_name ?? '')?.[1] ?? null
 }
 
-/** A plain GET that says nothing about the user: no trace headers, and no redirect to another host. */
+/** Must say nothing about the user: no trace headers, and no redirect to another host. */
 export const fetchRelease = Effect.fn('fetchRelease')(function* (url: string, format: ReleaseFormat) {
   const http = yield* HttpClient.HttpClient
   return yield* http.get(url).pipe(

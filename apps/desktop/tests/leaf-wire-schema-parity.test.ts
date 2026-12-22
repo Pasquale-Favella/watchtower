@@ -149,11 +149,10 @@ describe('leaf wire schemas retain the prior decoded contract', () => {
       { input: { ok: true, path: '/tmp/export' }, output: { ok: true, path: '/tmp/export' } },
       { input: { ok: false, error: 'denied' }, output: { ok: false, error: 'denied' } },
       { input: { ok: false, cancelled: true }, output: { ok: false, cancelled: true } },
-      // The union strips keys that are not part of the matched variant:
+      // The union strips keys that are not part of the matched variant.
       { input: { ok: true, path: '/tmp/export', error: 'retained' }, output: { ok: true, path: '/tmp/export' } },
       { input: { ok: false, error: 'denied', extra: true }, output: { ok: false, error: 'denied' } },
-      // A pathless success is a wire error — it used to render as
-      // "Exported to undefined." in the pane:
+      // A pathless success would render as "Exported to undefined.".
       { input: { ok: true }, rejects: true },
       { input: { ok: true, path: undefined }, rejects: true },
       { input: { ok: false }, rejects: true },

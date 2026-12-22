@@ -21,7 +21,7 @@ interface QueuedDirectoryLoad {
   readonly reject: (error: unknown) => void
 }
 
-/** Expanding a large tree never starts every filesystem request at once. */
+/** Keeps the expansion of a large tree from starting every filesystem request at once. */
 export class DirectoryLoadQueue {
   private readonly waiting: QueuedDirectoryLoad[] = []
   private active = 0
@@ -113,7 +113,7 @@ interface DirectoryTreeState {
   readonly listings: DirectoryCache
   readonly requests: DirectoryRequestCoordinator
   readonly queue: DirectoryLoadQueue
-  /** The targets an explorer shows, by their JSON: a checkout refresh rereads what each of them has cached. */
+  /** Keyed by the target as JSON; a checkout refresh rereads what each of them has cached. */
   readonly shown: Map<string, DirectoryTarget>
 }
 
@@ -196,7 +196,6 @@ function reachableListings(listings: ReadonlyMap<string, DirectoryListing>, root
   return reachable
 }
 
-/** One explorer's tree: a checkout and the folder it is rooted at. */
 export interface DirectoryTarget {
   readonly projectId: CheckoutScope['projectId']
   readonly checkoutId: NonNullable<CheckoutScope['checkoutId']> | null
@@ -214,25 +213,19 @@ function targetScope(target: DirectoryTarget): CheckoutScope {
   return { projectId: target.projectId, ...(target.checkoutId ? { checkoutId: target.checkoutId } : {}) }
 }
 
-/** Reads one folder of a checkout. */
 export type DirectoryRead = (
   registry: AtomRegistry.AtomRegistry,
   request: ListEntriesRequest,
 ) => Promise<DirectoryListing>
 
-/**
- * The directory tree atoms of one runtime: the shared listing cache per checkout, each target's read status, and the
- * atoms an explorer mounts. `read` lists one folder; `factory` carries the Reactivity a checkout refresh goes through.
- */
+/** `factory` carries the Reactivity a checkout refresh goes through. */
 export function createDirectoryTreeAtoms(factory: Atom.RuntimeFactory, read: DirectoryRead) {
   const directoryTreeStateAtom = Atom.family(createDirectoryTreeStateAtom)
 
-  /** Reads in flight and the last failure for one target. It starts over once no explorer shows the target. */
   const directoryStatusAtom = Atom.family<DirectoryTarget, Atom.Writable<DirectoryStatus>>(() =>
     Atom.make<DirectoryStatus>(IDLE_STATUS),
   )
 
-  /** Reads one folder into the shared cache unless it is cached or already being read; `force` reads it again. */
   function loadDirectory(
     registry: AtomRegistry.AtomRegistry,
     target: DirectoryTarget,
@@ -271,7 +264,7 @@ export function createDirectoryTreeAtoms(factory: Atom.RuntimeFactory, read: Dir
     return request
   }
 
-  /** Reads every cached folder reachable from the root again, and the root itself when it is not cached. */
+  /** Reads the root even when it is not cached. */
   function refreshDirectories(
     registry: AtomRegistry.AtomRegistry,
     target: DirectoryTarget,
@@ -284,7 +277,6 @@ export function createDirectoryTreeAtoms(factory: Atom.RuntimeFactory, read: Dir
     if (!listings.has(target.root)) void loadDirectory(registry, target, target.root, true, generation)
   }
 
-  /** While mounted, reads the target's root folder whenever the cache does not hold it. */
   const rootListingAtom = Atom.family((target: DirectoryTarget) =>
     Atom.readable(get => {
       const { listings } = get(directoryTreeStateAtom(directoryScopeKey(targetScope(target))))
@@ -293,7 +285,6 @@ export function createDirectoryTreeAtoms(factory: Atom.RuntimeFactory, read: Dir
     }),
   )
 
-  /** While mounted, lists the target among the shown ones of its checkout. */
   const shownTargetAtom = Atom.family((target: DirectoryTarget) =>
     Atom.readable(get => {
       const { shown } = get.once(directoryTreeStateAtom(directoryScopeKey(targetScope(target))))
@@ -305,9 +296,8 @@ export function createDirectoryTreeAtoms(factory: Atom.RuntimeFactory, read: Dir
   )
 
   /**
-   * While mounted, each refresh of the checkout (its key or the shared key) rereads what every shown target has
-   * cached, as one generation, so explorers of the same checkout share the reads. Mounting refreshes nothing: a tree
-   * shown for the first time keeps its cached folders.
+   * Each refresh is one generation, so explorers of the same checkout share the reads. Mounting refreshes nothing: a
+   * tree shown for the first time keeps its cached folders.
    */
   const checkoutDirectoryRefreshAtom = Atom.family((checkoutKey: string) =>
     factory.withReactivity([CHECKOUT_INSPECTION_KEY, checkoutKey])(
@@ -345,7 +335,6 @@ const {
   runWorkspaceOperation(registry, checkoutListEntriesAtom, request),
 )
 
-/** Lazy listings retain loaded folders and refresh them without blanking the explorer. */
 export function useDirectoryTree(scope: CheckoutScope, root: string) {
   const registry = useContext(RegistryContext)
   const target: DirectoryTarget = { projectId: scope.projectId, checkoutId: scope.checkoutId ?? null, root }

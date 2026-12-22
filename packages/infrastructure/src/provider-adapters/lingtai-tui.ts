@@ -386,7 +386,7 @@ function createParser(source: SessionSource, context?: ProviderScanContext): Ses
               const totalTokens = inputTotal + outputTokens + reasoningTokens + cachedInputTokens
               if (totalTokens === 0) return Result.fail(undefined)
 
-              // LingTai stores cached usage inside its input total.
+              // LingTai includes cached tokens in its input total.
               const inputTokens = Math.max(0, inputTotal - cachedInputTokens)
               const model = stringField(entry, 'model') ?? fallbackModel
               const endpoint = stringField(entry, 'endpoint') ?? fallbackEndpoint

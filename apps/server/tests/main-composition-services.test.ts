@@ -21,7 +21,6 @@ import { WorktreeCheckouts } from '../src/workspace/worktree-checkouts.js'
 const harnessesChanged: LifecycleTopicEvent = { _tag: 'HarnessesChanged', rows: [] }
 const configChanged: LifecycleTopicEvent = { _tag: 'ConfigChanged' }
 
-/** A hub that records what the relay hands it. */
 const recordingHub = (seen: Queue.Queue<string>) =>
   Layer.mock(LifecycleHub)({
     publish: event => Queue.offer(seen, event._tag).pipe(Effect.asVoid),

@@ -58,7 +58,7 @@ export const workspaceStoreErrorCodeSchema = Schema.Literals([
 ])
 export type WorkspaceStoreErrorCode = Schema.Schema.Type<typeof workspaceStoreErrorCodeSchema>
 
-/** The fixed message of a `database-damaged` store error. The file and the recovery steps travel separately. */
+/** The file and the recovery steps travel separately. */
 export const WORKSPACE_DATABASE_DAMAGED = 'The workspace database is damaged and cannot be opened.'
 
 export const AGENT_RUN_BLOCKS_GIT_INITIALIZATION = 'Wait for the agent to finish before initializing Git.'
@@ -123,7 +123,7 @@ export const taskMutationReceiptSchema = Schema.Struct({
 export type TaskMutationReceipt = Schema.Schema.Type<typeof taskMutationReceiptSchema>
 
 const projectRegistrationCommandSchema = Schema.Struct({
-  // Optional only for existing internal callers; renderer commands always provide an ID.
+  // Optional only for internal callers; renderer commands always set it.
   commandId: Schema.optional(text),
   project: Schema.Struct({
     id: projectIdSchema,
@@ -155,7 +155,7 @@ export type InitializeProjectGitRequest = typeof initializeProjectGitRequestSche
 
 export const convertDirectoryProjectCommandSchema = Schema.TaggedStruct('ConvertDirectoryProject', {
   ...initializeProjectGitRequestSchema.fields,
-  // Without Git metadata, only look up the durable receipt for this intent.
+  // Absent means only look up the receipt of this command.
   repository: Schema.optional(
     Schema.Struct({
       checkoutId: workspaceCheckoutIdSchema,
@@ -168,13 +168,12 @@ export const convertDirectoryProjectCommandSchema = Schema.TaggedStruct('Convert
 })
 export type ConvertDirectoryProjectCommand = typeof convertDirectoryProjectCommandSchema.Type
 
-// Both operations use the existing project registration exchange with the SQLite worker.
 export const registerProjectCommandSchema = Schema.Union([
   projectRegistrationCommandSchema,
   convertDirectoryProjectCommandSchema,
 ])
 
-/** Registers an additional checkout. The main checkout is registered with its Project. */
+/** For additional checkouts; the main one is registered with its Project. */
 export const registerCheckoutCommandSchema = Schema.Struct({
   commandId: text,
   checkout: Schema.Struct({
@@ -209,7 +208,7 @@ export const createTaskCommandSchema = Schema.Struct({
     title: text,
     description: Schema.String,
     createdAt: timestamp,
-    /** A side chat Task is hidden from Task listings and is owned by its parent Conversation. */
+    /** Hidden from Task listings and owned by the parent Conversation. */
     sideChat: Schema.optional(
       Schema.Struct({
         parentTaskId: taskIdSchema,
@@ -221,12 +220,12 @@ export const createTaskCommandSchema = Schema.Struct({
     id: conversationIdSchema,
     title: optionalText,
     createdAt: timestamp,
-    /** Set by side-chat creation to keep the parent's checkout binding. */
+    /** Keeps the parent's checkout binding for a side chat. */
     inheritedCheckoutId: Schema.optional(workspaceCheckoutIdSchema),
   }),
   /**
-   * Set when another chat's agent opens this chat (`chat_open`). The store records the link in the same transaction,
-   * after checking that the opening Run is live and still within the limits.
+   * The store checks that the opening Run is live and within the limits, and records the link in
+   * the same transaction.
    */
   openedBy: Schema.optional(
     Schema.Struct({
@@ -269,8 +268,8 @@ export const settleDelegationCommandSchema = Schema.Struct({
   resultTruncated: Schema.Boolean,
   occurredAt: timestamp,
   /**
-   * The wake this settlement owes, decided by the caller under the Delegation lock. `pending` also enqueues the
-   * `delegation.wake` outbox effect in the same transaction. A Delegation already `disposed` stays disposed.
+   * Decided by the caller under the Delegation lock. `pending` also enqueues the outbox effect in
+   * the same transaction; a `disposed` Delegation stays disposed.
    */
   wakeState: Schema.optional(Schema.Literals(['pending', 'disposed'])),
 })
@@ -290,7 +289,6 @@ export const setDelegationPendingRequestCommandSchema = Schema.Struct({
   occurredAt: timestamp,
 })
 export type SetDelegationPendingRequestCommand = Schema.Schema.Type<typeof setDelegationPendingRequestCommandSchema>
-/** Re-opens a settled Delegation for a follow-up Run that the parent asked for. */
 export const reopenDelegationCommandSchema = Schema.Struct({
   commandId: text,
   delegationId: delegationIdSchema,
@@ -332,14 +330,14 @@ export const beginRunCommandSchema = Schema.Struct({
   modelId: Schema.optional(Schema.NullOr(Schema.String)),
   modeId: Schema.optional(Schema.NullOr(Schema.String)),
   configValues: Schema.optional(agentConfigValuesSchema),
-  /** Absent means the store applies the fail-safe default; the persisted intent is always explicit. */
+  /** Absent means the store applies the fail-safe default and persists it explicitly. */
   accessMode: Schema.optional(agentAccessModeSchema),
   nativeSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   retryOfRunId: Schema.optional(Schema.NullOr(agentRunIdSchema)),
-  /** Message origin recorded on the user message of this Run. A delegation wake or a delegated child's first message. */
+  /** Recorded on this Run's user message. */
   origin: Schema.optional(Schema.Literals(['user', 'delegation', 'chat'])),
   delegationId: Schema.optional(delegationIdSchema),
-  /** The chat whose agent sent this message; present exactly when the origin is `chat`. */
+  /** Present exactly when the origin is `chat`. */
   chatSender: Schema.optional(chatMessageSenderSchema),
 })
 export type BeginRunCommand = Schema.Schema.Type<typeof beginRunCommandSchema>
@@ -371,7 +369,7 @@ export const dispatchClaimSchema = Schema.Struct({
   conversationId: conversationIdSchema,
   ownerEpoch: workerEpochSchema,
   provisionalAgentSessionId: text,
-  /** Existing durable identity when resuming an already bound native session. */
+  /** Set when resuming a native session that is already bound. */
   agentSessionId: Schema.optional(agentSessionIdSchema),
   driverId: text,
   connectionId: text,
@@ -462,7 +460,7 @@ export const recordSteerCommandSchema = Schema.Struct({
   expectedNativeTurnId: Schema.optional(text),
   message: text,
   attachments: Schema.optional(promptAttachmentsSchema),
-  /** The chat whose agent sent this steer. The timeline shows such a steer as that chat's message. */
+  /** The timeline shows such a steer as that chat's message. */
   chatSender: Schema.optional(chatMessageSenderSchema),
 })
 export type RecordSteerCommand = Schema.Schema.Type<typeof recordSteerCommandSchema>
@@ -493,7 +491,7 @@ export const enqueueFollowUpCommandSchema = Schema.Struct({
   accessMode: beginRunCommandSchema.fields.accessMode,
   origin: Schema.optional(Schema.Literals(['user', 'delegation', 'chat'])),
   delegationId: Schema.optional(delegationIdSchema),
-  /** The chat whose agent sent this message; present exactly when the origin is `chat`. */
+  /** Present exactly when the origin is `chat`. */
   chatSender: Schema.optional(chatMessageSenderSchema),
 })
 export type EnqueueFollowUpCommand = Schema.Schema.Type<typeof enqueueFollowUpCommandSchema>
@@ -552,7 +550,7 @@ export const workspaceTaskPageOptionsSchema = Schema.Struct({
 })
 export type WorkspaceTaskPageOptions = Schema.Schema.Type<typeof workspaceTaskPageOptionsSchema>
 export const workspaceCheckoutPageOptionsSchema = Schema.Struct({
-  /** Fetches the named checkout alongside the main checkout, without paging. */
+  /** Returned with the main checkout, without paging. */
   checkoutId: Schema.optional(workspaceCheckoutIdSchema),
   scratchConversationId: Schema.optional(conversationIdSchema),
   afterCheckoutId: Schema.optional(text),
@@ -797,11 +795,10 @@ export const workspaceTaskDetailSchema = Schema.Struct({
   conversations: Schema.Array(workspaceConversationReadSchema),
   totalConversations: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   nextAfterConversationId: Schema.NullOr(conversationIdSchema),
-  /** The Delegation that started this Task, so a child can open its parent without a list query. */
+  /** Lets a child open its parent without a list query. */
   delegatedFrom: Schema.optional(workspaceTaskRuntimeSummarySchema.fields.delegatedFrom),
-  /** The chat whose agent opened this one with `chat_open`, when one did. */
   openedFrom: Schema.optional(Schema.NullOr(chatOpenerSchema)),
-  /** Chats this one's agent opened, newest first, at most `OPENED_CHATS_LISTED_MAX`. */
+  /** Newest first, at most `OPENED_CHATS_LISTED_MAX`. */
   openedChats: Schema.optional(Schema.Array(openedChatSchema)),
 })
 export type WorkspaceTaskDetail = Schema.Schema.Type<typeof workspaceTaskDetailSchema>
@@ -923,14 +920,13 @@ export type WorkspaceRunContext = Schema.Schema.Type<typeof workspaceRunContextS
 export const conversationHandoffDataSchema = Schema.Struct({
   sourceRunId: agentRunIdSchema,
   sourceConnectionId: text,
-  /** Absent on records written before the source was checked; `unavailable` means the connection no longer resolves. */
+  /** Absent on older records; `unavailable` means the connection no longer resolves. */
   sourceConnectionStatus: Schema.optional(Schema.Literals(['available', 'unavailable'])),
   sourceModelId: Schema.optional(Schema.NullOr(Schema.String)),
   targetConnectionId: text,
   targetModelId: Schema.optional(Schema.NullOr(Schema.String)),
   highWatermark: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   truncated: Schema.Boolean,
-  /** The character budget the handoff context was sized to, and what that budget was derived from. */
   budgetChars: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
   budgetSource: Schema.optional(Schema.Literals(['reported-context-window', 'default'])),
 })
@@ -971,7 +967,7 @@ export type WorkspaceSnapshot = Schema.Schema.Type<typeof workspaceSnapshotSchem
 export const sideChatBringBackStatusSchema = Schema.Literals(['pending', 'consumed', 'superseded', 'cancelled'])
 export type SideChatBringBackStatus = Schema.Schema.Type<typeof sideChatBringBackStatusSchema>
 
-/** One row per bring-back. At most one row per parent Conversation is `pending`. */
+/** At most one row per parent Conversation is `pending`. */
 export const sideChatBringBackRecordSchema = Schema.Struct({
   id: text,
   parentTaskId: taskIdSchema,

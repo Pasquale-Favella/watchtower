@@ -9,13 +9,13 @@ import {
 } from './workspace.js'
 
 export const SIDE_CHAT_CONTEXT_MAX_CHARS = 131072
-/** Main-thread activity after the snapshot watermark, prepended to the side chat's first Run. */
+/** Main-thread activity after the snapshot, prepended to the side chat's first Run. */
 export const SIDE_CHAT_FORK_DELTA_MAX_CHARS = 8000
 export const SIDE_CHAT_BRING_BACK_MAX_CHARS = 131072
 export const SIDE_CHAT_LINE_MAX_CHARS = 240
 
 const text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512))
-// A side chat shares its parent's checkout, so the request carries no checkout choice.
+// Carries no checkout: a side chat shares its parent's.
 export const createSideChatRequestSchema = Schema.Struct({
   commandId: Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(128)),
   parentTaskId: taskIdSchema,
@@ -43,7 +43,7 @@ export type SideChatBinding = Schema.Schema.Type<typeof sideChatBindingSchema>
 export const sideChatRecordSchema = Schema.Struct({
   binding: sideChatBindingSchema,
   context: Schema.String.check(Schema.isMaxLength(SIDE_CHAT_CONTEXT_MAX_CHARS)),
-  // Receipts written before side chats shared their parent's checkout may still carry checkoutId.
+  // Receipts written before side chats shared their parent's checkout may carry it.
   request: Schema.Struct({
     ...createSideChatRequestSchema.fields,
     checkoutId: Schema.optional(workspaceCheckoutIdSchema),
@@ -68,7 +68,7 @@ export type SideChatBringBackReceipt = Schema.Schema.Type<typeof sideChatBringBa
 
 export const sideChatDeleteRequestSchema = Schema.Struct({
   id: text,
-  /** Close-time delete: keeps the side chat when it already has Runs. */
+  /** Keeps the side chat when it already has Runs. */
   onlyIfUnused: Schema.optional(Schema.Boolean),
 })
 export type SideChatDeleteRequest = Schema.Schema.Type<typeof sideChatDeleteRequestSchema>

@@ -3,8 +3,7 @@ import { cn } from '@/renderer/platform/lib/utils'
 
 export type SegOption = { value: string; label: string }
 
-/** SegTabs — a compact segmented control over the `Tabs` primitive (`segmented` list variant) for switching a view
- * in place. Arrow keys move focus between segments (roving tab index) and Enter or Space selects one. */
+/** Arrow keys only move focus; Enter or Space selects. */
 export function SegTabs({
   options,
   value,

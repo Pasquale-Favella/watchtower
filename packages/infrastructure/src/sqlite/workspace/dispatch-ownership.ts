@@ -9,7 +9,6 @@ import { decodeJson, orInvalidData, safeError, type WorkspaceStoreContext } from
 
 const decodeProjectIdEffect = Schema.decodeEffect(projectIdSchema)
 
-// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 // Payload columns stay JSON text: they are decoded after the ownership checks, in the order the checks run.
 const ownedDispatchRow = Schema.Struct({
   taskId: Schema.String,
@@ -78,7 +77,7 @@ export function makeDispatchOwnership(ctx: WorkspaceStoreContext) {
     execute: () => sql`SELECT retired_epoch AS "retiredEpoch" FROM workspace_worker_epoch WHERE singleton = 1`,
   })
 
-  /** The highest retired worker epoch, 0 before any worker retired. Shared with `dispatch.ts`. */
+  /** 0 before any worker retired. */
   const readRetiredEpoch = () =>
     findRetiredEpoch(undefined).pipe(Effect.map(Option.match({ onNone: () => 0, onSome: row => row.retiredEpoch })))
 

@@ -49,7 +49,7 @@ export function browseLeafOf(query: string): string {
   return hasTrailingSeparator(query) ? '' : query.slice(lastSeparatorIndex(query) + 1)
 }
 
-/** The directory one level up, or null at a root. */
+/** Null at a root. */
 export function browseParentOf(directory: string): string | null {
   const parts = splitRoot(directory)
   if (parts === null || parts.segments.length === 0) return null
@@ -74,7 +74,7 @@ export function filterBrowseEntries<Entry extends BrowseEntry>(entries: readonly
   return { visible, exact }
 }
 
-/** Shell-style Tab: a single match enters the directory, several extend to their common prefix. */
+/** Shell-style: a single match enters the directory, several extend to their common prefix. */
 export function browseTabCompletion(
   visible: readonly BrowseEntry[],
   leaf: string,
@@ -98,10 +98,7 @@ export type BrowseTabAction =
   | { readonly kind: 'descend'; readonly name: string }
   | { readonly kind: 'extend'; readonly name: string }
 
-/**
- * What Tab does in the folder input: open the highlighted row, enter the single match, or extend to the common
- * prefix. `null` means there is nothing to complete, so Tab must keep its normal focus movement.
- */
+/** `null` means there is nothing to complete, so Tab must keep its normal focus movement. */
 export function browseTabAction(input: {
   readonly browsing: boolean
   readonly hasActiveRow: boolean
@@ -117,7 +114,7 @@ export function browseTabAction(input: {
   return input.hasDirectory ? { kind: 'extend', name: completion.name } : null
 }
 
-/** The absolute folder Enter adds: the listed directory, an exact match, or a new leaf under it. */
+/** The listed directory, an exact match, or a new leaf under it. */
 export function resolveBrowseTarget(query: string, parentPath: string | null, exact: BrowseEntry | null): string {
   if (exact) return exact.fullPath
   if (parentPath === null) return query.trim()
@@ -134,7 +131,7 @@ export function joinBrowsePath(directory: string, name: string): string {
   return directory.endsWith('/') || directory.endsWith('\\') ? `${directory}${name}` : `${directory}${separator}${name}`
 }
 
-/** What Enter does for the browsed target: register an existing folder, or create it first. Git is never involved. */
+/** Git is never involved. */
 export type BrowseAddAction = 'add' | 'create'
 
 export const ADD_ACTION_LABELS: Record<BrowseAddAction, string> = { add: 'Add', create: 'Create & Add' }
@@ -152,7 +149,6 @@ export function browseAddAction(
   return listing.exists ? 'add' : 'create'
 }
 
-/** The ways to add a project, in the order the source list shows them. */
 export type ProjectSourceId = 'new' | 'local' | 'git' | 'github'
 
 export function githubDescription(readiness: RemoteSourceReadiness['github'] | null): string {
@@ -168,7 +164,7 @@ export function githubDescription(readiness: RemoteSourceReadiness['github'] | n
   }
 }
 
-/** `githubOffered` is the Source control preference: when off, GitHub is not listed as a way to add a project. */
+/** `githubOffered` is the Source control preference. */
 export function projectSources(
   readiness: RemoteSourceReadiness['github'] | null,
   githubOffered = true,
@@ -182,7 +178,6 @@ export function projectSources(
   return githubOffered ? sources : sources.filter(source => source.id !== 'github')
 }
 
-/** Keys of the add-project palette's input. */
 export const PALETTE_NEXT_HOTKEY: Hotkey = 'ArrowDown'
 export const PALETTE_PREVIOUS_HOTKEY: Hotkey = 'ArrowUp'
 export const PALETTE_SUBMIT_HOTKEY: Hotkey = 'Enter'
@@ -193,7 +188,7 @@ export const PALETTE_CLOSE_HOTKEY: Hotkey = 'Escape'
 
 export type PaletteEnterIntent = 'activate' | 'submit' | 'none'
 
-/** Enter submits the typed value unless a row is active, which it activates instead; Mod+Enter submits regardless. */
+/** Enter activates an active row, else submits the typed value; Mod+Enter always submits. */
 export function paletteEnterIntent(input: {
   readonly forceSubmit: boolean
   readonly hasActiveRow: boolean
@@ -204,7 +199,7 @@ export function paletteEnterIntent(input: {
   return input.hasSubmit && !input.submitDisabled ? 'submit' : 'none'
 }
 
-/** The row an arrow key moves to, wrapping at both ends; with nothing active Down starts at the top and Up at the bottom. */
+/** Wraps at both ends; with nothing active Down starts at the top and Up at the bottom. */
 export function paletteMoveTarget(ids: readonly string[], activeId: string | null, offset: 1 | -1): string | null {
   if (ids.length === 0) return null
   const current = activeId === null ? -1 : ids.indexOf(activeId)
@@ -212,12 +207,12 @@ export function paletteMoveTarget(ids: readonly string[], activeId: string | nul
   return ids[(current + offset + ids.length) % ids.length] ?? null
 }
 
-/** Backspace leaves the step only from an empty input, so it never swallows a delete, held-key repeats included. */
+/** Only from an empty input, so it never swallows a delete, held-key repeats included. */
 export function paletteBackspaceGoesBack(input: { readonly value: string; readonly repeat: boolean }): boolean {
   return input.value === '' && !input.repeat
 }
 
-/** The folder a clone lands in: the repository name without a `.git` suffix. */
+/** The repository name without a `.git` suffix. */
 export function cloneFolderName(source: string): string {
   return (
     source
@@ -228,7 +223,7 @@ export function cloneFolderName(source: string): string {
   )
 }
 
-/** A folder name a user can type for a new project, without separators or reserved names. */
+/** Rejects separators, reserved characters and `.` / `..`. */
 export function isValidFolderName(name: string): boolean {
   return /^[^\\/:*?"<>|\0]+$/.test(name) && name.trim() === name && name !== '.' && name !== '..'
 }

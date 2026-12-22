@@ -148,7 +148,6 @@ export const LedgerViewReadsLive = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
 
-    // Both reads materialize their rows in one transaction and decode them after it commits.
     const decodeViewSessions = decodeMaterializedRows(rowSchemaOf(viewRows.sessions))
     const decodeViewTurns = decodeMaterializedRows(rowSchemaOf(viewRows.turns))
     const decodeViewCalls = decodeMaterializedRows(rowSchemaOf(viewRows.calls))
@@ -161,7 +160,6 @@ export const LedgerViewReadsLive = Layer.effect(
     const decodeOverviewOverrides = decodeMaterializedRows(rowSchemaOf(overviewRows.overrides))
     const decodeModels = decodeMaterializedRows(modelRow)
 
-    // The data-start probes return one aggregate row; the first decides whether the second runs.
     const findFirstCallTimestamp = SqlSchema.findOneOption({
       Request: Schema.Void,
       Result: firstTimestampRow,

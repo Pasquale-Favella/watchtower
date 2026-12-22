@@ -10,16 +10,7 @@ import { type AppConfig, configuredCacheDir } from '../config/app-config.js'
 import { writeFileAtomic } from '../filesystem/atomic-write.js'
 import { isRecoverableCacheFailure } from './cache-failure.js'
 
-// v4: attribute MCP calls emitted as event_msg/mcp_tool_call_end (issue #478).
-// Recent Codex sessions cached under v3 dropped these, so force a re-parse.
-// v5: also attribute CLI-wrapped MCP calls (`mcp-cli call server tool`) that
-// Codex logs as a plain exec_command (issue #478 follow-up). Force a re-parse
-// so sessions cached under v4 pick up the CLI-MCP attribution.
-// v6: rich-session-capture — per-call locAdded/locRemoved/editFailed from
-// patch_apply_end. Sessions cached under v5 lack these fields; re-parse to add.
-// v8: PR evidence — bounded `assistantText` on calls whose assistant message
-// referenced a PR (e.g. the agent printing the URL it just created). Sessions
-// cached under v7 lack the field; re-parse to add.
+// Bump when the Codex parser extracts new facts, so unchanged session files are parsed again.
 const CODEX_CACHE_VERSION = 8
 const CACHE_FILE = 'codex-results.json'
 
@@ -64,8 +55,7 @@ const loadCacheEffect = Effect.fnUntraced(function* (): Effect.fn.Return<
     Effect.catch(() => Effect.succeed(null as string | null)),
   )
   const decoded = raw === null ? null : yield* decodeResultCacheJson(raw).pipe(Effect.catch(() => Effect.succeed(null)))
-  // Cache corruption is recoverable: reject the entire snapshot and reparse
-  // sources instead of treating malformed calls as an empty successful cache.
+  // A corrupt cache is rejected whole and rebuilt: skipping bad calls would look like valid, empty results.
   memCache = decoded ?? { version: CODEX_CACHE_VERSION, files: {} }
   return memCache
 })
@@ -88,7 +78,6 @@ function fingerprintEffect(filePath: string): Effect.Effect<FileFingerprint, Err
   )
 }
 
-/** Native lookup returns the stat fingerprint so a cold parser reuses it. */
 export const lookupCachedCodexResultsEffect = Effect.fn('lookupCachedCodexResultsEffect')(function* (
   filePath: string,
 ): Effect.fn.Return<CodexCacheLookup, Error, AppConfig | FileSystem.FileSystem> {

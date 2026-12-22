@@ -10,43 +10,35 @@ import type { WorkerRpcClient } from './rpc-transport.js'
 type WorkerRpcs = RpcGroup.Rpcs<typeof WorkerRpcGroup>
 type WorkerRpc<Tag extends DbWorkerTag> = Extract<WorkerRpcs, { readonly _tag: Tag }>
 
-/** The unary db-worker operations a main-process caller may invoke. The event
- * stream and the readiness probe belong to the transport itself. */
+/** The event stream and the readiness probe belong to the transport. */
 export type DbWorkerTag = Exclude<WorkerRpcs['_tag'], 'worker:events' | 'worker:ready'>
 
-/** The decoded payload of one db-worker operation. */
 export type DbWorkerPayload<Tag extends DbWorkerTag> = Rpc.Payload<WorkerRpc<Tag>>
 
-/** The value a caller receives once the transport has applied the success
- * envelope's event watermark (ADR 0037). */
+/** Received once the transport has applied the envelope's event watermark (ADR 0037). */
 export type DbWorkerResult<Tag extends DbWorkerTag> =
   Rpc.Success<WorkerRpc<Tag>> extends WorkerRpcSuccess<infer A> ? A : never
 
-/** One typed db-worker request: the operation tag and its decoded payload. */
 export type DbWorkerCall<Tag extends DbWorkerTag = DbWorkerTag> = {
   readonly [T in Tag]: { readonly tag: T; readonly payload: DbWorkerPayload<T> }
 }[Tag]
 
-/** One handler per unary operation of a worker RPC group: a missing or extra
- * tag is a type error. The readiness probe and the event stream belong to the
- * RPC server, not the handlers. */
+/** A missing or extra tag is a type error. */
 export type OperationHandlers<Group extends RpcGroup.Any, E = unknown, R = never> = {
   readonly [Tag in Extract<RpcGroup.Rpcs<Group>['_tag'], DbWorkerTag>]: (
     payload: DbWorkerPayload<Tag>,
   ) => Effect.Effect<unknown, E, R>
 }
 
-/** Every unary operation tag of the worker group, in declaration order. */
 export const DB_WORKER_TAGS: ReadonlyArray<DbWorkerTag> = Array.from(WorkerRpcGroup.requests.keys()).filter(
   (tag): tag is DbWorkerTag => tag !== 'worker:events' && tag !== 'worker:ready',
 )
 
-/** Pure reads: safe to coalesce when the same tag and payload is already in
- * flight (double-mounts, tick+mount races). `scan:active` is deliberately NOT
- * here: it is a time-varying flag, and a coalesced answer computed before a
- * scan started could be served to a window booting a tick later. Everything
- * else (scans, writes, config changes, exports, clears) always executes:
- * dropping one would drop its broadcast or its write. */
+/**
+ * Only pure reads: coalescing anything else would drop its write or broadcast. `scan:active` is
+ * left out on purpose, because an answer computed before a scan started could reach a window that
+ * boots later.
+ */
 export const DEDUPABLE_READS: ReadonlySet<DbWorkerTag> = new Set<DbWorkerTag>([
   'cadence:get',
   'store:status',
@@ -75,8 +67,7 @@ export const DEDUPABLE_READS: ReadonlySet<DbWorkerTag> = new Set<DbWorkerTag>([
   'currency:list',
 ])
 
-/** The in-flight identity of a coalescible read: its tag and the JSON form of
- * its decoded payload. Returns null for a call that must always execute. */
+/** Null for a call that must always execute. */
 export function readFlightKey(call: DbWorkerCall): string | null {
   if (!DEDUPABLE_READS.has(call.tag)) return null
   return `${call.tag}\n${JSON.stringify(call.payload) ?? ''}`
@@ -91,8 +82,7 @@ const noPayload = () => undefined
 const scope = (args: ReadonlyArray<unknown>) => ({ scope: args[0] })
 const model = (args: ReadonlyArray<unknown>) => ({ model: args[0] })
 
-/** Positional operation table behind the worker context's local test facade.
- * Production callers build a {@link DbWorkerCall} directly. */
+/** For the test facade of the worker context only. */
 const legacyOperations: Readonly<Record<string, LegacyOperation>> = {
   'store:views': { tag: 'store:views', payload: noPayload },
   'store:projects': { tag: 'store:projects', payload: noPayload },
@@ -143,10 +133,7 @@ const legacyOperations: Readonly<Record<string, LegacyOperation>> = {
   'currency:list': { tag: 'currency:list', payload: noPayload },
 }
 
-/** Map one positional string request onto its tag and an undecoded payload,
- * or undefined for an unknown operation. Only the worker context's local test
- * facade (`DbWorkerContext.dispatch`) reads it; main-process callers send a
- * typed {@link DbWorkerCall}. */
+/** The payload is not decoded; undefined for an unknown operation. */
 export function legacyWorkerPayload(
   operation: string,
   args: ReadonlyArray<unknown>,
@@ -155,13 +142,11 @@ export function legacyWorkerPayload(
   return entry && { tag: entry.tag, payload: entry.payload(args) }
 }
 
-/** Dispatch one typed call to the generated client of a worker generation. */
 export function sendWorkerCall(
   client: WorkerRpcClient,
   call: DbWorkerCall,
 ): Effect.Effect<unknown, WorkerRpcError | RpcClientError> {
-  // The tag selects both the payload type and its generated client method.
-  // TypeScript cannot correlate the two members of the closed call union.
+  // TypeScript cannot correlate the tag and the payload of the call union.
   const method = client[call.tag] as (payload: unknown) => Effect.Effect<unknown, WorkerRpcError | RpcClientError>
   return Effect.suspend(() => method(call.payload))
 }

@@ -42,10 +42,7 @@ export const previewAtom = runtime.fn<PromptAttachment>()(request =>
   }),
 )
 
-/**
- * The preview of one attachment (a data URL, or null when it has none), keyed by the attachment's JSON. Every reader of
- * the same attachment shares one read; it ends with its last reader.
- */
+/** Keyed by the attachment's JSON; null when it has no preview. The shared read ends with its last reader. */
 export const promptAttachmentPreviewQueryAtom = Atom.family((key: string) =>
   runtime.atom(
     Effect.flatMap(ApplicationClient, client =>
@@ -55,13 +52,12 @@ export const promptAttachmentPreviewQueryAtom = Atom.family((key: string) =>
 )
 type PromptAttachmentPreviewResult =
   ReturnType<typeof promptAttachmentPreviewQueryAtom> extends Atom.Atom<infer R> ? R : never
-/** Stands in for an attachment whose preview is not wanted yet, so no read starts. */
+/** For a preview that is not wanted yet, so no read starts. */
 export const idlePromptAttachmentPreviewAtom: Atom.Atom<PromptAttachmentPreviewResult> =
   Atom.make<PromptAttachmentPreviewResult>(AsyncResult.initial())
 
 type SearchRequest = WorkspaceRequest<'workspace:searchPromptContext'>
 
-/** One prompt context search per request, keyed by the request's JSON. */
 export const promptContextSearchAtom = Atom.family((key: string) =>
   ApplicationClient.query('workspace:searchPromptContext', JSON.parse(key) as SearchRequest, {
     serializationKey: `prompt-context-search:${key}`,
@@ -72,7 +68,7 @@ export const idlePromptContextSearchAtom: Atom.Atom<PromptContextSearchResult> =
   AsyncResult.initial(),
 )
 
-/** The sequence of the latest Run queued in one Conversation, from the window's event projection. */
+/** From the window's event projection. */
 const latestUserMessageSequenceAtom = Atom.family((key: string) =>
   Atom.readable(get => {
     const [taskId, conversationId] = JSON.parse(key) as readonly [TaskId, ConversationId]
@@ -88,10 +84,7 @@ const latestUserMessageSequenceAtom = Atom.family((key: string) =>
 export const promptHistoryKey = (taskId: TaskId, conversationId: ConversationId): string =>
   JSON.stringify([taskId, conversationId])
 
-/**
- * The Conversation's recent user messages, keyed by `promptHistoryKey`. It rereads whenever a new Run is queued in the
- * Conversation, keeping the previous page meanwhile.
- */
+/** Rereads whenever a new Run is queued in the Conversation, keeping the previous page meanwhile. */
 export const promptHistoryAtom = Atom.family((key: string) => {
   const [, conversationId] = JSON.parse(key) as readonly [TaskId, ConversationId]
   const request: WorkspaceRequest<'workspace:readConversationPage'> = {
@@ -111,7 +104,7 @@ const entrySchema = Schema.Struct({ items: promptAttachmentsSchema, updatedAt: S
 const storageSchema = Schema.Record(Schema.String, entrySchema)
 export type PromptAttachmentEntries = Schema.Schema.Type<typeof storageSchema>
 
-/** Drafts with attachments, newest first: at most 41, none older than 60 days. */
+/** Newest first: at most 41, none older than 60 days. */
 export function retainedPromptAttachments(entries: PromptAttachmentEntries): PromptAttachmentEntries {
   return Object.fromEntries(
     Object.entries(entries)
@@ -121,10 +114,7 @@ export function retainedPromptAttachments(entries: PromptAttachmentEntries): Pro
   )
 }
 
-/**
- * Each draft's attachments, kept in storage. The first read decodes and prunes the stored entries; every write keeps
- * the value and stores it in the same step, so nothing hydrates it from an effect.
- */
+/** The first read decodes and prunes storage, and every write stores in the same step, so no effect hydrates it. */
 export const promptAttachmentEntriesAtom = Atom.keepAlive(
   Atom.writable(
     get => retainedPromptAttachments(readPersisted(get(persistedStorageAtom), STORAGE_KEY, storageSchema, {})),

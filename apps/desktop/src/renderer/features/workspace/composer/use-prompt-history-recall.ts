@@ -2,10 +2,7 @@ import { type RefObject, useRef } from 'react'
 
 import type { PromptInputHandle } from '../prompt/WorkspacePromptEditor.js'
 
-/**
- * Up and Down at the edge of an empty composer walk back through the Conversation's earlier prompts. Any edit that
- * is not a recall ends the walk.
- */
+/** Any edit that is not a recall ends the walk. */
 export function usePromptHistoryRecall(
   history: readonly string[] | undefined,
   inputRef: RefObject<PromptInputHandle | null>,
@@ -19,7 +16,7 @@ export function usePromptHistoryRecall(
     else historyIndex.current = null
   }
 
-  /** Recalls the previous or next prompt for an arrow key; true when the key was used. */
+  /** True when the key was used. */
   function recall(event: globalThis.KeyboardEvent, fallbackValue: string, hasAttachments: boolean): boolean {
     if (!history?.length || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return false
     const value = inputRef.current?.getValue() ?? fallbackValue

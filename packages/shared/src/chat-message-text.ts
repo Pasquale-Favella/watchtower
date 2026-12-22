@@ -1,13 +1,12 @@
 import { chatLinkHref, chatLinkLabel } from './chat-links.js'
 import type { ChatMessageSender } from './schemas/chat-messages.js'
 
-/** The first line of a chat message names its sender for the receiving agent. The timeline shows the sender instead. */
+/** Readers match this prefix to strip the note, and the timeline shows the sender instead. */
 const SENDER_NOTE_PREFIX = '[Watchtower: the agent in the chat '
 
 /**
- * What the receiving agent reads: a note that another chat's agent, not the user, wrote the message. The answer is the
- * receiving turn itself, which the sender reads with `chat_wait`; answering with another chat message would deliver it
- * twice and start a chain of replies.
+ * The sender reads the answer with `chat_wait`; answering with another chat message would deliver
+ * it twice and start a chain of replies.
  */
 export function chatMessagePrompt(sender: ChatMessageSender, message: string): string {
   const link = `[${chatLinkLabel(sender.title)}](${chatLinkHref({ taskId: sender.taskId, conversationId: sender.conversationId })})`
@@ -15,9 +14,8 @@ export function chatMessagePrompt(sender: ChatMessageSender, message: string): s
 }
 
 /**
- * How the receiving agent answers. Between a parent chat and its Delegated Task each side answers through its own
- * channel (ADR 0054): the parent with `delegation_send`, the delegate with `chat_send` to its parent. Any other chat
- * message is answered in the receiving turn.
+ * A parent and its delegate answer through their own channels (ADR 0054); any other message is
+ * answered in the receiving turn.
  */
 function replyNote(sender: ChatMessageSender): string {
   if (sender.delegation?.from === 'delegate')
@@ -28,9 +26,8 @@ function replyNote(sender: ChatMessageSender): string {
 }
 
 /**
- * What the agent of a chat another chat opened reads first. The note shares the chat message prefix, so readers strip
- * it the same way. With `reportBack` the opener asked for a result: answering it with `chat_send` is the point, so
- * the note says so instead of forbidding it.
+ * Shares the chat message prefix, so readers strip it the same way. With `reportBack` the opener
+ * wants an answer through `chat_send`, so the note must not forbid it.
  */
 export function chatOpenPrompt(sender: ChatMessageSender, message: string, reportBack: boolean): string {
   const link = `[${chatLinkLabel(sender.title)}](${chatLinkHref({ taskId: sender.taskId, conversationId: sender.conversationId })})`
@@ -40,7 +37,6 @@ export function chatOpenPrompt(sender: ChatMessageSender, message: string, repor
   return `${SENDER_NOTE_PREFIX}${link} opened this chat and sent this message, not the user. ${reply}]\n\n${message}`
 }
 
-/** The message as its sender wrote it, without the sender note. Text without the note is returned unchanged. */
 export function chatMessageBody(content: string): string {
   if (!content.startsWith(SENDER_NOTE_PREFIX)) return content
   const end = content.indexOf('\n\n')

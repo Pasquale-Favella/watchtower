@@ -17,7 +17,6 @@ export const conversationDetailsItemsAtom = Atom.keepAlive(Atom.make(defaultConv
 const storageAtom = Atom.keepAlive(Atom.make<ConversationDetailsItemsAtomStorage | null>(null))
 const hydratedRegistries = new WeakSet<AtomRegistry.AtomRegistry>()
 
-/** Reads saved row visibility once for this renderer registry. */
 export function hydrateConversationDetailsItems(
   registry: AtomRegistry.AtomRegistry,
   storage: ConversationDetailsItemsAtomStorage | null,
@@ -28,7 +27,6 @@ export function hydrateConversationDetailsItems(
   registry.set(conversationDetailsItemsAtom, readConversationDetailsItems(storage))
 }
 
-/** Updates and persists one row's visibility. */
 export const setConversationDetailsItemVisibilityAtom = Atom.writable(
   get => get(conversationDetailsItemsAtom),
   (context, update: { readonly id: ConversationDetailsItemId; readonly visible: boolean }) => {
@@ -38,7 +36,6 @@ export const setConversationDetailsItemVisibilityAtom = Atom.writable(
   },
 )
 
-/** Restores default visibility and removes the stored override. */
 export const resetConversationDetailsItemsAtom = Atom.writable(
   get => get(conversationDetailsItemsAtom),
   context => {

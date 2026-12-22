@@ -20,7 +20,6 @@ import {
   updateHarnessSettings,
 } from './harness-settings-atoms'
 
-/** Settings > Providers: the renderer-safe Harness Settings view and its commands (ADR 0048). */
 export function useHarnessSettingsStore() {
   const registry = useContext(RegistryContext)
   useEffect(() => {
@@ -31,16 +30,13 @@ export function useHarnessSettingsStore() {
   const reloadSettings = useCallback(() => reload(), [reload])
   return {
     settings: useRemote(harnessSettingsSlot, HARNESS_SETTINGS_REQUEST, undefined, () => 'harness-settings'),
-    /** Re-reads the settings view, so a failed load can be retried. */
     reload: reloadSettings,
-    /** Resolves `{ ok, settings }` or `{ ok: false, message }`; never rejects on RPC failure. Writes may overlap. */
+    /** Never rejects on RPC failure. Writes may overlap. */
     update,
-    /** Re-detects and re-probes every Harness. */
     refresh: useAtomSet(refreshHarnessesAtom, { mode: 'promise' }),
   }
 }
 
-/** Harness Maintenance rows (version advisory, update state) and the explicit check/update commands. */
 export function useHarnessMaintenanceStore() {
   const registry = useContext(RegistryContext)
   const check = useCallback(
@@ -53,14 +49,14 @@ export function useHarnessMaintenanceStore() {
   )
   return {
     rows: useRemote(harnessMaintenanceSlot, HARNESS_MAINTENANCE_REQUEST, undefined, () => 'harness-maintenance'),
-    /** `check({})` checks every detected Harness; `check({ instanceId })` one. Each call resolves with its own result. */
+    /** `check({})` checks every detected Harness. */
     check,
     /** Each call resolves with its own result, so several Harnesses can update at once. */
     update,
   }
 }
 
-/** Lifecycle Harness rows (status, auth, version, binary path in use); null until the first snapshot. */
+/** Null until the first snapshot. */
 export function useHarnessRowsStore() {
   return useAtomValue(harnessRowsAtom)
 }

@@ -14,7 +14,7 @@ export interface RendererRuntimeOptions {
   readonly initialPeriod?: OverviewPeriod
 }
 
-/** Creates one independent Atom registry and runtime factory for a renderer isolate. */
+/** One independent registry per renderer isolate. */
 export const createRendererRuntimeOwner = (options: RendererRuntimeOptions = {}): RendererRuntimeOwner => {
   const initialPeriod = options.initialPeriod ?? 'today'
   const registry = AtomRegistry.make({ initialValues: [[periodAtom, initialPeriod]] })
@@ -30,12 +30,12 @@ export const createRendererRuntimeOwner = (options: RendererRuntimeOptions = {})
   return { registry, runtime, dispose }
 }
 
-/** Each renderer root may seed its transient Scope from hydrated preferences before rendering. */
+/** Each root may seed its transient Scope from hydrated preferences before rendering. */
 export const rendererRuntimeOwner = createRendererRuntimeOwner()
 export const registry = rendererRuntimeOwner.registry
 export const runtime = rendererRuntimeOwner.runtime
 
-// A runtime replacement resets every module-level descriptor through a full page reload.
+// Replacing the runtime invalidates every module-level atom, so do a full page reload.
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     rendererRuntimeOwner.dispose()

@@ -13,12 +13,12 @@ export function questionDraftKey(request: Pick<AgentRequest, 'runId' | 'generati
 }
 
 /**
- * Every remembered draft, least recently remembered first and at most `MAX_QUESTION_DRAFTS`. Drafts stay in the
- * window's registry, including secret answers; no browser storage is used.
+ * Least recently remembered first, at most `MAX_QUESTION_DRAFTS`. Drafts can hold secret answers, so they stay in
+ * memory and never reach browser storage.
  */
 const questionDraftsAtom = Atom.keepAlive(Atom.make<ReadonlyMap<string, QuestionDraft>>(new Map()))
 
-/** One request's draft, keyed by `questionDraftKey`: writing a draft remembers it, writing `null` forgets it. */
+/** Writing `null` forgets the draft. */
 export const questionDraftAtom = Atom.family((key: string) =>
   Atom.writable(
     get => get(questionDraftsAtom).get(key) ?? EMPTY_DRAFT,
@@ -35,7 +35,6 @@ export const questionDraftAtom = Atom.family((key: string) =>
   ),
 )
 
-/** Remembers the request's draft, or forgets it (`null`). */
 export function rememberQuestionDraft(
   registry: AtomRegistry.AtomRegistry,
   request: AgentRequest,

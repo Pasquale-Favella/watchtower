@@ -22,7 +22,6 @@ export const SELECT_PRICE_OVERRIDES = `
   SELECT model, input_price_per_million, output_price_per_million FROM price_override
 `
 
-// Row schemas of the singleton config rows. Columns are aliased to camelCase in SQL.
 const displayCurrencyRow = Schema.Struct({ code: Schema.String })
 const refreshCadenceRow = Schema.Struct({ value: Schema.String })
 const ledgerMcpConfigRow = Schema.Struct({ startupMode: ledgerMcpStartupModeSchema })
@@ -131,8 +130,8 @@ export const LedgerConfigLive = Layer.effect(
       return Option.isSome(row) ? row.value.value : DEFAULT_CADENCE
     })
 
-    // Product behaviour: a mode this version does not know (written by a newer build, or damaged) starts the ledger
-    // MCP server on demand, the safe default, instead of failing the settings read.
+    // A mode this version does not know (written by a newer build, or damaged) starts the server on demand instead
+    // of failing the settings read.
     const getLedgerMcpStartupMode = Effect.fn('LedgerConfig.getLedgerMcpStartupMode')(function* () {
       const row = yield* findLedgerMcpConfig(undefined).pipe(
         Effect.catchIf(Schema.isSchemaError, () => Effect.succeedNone),

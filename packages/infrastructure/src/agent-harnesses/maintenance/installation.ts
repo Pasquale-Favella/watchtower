@@ -6,14 +6,12 @@ import * as Effect from 'effect/Effect'
 import type { MaintenanceHost } from './host.js'
 import { probeMaintenanceCommand } from './launcher.js'
 
-/** Where the Harness CLI was found. `bundled` means it ships inside Watchtower's own node_modules. */
 export interface HarnessLocation {
   readonly commandPath: string
   readonly realPath: string
   readonly bundled: boolean
 }
 
-/** Who can name the latest version for this installation. */
 export type LatestLookup =
   | { readonly _tag: 'npm'; readonly packageName: string; readonly prefix: string }
   | { readonly _tag: 'pnpm' | 'yarn'; readonly packageName: string }
@@ -29,7 +27,6 @@ export type LatestLookup =
 
 interface CommandLine {
   readonly args: readonly string[]
-  /** Display-only (`npm install -g …`). */
   readonly display: string
 }
 
@@ -65,7 +62,6 @@ export const MANUAL_REASONS = {
   unknown: 'Watchtower cannot tell how this Harness was installed. Update it with the tool that installed it.',
 } as const
 
-/** Lower case with forward slashes, for marker matching. */
 export function normalizePath(path: string): string {
   return path.replaceAll('\\', '/').toLowerCase()
 }
@@ -83,7 +79,6 @@ function quoteDisplayWord(word: string): string {
   return /^[\w./:\\@=+-]+$/.test(word) ? word : `"${word.replaceAll('"', '\\"')}"`
 }
 
-/** Arguments with the text shown for them; `name` is the command as a user would type it. */
 export function commandLine(name: string, args: readonly string[]): CommandLine {
   return { args, display: [name, ...args].map(quoteDisplayWord).join(' ') }
 }
@@ -94,7 +89,6 @@ export const firstLine = (text: string) =>
     .find(line => line.trim() !== '')
     ?.trim() ?? null
 
-/** Runs a short probe through the user's own CLI; null on any failure or non-zero exit. */
 export const probeCommand = (
   host: MaintenanceHost,
   command: string,
@@ -114,12 +108,11 @@ export function manualOnly(
   return { ownership, update: null, latest, manualCommand, manualReason: reason }
 }
 
-/** The update with the known latest version filled in, for the tools that need to be told. */
+/** For tools that need to be told the known latest version. */
 export function commandForVersion(command: UpdateCommand, version: string | null): UpdateCommand {
   return version !== null && command.exact ? { ...command, ...command.exact(version) } : command
 }
 
-/** Equal installations: the same owner, update command and lock. */
 export function sameInstallation(a: HarnessInstallation, b: HarnessInstallation): boolean {
   return (
     a.ownership === b.ownership &&

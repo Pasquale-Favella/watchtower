@@ -178,7 +178,7 @@ function extractToolsFromMessages(
       if (calls.length > 0) toolSequence.push(calls)
     }
   } catch {
-    // Tool messages are best effort. A damaged sibling message does not discard usage.
+    // Best effort: a damaged tool message must not discard usage.
   }
 
   return { tools, bashCommands, toolSequence }
@@ -198,7 +198,7 @@ function getFirstUserMessage(db: SqliteDatabase, sessionId: string): string {
       return (string(decodedItem.success.text) ?? '').slice(0, 500)
     }
   } catch {
-    // The first prompt is optional context and must not block usage extraction.
+    // The first prompt is optional and must not block usage.
   }
   return ''
 }
@@ -285,7 +285,6 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
           const nowMs = yield* Clock.currentTimeMillis
           const timestamp = sessionTimestamp(raw, nowMs)
 
-          // All SQLite data needed for this call is materialized before pricing.
           yield* closeDatabase(database)
           const costUSD = yield* Effect.try({
             try: () => pricing.calculateCost(model, inputTokens, outputTokens, 0, 0, 0),

@@ -7,7 +7,6 @@ import * as Schema from 'effect/Schema'
 /** An installer may still be running this long after it was started, so its outcome is not judged earlier. */
 export const INSTALL_GRACE = Duration.minutes(5)
 
-/** Written just before the app closes to install an update, so the next start can tell whether it was applied. */
 const installRecordSchema = Schema.Struct({
   fromVersion: Schema.String,
   targetVersion: Schema.String,
@@ -20,7 +19,7 @@ const installRecordJsonSchema = Schema.fromJsonString(installRecordSchema)
 const decodeInstallRecordJson = Schema.decodeUnknownEffect(installRecordJsonSchema)
 const encodeInstallRecordJson = Schema.encodeEffect(installRecordJsonSchema)
 
-/** The record of an install that left the version unchanged. A missing or unreadable file counts as no record. */
+/** Null when the version has changed since. A missing or unreadable file counts as no record. */
 export const readInstallRecord = Effect.fn('readInstallRecord')(function* (path: string, currentVersion: string) {
   const fs = yield* FileSystem.FileSystem
   const record = yield* fs.readFileString(path).pipe(
@@ -36,6 +35,6 @@ export const writeInstallRecord = Effect.fn('writeInstallRecord')(function* (pat
   yield* writeFileAtomic(path, yield* encodeInstallRecordJson(record))
 })
 
-/** Whether the recorded install of `version` has had its time and did not change the running version. */
+/** False within the grace period, as the installer may still be running. */
 export const installNotApplied = (record: InstallRecord | null, version: string, now: number): boolean =>
   record !== null && record.targetVersion === version && now - record.startedAt >= Duration.toMillis(INSTALL_GRACE)

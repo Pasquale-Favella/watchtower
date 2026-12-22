@@ -3,7 +3,6 @@ import type { DiffFile } from '@watchtower/shared/schemas/checkout-inspection'
 export interface DiffFolderNode {
   readonly kind: 'folder'
   readonly name: string
-  /** Slash-separated folder path, unique within one source. */
   readonly path: string
   readonly children: readonly DiffTreeNode[]
   readonly additions: number
@@ -28,12 +27,11 @@ interface MutableFolder {
   deletions: number
 }
 
-/** Stable identity for selection across refreshes: a rename keeps its source path in the key. */
+/** Stable across refreshes; a rename keeps its source path in the key. */
 export function diffFileKey(file: Pick<DiffFile, 'path' | 'previousPath'>): string {
   return file.previousPath === undefined ? file.path : `${file.previousPath} -> ${file.path}`
 }
 
-/** Groups changed files by directory. Folders sort before files, and both sort by name. */
 export function buildDiffTree(files: readonly DiffFile[]): DiffTreeNode[] {
   const top: MutableFolder = { name: '', path: '', folders: new Map(), files: [], additions: 0, deletions: 0 }
   for (const file of files) {
@@ -81,7 +79,6 @@ function compareNames(a: string, b: string): number {
   return 0
 }
 
-/** Every folder path in the tree, for collapse-all. */
 export function folderPaths(nodes: readonly DiffTreeNode[]): string[] {
   return nodes.flatMap(node => (node.kind === 'folder' ? [node.path, ...folderPaths(node.children)] : []))
 }

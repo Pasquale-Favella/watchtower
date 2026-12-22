@@ -14,7 +14,6 @@ import { SettingsSection } from './settings-row'
 const CLAUDE_SDK_HINT =
   'Watchtower runs Claude through the bundled Agent SDK. Updating your claude CLI affects Watchtower only when Binary path points to it.'
 
-/** Version, latest version and the update commands of one instance. */
 export function HarnessUpdatesSection({
   item,
   onCheck,

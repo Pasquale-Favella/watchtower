@@ -24,7 +24,7 @@ import { captureScanPricing } from '../pricing/models.js'
 import { makeProviderSqlite, type ProviderDatabaseError } from './provider-sqlite.js'
 import type { ParsedProviderCall, Provider, ProviderScanContext, SessionParser, SessionSource } from './types.js'
 
-/** Matches cli-date.ts "all" period cap (6 months). */
+/** Matches the 6-month cap of the "all" period in cli-date.ts. */
 const CURSOR_MAX_LOOKBACK_MONTHS = 6
 
 export function getCursorTimeFloor(dateRange?: DateRange, now = new Date()): string {
@@ -76,8 +76,7 @@ type BubbleRow = {
   text_length: number | null
   bubble_type: number | null
   code_blocks: Uint8Array | string | null
-  /// Only populated on the paged scan path (BUBBLE_QUERY_PAGE) used for very
-  /// large databases; undefined on the un-paged BUBBLE_QUERY_SINCE path.
+  // Only set by the paged scan (BUBBLE_QUERY_PAGE).
   rid?: number
 }
 
@@ -129,23 +128,14 @@ function getCursorDbPath(): string {
 }
 
 function getCursorWorkspaceStorageDir(globalDbPath: string): string {
-  // Sibling of globalStorage. Cursor lays out User/{globalStorage,workspaceStorage}/.
-  // We derive the workspaceStorage path from the global DB path so a test or
-  // override can supply both consistently from one root.
-  // globalDbPath = .../User/globalStorage/state.vscdb
-  // workspaceStorage = .../User/workspaceStorage
+  // Derived from the global database path so an override moves both: User/globalStorage/state.vscdb and
+  // User/workspaceStorage.
   const userDir = join(globalDbPath, '..', '..')
   return join(userDir, 'workspaceStorage')
 }
 
-/// Per-conversation workspace lookup table. Cursor stores each chat as
-/// `bubbleId:<composerId>:<bubbleUuid>` rows in the GLOBAL state.vscdb but
-/// does NOT carry a workspace path on the bubble itself. The mapping lives
-/// in per-workspace dirs at `workspaceStorage/<hash>/`:
-///   - `workspace.json` carries the folder URI (`file:///Users/me/proj`)
-///   - `state.vscdb`'s `ItemTable['composer.composerData']` lists every
-///     composerId opened in that workspace
-/// We walk every workspace dir, pull both, and build composerId -> folder.
+// Bubble rows in the global database carry no workspace. Each `workspaceStorage/<hash>/` links the two:
+// `workspace.json` has the folder URI, and `composer.composerData` in its `state.vscdb` lists the composer ids.
 type WorkspaceMapping = {
   composerToWorkspace: Map<string, string> // composerId -> folder URI
   workspaceProjectName: Map<string, string> // folder URI -> sanitized project name
@@ -167,64 +157,48 @@ function getComposerFilter(
 }
 
 const ORPHAN_TAG = '__orphan__'
-// Catch-all project label for composers that did not register against any
-// workspace. When the user has no workspaces at all this is the only label
-// shown, matching the pre-PR `cursor` project so legacy installs are not
-// renamed by the breakdown change.
+// For composers not registered in any workspace.
 const ORPHAN_PROJECT = 'cursor'
 
 function sanitizeWorkspaceUri(uri: string): string {
-  // Mirrors Claude's slug convention so two providers reporting the same
-  // project path produce identical project keys for cross-provider rollup.
-  // file:///Users/me/myproject → -Users-me-myproject
-  // vscode-remote://wsl+Ubuntu/home/me/proj → -wsl-Ubuntu-home-me-proj
+  // Must match Claude's slugs, so the same path gives the same project key in both providers.
+  // file:///Users/me/myproject -> -Users-me-myproject; vscode-remote://wsl+Ubuntu/home/me/proj ->
+  // -wsl-Ubuntu-home-me-proj
   let path: string
   if (uri.startsWith('file://')) {
     path = uri.slice('file://'.length)
   } else {
-    // Other URI schemes (vscode-remote://, ssh+remote://, etc.): swap "://"
-    // for a leading "/" so the slugifier produces a predictable shape.
     path = uri.replace(/^[^:]+:\/\//, '/').replace(/\+/g, '-')
   }
   try {
     path = decodeURIComponent(path)
   } catch {
-    // Malformed percent encoding — keep as-is rather than throw.
+    // malformed percent encoding: keep as is
   }
   return path.replace(/\/+/g, '-')
 }
 
-/// Decode a workspace folder URI to a local filesystem path for the canonical
-/// project identity. Only `file://` URIs map to a real checkout; remote
-/// flavours (vscode-remote, ssh, wsl) have no host-local path and yield
-/// undefined so those sessions keep flowing to the orphan bucket instead of
-/// inventing an identity. Visible for tests.
+// Remote URIs (vscode-remote, ssh, wsl) have no local path: they yield undefined rather than an invented identity.
 export function workspaceFsPath(uri: string): string | undefined {
   if (!uri.startsWith('file://')) return undefined
   let path = uri.slice('file://'.length)
   try {
     path = decodeURIComponent(path)
   } catch {
-    // Malformed percent encoding — keep the raw remainder rather than throw.
+    // malformed percent encoding: keep as is
   }
-  // file:///C:/work → C:/work (drop the URI-root slash before a drive letter).
+  // file:///C:/work -> C:/work
   return path.replace(/^\/([a-zA-Z]:\/)/, '$1')
 }
 
 let workspaceMapCache: WorkspaceMapping | null = null
 let workspaceMapCacheRoot: string | null = null
 
-/// Attach a source's exact checkout to one parsed call for the canonical
-/// project identity. A local workspace path sets both path fields; an
-/// undefined checkout (remote URI, orphan source) leaves the call untouched
-/// so the session keeps flowing to the orphan bucket. Pure — the yield-attach
-/// seam under test without a bubble-DB fixture.
+// Without a checkout the call stays in the orphan bucket.
 export function attachWorkspacePaths(call: ParsedProviderCall, workspacePath: string | undefined): ParsedProviderCall {
   return workspacePath ? { ...call, projectPath: workspacePath, workingDirectory: workspacePath } : call
 }
 
-/// Visible for tests so a fixture can rebuild the map after writing fresh
-/// workspace directories.
 export function clearCursorWorkspaceMapCache(): void {
   workspaceMapCache = null
   workspaceMapCacheRoot = null
@@ -317,13 +291,8 @@ const loadWorkspaceMapEffect = Effect.fnUntraced(function* (
   return result
 })
 
-/// Pulls the composer id out of a `bubbleId:<composerId>:<bubbleUuid>` key.
-/// Returns null when the composer segment contains a CR/LF, which is the
-/// signature Cursor uses for tool-call sub-composer rows in real data —
-/// e.g. `bubbleId:task-call_xxxx\nfc_yyyy:<bubbleUuid>` is one key with a
-/// literal newline between the `task-call_` and `fc_` halves. Those rows
-/// are not standalone composers and would otherwise inflate the orphan
-/// project's session count.
+// Key format: `bubbleId:<composerId>:<bubbleUuid>`. A line break in the composer part marks a tool-call row
+// (`task-call_x\nfc_y`), which is not a session.
 function parseComposerIdFromKey(key: string | undefined): string | null {
   if (!key) return null
   const firstColon = key.indexOf(':')
@@ -332,17 +301,11 @@ function parseComposerIdFromKey(key: string | undefined): string | null {
   if (secondColon < 0) return null
   const candidate = key.slice(firstColon + 1, secondColon)
   if (!candidate) return null
-  // Reject any multi-line / control-char composer id. Real composer ids
-  // (UUIDs) and synthetic fixture ids are both single-line.
   if (/[\r\n\x00]/.test(candidate)) return null
   return candidate
 }
 
-// Encodes the active workspace into source.path so the parser knows which
-// composers to filter for. `#cursor-ws=` is a private separator: `state.vscdb`
-// does not contain `#` (we construct the path ourselves), and the literal
-// token only appears in source paths emitted from this provider, so there
-// is no realistic collision.
+// Private separator that carries the workspace inside source.path.
 const WORKSPACE_SEP = '#cursor-ws='
 
 function encodeSourcePath(dbPath: string, workspaceTag: string): string {
@@ -351,9 +314,7 @@ function encodeSourcePath(dbPath: string, workspaceTag: string): string {
 
 function decodeSourcePath(sourcePath: string): { dbPath: string; workspaceTag: string } {
   const idx = sourcePath.indexOf(WORKSPACE_SEP)
-  // Backwards-compat: a bare DB path with no workspace tag means "give me
-  // every call from this DB". Older cached SessionSource entries and any
-  // hand-constructed source from a test land here.
+  // A path without a tag means every call in the database.
   if (idx < 0) return { dbPath: sourcePath, workspaceTag: '__all__' }
   return {
     dbPath: sourcePath.slice(0, idx),
@@ -431,10 +392,7 @@ const USER_MESSAGES_QUERY = `
   ORDER BY ROWID ASC
 `
 
-// Split into HEAD (predicates we always emit) and TAIL (ORDER BY) so the
-// caller can splice in an optional `ROWID >= ?` cutoff without rewriting
-// the whole template. The original combined string is preserved as
-// BUBBLE_QUERY_SINCE for any caller that doesn't want the cap.
+// Split so the caller can insert an optional `ROWID >= ?` before the ORDER BY.
 const BUBBLE_QUERY_SINCE_HEAD =
   BUBBLE_QUERY_BASE +
   `
@@ -445,10 +403,7 @@ const BUBBLE_QUERY_SINCE_TAIL = `
 `
 const BUBBLE_QUERY_SINCE = BUBBLE_QUERY_SINCE_HEAD + BUBBLE_QUERY_SINCE_TAIL
 
-// Paged variant for very large DBs: fetches one ROWID-descending page below a
-// cursor. Returns ROWID and createdAt so the caller can stop once it has paged
-// past the requested window floor. No date predicate here — the caller filters
-// by createdAt in JS so it can see the window boundary.
+// No date predicate: the caller must see rows past the window to know when to stop paging.
 const BUBBLE_QUERY_PAGE = `
   SELECT
     key as bubble_key,
@@ -489,10 +444,7 @@ function decodeUserMessageRows(values: ReadonlyArray<unknown>): { rows: UserMsgR
   return { rows, skipped }
 }
 
-/// Per-conversation user-message buffer. We pop messages in arrival order via
-/// the `pos` cursor — a previous implementation called Array.shift() which is
-/// O(n) per call on large conversations and pinned multi-GB Cursor DBs at
-/// minutes-of-parse for power users. The cursor walk is O(1).
+// A cursor instead of Array.shift(), which is O(n) per call and took minutes on multi-GB databases.
 type UserMessageQueue = {
   messages: string[]
   pos: number
@@ -522,12 +474,8 @@ function takeUserMessage(queues: Map<string, UserMessageQueue>, conversationId: 
   return msg
 }
 
-/// Scans bubbles for very large DBs by paging ROWID-descending (newest first),
-/// keeping only rows within the requested window (createdAt > timeFloor), and
-/// stopping once a full page lands below the floor. A `budget` caps the number
-/// of in-range bubbles collected so a genuinely enormous in-range scan can't
-/// stall; `truncated` is set only when that budget is actually hit, so the
-/// caller warns only when older in-range sessions were really dropped.
+// Pages from the newest row and stops once a full page is older than the floor. `truncated` is set only when the
+// budget really dropped rows in range.
 const scanBubblesPagedEffect = Effect.fnUntraced(function* (
   db: SqliteDatabase,
   timeFloor: string,
@@ -565,13 +513,9 @@ const scanBubblesPagedEffect = Effect.fnUntraced(function* (
   return { rows: collected, truncated, skipped }
 })
 
-// Cursor leaves the per-bubble tokenCount at {0,0} on current builds. The only
-// real input figure on disk is the latest context-window snapshot, which Cursor
-// records in composerData.promptTokenBreakdown.totalUsedTokens or
-// contextTokensUsed (the in-app context meter). This is not cumulative per-turn,
-// so local SQLite undercounts admin-console usage; parity requires the opt-in
-// Cursor Admin API: POST api.cursor.com/teams/filtered-usage-events.
-// The key-range predicate seeks the primary key instead of scanning the table.
+// Current builds leave the per-bubble tokenCount at zero, so the context meter is the only input figure on disk. It
+// is the latest snapshot, not a sum, so totals stay below Cursor's admin console.
+// The key range uses the primary key instead of scanning the table.
 const COMPOSER_META_QUERY = `
   SELECT
     substr(key, length('composerData:') + 1) as composer_id,
@@ -621,9 +565,7 @@ function newAgentStream(): AgentStream {
   return { tools: [], bash: [], userChars: 0, contextChars: 0, assistantChars: 0, model: null }
 }
 
-// agentKv rows store content as a plain string or a block array; count only
-// the text inside blocks so the JSON envelope and non-text parts are not
-// billed as prompt characters.
+// Only text inside blocks counts, so the JSON envelope is not billed as prompt characters.
 const contentJsonSchema = Schema.fromJsonString(
   Schema.Union([Schema.Array(Schema.Unknown), Schema.Record(Schema.String, Schema.Unknown)]),
 )
@@ -668,12 +610,8 @@ function contentTextLength(raw: string): number {
   return raw.length
 }
 
-// Cursor logs the agent's stream (prompt, injected context, tool calls, reply
-// deltas) in agentKv blobs keyed by requestId. Bubbles carry the same
-// requestId, so the map built from the scanned bubbles joins each request to
-// its conversation. Requests with no matching bubble are kept separately:
-// they are real sessions (background runs, older builds) that would otherwise
-// vanish from totals.
+// Blobs are joined to conversations through the bubbles' requestId. Requests without a bubble are real sessions
+// (background runs, older builds), so they are kept apart.
 function loadAgentStreams(
   rows: ReadonlyArray<unknown>,
   requestToComposer: Map<string, string>,
@@ -693,11 +631,8 @@ function loadAgentStreams(
     return fresh
   }
 
-  // Only the turn-opening (user) agentKv row carries the requestId; rows that
-  // follow inherit it. Rows written BEFORE their request's id appears (the
-  // system prompt and opening user prompt at a conversation start) buffer
-  // until the next id, and a system row closes the previous request so
-  // interleaved sessions cannot inherit across a conversation boundary.
+  // Only the row that opens a turn carries the requestId; later rows inherit it and earlier ones wait for it. A
+  // system row closes the request, so nothing leaks into the next conversation.
   let currentRequestId: string | null = null
   let pendingUserChars = 0
   let pendingContextChars = 0
@@ -754,8 +689,7 @@ function loadAgentStreams(
       const toolName = block.toolName === undefined ? undefined : decodeString(block.toolName)
       if (!type || Result.isFailure(type) || type.success !== 'tool-call') continue
       if (!toolName || Result.isFailure(toolName) || !toolName.success) continue
-      // Cursor's terminal tool is 'Shell'; emit the canonical 'Bash' so the
-      // cross-provider tool and command breakdowns merge.
+      // Cursor calls its terminal tool 'Shell'; 'Bash' is the shared name.
       bucket.tools.push(toolName.success === 'Shell' ? 'Bash' : toolName.success)
       if (toolName.success === 'Shell' && block.args !== undefined) {
         const args = decodeAssistantArgs(block.args)
@@ -768,15 +702,11 @@ function loadAgentStreams(
   return { byComposer, unjoined, skipped }
 }
 
-// What drives a conversation's input figure, decided once per conversation so
-// the sources can never stack on each other:
-//   bubbleTokens - some bubble carries a real tokenCount (older builds), so
-//                  per-turn counts are authoritative and nothing is estimated.
-//   meter        - the composerData context meter exists; one conversation
-//                  record carries it.
-//   stream       - no meter, but the agent stream holds the prompt/context; one
-//                  conversation record carries the estimate.
-//   text         - only visible bubble text exists; estimated per bubble.
+// One input source per conversation, so they never add up:
+// bubbleTokens: real per-bubble counts (older builds), nothing is estimated.
+// meter: the context meter, on a single conversation record.
+// stream: no meter, estimated from the agent stream, on a single conversation record.
+// text: estimated from each bubble's visible text.
 type InputSource = 'bubbleTokens' | 'meter' | 'stream' | 'text'
 
 type ComposerScan = {
@@ -892,9 +822,6 @@ function parseBubbles(
     })
   }
 
-  // Pre-pass: per-conversation facts the crediting decisions need, plus the
-  // requestId join for the agent stream — all from the rows already fetched,
-  // so no extra unbudgeted table scans.
   const scans = new Map<string, ComposerScan>()
   const requestToComposer = new Map<string, string>()
   for (const row of rows) {
@@ -948,8 +875,7 @@ function parseBubbles(
       reasoningTokens: 0,
       webSearchRequests: 0,
       speed: 'standard',
-      // Output is a reply-text estimate and the input meter is the latest
-      // context snapshot, not a per-turn sum, so no cursor figure is exact.
+      // Output is estimated from text and input is a context snapshot, so no Cursor cost is exact.
       costIsEstimated: true,
       ...call,
     })
@@ -958,10 +884,8 @@ function parseBubbles(
   const toolsAttached = new Set<string>()
   for (const row of rows) {
     try {
-      // The real composerId lives in the row key `bubbleId:<composerId>:<uuid>`
-      // (the JSON conversationId field is empty in current builds).
-      // parseComposerIdFromKey returns null for non-UUID composer segments
-      // (tool-call output rows and similar shapes), which are NOT sessions.
+      // The JSON conversationId field is empty in current builds; the row key holds the real id. Null marks rows
+      // that are not sessions.
       const conversationId = parseComposerIdFromKey(row.bubble_key)
       if (!conversationId) {
         skipped++
@@ -970,9 +894,7 @@ function parseBubbles(
       const createdAt = row.created_at
       if (!createdAt) continue
 
-      // Pair each user turn with its own prompt (even when the turn itself
-      // emits nothing) so the assistant reply that follows classifies against
-      // the right question.
+      // Even a turn that emits nothing consumes its prompt, so the next reply pairs with the right question.
       if (row.bubble_type === 1) {
         lastUserMsg.set(conversationId, takeUserMessage(userMessages, conversationId))
       }
@@ -982,9 +904,7 @@ function parseBubbles(
       if (inputTokens === 0 && outputTokens === 0) {
         const textLen = row.text_length ?? 0
         if (row.bubble_type === 1) {
-          // Conversation-level input (meter or stream) is emitted once after
-          // this loop; per-bubble text only counts when it is the
-          // conversation's best available signal.
+          // Meter and stream input is emitted once, after this loop.
           if (inputSource(conversationId) === 'text' && textLen > 0) {
             inputTokens = estimateTokensFromChars(textLen)
           }
@@ -994,17 +914,12 @@ function parseBubbles(
         if (inputTokens === 0 && outputTokens === 0) continue
       }
 
-      // Use the SQLite row key (bubbleId:<unique>) as the dedup key.
-      // Cursor mutates token counts on the row in place when streaming
-      // completes — including tokens in the dedup key (the previous
-      // implementation) caused the same bubble to be counted twice once
-      // its tokens stabilized.
+      // Tokens stay out of the key: Cursor updates them in place, and the same bubble would count twice.
       const dedupKey = `cursor:bubble:${row.bubble_key}`
       if (seenKeys.has(dedupKey)) continue
       seenKeys.add(dedupKey)
 
-      // User bubbles (type=1) carry no modelInfo, so fall back to the
-      // conversation's model seen on its assistant bubbles or agent stream.
+      // User bubbles carry no model.
       const effectiveModel =
         row.model ?? scans.get(conversationId)?.model ?? agentStreams.get(conversationId)?.model ?? null
       const pricingModel = resolveModel(effectiveModel)
@@ -1015,9 +930,8 @@ function parseBubbles(
       const languages = extractLanguages(blobToText(row.code_blocks))
       const hasCode = languages.length > 0
 
-      // Meter/stream conversations carry their agent tools on the synthetic
-      // conversation record below; the rest attach them to their first
-      // emitted call so they are counted exactly once.
+      // Meter and stream conversations carry their tools on the conversation record below; the others attach them
+      // to the first call, so tools count once.
       let agentTurn: AgentStream | undefined
       const source = inputSource(conversationId)
       if ((source === 'text' || source === 'bubbleTokens') && !toolsAttached.has(conversationId)) {
@@ -1042,13 +956,9 @@ function parseBubbles(
     }
   }
 
-  // One conversation-level input record per metered/stream conversation,
-  // anchored to the conversation's own start (composerData.createdAt) so the
-  // credited day never depends on the parse window or cache state, and keyed
-  // by composerId so re-parses and daily-cache gap fills dedupe instead of
-  // multiplying. The meter is the LATEST context size, not a per-turn sum;
-  // growth after the anchor day is finalized stays uncounted, which keeps the
-  // documented undercount-vs-admin-console tradeoff but never double counts.
+  // Dated at the conversation's start and keyed by composer id, so the credited day never depends on the scan
+  // window and repeated parses deduplicate.
+  // The meter is the latest context size: later growth stays uncounted rather than counted twice.
   for (const [cid, scan] of scans) {
     const source = inputSource(cid)
     if (source !== 'meter' && source !== 'stream') continue
@@ -1058,8 +968,7 @@ function parseBubbles(
       source === 'meter'
         ? (meta?.tokens ?? 0)
         : estimateTokensFromChars((stream?.userChars ?? 0) + (stream?.contextChars ?? 0))
-    // Reply text normally lives on assistant bubbles; count the stream's
-    // reply deltas only when the bubbles carried none.
+    // The stream's reply text counts only when the bubbles carried none.
     const outputTokens = scan.assistantTextChars > 0 ? 0 : estimateTokensFromChars(stream?.assistantChars ?? 0)
     if (inputTokens === 0 && outputTokens === 0) continue
 
@@ -1087,9 +996,7 @@ function parseBubbles(
     })
   }
 
-  // Sessions recorded only in the agent stream (no bubble carries their
-  // requestId). agentKv stores no timestamps, so these reuse the DB file's
-  // mtime as a bounded "last write" time, like the pre-composer parser did.
+  // agentKv has no timestamps, so these use the database file's mtime.
   for (const [requestId, stream] of unjoined) {
     const inputTokens = estimateTokensFromChars(stream.userChars + stream.contextChars)
     const outputTokens = estimateTokensFromChars(stream.assistantChars)
@@ -1232,8 +1139,7 @@ function createParser(
             localSeen,
             agentKvTimestamp,
           ).calls
-          // The SQLite snapshot is complete. Close it before per-call pricing,
-          // which remains lazy and follows downstream stream demand.
+          // Closed before pricing, which runs lazily as the stream is consumed.
           yield* closeCursorDatabase(acquired)
 
           const cacheCalls: ParsedProviderCall[] = []

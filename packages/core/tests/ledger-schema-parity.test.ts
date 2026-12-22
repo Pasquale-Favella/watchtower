@@ -18,7 +18,6 @@ import { describe, expect, it } from 'vitest'
 
 import { ledgerCallFactsRowSchema } from '../src/analytics/projections/read-projections.js'
 
-/** One row's worth of storage-side (snake_case) columns, per schema. */
 const validSourceRow = {
   id: 7,
   provider: 'opencode',
@@ -108,8 +107,7 @@ const validCallRow = {
   edit_failed: 0,
 }
 
-/** The same call row with `getCallFacts`'s nine dropped columns removed — the
- *  storage-side (snake_case) shape the narrow read selects. */
+/** Columns of `getCallFacts`: the call row without the dropped ones. */
 const validFactsRow = {
   source_id: 1,
   session_id: 'sess-0',
@@ -142,7 +140,7 @@ const validFactsRow = {
   tool_sequence_json: '[[{"tool":"Edit","file":"a.ts"}]]',
 }
 
-// Static decoded fixtures recorded before retiring the frozen validator.
+// Expected values are recorded, so they do not follow a change in the schemas.
 const expectedSource = {
   id: 7,
   provider: 'opencode',
@@ -317,8 +315,6 @@ const expectedCurrencyRate = {
   updatedAt: '2026-07-01T09:00:00.000Z',
 }
 
-/** The nine columns `getCallFacts` drops — see the consumption map on
- *  `ledgerCallFactsRowSchema` in `src/core/analytics/projections/read-projections.ts`. */
 const DROPPED_FACTS_COLUMNS = [
   'call_key',
   'project_path',
@@ -334,7 +330,7 @@ const DROPPED_FACTS_COLUMNS = [
 interface Probe {
   label: string
   input: unknown
-  /** Absence means rejection; accepted rows carry the complete decoded value. */
+  /** Absent means the row must be rejected. */
   expected?: unknown
 }
 
@@ -344,7 +340,6 @@ const NON_FINITE_NUMBERS: ReadonlyArray<readonly [string, number]> = [
   ['-Infinity', Number.NEGATIVE_INFINITY],
 ]
 
-/** Recorded values for the former number coercion contract. */
 const COERCION_PROBES: ReadonlyArray<readonly [string, unknown, number | undefined]> = [
   ['null', null, 0],
   ['empty string', '', 0],
@@ -393,13 +388,10 @@ interface ParityCase {
   nullableNumber?: boolean
   effect: Schema.ConstraintDecoder<unknown, never>
   row: Record<string, unknown>
-  /** A coerced-number column, for the NaN/±Infinity and coercion probes. */
   numericColumn: string
-  /** Columns whose stored value is JSON text, for the R8 triple. */
   jsonColumns: ReadonlyArray<
     readonly [column: string, wellFormed: string, decodedField: string, expectedValue: unknown]
   >
-  /** Probes only this schema can answer (a bad enum member, for instance). */
   extraProbes?: ReadonlyArray<Probe>
 }
 
@@ -466,7 +458,6 @@ const PARITY_CASES: ReadonlyArray<ParityCase> = [
       ['spawn_tool_use_ids_json', '["tool-1"]', 'spawnToolUseIds', ['tool-1']],
     ],
     extraProbes: [
-      // A null stored message retains the recorded empty-string fallback.
       {
         label: 'null user_message (decoded to "")',
         input: { ...validTurnRow, user_message: null },
@@ -524,7 +515,7 @@ const PARITY_CASES: ReadonlyArray<ParityCase> = [
     ],
     extraProbes: [
       { label: 'bad speed enum member', input: { ...validFactsRow, speed: 'turbo' } },
-      // The nine dropped columns must still be stripped, not rejected (R9).
+      // Dropped columns must be stripped, not rejected.
       { label: 'a dropped column reappears', input: { ...validFactsRow, call_key: 'call-1' }, expected: expectedFacts },
     ],
   },
@@ -668,9 +659,6 @@ describe('ledger contract approved behavior changes', () => {
   })
 
   it('a malformed JSON cell is a typed SchemaError on the error channel, not a defect', () => {
-    // The mechanism behind every row above: `Schema.fromJsonString` catches the
-    // `SyntaxError` and raises `SchemaIssue.InvalidValue`, so the failure is a
-    // value on the error channel rather than an exception.
     const result = Schema.decodeUnknownResult(ledgerCallRowSchema)({ ...validCallRow, tools_json: '{not-json' })
     expect(result._tag).toBe('Failure')
     if (result._tag === 'Failure') expect(Schema.isSchemaError(result.failure)).toBe(true)
@@ -708,7 +696,6 @@ describe('ledger contract approved behavior changes', () => {
     expect(Object.keys(decoded)).not.toContain('call_key')
     expect(Object.keys(decoded)).not.toContain('an_entirely_new_column')
     expect(Object.keys(decoded).sort()).toEqual(
-      // The 29 kept columns, from the Omit<LedgerCallRow, …> derivation.
       [
         'baseCostUSD',
         'bashCommands',
@@ -745,18 +732,9 @@ describe('ledger contract approved behavior changes', () => {
 })
 
 /**
- * The storage-side (snake_case) column of a migrated row schema, paired with the
- * decoded field it comes from (`decodedType: null` when there is nothing to pair
- * with — see below).
- *
- * `Schema.encodeKeys` builds the encoded struct by iterating the DECODED fields
- * in declaration order, so for the six rename-only rows the two property
- * signature lists pair by POSITION. `ledgerSourceRowSchema` is the exception: it
- * is a `Schema.decodeTo` that also GROUPS four flat `fingerprint_*` columns into
- * one nested `fingerprint`, so it has 11 encoded columns and 8 decoded fields
- * and nothing pairs. Its JSON-column set is therefore decided by the DDL gate
- * in `tests/ledger.test.ts` (`ledger_source` has no `*_json` column, and that
- * gate compares this list against the live column names) rather than here.
+ * `Schema.encodeKeys` keeps declaration order, so encoded and decoded fields pair by position in
+ * rename-only rows. `ledgerSourceRowSchema` also groups four `fingerprint_*` columns into one
+ * field, so nothing pairs there and `decodedType` is null.
  */
 function rowColumns(schema: { readonly ast: SchemaAST.AST }): ReadonlyArray<{
   column: string
@@ -774,7 +752,6 @@ function rowColumns(schema: { readonly ast: SchemaAST.AST }): ReadonlyArray<{
   })
 }
 
-/** A `*_json` column: stored as TEXT, decodes to something that is not text. */
 function isJsonColumn(field: {
   column: string
   encodedType: SchemaAST.AST
@@ -785,10 +762,6 @@ function isJsonColumn(field: {
 }
 
 describe('row schema introspection: the encoded key set is the DDL column set', () => {
-  // `tests/ledger.test.ts` needs the storage-side (snake_case) column names and
-  // which of them are JSON columns, to hold the schemas against the live DDL.
-  // These are the helpers it uses, proved here on the widest row.
-
   it('encoded keys come from SchemaAST.toEncoded and pair with the decoded fields by position', () => {
     const columns = rowColumns(ledgerCallRowSchema)
       .map(f => f.column)
@@ -867,13 +840,10 @@ describe('row schema introspection: the encoded key set is the DDL column set', 
       'tool_sequence_json',
       'tools_json',
     ])
-    // The nine dropped columns really are absent from the encoded struct.
     const names = columns.map(f => f.column)
     for (const dropped of DROPPED_FACTS_COLUMNS) {
       expect(names, `dropped column ${dropped} is still in the schema`).not.toContain(dropped)
     }
-    // And the schema's encoded columns ARE exactly `getCalls`'s minus the nine,
-    // so the fixture the probes above use cannot drift from the schema.
     expect(names.sort()).toEqual(
       Object.keys(validCallRow)
         .filter(name => !(DROPPED_FACTS_COLUMNS as ReadonlyArray<string>).includes(name))

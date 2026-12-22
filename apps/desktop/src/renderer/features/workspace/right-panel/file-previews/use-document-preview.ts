@@ -20,7 +20,7 @@ function openDocument(call: PreviewCall, path: string, source: string, signal: A
   )
 }
 
-/** On teardown, cancels the selection in flight at that moment and invalidates every pending result. */
+/** Cancels the selection in flight at teardown, not the one captured at mount. */
 function supersedePending(selection: RefObject<AbortController | null>, generation: RefObject<number>): void {
   selection.current?.abort()
   generation.current++

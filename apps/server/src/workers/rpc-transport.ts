@@ -32,13 +32,14 @@ type WorkerRpcClientFacade = {
     : never
 }
 
-/** Typed operation methods whose results are released only after the event
- * stream has applied the watermark in the worker's success envelope. */
+/**
+ * Results are released only after the event stream has applied the watermark of the worker's
+ * envelope.
+ */
 export type WorkerRpcClient = WorkerRpcClientFacade
 
 export interface WorkerRpcTransport {
-  /** Succeeds once the event subscription barrier and the worker's readiness
-   * acknowledgement have both been applied; fails with the generation failure. */
+  /** Succeeds once the event subscription and the readiness acknowledgement are both applied. */
   readonly ready: Effect.Effect<void, WorkerRpcError>
   readonly client: WorkerRpcClient
 }
@@ -64,19 +65,14 @@ function safeWorkerFailure(cause: unknown, initializing: boolean): WorkerRpcErro
   return workerFailure(initializing ? 'initialization-failed' : 'unavailable')
 }
 
-// The lifetime event stream holds one pool lease until the generation
-// closes. Reserve three slots beyond ordinary admitted calls for the stream,
-// cooperative abort, and shutdown control operations.
+// Three slots beyond ordinary calls: the lifetime event stream, the abort and the shutdown.
 const protocolLayer = (worker: Worker) =>
   workerRpcProtocolLayer(worker, { concurrency: WORKER_REQUEST_CAPACITY + 3, owner: 'db-worker' })
 
-/** Adapt one supervisor-owned native Worker to the typed db-worker contract.
- * Succeeds once the typed client exists; `ready` then reports the readiness
- * handshake. The transport lives in the caller's scope: closing it interrupts
- * the event consumer and closes the RPC protocol. A generation failure (native
- * `error`/`exit`, a broken event stream, a failed handshake) is reported once
- * through `onFailure` and closes the protocol at once. This function never
- * constructs, replaces, or terminates a native Worker. */
+/**
+ * Closing the scope closes the RPC protocol. A generation failure is reported once through
+ * `onFailure`. Never constructs, replaces or terminates the native Worker.
+ */
 export const openWorkerRpcTransport = Effect.fnUntraced(function* (
   worker: Worker,
   options: OpenWorkerRpcTransportOptions,
@@ -85,8 +81,7 @@ export const openWorkerRpcTransport = Effect.fnUntraced(function* (
   const startup = Deferred.makeUnsafe<WorkerRpcClient, WorkerRpcError>()
   const ready = Deferred.makeUnsafe<undefined, WorkerRpcError>()
   const eventBarrier = Deferred.makeUnsafe<undefined, WorkerRpcError>()
-  /** Completed by a generation failure or by closing the transport: ends the
-   * generation fiber, whose scope owns the protocol and the raw client. */
+  /** Completed by a generation failure or by closing the transport. */
   const stop = Deferred.makeUnsafe<undefined>()
   const applied = new Set<AppliedWaiter>()
 
@@ -114,8 +109,8 @@ export const openWorkerRpcTransport = Effect.fnUntraced(function* (
   const failGeneration = (error: WorkerRpcError): void => {
     if (closing || generationFailure) return
     generationFailure = error
-    // Report before completing the deferreds: a waiter they resume may run
-    // synchronously and must already see the failure reported.
+    // Report before completing the deferreds: a waiter may resume synchronously and must already
+    // see the failure reported.
     if (!failureReported) {
       failureReported = true
       try {
@@ -233,8 +228,7 @@ export const openWorkerRpcTransport = Effect.fnUntraced(function* (
     yield* Deferred.succeed(ready, undefined)
     return yield* Effect.never
   }).pipe(
-    // Preserve a typed readiness failure before scope teardown interrupts
-    // the event consumer and could replace it with a generic close failure.
+    // Keep a typed readiness failure: scope teardown would replace it with a generic close failure.
     Effect.catchCause(cause =>
       Effect.sync(() => failGeneration(safeWorkerFailure(cause, !readySettled))).pipe(
         Effect.andThen(Effect.failCause(cause)),
@@ -251,8 +245,8 @@ export const openWorkerRpcTransport = Effect.fnUntraced(function* (
   )
 
   const fiber = yield* Effect.forkIn(generation, scope, { startImmediately: true })
-  // Runs before the fork's own interruption: a closing transport is not a
-  // generation failure, so neither the consumer nor the native exit reports one.
+  // Runs before the fork's own interruption, so closing the transport is not reported as a
+  // generation failure.
   yield* Scope.addFinalizer(
     scope,
     Effect.suspend(() => {
@@ -263,7 +257,7 @@ export const openWorkerRpcTransport = Effect.fnUntraced(function* (
   )
 
   const client = yield* Deferred.await(startup).pipe(
-    // A failed open returns no handle: drain the partial generation first.
+    // A failed open returns no handle, so drain the partial generation first.
     Effect.tapError(() => Fiber.interrupt(fiber).pipe(Effect.andThen(detach))),
   )
   return { ready: Deferred.await(ready), client } satisfies WorkerRpcTransport

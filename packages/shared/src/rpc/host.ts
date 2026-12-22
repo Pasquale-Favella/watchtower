@@ -12,9 +12,8 @@ import {
 import { StartScan } from './native.js'
 
 /**
- * The desktop shell and the Watchtower server talk over two authenticated loopback connections (ADR 0060). On one the
- * shell is a client of the server (ServerHostRpcGroup); on the other it serves what only a native shell can do
- * (HostCapabilityRpcGroup): the OS secret store, file dialogs, revealing a file and the Workspace browser.
+ * Two authenticated loopback connections (ADR 0060): on ServerHostRpcGroup the shell is the client,
+ * on HostCapabilityRpcGroup it serves what only a native shell can do.
  */
 
 const hostCapabilityMessages = {
@@ -23,7 +22,7 @@ const hostCapabilityMessages = {
   failed: 'The desktop shell could not complete the request.',
 } as const
 
-/** A host capability failed or no desktop shell is attached. The shell logs the cause; only the code crosses. */
+/** Only the code crosses; the shell logs the cause. */
 export class HostCapabilityError extends Schema.TaggedError<HostCapabilityError>()('HostCapabilityError', {
   code: Schema.Literals(['unavailable', 'cancelled', 'failed']),
 }) {
@@ -51,7 +50,6 @@ export const hostSaveDialogSchema = Schema.Struct({
 })
 export type HostSaveDialog = Schema.Schema.Type<typeof hostSaveDialogSchema>
 
-/** The Agent Session a browser endpoint serves: the Task's browser tabs and the checkout uploads may come from. */
 export const hostBrowserSessionSchema = Schema.Struct({
   sessionId: agentSessionIdSchema,
   projectId: projectIdSchema,
@@ -63,7 +61,6 @@ export const hostBrowserSessionSchema = Schema.Struct({
 })
 export type HostBrowserSession = Schema.Schema.Type<typeof hostBrowserSessionSchema>
 
-/** A loopback MCP endpoint the shell serves for one Agent Session. */
 export const hostMcpEndpointSchema = Schema.Struct({
   url: Schema.String,
   token: Schema.String,
@@ -94,10 +91,10 @@ export const HostCapabilityRpcGroup = RpcGroup.make(
     error: HostCapabilityError,
   }),
   Rpc.make('host:reveal', { payload: { path: Schema.String }, success: Schema.Void, error: HostCapabilityError }),
-  /** Opens a file with its default application; succeeds with the OS error text, empty when it opened. */
+  /** Succeeds with the OS error text, empty when the file opened. */
   Rpc.make('host:open-path', { payload: { path: Schema.String }, success: Schema.String, error: HostCapabilityError }),
   Rpc.make('host:open-external', { payload: { url: Schema.String }, success: Schema.Void, error: HostCapabilityError }),
-  /** Emits the session's browser endpoint once and holds it until the server interrupts the stream. */
+  /** Emits the endpoint once and holds it until the server interrupts the stream. */
   Rpc.make('host:browser:session', {
     payload: hostBrowserSessionSchema,
     success: hostMcpEndpointSchema,
@@ -109,23 +106,22 @@ export const HostCapabilityRpcGroup = RpcGroup.make(
 /** Served by the server to the desktop shell. */
 export const ServerHostRpcGroup = RpcGroup.make(
   StartScan,
-  /** Whether a Workspace Task exists; the shell binds a preview tab only to a known Task. */
+  /** The shell binds a preview tab only to a known Task. */
   Rpc.make('host:task:exists', { payload: { taskId: taskIdSchema }, success: Schema.Boolean }),
-  /** The automatic-update-check toggle, a Harness Setting: its current value, then each change. */
+  /** The current value, then each change. */
   Rpc.make('host:updates:automatic-checks', { success: Schema.Boolean, stream: true }),
-  /** The shell owns the updater; the server carries its status on the application lifecycle stream. */
+  /** The shell owns the updater; the server carries its status on the lifecycle stream. */
   Rpc.make('host:updates:publish', { payload: { status: updateStatusSchema }, success: Schema.Void }),
-  /** Starts the server's graceful shutdown; the shell then waits for the process to exit. */
+  /** Starts a graceful shutdown; the shell then waits for the process to exit. */
   Rpc.make('host:shutdown', { success: Schema.Void }),
 )
 
-/** The fixed connection paths of the server's loopback endpoint. */
 export const SERVER_RPC_PATH = '/rpc'
 export const SERVER_CAPABILITIES_PATH = '/capabilities'
-/** The first WebSocket subprotocol; the second carries the connection's token. */
+/** The second subprotocol carries the connection's token. */
 export const SERVER_RPC_PROTOCOL = 'watchtower.rpc.v1'
 
-/** What the shell writes to the server's stdin, as one JSON line, when it launches the server. */
+/** Written to the server's stdin as one JSON line. */
 export const serverBootstrapSchema = Schema.Struct({
   version: Schema.Literal(1),
   dataDir: Schema.String,
@@ -143,22 +139,19 @@ export const serverBootstrapSchema = Schema.Struct({
 })
 export type ServerBootstrap = Schema.Schema.Type<typeof serverBootstrapSchema>
 
-/** Why a server stopped before or while serving; the launcher shows a fixed text per code. */
 export const serverFatalCodeSchema = Schema.Literals([
-  /** The bootstrap was missing or malformed. */
   'bootstrap-invalid',
-  /** Another server owns the data directory (ADR 0023: one ledger writer). */
+  /** Another server owns the data directory; the ledger allows one writer (ADR 0023). */
   'data-dir-locked',
-  /** The endpoint or the runtime could not start. */
   'start-failed',
-  /** The data layer failed to boot after the endpoint listened. */
+  /** The data layer failed after the endpoint was already listening. */
   'boot-failed',
 ])
 export type ServerFatalCode = Schema.Schema.Type<typeof serverFatalCodeSchema>
 
 /**
- * The JSON lines the server writes to stdout, its only output there: `Listening` once the endpoint is bound (with fresh
- * tokens when it runs standalone), and `Fatal` before it exits on a failure it cannot recover from.
+ * JSON lines, the server's only stdout output. `Listening` carries fresh tokens only when the
+ * server runs standalone.
  */
 export const serverProcessLineSchema = Schema.Union([
   Schema.TaggedStruct('Listening', {

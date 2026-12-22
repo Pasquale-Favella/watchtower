@@ -8,50 +8,36 @@ import type { GatewayReportRow } from '@watchtower/core/domain/providers/gateway
 
 import type { AppConfig } from '../config/app-config.js'
 
-/** Effect capabilities captured once by the scan's composition root. */
 export interface ProviderScanServices {
-  /** Production scans supply this after loading pricing. Factories capture a
-   * fallback only for direct legacy callers; remove those fallbacks when all
-   * direct factory/helper and ingest callers supply scan-owned pricing. */
+  /** Scans supply this after loading prices; only direct callers fall back to a capture made by the factory. */
   readonly pricing?: ScanPricing
   readonly gatewayEnabled?: boolean
   readonly fetchGatewayReport?: (range: DateRange) => Effect.Effect<GatewayReportRow[], Error>
 }
 
-/** What each scan hands provider discovery and parsing. Cancellation is fiber
- * interruption of the scan; adapters never see an AbortSignal. */
+/** Cancellation is fiber interruption; adapters never see an AbortSignal. */
 export type ProviderScanContext = ProviderScanServices
 
 export type SessionParser<R = never> = {
-  /** Native parser path. The per-file collector supplies an Effect to count
-   * rejected calls before canonical emission, without exposing raw data. */
+  /** `onUnparsedCall` counts a rejected call without exposing its data. */
   parseStream: (onUnparsedCall?: Effect.Effect<void>) => Stream.Stream<ParsedProviderCall, Error, R>
 }
 
-/** Provider metadata and discovery are also used by aggregate parsers such as Claude. */
 export type DiscoverableProvider<R = never> = {
   name: string
   displayName: string
-  // Data comes from a live API fetch (no on-disk file). Such sources can't be
-  // fingerprinted or incrementally cached, so the parser re-fetches every run.
+  // Live API data with no file: it cannot be fingerprinted, so it is fetched on every run.
   network?: boolean
-  // Source data is managed by an external process that may prune old records
-  // (e.g. VS Code's OTel agent-traces.db). Cached entries for discovered paths
-  // are never evicted, and orphaned entries (paths no longer discovered) are
-  // kept and included in query-time aggregation so the monthly total never drops.
+  // The tool may prune its own old records, so cached entries are never evicted and still count when their source
+  // is gone.
   durableSources?: boolean
   modelDisplayName(model: string): string
   toolDisplayName(rawTool: string): string
-  /** Native discovery used by the scan and direct callers. */
   discoverSessionsEffect: (context?: ProviderScanContext) => Effect.Effect<SessionSource[], Error, AppConfig | R>
-  // The exact directories/dbs discoverSessionsEffect() scans, resolved the same way.
-  // Optional: providers that implement it let the diagnostic probe show and
-  // existence-check the probed paths even when zero sessions are found (so
-  // "tool not installed" vs "wrong override" is distinguishable).
+  // The locations discovery scans, so a diagnostic can tell a missing tool from a wrong override.
   probeRootsEffect?(): Effect.Effect<ProbeRoot[], Error, AppConfig>
 }
 
-/** Providers with per-source session parsing expose a native Effect stream. */
 export type Provider<R = never> = DiscoverableProvider<R> & {
   createSessionParser(
     source: SessionSource,

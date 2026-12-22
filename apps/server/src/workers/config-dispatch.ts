@@ -24,16 +24,15 @@ function acknowledgeChange(
   return command.pipe(Effect.andThen(changed), Effect.as({ ok: true }))
 }
 
-/** The refresh cadence also reschedules the background scan, so the worker context answers it. */
+/** Handled by the worker context, because the cadence also reschedules the background scan. */
 type ConfigHandlers = Omit<
   OperationHandlers<typeof WorkerConfigRpcs, SqlError | SchemaError | LedgerConfigValidationError, LedgerConfig>,
   'cadence:get' | 'cadence:set'
 >
 
-/** The worker operations answered by a ledger configuration command or read. */
 export type LedgerConfigTag = keyof ConfigHandlers
 
-/** One application command or read per operation; `changed` follows each acknowledged write. */
+/** `changed` runs after each acknowledged write. */
 function configHandlers(changed: Effect.Effect<void>): ConfigHandlers {
   return {
     'skills:dismiss': payload => dismissSkill(payload).pipe(Effect.as({ ok: true })),
@@ -55,10 +54,8 @@ export function isLedgerConfigCall(call: DbWorkerCall): call is DbWorkerCall<Led
   return LEDGER_CONFIG_TAGS.has(call.tag)
 }
 
-/** Select an application command for the worker's existing runtime. */
 export function ledgerConfigRequest(call: DbWorkerCall<LedgerConfigTag>, changed: Effect.Effect<void>): ConfigRequest {
-  // The tag selects both the handler and its payload type; TypeScript cannot
-  // correlate the two members of the closed call union.
+  // TypeScript cannot correlate the tag and the payload of the call union.
   const handler = configHandlers(changed)[call.tag] as (payload: unknown) => ConfigRequest
   return handler(call.payload)
 }

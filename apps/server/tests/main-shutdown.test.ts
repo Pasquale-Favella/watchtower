@@ -123,7 +123,7 @@ describe('main resource shutdown', () => {
 
   it.effect('a harness snapshot stop that outlasts the producer budget confirms inside its own budget', () =>
     Effect.gen(function* () {
-      // The e2e occurrence: interrupted probes tore their process trees down for 4.3 seconds.
+      // Seen in e2e: interrupted probes took 4.3 s to tear their process trees down.
       const teardownMs = 4_300
       expect(teardownMs).toBeGreaterThan(MAIN_RESOURCE_BUDGETS.producersMs)
       const order: string[] = []
@@ -219,7 +219,6 @@ describe('shutdown gate', () => {
       const refused = yield* Effect.exit(gate.guard(Effect.sync(() => started.push('probe'))))
       expect(interruptedOnly(refused)).toBe(true)
       expect(started).toEqual([])
-      // Beginning twice is harmless.
       yield* gate.begin
       expect(yield* gate.begun).toBe(true)
     }),

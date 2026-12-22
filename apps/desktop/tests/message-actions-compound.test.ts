@@ -16,7 +16,6 @@ import { isTurnRevealed, turnIdOf } from '@/renderer/features/workspace/timeline
 
 const none = () => undefined
 const render = (node: ReactNode) => renderToStaticMarkup(createElement(TooltipProvider, null, node))
-/** The opening tag of the element carrying a slot, to read its attributes. */
 const tagOf = (markup: string, slot: string) =>
   new RegExp(`<[a-z]+[^>]*data-slot="${slot}"[^>]*>`).exec(markup)?.[0] ?? ''
 
@@ -53,8 +52,8 @@ describe('message action row', () => {
     )
     expect(markup).toContain('data-slot="message-actions"')
     expect(markup).toMatch(/opacity-0[^"]*group-focus-within\/message:opacity-100[^"]*group-hover\/message:opacity-100/)
-    // As before the compound: no rule shows the row without hover or focus, and no wrapper sits between the row and
-    // its copy button, so the button's parent is the hidden row.
+    // No rule shows the row without hover or focus, and no wrapper sits between it and the copy button, so the button's
+    // parent is the hidden row.
     expect(markup).not.toContain('pointer-coarse')
     expect(markup).toMatch(/<button[^>]*data-slot="message-actions-copy"/)
     const order = ['message-actions-time', 'message-actions-copy', 'message-actions-fork', 'message-actions-reply']
@@ -133,7 +132,7 @@ describe('assistant turn actions', () => {
 })
 
 describe('response hover group', () => {
-  /** A stand-in for a DOM element: its nearest ancestor carrying the turn id. */
+  /** Its nearest ancestor carries the turn id. */
   const inside = (turnId: string | null) =>
     ({
       closest: (selector: string) =>

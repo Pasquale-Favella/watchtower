@@ -17,7 +17,6 @@ import {
 
 const workerRuntime = runtime(Layer.empty)
 
-/** Acquires a native worker through the window's Atom Scope; React only consumes results and commands. */
 export function usePreviewWorker<M extends Methods>(factory: () => Worker, contracts: MethodContracts<M>) {
   const registry = useContext(RegistryContext)
   const resource = useMemo(

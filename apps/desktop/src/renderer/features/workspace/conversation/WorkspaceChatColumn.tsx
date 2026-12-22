@@ -79,7 +79,7 @@ export function WorkspaceChatColumn({
     options: { limit: 30, ...(afterConversationId ? { afterId: afterConversationId } : {}) },
   })
   const detailData = remoteData(detail)
-  // A selected Conversation that is not on the loaded page sits on a later one: keep paging until it is listed.
+  // A selected Conversation missing from the loaded page sits on a later one: keep paging until it is listed.
   const selectionPage =
     detailData && selectedConversationId && !detailData.conversations.some(item => item.id === selectedConversationId)
       ? detailData.nextAfterConversationId
@@ -95,7 +95,7 @@ export function WorkspaceChatColumn({
   const snapshot = useWorkspaceTaskSnapshot({ taskId, runLimit: 100 })
   const snapshotData = remoteData(snapshot)
   const sideTabs = useSideChatTabs()
-  // An open side chat tab that needs an approval or an answer is announced beside the main composer.
+  // An open side chat that waits for the user is announced beside the main composer.
   const waitingSideChat = panel.surfaces.find(surface => {
     if (surfaceKind(surface) !== 'side-chat') return false
     const state = sideTabs[surfaceResource(surface)]?.state
@@ -107,8 +107,7 @@ export function WorkspaceChatColumn({
   const sessionIdsByRunId = new Map(snapshotData?.runs.map(run => [run.id, run.sessionId ?? null] as const) ?? [])
   const runContextsByRunId = new Map(snapshotData?.runContexts?.map(context => [context.runId, context] as const) ?? [])
   const conversations = detailData?.conversations ?? []
-  // The shown Conversation is derived: a selection that is not listed (none yet, or gone) falls back to the first one
-  // listed, and navigation keeps only what the user picked.
+  // An unlisted selection falls back to the first Conversation; navigation keeps only what the user picked.
   const conversation =
     conversations.find(item => item.id === selectedConversationId) ?? (coach ? undefined : conversations[0])
   const preferredCheckoutId = useWorkspaceCheckoutPreference(conversation?.id ?? null)
@@ -200,7 +199,7 @@ export function WorkspaceChatColumn({
     availableCheckouts.find(item => item.id === (runContext?.checkoutId ?? preferredCheckoutId)) ??
     (!runContext ? projectData?.mainCheckout : undefined)
   const checkoutId = runContext?.checkoutId ?? checkout?.id
-  // A side chat's bring-back waits for this Conversation to be idle, so the side pane reads it from here.
+  // A side chat's bring-back waits for this Conversation to be idle.
   const parentBusy = conversation
     ? currentConversationRuns(snapshotData?.runs ?? [], snapshotData?.runContexts ?? [], conversation.id).some(
         isRunActive,
@@ -381,7 +380,7 @@ export function WorkspaceChatColumn({
   )
 }
 
-/** The Task's panel: its checkout refreshes after each Run settles, so finished Runs show their changes. */
+/** The checkout refreshes after each Run settles, so finished Runs show their changes. */
 function TaskRightPanel({
   taskId,
   projectId,

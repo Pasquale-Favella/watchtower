@@ -20,7 +20,6 @@ export function getClineDataPath(): string {
 
 function normalizeOverrideDirs(overrideDirs?: string | string[]): string[] | undefined {
   if (overrideDirs === undefined) return undefined
-  // Cline has two default roots, so tests and future callers can override one or both.
   return Array.isArray(overrideDirs) ? overrideDirs : [overrideDirs]
 }
 

@@ -28,7 +28,7 @@ export const ACP_SCRUBBED_ENVIRONMENT = Object.freeze([
 
 export const DISABLED_HARNESS = 'This Harness is disabled.'
 
-/** Compare stored values so replacing a redacted secret counts as a runtime change. */
+/** Compares stored values so replacing a redacted secret counts as a runtime change. */
 export function harnessRuntimeKey(settings: StoredHarnessSettings): string {
   return JSON.stringify(
     Object.entries(settings.instances)
@@ -116,13 +116,13 @@ export function harnessSpawnEnvironment(
   return Object.fromEntries(entries)
 }
 
-/** cmd.exe interprets argv as shell text. Only pass literal, single-token settings through shims. */
+/** cmd.exe interprets argv as shell text, so only literal, single-token settings pass through shims. */
 export function shimLaunchArgs(command: string, args: readonly string[], platform = process.platform): string[] {
   const usesShim = platform === 'win32' && !command.toLowerCase().endsWith('.exe')
   return usesShim && !args.every(arg => /^[a-z0-9_./:=+-]+$/i.test(arg)) ? [] : [...args]
 }
 
-/** The SDK accepts an option map. It cannot represent positional args or repeated switches. */
+/** The SDK takes an option map, which cannot represent positional args or repeated switches. */
 export function claudeExtraArgs(args: readonly string[]): Record<string, string | null> | undefined {
   const entries = new Map<string, string | null>()
   for (let index = 0; index < args.length; index++) {

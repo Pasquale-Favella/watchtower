@@ -22,11 +22,8 @@ import * as SqlClient from 'effect/sql/SqlClient'
 import { SELECT_MODEL_ALIASES, SELECT_PRICE_OVERRIDES } from './ledger-config-live.js'
 import { decodeMaterializedRows } from './ledger-repository-codec.js'
 
-// Project/session list inputs deliberately exclude transcript text and the
-// large tools/inventory/PR JSON columns. Each fixed SELECT is materialized in
-// one transaction with its current alias/override config where pricing needs it.
-// The explicit rowid suffix preserves stable insertion traversal for duplicate
-// public session IDs.
+// List reads exclude transcript text and the large tools, inventory and PR JSON columns. The rowid suffix keeps a
+// stable insertion order for duplicate public session IDs.
 const SELECT_SESSION_SUMMARY_SESSIONS = `
   SELECT s.source_id AS sourceId, s.session_id AS sessionId, s.project AS project,
          s.project_path AS projectPath, s.working_directory AS workingDirectory,
@@ -109,7 +106,6 @@ export const LedgerSessionReadsLive = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
 
-    // Each read materializes its statements in one transaction and decodes the rows after it commits.
     const decodeSummarySessions = decodeMaterializedRows(sessionSummarySessionSchema)
     const decodeSummaryTurns = decodeMaterializedRows(sessionSummaryTurnSchema)
     const decodeSummaryCalls = decodeMaterializedRows(sessionSummaryCallSchema)

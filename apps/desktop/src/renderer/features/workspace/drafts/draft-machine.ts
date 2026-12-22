@@ -4,9 +4,8 @@ import type { ConversationId } from '@watchtower/shared/schemas/workspace'
 import * as Schema from 'effect/Schema'
 
 /**
- * Conversation drafts and composer preferences as a pure state machine. Each transition returns the next state with
- * its storage writes as effects; the driver in `draft-storage.ts` performs them. A failed write during editing keeps
- * the value in this window; a failed repair write during `hydrate` drops that slice to empty, as reading always has.
+ * Pure state machine; `draft-storage.ts` performs the writes. A failed write while editing keeps the value in this
+ * window; a failed repair write during `hydrate` drops that slice to empty.
  */
 
 export const WORKSPACE_DRAFT_RETENTION_MS = 60 * 24 * 60 * 60 * 1000
@@ -41,7 +40,7 @@ export interface WorkspaceDraftState {
 export const emptyWorkspaceDraftState: WorkspaceDraftState = { drafts: {}, preferences: {} }
 
 export type WorkspaceDraftEvent =
-  /** The raw stored values, or null when nothing is stored or it could not be read. */
+  /** Raw stored values; null when nothing is stored or it could not be read. */
   | {
       readonly type: 'hydrate'
       readonly storedDrafts: string | null
@@ -49,21 +48,19 @@ export type WorkspaceDraftEvent =
       readonly now: number
     }
   | { readonly type: 'edit'; readonly conversationId: ConversationId; readonly text: string; readonly now: number }
-  /** Clears a draft only while it still holds `expectedText`, so an acknowledgement never erases newer typing. */
+  /** Clears only while the draft still holds `expectedText`, so an acknowledgement never erases newer typing. */
   | {
       readonly type: 'clear-if-unchanged'
       readonly conversationId: ConversationId
       readonly expectedText: string
       readonly now: number
     }
-  /** Replaces a Conversation's composer preference. */
   | {
       readonly type: 'set-preference'
       readonly conversationId: ConversationId
       readonly preference: Omit<WorkspaceComposerPreference, 'updatedAt'>
       readonly now: number
     }
-  /** Merges fields into a Conversation's composer preference. */
   | {
       readonly type: 'merge-preference'
       readonly conversationId: ConversationId
@@ -71,7 +68,7 @@ export type WorkspaceDraftEvent =
       readonly now: number
     }
 
-/** `repair` writes rewrite stored data that `hydrate` found invalid or over its limits. */
+/** `repair` rewrites stored data that `hydrate` found invalid or over its limits. */
 export type WorkspaceDraftWriteReason = 'edit' | 'repair'
 
 export type WorkspaceDraftEffect =
@@ -115,7 +112,7 @@ function prunePreferences(
   )
 }
 
-/** Decodes one stored slice; invalid data is repaired to `{}` and pruned data is written back. */
+/** Invalid data is repaired to `{}`; pruned data is written back. */
 function hydrateSlice<A, I>(
   stored: string | null,
   schema: Schema.Codec<Readonly<Record<string, A>>, I>,

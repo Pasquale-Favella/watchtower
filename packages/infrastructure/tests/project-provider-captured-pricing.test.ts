@@ -154,7 +154,7 @@ describe('captured pricing for project/session providers', () => {
     configure()
     const firstParser = provider.createSessionParser(source, new Set())
 
-    // The factory has captured pricing; this change happens before parser IO.
+    // Changed after the factory captured pricing but before parser IO.
     configure(NEXT_MODEL)
     const first = await collect(firstParser)
     const next = await collect(provider.createSessionParser(source, new Set()))

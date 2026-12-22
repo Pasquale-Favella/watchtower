@@ -30,8 +30,7 @@ export function SuggestedSkillChips({
       </LoadingRegion>
     )
   }
-  // The detected patterns come from the usage ledger: a damaged or rebuilding ledger shows its own state here, while the
-  // coaching chat (stored in the workspace) keeps working.
+  // Only the detected patterns need the usage ledger; the coaching chat keeps working without it.
   if (remoteLedgerUnavailable(detection)) return <DamagedLedgerPanel className="w-full" />
   if (remoteErrorMessage(detection))
     return (

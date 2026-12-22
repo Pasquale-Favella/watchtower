@@ -26,26 +26,14 @@ export {
 export type { ActiveCurrency, CurrencyOption } from '@watchtower/shared/schemas/fx'
 
 /**
- * The Frankfurter-backed FX layer (ADR 0009). The main process is the only
- * thing that ever talks to Frankfurter (ECB data, no key): a background job
- * fetches USD-anchored rates on the background-scan cadence and caches them
- * into the store's `currency_rate` side-table (ADR 0009). The renderer only
- * ever reads the cached rate via IPC — it never fetches directly.
- *
- * Stored cost figures stay USD-anchored; conversion happens only at the
- * display/export boundary (`convertCost` / `roundForActiveCurrency` /
- * `formatCost`). If a fetch fails (offline/blocked/rate missing from ECB),
- * the app falls back to the last successfully cached rate, or USD if none
- * has ever been cached. Repository failures remain typed failures; storage
- * corruption is never converted into a successful fallback.
+ * Stored costs stay in USD; conversion happens only at display and export (ADR 0009). A failed fetch falls back to
+ * the last cached rate, then to USD.
  */
 
 export const FX_CACHE_TTL_MS = 24 * 60 * 60 * 1000
 
 const FRANKFURTER_URL = 'https://api.frankfurter.app/latest?from=USD&to='
-// Defensive bounds on any fetched FX rate. Outside this band the rate is
-// either a parser bug or a tampered Frankfurter response, and we refuse to
-// multiply it into displayed costs (mirrors the reference app's guards).
+// A rate outside this band is a parser bug or a tampered response, so it never multiplies displayed costs.
 const MIN_VALID_FX_RATE = 0.0001
 const MAX_VALID_FX_RATE = 1_000_000
 
@@ -56,8 +44,6 @@ const decodeFrankfurterResponse = Schema.decodeUnknownEffect(frankfurterResponse
 const fxRateSchema = Schema.Finite.check(Schema.isBetween({ minimum: MIN_VALID_FX_RATE, maximum: MAX_VALID_FX_RATE }))
 const decodeFxRate = Schema.decodeUnknownEffect(fxRateSchema)
 
-/** Write-side display-code sanitization (uppercase a 3-letter code, else
- * `USD`) at the native persistence boundary. */
 export function isRateStale(updatedAt: string | undefined, now = Date.now()): boolean {
   if (!updatedAt) return true
   const t = Date.parse(updatedAt)
@@ -66,31 +52,11 @@ export function isRateStale(updatedAt: string | undefined, now = Date.now()): bo
 }
 
 export interface RefreshFxRateEffectOptions {
-  /** Injectable clock for staleness tests; defaults to the Effect Clock. */
   now?: () => number
-  /** Fetch timeout override; defaults to the shared HTTP ceiling. */
   timeoutMs?: number
 }
 
-/**
- * Minimal FX persistence port (ADR 0032 §4.2 first half): the four ledger
- * persistence members the FX boundary uses, exposed as a `Context.Service` +
- * layers so the refresh core depends on the port rather than the concrete
- * store (the `HttpFetch.layerWithFetch` / `HarnessProbe.layerWithProbe`
- * fake-ability pattern). Persisted settings stay in the ledger per §5.2.
- */
-/** Port-based USD→code refresh core (ADR 0032 slice 2).
- *
- * Falls back to the last cached rate (or USD rate 1) on
- * offline/blocked/non-2xx/invalid-rate. SQL and schema failures propagate.
- * The network enters through the
- * `HttpFetch` service and persistence through the `FxRates` port — timeout
- * via the Effect Clock (TestClock-controllable) and fiber interruption aborts
- * the underlying fetch, replacing the manual `signal` plumbing. Staleness
- * reads the production clock via `Clock.currentTimeMillis` (TestClock-governed;
- * `options.now` still overrides for existing tests). Pure helpers stay plain
- * functions; the display boundary is not Effect-ified.
- */
+/** A failed or invalid fetch falls back to the cached rate; SQL and schema failures propagate. */
 export const refreshFxRateWithRates = Effect.fnUntraced(function* (
   code: string,
   options: RefreshFxRateEffectOptions = {},
@@ -105,13 +71,7 @@ export const refreshFxRateWithRates = Effect.fnUntraced(function* (
   const fallback = (): ActiveCurrency => activeFromCachedRate(safe, cached)
 
   return yield* Effect.gen(function* () {
-    // Bounded transient retry (F15/A1) on request and body transport — the rate is either
-    // persisted or not, never half-written. Without it, one blip on this
-    // refresh left the previous rate in place for the full `FX_CACHE_TTL_MS`
-    // (24h), so every currency figure in every Section read wrong for a day.
-    // An abort (scan cancelled mid-flight) is never retried, and the
-    // `fallback()` arm below is still exactly the same "a stale rate beats no
-    // rate" degrade — it just runs after the retries are spent.
+    // Retried because a single blip would keep a stale rate for the full `FX_CACHE_TTL_MS`.
     const response = yield* fetchJsonWithRetry(`${FRANKFURTER_URL}${safe}`, {}, options.timeoutMs)
     if (!response.ok) return fallback()
     const responseData = yield* Effect.result(decodeFrankfurterResponse(response.body))

@@ -17,7 +17,6 @@ const currencyCodeSchema = Schema.String.check(
 )
 const decodeCurrencyCode = Schema.decodeUnknownEffect(currencyCodeSchema)
 
-/** Reads the persisted display currency and its cached rate without fetching. */
 export const queryActiveCurrency = Effect.fn('queryActiveCurrency')(function* (): Effect.fn.Return<
   ActiveCurrency,
   SqlError | SchemaError,
@@ -32,7 +31,6 @@ export const queryActiveCurrency = Effect.fn('queryActiveCurrency')(function* ()
   return activeFromCachedRate(code, cached)
 })
 
-/** Validates and persists a display currency, then returns its cached state. */
 export const selectDisplayCurrency = Effect.fn('selectDisplayCurrency')(function* (
   input: unknown,
 ): Effect.fn.Return<ActiveCurrency, CurrencyCommandValidationError | SqlError | SchemaError, FxRates> {

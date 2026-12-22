@@ -52,12 +52,10 @@ export interface HarnessSnapshotOptions {
   readonly counters?: HarnessSnapshotCounters
 }
 
-/** Owns the current harness inventory and its scoped probe batch. */
 export class HarnessSnapshot extends Context.Service<HarnessSnapshot, HarnessSnapshotService>()(
   'watchtower/agents/HarnessSnapshot',
 ) {}
 
-/** Probe capability used by the main runtime; its version is captured when the root is composed. */
 export class HarnessProbe extends Context.Service<
   HarnessProbe,
   { readonly probe: (info: HarnessInfo) => Effect.Effect<ProbeResult> }

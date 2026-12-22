@@ -17,8 +17,7 @@ const HOMEBREW_KEG = /^(.*)\/(cellar|caskroom)\/([^/]+)\/[^/]+\//i
 /** Long enough for a slow tap fetch, short enough that a stalled one does not hold the check. */
 const REFRESH_TIMEOUT_MS = 60_000
 
-/** The Homebrew installation behind a keg path, or null for any other path. An update is offered only when a `brew`
- *  reports the keg's prefix as its own. */
+/** Null for a path outside a keg. An update is offered only when a `brew` reports the keg's prefix as its own. */
 export const resolveHomebrew = Effect.fn('resolveHomebrew')(function* (
   location: HarnessLocation,
   host: MaintenanceHost,

@@ -62,14 +62,9 @@ export {
 } from './harness-drivers.js'
 
 /**
- * Harness Settings (ADR 0048, amended by ADR 0049): Harness Instances owned by main and persisted in
- * `<userData>/harness-settings.json`. Each instance names its driver and carries identity, enablement,
- * environment variables and a per-driver `config` (see `harness-driver-config.ts`).
- * A new secret (sensitive variable or secret config field) travels in plaintext only on the
- * `harnessSettings:update` request over the private local Electron RPC. Logs never include secrets.
- * Main encrypts them at rest with Electron safeStorage. Every read, update response and lifecycle event
- * replaces them with `{ redacted: true }`. Sending the marker back keeps the stored value.
- * Plain environment variables appear in views as entered.
+ * A new secret crosses in plaintext only on `harnessSettings:update`; every read, response and
+ * event replaces it with `{ redacted: true }`, and sending that marker back keeps the stored value.
+ * Plain environment variables appear as entered (ADR 0048).
  */
 
 const noNul = Schema.makeFilter((value: string) => !value.includes('\0') || 'Must not contain a NUL character.')
@@ -126,17 +121,17 @@ const instanceFields = <V extends Schema.Top & { readonly Type: { readonly name:
   config: Schema.optionalKey(config),
 })
 
-/** Main-only instance: secrets are ciphertext. */
+/** Main only: secrets are ciphertext. */
 export const storedHarnessInstanceSchema = Schema.Struct(
   instanceFields(storedHarnessEnvironmentVariableSchema, storedHarnessInstanceConfigSchema),
 )
 export type StoredHarnessInstance = typeof storedHarnessInstanceSchema.Type
-/** Renderer-safe instance: secrets are `{ redacted: true }`. */
+/** Renderer-safe: secrets are `{ redacted: true }`. */
 export const harnessInstanceViewSchema = Schema.Struct(
   instanceFields(harnessEnvironmentVariableViewSchema, harnessInstanceConfigViewSchema),
 )
 export type HarnessInstanceView = typeof harnessInstanceViewSchema.Type
-/** `HarnessInstanceConfig` as the renderer writes it: secrets are a new plaintext value or the marker. */
+/** As the renderer writes it: secrets are a new plaintext value or the marker. */
 export const harnessInstanceConfigSchema = Schema.Struct(
   instanceFields(harnessEnvironmentVariableInputSchema, harnessInstanceConfigInputSchema),
 )
@@ -150,7 +145,7 @@ const instanceMap = <S extends Schema.Top>(instance: S) =>
     ),
   )
 
-/** Only instances the user edited or created are stored; default instances are synthesized. */
+/** Holds only instances the user edited or created; defaults are synthesized. */
 export const storedHarnessSettingsSchema = Schema.Struct({
   automaticUpdateChecks: Schema.Boolean,
   instances: instanceMap(storedHarnessInstanceSchema),
@@ -161,7 +156,7 @@ export const harnessSettingsViewSchema = Schema.Struct({
   automaticUpdateChecks: Schema.Boolean,
   /** False when safeStorage cannot encrypt; the UI must not offer secrets then. */
   encryptionAvailable: Schema.Boolean,
-  /** Stored instances only. Use `listHarnessInstances` to add the synthesized default instances. */
+  /** Stored instances only; `listHarnessInstances` adds the synthesized defaults. */
   instances: instanceMap(harnessInstanceViewSchema),
 })
 export type HarnessSettingsView = typeof harnessSettingsViewSchema.Type
@@ -172,10 +167,9 @@ const instancePatch = <const Tag extends string, F extends Schema.Struct.Fields>
   Schema.Struct({ _tag: Schema.Literal(tag), instanceId: harnessInstanceIdSchema, ...fields })
 
 /**
- * Renderer mutations. `create` fails with `duplicate-instance` when the id is stored or is a synthesized default;
- * `upsert` replaces the whole instance; `remove` deletes an extra instance or resets a default one.
- * The convenience patches edit one aspect of an instance (a default instance is materialized first);
- * `null` clears a field back to the default and an empty list clears a list.
+ * `create` fails when the id is stored or is a synthesized default; `upsert` replaces the whole
+ * instance; `remove` resets a default one. The patches edit one aspect, where `null` or an empty
+ * list clears it.
  */
 export const harnessSettingsMutationSchema = Schema.Union([
   instancePatch('create', { instance: harnessInstanceConfigSchema }),
@@ -190,7 +184,10 @@ export const harnessSettingsMutationSchema = Schema.Union([
     displayName: Schema.NullOr(harnessDisplayNameSchema),
     accentColor: Schema.NullOr(harnessAccentColorSchema),
   }),
-  /** Replaces the whole list. A sensitive entry sent back as `{ redacted: true }` keeps its stored ciphertext. */
+  /**
+   * Replaces the whole list. An entry sent back as `{ redacted: true }` keeps its stored
+   * ciphertext.
+   */
   instancePatch('set-environment', { environment: environmentList(harnessEnvironmentVariableInputSchema) }),
   instancePatch('set-custom-models', { customModels: harnessCustomModelListSchema }),
   instancePatch('set-model-preferences', {
@@ -202,24 +199,18 @@ export const harnessSettingsMutationSchema = Schema.Union([
 ])
 export type HarnessSettingsMutation = typeof harnessSettingsMutationSchema.Type
 
-// ── Instance listing ─────────────────────────────────────────────────────────
-
-/** One Harness Instance as the UI and runtime see it: stored, or a synthesized default. */
 export interface HarnessInstanceEntry<I extends { readonly driver: HarnessDriver; readonly enabled?: boolean }> {
   readonly instanceId: HarnessInstanceId
   readonly driver: HarnessDriver
-  /** The driver's default instance (id equals the driver kind). Removing it resets it. */
+  /** Removing a default instance resets it. */
   readonly isDefault: boolean
-  /** False for a synthesized default that has never been edited. */
+  /** False for a synthesized default that was never edited. */
   readonly stored: boolean
   readonly enabled: boolean
   readonly instance: I
 }
 
-/**
- * Stored instances plus a synthesized `{ driver }` default for every driver that has one, defaults first in
- * driver order, then the extra instances in stored order.
- */
+/** Defaults first in driver order, then the extra instances in stored order. */
 export function listHarnessInstances<I extends { readonly driver: HarnessDriver; readonly enabled?: boolean }>(
   instances: Readonly<Record<string, I>>,
 ): ReadonlyArray<HarnessInstanceEntry<I>> {
@@ -233,7 +224,7 @@ export function listHarnessInstances<I extends { readonly driver: HarnessDriver;
   })
   const defaults = DEFAULT_INSTANCE_DRIVERS.map(driver => {
     const stored = Object.hasOwn(instances, driver) ? instances[driver] : undefined
-    // Every field but `driver` is optional in each instance variant, so `{ driver }` is a valid instance.
+    // Every field but `driver` is optional, so `{ driver }` is a valid instance.
     return stored ? entry(driver, stored, true) : entry(driver, { driver } as I, false)
   })
   const extras = Object.entries(instances)
@@ -242,22 +233,19 @@ export function listHarnessInstances<I extends { readonly driver: HarnessDriver;
   return [...defaults, ...extras]
 }
 
-/** The stored instance, or the synthesized default for a default instance id, or undefined. */
 export function findHarnessInstance<I extends { readonly driver: HarnessDriver; readonly enabled?: boolean }>(
   instances: Readonly<Record<string, I>>,
   instanceId: string,
 ): I | undefined {
   if (Object.hasOwn(instances, instanceId)) return instances[instanceId]
-  // See listHarnessInstances: `{ driver }` is a valid instance of every variant.
+  // `{ driver }` is a valid instance of every variant.
   return isDefaultInstanceId(instanceId) ? ({ driver: instanceId } as I) : undefined
 }
-
-// ── Forward-compatible file decoding and v1 migration ────────────────────────
 
 const lenient = <S extends Schema.Top>(schema: S) =>
   Schema.optionalKey(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)))
 
-/** Decodes an array keeping only valid entries (first wins on a duplicate key), capped at `max`. */
+/** Keeps only valid entries; the first wins on a duplicate key. */
 const lenientArray = <S extends Schema.Top>(item: S, max: number, key?: (value: S['Type']) => string) =>
   Schema.Array(Schema.Unknown).pipe(
     Schema.decodeTo(
@@ -288,7 +276,10 @@ const lenientSlugList = lenient(
 )
 
 const storedConfigFields = harnessConfigFields(harnessEncryptedValueSchema)
-/** Each invalid config field is dropped on its own. Arguments are positional: an invalid list is dropped whole. */
+/**
+ * Invalid fields are dropped one by one, but arguments are positional, so an invalid list is
+ * dropped whole.
+ */
 const lenientConfigSchema = Schema.Struct({
   binaryPath: lenient(storedConfigFields.binaryPath.schema),
   launchArgs: lenient(storedConfigFields.launchArgs.schema),
@@ -315,7 +306,6 @@ const lenientConfigSchema = Schema.Struct({
   modelOrder: lenientSlugList,
 })
 
-/** A stored instance of a known driver: each invalid field, list entry or duplicate is dropped on its own. */
 export const lenientHarnessInstanceSchema = Schema.Struct({
   driver: harnessDriverSchema,
   enabled: lenient(Schema.Boolean),
@@ -337,7 +327,7 @@ const recordOrEmpty = Schema.Record(Schema.String, Schema.Unknown).pipe(
   Schema.catchDecoding(() => Effect.succeedSome({})),
 )
 
-/** The persisted file. Unknown top-level keys are ignored. Version 1 kept one entry per kind in `harnesses`. */
+/** Version 1 kept one entry per kind in `harnesses`. */
 export const harnessSettingsFileSchema = Schema.Struct({
   version: lenient(Schema.Number),
   automaticUpdateChecks: Schema.Boolean.pipe(
@@ -353,9 +343,9 @@ export const HARNESS_SETTINGS_FILE_VERSION = 2
 
 export interface DecodedHarnessSettingsFile {
   readonly settings: StoredHarnessSettings
-  /** Entries this build cannot decode (unknown driver, invalid id), preserved verbatim on the next write. */
+  /** Entries this build cannot decode, preserved verbatim on the next write. */
   readonly unknownInstances: Readonly<Record<string, unknown>>
-  /** True when the document was a version 1 file; the next save writes version 2. */
+  /** True for a version 1 file; the next save writes version 2. */
   readonly migrated: boolean
 }
 
@@ -364,7 +354,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const V1_TOP_LEVEL_FIELDS = new Set(['enabled', 'displayName', 'accentColor', 'environment'])
 
-/** A version 1 per-kind entry as a version 2 instance: identity fields stay top-level, the rest moves to config. */
+/** Identity fields stay top-level; the rest moves to `config`. */
 function liftVersion1Entry(kind: string, entry: unknown): unknown {
   if (!isRecord(entry)) return entry
   const instance: Record<string, unknown> = { driver: kind }
@@ -380,7 +370,7 @@ function hasContent(instance: StoredHarnessInstance): boolean {
   return Object.keys(instance).some(key => key !== 'driver')
 }
 
-/** Never fails: a malformed document decodes to defaults, a malformed entry to its valid remainder. */
+/** Never fails: a malformed document decodes to defaults, a malformed entry to its valid part. */
 export function decodeHarnessSettingsFile(input: unknown): DecodedHarnessSettingsFile {
   const file = decodeHarnessSettingsFileOption(input)
   if (file._tag === 'None') return { settings: DEFAULT_HARNESS_SETTINGS, unknownInstances: {}, migrated: false }
@@ -415,9 +405,6 @@ export function decodeHarnessSettingsFile(input: unknown): DecodedHarnessSetting
   return { settings: { automaticUpdateChecks, instances }, unknownInstances, migrated }
 }
 
-// ── Views ────────────────────────────────────────────────────────────────────
-
-/** Replaces every secret (sensitive variables, secret config fields) with the redaction marker. */
 export function toHarnessInstanceView(instance: StoredHarnessInstance): HarnessInstanceView {
   const { environment, config, ...rest } = instance
   const view: { -readonly [K in keyof HarnessInstanceView]: HarnessInstanceView[K] } = { ...rest }
@@ -434,7 +421,7 @@ function redactConfig(driver: HarnessDriver, config: StoredHarnessInstanceConfig
   const entries = Object.entries(config).map(([key, value]) =>
     secrets.has(key as HarnessConfigKey) || key === 'apiKey' ? [key, HARNESS_REDACTED_VALUE] : [key, value],
   )
-  // Secret keys now hold the marker; every other value is shared by the stored and view shapes.
+  // Secret keys now hold the marker; the stored and view shapes share every other value.
   return Object.fromEntries(entries) as HarnessInstanceConfigView
 }
 
@@ -448,8 +435,6 @@ export function toHarnessSettingsView(
   return { automaticUpdateChecks: settings.automaticUpdateChecks, encryptionAvailable, instances }
 }
 
-// ── Convenience readers ──────────────────────────────────────────────────────
-
 export interface HarnessModelPreferenceLists {
   readonly customModels: ReadonlyArray<HarnessCustomModel>
   readonly hidden: ReadonlyArray<string>
@@ -457,7 +442,6 @@ export interface HarnessModelPreferenceLists {
   readonly order: ReadonlyArray<string>
 }
 
-/** The instance's model preferences, empty lists when unset. */
 export function harnessInstanceModelPreferences(
   instance:
     | {

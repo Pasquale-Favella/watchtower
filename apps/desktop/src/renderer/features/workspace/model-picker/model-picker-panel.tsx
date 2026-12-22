@@ -30,7 +30,6 @@ import { PreviewOptionsColumn } from './preview-options-column.js'
 import { AGENT_DEFAULT, modeForModelCommit, resolveAgentChoice } from './selection.js'
 import { useFavoriteModels } from './use-favorite-models.js'
 
-/** Body of the agent picker popover. Preview, search and highlight are local to one opening. */
 export function ModelPickerPanel({
   connections,
   activeConnectionId,
@@ -51,7 +50,7 @@ export function ModelPickerPanel({
   readonly initialQuery?: string
   readonly connections: readonly WorkspaceConnection[]
   readonly activeConnectionId: string
-  /** The selected connection's catalog, already merged with any parent-held session facts. */
+  /** Already merged with any parent-held session facts. */
   readonly activeCatalog: WorkspaceConnectionCatalog
   readonly activeChoice: AgentChoice
   readonly sessionModels: readonly ModelChoice[] | undefined
@@ -67,7 +66,7 @@ export function ModelPickerPanel({
 }) {
   const settings = useHarnessSettingsView()
   const [draftId, setDraftId] = useState<string | null>(null)
-  // The picker opens on Favorites when there are starred models to pick, unless it was opened to search by name.
+  // Opens on Favorites when there are starred models, unless it was opened to search by name.
   const [favoritesOpen, setFavoritesOpen] = useState(
     () => initialQuery === '' && hasFavoriteModels({ connections, settings, lockedConnectionId }),
   )
@@ -98,7 +97,7 @@ export function ModelPickerPanel({
     inspection: catalog.inspection,
     sessionModels: previewIsActive ? sessionModels : undefined,
   })
-  // Selections validate against live plus custom models. Hidden models stay valid, so a hidden choice is kept.
+  // Hidden models stay valid, so a hidden choice is kept.
   const view = withCustomModels(liveView, preferences.customModels)
   const previewChoice = previewIsActive
     ? activeChoice
@@ -109,7 +108,7 @@ export function ModelPickerPanel({
         connectionEffort: connectionEffort(previewInspection),
       }).choice
   const checkedId = previewChoice.modelId
-  // The list drops hidden models unless one is the current selection, orders them and marks favourites.
+  // A hidden model stays listed while it is the current selection.
   const listView = withModelPreferences(liveView, preferences, checkedId)
   const setupState = agentSetupState({
     connectionCount: connections.length,
@@ -119,7 +118,6 @@ export function ModelPickerPanel({
     locked: lockedConnectionId !== undefined,
   })
   const showingFavorites = favoritesOpen && connections.length > 0
-  // The favourite the Conversation uses now, when it is starred.
   const checkedFavoriteKey =
     favoriteModels.entries.find(
       entry => entry.connection.connectionId === activeConnectionId && entry.model.id === activeChoice.modelId,
@@ -139,7 +137,7 @@ export function ModelPickerPanel({
     setHighlightedId(null)
   }
 
-  /** Chooses the favourite's agent and model together, then shows that agent's list with its effort options. */
+  /** Then shows that agent's list with its effort options. */
   function commitFavorite(key: string): void {
     const favorite = favoriteModels.entries.find(entry => entry.key === key)
     if (!favorite) return

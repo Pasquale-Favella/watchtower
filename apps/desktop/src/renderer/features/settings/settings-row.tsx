@@ -7,7 +7,6 @@ import { Field, FieldContent, FieldDescription, FieldLabel } from '@/renderer/co
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** A titled settings card: an uppercase heading with an optional action, over a bordered list of rows. */
 function SettingsSection({
   title,
   action,
@@ -38,19 +37,15 @@ function SettingsSection({
 const settingsRowVariants = cva('group/settings-row flex px-3 py-2.5', {
   variants: {
     layout: {
-      /** Text on the left, control on the right. */
       inline: 'items-start justify-between gap-4',
-      /** Control below the text, for wide inputs. */
+      /** For wide inputs. */
       stacked: 'gap-3',
     },
   },
   defaultVariants: { layout: 'inline' },
 })
 
-/**
- * One setting of a `SettingsSection`. Compose it from `SettingsRowContent` (label and description), `SettingsRowControl`
- * and `SettingsRowReset`; a stacked row puts its content and reset button in a `SettingsRowHeader` above the control.
- */
+/** A stacked row puts its content and reset button in a `SettingsRowHeader` above the control. */
 function SettingsRow({
   className,
   layout = 'inline',
@@ -67,7 +62,6 @@ function SettingsRow({
   )
 }
 
-/** The text above a stacked row's control, with room for its reset button on the right. */
 function SettingsRowHeader({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
@@ -82,7 +76,7 @@ function SettingsRowContent({ className, ...props }: React.ComponentProps<'div'>
   return <FieldContent data-slot="settings-row-content" className={cn('min-w-0', className)} {...props} />
 }
 
-/** The row's label. `htmlFor` names the control's id. */
+/** `htmlFor` names the control's id. */
 function SettingsRowLabel({ className, ...props }: React.ComponentProps<'label'>) {
   return (
     <FieldLabel
@@ -110,7 +104,7 @@ function SettingsRowControl({ className, ...props }: React.ComponentProps<'div'>
   )
 }
 
-/** Restores a setting to its default; `label` is the accessible name, e.g. "Reset display name". */
+/** `label` is the accessible name, e.g. "Reset display name". */
 function SettingsRowReset({ label, onReset }: { readonly label: string; readonly onReset: () => void }) {
   return (
     <TextTooltip

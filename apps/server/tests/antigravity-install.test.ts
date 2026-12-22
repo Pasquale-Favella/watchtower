@@ -226,11 +226,10 @@ describe('managed Antigravity runtime', () => {
 interface BackgroundProbes {
   /** Waits until the manifest-check loop has finished a pass and parked on its next interval. */
   readonly checked: Effect.Effect<void>
-  /** Waits until a removed instance's profile cleanup has finished and released its sign-in slot. */
+  /** Waits until a removed instance's profile cleanup has released its sign-in slot. */
   readonly removed: Effect.Effect<string>
 }
 
-/** The service over a settings document, without waiting for an install. */
 function background<A, E>(
   instances: Record<string, unknown>,
   program: (
@@ -303,7 +302,6 @@ describe('automatic Antigravity manifest check', () => {
         ({ checked }, fetch) =>
           Effect.gen(function* () {
             expect(fetch).toHaveBeenCalledTimes(1)
-            // Nothing is due before the interval, so no pass runs.
             yield* TestClock.adjust('3 hours')
             expect(fetch).toHaveBeenCalledTimes(1)
             yield* TestClock.adjust('1 hour')

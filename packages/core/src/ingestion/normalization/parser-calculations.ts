@@ -1,4 +1,3 @@
-/** Pure, shared calculations used by parser and ledger aggregation adapters. */
 export function isAbsoluteProjectPath(projectPath: string): boolean {
   const trimmed = projectPath.trim()
   return process.platform === 'win32' ? /^[a-zA-Z]:[/\\]/.test(trimmed) : trimmed.startsWith('/')

@@ -43,8 +43,7 @@ const modelDisplayNames: Record<string, string> = {
   'gpt-4o': 'GPT-4o',
 }
 
-// Longest-first + version-boundary match so an unlisted future minor (gpt-5.6)
-// falls through to its raw id instead of collapsing into the base "GPT-5" entry.
+// Longest first, so an unlisted minor version falls through to its raw id instead of matching the base model.
 const modelDisplayEntries = Object.entries(modelDisplayNames).sort((a, b) => b[0].length - a[0].length)
 
 const toolNameMap: Record<string, string> = {
@@ -59,26 +58,10 @@ const toolNameMap: Record<string, string> = {
   read_dir: 'Glob',
 }
 
-// CLI-based MCP wrappers (e.g. philschmid/mcp-cli) let Codex call an MCP tool
-// through a shell command instead of registering the server natively. Codex
-// then logs a plain exec_command with no `mcp_tool_call_end` event, so the MCP
-// usage would only appear as a shell command and be absent from the MCP
-// breakdown (issue #478). Recognize the `mcp-cli [options] call <server>
-// <tool>` form and return the canonical mcp__<server>__<tool> so the call is
-// also attributed to MCP. Only the `call` subcommand (an actual tool execution)
-// is matched; info / grep / bare listing are lookups. The exec_command still
-// counts as Bash since it genuinely is a shell exec. Scoped to the mcp-cli
-// binary; other wrappers would need their own pattern.
-//
-// The negative lookbehind keeps `mcp-cli` a standalone binary (a leading
-// quote/space/slash from a `bash -lc "..."` wrapper or absolute path is fine,
-// but `foo-mcp-cli` is not). `(?:\s+(?!call\b)[^\s;|&]+)*` skips any options and
-// their values between the binary and the subcommand (e.g.
-// `mcp-cli -c ./mcp.json call ...`) without crossing a shell separator, and
-// stops at the `call` token. This is substring matching, so a command that
-// merely mentions the phrase (a comment, an echo, a commit message) can
-// false-positive, an accepted tradeoff for the common case. \s+ and the token
-// class don't overlap, so there is no catastrophic backtracking.
+// Codex logs an MCP call made through `mcp-cli [options] call <server> <tool>` as a plain exec_command, so the tool
+// is recovered from the command text.
+// The lookbehind rejects names like `foo-mcp-cli`; the middle group skips options without crossing a shell
+// separator. A command that only mentions the phrase also matches, which is accepted.
 const MCP_CLI_CALL = /(?<![\w.-])mcp-cli(?:\s+(?!call\b)[^\s;|&]+)*\s+call\s+(\S+)\s+(\S+)/
 function mcpToolFromShellCommand(command: unknown): string | null {
   const text =
@@ -99,10 +82,7 @@ function mcpToolFromShellCommand(command: unknown): string | null {
   return `mcp__${server}__${tool}`
 }
 
-// Count added/removed lines from a Codex `patch_apply_end` change's
-// `unified_diff`. A leading '+' is an added line and '-' a removed line; the
-// '+++'/'---' file headers and '@@' hunk headers are excluded. Numbers only —
-// the diff text is never stored. Rich-session-capture (capture-only).
+// Counts only: the diff text is never stored.
 export function countUnifiedDiffLoc(diff: unknown): { added: number; removed: number } {
   let added = 0
   let removed = 0
@@ -152,9 +132,7 @@ function sanitizeProject(cwd: string): string {
   return cwd.replace(/^[/\\]+/, '').replace(/[/\\]/g, '-')
 }
 
-// Cap how many bytes we'll read while looking for the first newline. Real
-// Codex session_meta lines are ~22-27 KB; this leaves plenty of headroom while
-// keeping memory bounded if a corrupt file has no newline at all.
+// Real session_meta lines are about 22-27 KB; the cap bounds memory when a corrupt file has no newline.
 const FIRST_LINE_READ_CAP = 1024 * 1024
 
 function toError(cause: unknown): Error {
@@ -171,8 +149,7 @@ const readFirstLine = Effect.fn('readCodexFirstLine')(function* (
           start: 0,
           end: FIRST_LINE_READ_CAP - 1,
         })
-        // A late stream error after finding the newline must not become an
-        // unhandled event while the scope drains the native reader.
+        // A late stream error must not become an unhandled event while the scope closes the reader.
         stream.on('error', () => {})
         return { stream, iterator: stream[Symbol.asyncIterator]() }
       },
@@ -357,7 +334,6 @@ const discoverSessionFile = Effect.fn('discoverCodexSessionFile')(function* (
   if (!valid || !meta) return null
 
   const cwd = meta.payload?.cwd ?? 'unknown'
-  // The absolute checkout lets the port-in seam attribute fresh discoveries.
   const workingDirectory = cwd !== 'unknown' && cwd.trim() ? cwd : undefined
   return {
     path: filePath,
@@ -399,7 +375,6 @@ const discoverSessionsInDir = Effect.fn('discoverCodexSessionsInDir')(function* 
     }
   }
 
-  // Archived sessions live in a flat directory and remain part of usage reports.
   const archivedDir = join(codexDir, 'archived_sessions')
   const archivedFiles = yield* readdirOrEmpty(archivedDir)
   for (const file of archivedFiles) {
@@ -451,12 +426,8 @@ function createParser(
           let sessionCwd: string | undefined
           let forkedFromId = ''
           let forkCutoff = ''
-          // Null sentinel rather than `0` so the FIRST event is never confused
-          // with a duplicate. A session that only emits last_token_usage (no
-          // total_token_usage) reports cumulativeTotal=0 on every event; with a
-          // 0-initialized prev, the first event would have matched and been
-          // dropped. Once we've observed any event, we record its cumulative
-          // total and dedup on equality regardless of whether it is zero.
+          // `null`, not 0: a session that never reports a cumulative total shows 0 on every event, and its first
+          // event must not look like a duplicate.
           let prevCumulativeTotal: number | null = null
           let prevInput = 0
           let prevCached = 0
@@ -465,12 +436,10 @@ function createParser(
           let pendingTools: string[] = []
           let pendingToolSequence: ToolCall[][] = []
           let pendingUserMessage = ''
-          // Bounded assistant output text for the central PR scan (the agent
-          // printing the URL of the PR it just created). Transient evidence only.
+          // Bounded text, used only to look for PR URLs.
           let pendingAssistantText = ''
           let pendingOutputChars = 0
-          // Rich-session-capture: edit LOC deltas and failed-patch count accumulated
-          // across a turn's patch_apply_end events, flushed onto the turn's call.
+          // Accumulated over the turn and attached to its call.
           let pendingLocAdded = 0
           let pendingLocRemoved = 0
           let pendingEditFailed = 0
@@ -480,8 +449,6 @@ function createParser(
           let sawAnyLine = false
           const results: ParsedProviderCall[] = []
 
-          // Per-line state changes remain synchronous; file IO and stream
-          // lifecycle belong to the native Effect workflow below.
           const processLine = (rawLine: string | Buffer): void => {
             const entry = parseCodexLine(rawLine)
             if (!entry) return
@@ -525,8 +492,7 @@ function createParser(
                 if (typeof fp === 'string') call.file = fp
                 const cmd = args['command'] ?? args['cmd']
                 if (typeof cmd === 'string') call.command = cmd
-                // Attribute a CLI-wrapped MCP call (e.g. `mcp-cli call server tool`)
-                // to the MCP breakdown too; the exec still counts as Bash above.
+                // The exec also counts as Bash above.
                 const mcpTool = mcpToolFromShellCommand(cmd)
                 if (mcpTool) {
                   pendingTools.push(mcpTool)
@@ -554,15 +520,12 @@ function createParser(
               } else {
                 pendingToolSequence.push([{ tool: 'Edit' }])
               }
-              // Only an explicit failure counts; a missing `success` is treated as ok.
+              // A missing `success` counts as ok.
               if (p['success'] === false) pendingEditFailed++
               return
             }
 
-            // Recent Codex emits MCP calls as `event_msg`/`mcp_tool_call_end`
-            // instead of a `function_call` response_item, so the call was never
-            // attributed. Rebuild the canonical `mcp__<server>__<tool>` name the
-            // classifier recognizes.
+            // Recent Codex reports MCP calls with this event instead of a `function_call` item.
             if (entry.type === 'event_msg' && entry.payload?.type === 'mcp_tool_call_end') {
               const inv = (entry.payload as Record<string, unknown>)['invocation'] as
                 Record<string, unknown> | undefined
@@ -604,9 +567,7 @@ function createParser(
             }
 
             if (entry.type === 'event_msg' && entry.payload?.type === 'token_count') {
-              // Forked sessions replay the parent's entire event history with
-              // timestamps clustered at the fork creation time. Skip replayed
-              // events (within 5s of fork) to avoid double-counting.
+              // A forked session replays its parent's history with timestamps within 5 s of the fork.
               if (forkCutoff && entry.timestamp && entry.timestamp < forkCutoff) return
               const info = entry.payload.info
               if (!info) {
@@ -674,11 +635,7 @@ function createParser(
               }
 
               const cumulativeTotal = info.total_token_usage?.total_tokens ?? 0
-              // Dedup guard. Two consecutive events with cumulativeTotal=0 but
-              // non-empty last_token_usage would have been double-counted with
-              // the previous `> 0` clause. The null sentinel ensures the FIRST
-              // event always passes (so a session that never reports cumulative
-              // doesn't lose its opening turn).
+              // Compared even at 0, or repeated events without a cumulative total would count twice.
               if (prevCumulativeTotal !== null && cumulativeTotal === prevCumulativeTotal) return
               prevCumulativeTotal = cumulativeTotal
 
@@ -702,13 +659,8 @@ function createParser(
                 reasoningTokens = (total.reasoning_output_tokens ?? 0) - prevReasoning
               }
 
-              // Always advance the prev counters to track the cumulative state.
-              // Previously prev was only updated on the fallback branch, so a
-              // session with mixed last_token_usage / no-last events would
-              // compute the next fallback delta against a stale prev=0 baseline,
-              // double-counting the entire cumulative window. The prev value
-              // must mirror what cumulative reports regardless of whether this
-              // event used `last` or fell back to deltas.
+              // Always track the cumulative totals, even when `last` was used, or the next fallback delta starts
+              // from a stale baseline and double-counts.
               const total = info.total_token_usage
               if (total) {
                 prevInput = total.input_tokens ?? 0
@@ -720,26 +672,14 @@ function createParser(
               const totalTokens = inputTokens + cachedInputTokens + outputTokens + reasoningTokens
               if (totalTokens === 0) return
 
-              // OpenAI includes cached tokens inside input_tokens; Anthropic does not.
-              // Normalize to Anthropic semantics: inputTokens = non-cached only.
+              // OpenAI includes cached tokens in input_tokens; `inputTokens` here means non-cached only.
               const uncachedInputTokens = Math.max(0, inputTokens - cachedInputTokens)
 
               const model = resolveModel(entry.payload, sessionModel)
               const timestamp = entry.timestamp ?? ''
-              // Forked sessions copy the parent's entire token_count history
-              // (re-timestamped), so replays must collide with the parent's events
-              // and drop to avoid double-counting -- hence the parent namespace
-              // (forkedFromId) and the deliberate omission of the per-session id.
-              // But cumulativeTotal alone is too coarse a discriminator: a genuine
-              // post-divergence fork event whose running total coincidentally equals
-              // some parent total would also collide and be lost (undercount). So we
-              // also key on the cumulative token breakdown, which a fork replays
-              // verbatim from the parent -- a true replay collides exactly, while
-              // genuinely different work at the same total stays distinct. We use the
-              // CUMULATIVE figures (not the per-event deltas) on purpose: the deltas
-              // are computed against a running `prev` that the fork advances
-              // differently once the 5s cutoff skips some replays, so a delta-based
-              // key would spuriously diverge on a replay and double-count it.
+              // A fork's replayed events must collide with the parent's, so the key uses the parent id. The
+              // cumulative breakdown keeps real work with an equal total distinct.
+              // Cumulative figures, not deltas: the 5 s cutoff makes a fork's deltas differ from the parent's.
               const dedupKey = `codex:${forkedFromId || sessionId}:${cumulativeTotal}:${total?.input_tokens ?? 0}:${total?.cached_input_tokens ?? 0}:${total?.output_tokens ?? 0}:${total?.reasoning_output_tokens ?? 0}`
 
               if (seenKeys.has(dedupKey)) return
@@ -748,9 +688,7 @@ function createParser(
               const costUSD = pricing.calculateCost(
                 model,
                 uncachedInputTokens,
-                // OpenAI's `reasoning_output_tokens` is a breakdown of
-                // `output_tokens`, not a sibling of it — the helper keeps the fold
-                // from billing the same tokens twice.
+                // `reasoning_output_tokens` is already part of `output_tokens`.
                 billableOutputTokens('codex', outputTokens, reasoningTokens),
                 0,
                 cachedInputTokens,
@@ -809,9 +747,7 @@ function createParser(
               }),
           )
 
-          // If the stream yielded nothing the file was unreadable, oversized, or
-          // empty. Skip cache write so a transient failure can't pin an empty
-          // result set against a fingerprint that would otherwise be re-parsed.
+          // Nothing read means unreadable, oversized or empty: caching that would pin an empty result.
           if (!sawAnyLine) return Stream.empty
 
           yield* writeCachedCodexResultsEffect(source.path, source.project, results, fp)
@@ -827,13 +763,7 @@ function createParser(
 }
 
 export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provider<FileSystem.FileSystem | AppConfig> {
-  // One trailing record param, never a second "override" slot: the explicit
-  // `codexDir` wins, then `AppPaths.codexHome` — the `CODEX_HOME` value the
-  // record reports, or the homedir default when the var is unset.
-  //
-  // An EFFECT, not a value: the record is read from `AppConfig` (unless the
-  // factory was pinned to one) each time discovery runs, so this factory is
-  // safe to run at module-evaluation time for the registry singleton below.
+  // An Effect because the record is read when discovery runs, not when the module loads.
   const dir = Effect.map(resolveAppPaths(paths), resolved => resolveCodexHome(resolved.codexHome, codexDir))
   const discoverEffect = (): Effect.Effect<SessionSource[], Error, FileSystem.FileSystem | AppConfig> =>
     Effect.scoped(
@@ -857,9 +787,6 @@ export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provid
       return toolNameMap[rawTool] ?? rawTool
     },
 
-    // `<home>/sessions` (dated rollout files) and `<home>/archived_sessions`
-    // are the two roots `discoverSessionsInDir` walks, where `home` is `dir`
-    // resolved at this call. Honors CODEX_HOME.
     probeRootsEffect(): Effect.Effect<ProbeRoot[], Error, AppConfig> {
       return Effect.map(dir, home => [
         { path: join(home, 'sessions'), label: 'sessions' },
@@ -880,6 +807,5 @@ export function createCodexProvider(codexDir?: string, paths?: AppPaths): Provid
   }
 }
 
-// The registry (`providers/index.ts`) imports this singleton, built with NO
-// pinned record: discovery reads the running isolate's `AppConfig.paths`.
+// Built without a pinned record: discovery reads the running `AppConfig.paths`.
 export const codex = createCodexProvider()

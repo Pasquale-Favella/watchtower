@@ -12,7 +12,6 @@ export interface ScanRpcTestOverrides {
   scan?: () => Effect.Effect<ScanResult, unknown>
 }
 
-/** Uses the real application AtomRpc group and RpcTest handler path for scan atoms. */
 export function makeScanRpcTestClient(
   runtime: import('effect/reactivity/Atom').RegistryRuntimeFactory,
   overrides: ScanRpcTestOverrides = {},

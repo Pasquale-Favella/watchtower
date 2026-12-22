@@ -56,7 +56,7 @@ describe('ledger initialization', () => {
       )
       runtime.runSync(sql.unsafe("INSERT INTO display_currency_config (id, code) VALUES (1, 'EUR')"))
 
-      // Restore the version 1 boundary while retaining its original schema and rows.
+      // Back to version 1 with its original schema and rows.
       runtime.runSync(sql.unsafe('DROP INDEX idx_ledger_session_session'))
       runtime.runSync(sql.unsafe('DROP INDEX idx_ledger_turn_session_turn'))
       runtime.runSync(sql.unsafe('DELETE FROM watchtower_sql_migrations WHERE migration_id = 2'))

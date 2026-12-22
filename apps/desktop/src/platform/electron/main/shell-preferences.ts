@@ -14,7 +14,6 @@ const defaultBoolean = Schema.Boolean.pipe(
   Schema.catchDecoding(() => Effect.succeed(Option.some(true))),
 )
 
-/** The persisted shell contract recovers invalid fields independently. */
 export const shellPreferencesSchema = Schema.Struct({
   runInBackground: Schema.mutableKey(defaultBoolean),
   orbEnabled: Schema.mutableKey(defaultBoolean),

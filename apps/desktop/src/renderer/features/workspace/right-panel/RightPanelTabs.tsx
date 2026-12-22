@@ -18,7 +18,6 @@ import type { RightPanelSurface } from './right-panel-state.js'
 import { launcherEntries, surfaceTitle } from './surface-registry.js'
 import { useActiveTabInView, useTabStripOverflow } from './use-right-panel-tab-strip.js'
 
-/** The tab strip with its overflow scroll buttons and the add-tab menu, built from the registered surfaces. */
 export function RightPanelTabs(): React.JSX.Element {
   const { controls, registry, idPrefix, close } = useRightPanelContext()
   const viewport = useRef<HTMLDivElement>(null)

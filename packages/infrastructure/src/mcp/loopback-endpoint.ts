@@ -14,9 +14,8 @@ export interface LoopbackMcpEndpoint {
 }
 
 /**
- * One ephemeral, bearer-authenticated MCP endpoint on 127.0.0.1. A fresh MCP server answers each request and shares
- * the abort signal, so a released endpoint stops serving at once. The finalizer aborts, runs `release`, and closes
- * every connection.
+ * Bearer-authenticated and bound to 127.0.0.1. Every request shares the abort signal, so a released endpoint stops
+ * serving at once.
  */
 export const acquireLoopbackMcp = Effect.fn('acquireLoopbackMcp')(function* (options: {
   readonly createServer: (signal: AbortSignal) => Server

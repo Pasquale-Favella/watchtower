@@ -8,11 +8,6 @@ import { describe, expect, it } from 'vitest'
 
 import { TEST_RATCHET_BASELINE_PATH, testRatchetPlugin, testRatchetRules } from '../scripts/lint/test-ratchet-rules.mjs'
 
-/**
- * Unit tests for the test ratchets in scripts/lint/test-ratchet-rules.mjs: each
- * rule counts one pattern per file and fails above or below the file budget.
- */
-
 RuleTester.describe = describe
 RuleTester.it = it
 
@@ -55,7 +50,7 @@ ruleTester.run('no-manual-effect-runtime-in-tests', rule('no-manual-effect-runti
       errors: [{ messageId: 'exceeded', line: 2 }],
     },
     { filename, code: twoRuns, options: budget(3), errors: [{ messageId: 'stale', line: 1 }] },
-    // A budget is per file: another file's budget does not cover this one.
+    // Another file's budget does not cover this one.
     {
       filename,
       code: twoRuns,

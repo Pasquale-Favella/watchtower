@@ -99,9 +99,8 @@ const portForGeneration = (
 })
 
 /**
- * Builds a stable client protocol whose scoped port protocol is replaced on
- * each preload generation. Requests stay bound to the generation that admitted
- * them and the shared port protocol reports disconnect failures to its clients.
+ * The port protocol is replaced on each preload generation; requests stay bound to the generation
+ * that admitted them and fail when it disconnects.
  */
 export const reconnectingRendererProtocolLayer = (
   bridge: RpcBridge,

@@ -10,21 +10,18 @@ import {
 
 export type UpdateButtonActivity = 'check' | 'download' | 'install' | null
 
-/** What the Update icon button looks like: drives the icon and the data attribute e2e tests read. */
 export type UpdateButtonIcon =
   'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'everything' | 'working' | 'error'
 
-/** What a click does. `install` and `everything` open a confirmation first. */
+/** `install` and `everything` open a confirmation first. */
 export type UpdateButtonAction = 'none' | 'check' | 'download' | 'install' | 'everything'
 
 export interface UpdateButtonInput {
   readonly status: UpdateStatus | null
-  /** The app update machine's in-flight command. */
   readonly activity: UpdateButtonActivity
-  /** Failure message of the last app update request, if any. */
   readonly requestError: string | null
   readonly loadFailed: boolean
-  /** A manual Harness version check is running. */
+  /** A check the user started, not an automatic one. */
   readonly harnessChecking: boolean
   readonly plan: UpdateEverythingPlan
   readonly run: UpdateEverythingRun | null
@@ -35,15 +32,13 @@ export interface UpdateButtonView {
   readonly action: UpdateButtonAction
   /** Busy or nothing to do: the click is ignored, the tooltip still explains why. */
   readonly disabled: boolean
-  /** Tooltip headline. */
   readonly title: string
-  /** Optional second tooltip line. */
   readonly detail: string | null
-  /** Download progress 0-100 for the progress ring. */
+  /** 0-100. */
   readonly progress: number | null
   /** The app update has release notes worth a popover. */
   readonly appUpdate: boolean
-  /** Automatic app updates are unavailable, so offer the release page as the fallback. */
+  /** Automatic app updates are unavailable, so the release page is the fallback. */
   readonly offerReleasePage: boolean
 }
 
@@ -67,7 +62,7 @@ function make(
   }
 }
 
-/** Pure decision for the sidebar Update button; every state in the Wave 2 plan maps to one branch here. */
+/** Pure: the store runs the chosen action. */
 export function resolveUpdateButton(input: UpdateButtonInput): UpdateButtonView {
   const { status, activity, requestError, loadFailed, harnessChecking, plan, run } = input
   const phase = status?.phase ?? null

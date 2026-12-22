@@ -2,8 +2,8 @@ import { type FileDiffMetadata, processFile } from '@pierre/diffs'
 import type { DiffFile, FilePatch } from '@watchtower/shared/schemas/checkout-inspection'
 
 /**
- * Expanding unchanged regions renders the full files, which a partial patch does not carry. Pierre
- * refuses that render without `loadDiffFiles`, so expansion is only safe for complete diffs.
+ * Expanding unchanged regions renders the full files, which a partial patch does not carry. Pierre refuses that render
+ * without `loadDiffFiles`, so expansion is only safe for complete diffs.
  */
 export function canExpandUnchanged(metadata: Iterable<FileDiffMetadata | undefined>): boolean {
   let complete = false

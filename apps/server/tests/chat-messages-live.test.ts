@@ -106,7 +106,6 @@ function buildRuntime(filename: string) {
       }),
     ]),
   )
-  // Execution records what the chat service asks of it; follow-ups land in the real store queue.
   const execution = Layer.effect(
     ExecutionService,
     Effect.gen(function* () {
@@ -269,7 +268,6 @@ describe('chat messages over the orchestrator endpoint', () => {
         ),
       ),
     )
-    // A session that does not declare steering takes the message on its queue, delivered once.
     const steersBefore = steers.length
     const queuedInstead = await call(callerClient, 'chat_send', { chat: 't-b', message: 'Queue this one.' })
     expect(queuedInstead.structuredContent).toMatchObject({ delivery: 'queued', activity: 'running' })
@@ -304,7 +302,6 @@ describe('chat messages over the orchestrator endpoint', () => {
     const sent = await call(callerClient, 'chat_send', { chat: 't-b', message: 'Also mention the fix.' })
     expect(sent.structuredContent).toMatchObject({ delivery: 'steered', activity: 'running' })
     expect(steers.at(-1)).toMatchObject({ runId: 'run-b-2', chatSender: { taskId: 't-a', hop: 1 } })
-    // The store keeps the sender and text on the steer event, so the timeline shows the message where it arrived.
     const steer = steers.at(-1)
     if (!steer) throw new Error('No steer was sent')
     await runtime.runPromise(store.recordSteer(steer))
@@ -347,7 +344,7 @@ describe('chat messages over the orchestrator endpoint', () => {
       message: 'Hi',
       mode: 'steer',
     })
-    // The earlier test left t-b running, so a steer reaches it; a missing Conversation is not found.
+    // The earlier test left t-b running, so a steer reaches it.
     expect(steerIdle.isError).toBeFalsy()
     const noConversation = await call(callerClient, 'chat_read', { chat: 't-b', conversation: 'c-missing' })
     expect(errorCode(noConversation)).toBe('not-found')

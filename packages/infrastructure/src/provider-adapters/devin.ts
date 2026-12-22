@@ -153,9 +153,7 @@ function hasAnyTokenField(metrics: JsonRecord | null): boolean {
 
 function getMetricsFromStep(step: DevinStep): JsonRecord | null {
   const metrics = recordOf(step.metrics)
-  // Prefer step.metrics (standard ATIF v1.7) only when it actually carries
-  // token fields; a present-but-empty metrics object must not shadow the
-  // legacy metadata.metrics location.
+  // An empty metrics object must not hide the legacy metadata.metrics.
   if (hasAnyTokenField(metrics)) return metrics
 
   const metadata = recordOf(step.metadata)
@@ -237,10 +235,7 @@ function getFriendlyGptName(model: string): string {
   if (!match) return shortName
 
   const suffixParts = match[2]?.split('-').filter(Boolean) ?? []
-  // A purely numeric suffix token means this is a dated snapshot id such as
-  // gpt-4-1106-preview, not a clean version+word id. Fabricating a friendly
-  // name here would mislabel the date as text (e.g. "GPT-4 1106 Preview"), so
-  // defer to getShortModelName, which passes unknown snapshots through raw.
+  // A numeric part means a dated snapshot (gpt-4-1106-preview), so no friendly name is made up.
   if (suffixParts.some(part => /^\d+$/.test(part))) return shortName
 
   const suffix = suffixParts.map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(' ')
@@ -259,9 +254,7 @@ function getDevinDisplayModelName(generationModel: string | undefined, modelName
   }
 
   if (generationModel.startsWith('gpt-')) {
-    // Devin minor versions are always a single digit (gpt-5-3-codex). Restrict
-    // the dash-to-dot rewrite to a single-digit minor at a token boundary so a
-    // dated snapshot like gpt-4-1106-preview is not misread as version 4.1106.
+    // Devin's minor versions have one digit; the limit keeps gpt-4-1106-preview from reading as 4.1106.
     const normalized = generationModel.replace(/^gpt-(\d+)-(\d)(?=-|$)/, 'gpt-$1.$2')
     const effortMatch = normalized.match(/-([^-]+)$/)
     const effort = effortMatch && DEVIN_EFFORT_TIERS.has(effortMatch[1]!) ? effortMatch[1] : undefined

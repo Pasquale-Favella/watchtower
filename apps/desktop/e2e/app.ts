@@ -15,21 +15,8 @@ import {
 import { prepareProviderFixture, selectGitExecutable } from '../scripts/fixtures/provider.cjs'
 
 /**
- * Shared Electron launch + first-run helpers for `e2e/*.spec.ts` (tracks
- * #133). Every spec boots the BUILT app (`npm run build` first — wired into
- * `npm run test:e2e`) against a fresh `--user-data-dir` under the OS temp
- * root, so the suite never touches the developer's real Watchtower data and
- * always exercises the first-launch path (Splash → onboarding). A controlled
- * Codex history lives in that profile; provider discovery does not read the
- * developer's real assistant history. On Windows, PATH also excludes the
- * developer's agent launchers while retaining Node, Git and system tools.
- *
- * Rules for new specs:
- * - use fixture data for content checks; routing uses memory history;
- * - key readiness off `dismissOnboarding`, not the splash (pre-mount DOM also
- *   matches "hidden" checks);
- * - assert each view via `waitForAnyVisible` with content-OR-empty markers;
- * - wrap every spec in `withApp` — it asserts zero renderer `pageerror`s.
+ * Every spec runs the built app on a fresh profile and an isolated PATH, so it never touches real Watchtower data or
+ * installed agents.
  */
 export interface LaunchedApp {
   app: ElectronApplication
@@ -44,8 +31,6 @@ const FORCED_EXIT_TIMEOUT_MS = 5_000
 interface ElectronProcessState {
   readonly child: ChildProcess | null
   closeCompleted: boolean
-  /** Electron exited with code 0 and all its stdio closed: the app shut down cleanly even if Playwright's close is still
-   *  pending. */
   exitedCleanly?: boolean
 }
 
@@ -90,8 +75,7 @@ function waitForProcessExit(child: ChildProcess, timeoutMs: number): Promise<boo
 }
 
 function closeExitedProcessStreams(child: ChildProcess): void {
-  // Playwright also opens pipes 3 and 4; inherited handles can delay `close`
-  // after `exit` even when Electron has already shut down successfully.
+  // Playwright also opens pipes 3 and 4; inherited handles can delay `close` after `exit`.
   for (const stream of child.stdio) stream?.destroy()
 }
 
@@ -99,8 +83,7 @@ async function closeElectronApp(app: ElectronApplication, state: ElectronProcess
   const { child } = state
   if (!child) throw new Error('Cannot confirm Electron shutdown: owned child process handle is unavailable')
 
-  // When the owned process exited and when all its stdio closed, relative to the close request: tells an Electron that
-  // exited late apart from a Playwright close that is still pending after a prompt exit.
+  // Tells an Electron that exited late from a Playwright close still pending after a prompt exit.
   const closeStarted = performance.now()
   let exitedAfterMs: number | undefined
   let stdioClosedAfterMs: number | undefined
@@ -129,9 +112,8 @@ async function closeElectronApp(app: ElectronApplication, state: ElectronProcess
   const gracefulClose = Promise.all([closeRequest, waitForProcessExit(child, CLOSE_TIMEOUT_MS)])
   const result = await raceTimeout(gracefulClose, CLOSE_TIMEOUT_MS)
   if (result._tag === 'Finished' && !closeFailed && child.exitCode === 0 && child.signalCode === null) return
-  // Playwright's close can stay pending after Electron has already exited cleanly (seen on Windows: exit and stdio close
-  // ~1.2 s after the request, close still pending at 15 s). The app's own shutdown is what the specs assert, so a clean
-  // exit with every pipe closed counts as a successful close; a non-zero exit, a signal or a live process still fails.
+  // On Windows, Playwright's close can stay pending after Electron exited cleanly. A clean exit with every pipe closed
+  // counts as closed; a non-zero exit, a signal or a live process still fails.
   if (
     !closeFailed &&
     child.exitCode === 0 &&
@@ -171,10 +153,6 @@ async function closeElectronApp(app: ElectronApplication, state: ElectronProcess
   )
 }
 
-/**
- * `WATCHTOWER_E2E_KEEP_LOGS=<dir>` copies each launch's operational log folder into `<dir>/<profile name>` once the app
- * has closed, so a repeated run can be searched for shutdown records after its profiles are gone.
- */
 function keepOperationalLog(userDataDir: string): void {
   const archive = process.env.WATCHTOWER_E2E_KEEP_LOGS
   const logs = join(userDataDir, 'logs')
@@ -221,13 +199,12 @@ export async function launchApp(
   profileRoot = tmpdir(),
   beforeLaunch?: (profile: string) => Promise<void>,
   harnessDirectory?: string,
-  /** Added to the app's environment, which the server process inherits. */
+  /** The server process inherits this environment. */
   extraEnv: Readonly<Record<string, string>> = {},
 ): Promise<LaunchedApp> {
   const userDataDir = mkdtempSync(join(profileRoot, 'watchtower-e2e-'))
   const args = [
-    // Root-owned Linux CI (and Docker) needs the Chromium sandbox off;
-    // Windows and macOS run with the default sandbox.
+    // Root-owned Linux CI and Docker need the Chromium sandbox off.
     ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     '.',
     `--user-data-dir=${userDataDir}`,
@@ -272,7 +249,6 @@ export async function launchApp(
     }
   } catch (error) {
     if (!app) {
-      // Playwright owns launch rollback when electron.launch itself rejects.
       rmSync(userDataDir, { recursive: true, force: true })
       throw error
     }
@@ -285,19 +261,10 @@ export async function launchApp(
   }
 }
 
-/**
- * First launch hydrates through a full scan, then mounts the shell and the
- * onboarding dialog together — and the open modal inerts the background
- * (`aria-hidden`), so sidebar roles don't exist in the tree until the dialog
- * closes. Wait for the dialog's own "Skip" as the POSITIVE ready signal and
- * dismiss it. Fails fast when the boot scan errors (splash "Retry").
- */
 export async function dismissOnboarding(window: Page): Promise<void> {
   const scanRetry = window.getByRole('button', { name: 'Retry' })
   const skip = window.getByRole('button', { name: 'Skip' })
-  // Settle on either terminal boot state, then distinguish: a bare
-  // `.toBe('onboard')` would report a broken scan as a timeout, hiding the
-  // signal the splash already shows.
+  // Also settle on a broken scan, so it is not reported as a timeout.
   await expect
     .poll(
       async () => {
@@ -314,11 +281,6 @@ export async function dismissOnboarding(window: Page): Promise<void> {
   await expect(skip).toBeHidden()
 }
 
-/**
- * Resolve when ANY of the locators is visible — pass one locator per
- * possible view state (content / empty / degraded) so specs stay green on
- * hosts with and without data.
- */
 export async function waitForAnyVisible(locators: Locator[], timeout = 30_000): Promise<void> {
   await expect
     .poll(
@@ -333,8 +295,7 @@ export async function waitForAnyVisible(locators: Locator[], timeout = 30_000): 
     .not.toBe('waiting')
 }
 
-/** The app owns one main window; cached orb surfaces are also legitimate.
- * They must stay hidden whenever the main window is on screen. */
+/** Cached orb windows also exist, and must stay hidden while the main window is on screen. */
 export async function expectSingleMainWindow(app: ElectronApplication): Promise<void> {
   await expect
     .poll(() =>
@@ -354,11 +315,7 @@ export async function expectSingleMainWindow(app: ElectronApplication): Promise<
     .toEqual({ mainCount: 1, unexpectedCount: 0, backgroundOverMain: false })
 }
 
-/**
- * One launch per spec: boots the app, runs the body, asserts zero renderer
- * `pageerror`s, then always closes the app and removes the temp profile —
- * specs stay focused on behavior instead of repeating the lifecycle triple.
- */
+/** Fails the spec on any renderer `pageerror`. */
 export async function withApp(body: (ctx: { app: ElectronApplication; window: Page }) => Promise<void>): Promise<void> {
   let launched: LaunchedApp | undefined
   let bodyFailed = false

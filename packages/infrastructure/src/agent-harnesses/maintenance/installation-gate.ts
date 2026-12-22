@@ -5,9 +5,8 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Semaphore from 'effect/Semaphore'
 
-// Sessions share `room`; an update takes every room permit, so it waits for them to drain. A semaphore
-// lets a small request overtake a waiting large one, so the update first holds `turnstile`, which new
-// sessions pass through, and they queue behind it.
+// Sessions share `room`; an update takes every permit and so waits for them to drain. A semaphore lets a small
+// request overtake a waiting large one, so the update first holds `turnstile`, which new sessions pass through.
 interface KindGate {
   readonly turnstile: Semaphore.Semaphore
   readonly room: Semaphore.Semaphore

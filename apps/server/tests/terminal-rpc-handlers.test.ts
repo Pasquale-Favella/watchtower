@@ -97,7 +97,6 @@ function harness(
 const clientEffect = RpcTest.makeClient(TerminalRpcGroup)
 type TerminalClient = Effect.Success<typeof clientEffect>
 
-/** Runs one client program against the production terminal handler layer over RPC. */
 function withClient<A, E>(setup: ReturnType<typeof harness>, program: (client: TerminalClient) => Effect.Effect<A, E>) {
   return Effect.runPromise(
     Effect.scoped(

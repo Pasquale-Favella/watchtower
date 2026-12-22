@@ -109,7 +109,7 @@ export function DelegationRowView({
   readonly childTaskId: TaskId | null
   readonly connectionLabels?: ReadonlyMap<string, string>
   readonly harnessKind?: string
-  /** The whole result, once loaded; the delegation record from the list holds only a preview. */
+  /** Undefined or null until loaded; the delegation record from the list holds only a preview. */
   readonly fullResultText?: string | null | undefined
   /** Reads the whole result for Copy while it is not loaded. A failed read rejects. */
   readonly loadFullResult?: (() => Promise<string>) | undefined

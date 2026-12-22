@@ -34,7 +34,7 @@ import { SkillsPane } from './skills-pane'
 import { SourceControlPane } from './source-control-pane'
 import { WorkspacePane } from './workspace-pane'
 
-/** Panes that fill the dialog body and scroll their own regions; every other pane scrolls as a whole. */
+/** These fill the dialog body and scroll their own regions; every other pane scrolls as a whole. */
 const FILL_HEIGHT_PANES: ReadonlySet<SettingsPane> = new Set(['harnesses'])
 
 const GROUP_ICONS = { general: Settings, analytics: ChartNoAxesCombined, workspace: PanelsTopLeft }
@@ -68,7 +68,6 @@ function SettingsPaneContent({ pane }: { readonly pane: SettingsPane }): React.J
   }
 }
 
-/** Shared settings, using sidebar-13's non-collapsible sidebar inside a dialog. */
 export function SettingsDialog(): React.JSX.Element {
   const { open, setOpen, group, pane, selectGroup, selectPane } = useSettingsDialogStore()
   const items = SETTINGS_PANES[group]

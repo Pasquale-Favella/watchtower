@@ -4,34 +4,28 @@ export type ConversationDetailsMode = 'inline' | 'popover'
 
 /** Keep in sync with the inline card's width. */
 export const CONVERSATION_DETAILS_WIDTH = 280
-/** Space between the card and the container edge it is pinned to. */
+/** Between the card and the container edge. */
 export const CONVERSATION_DETAILS_GAP = 12
-/** Space kept between the card and the conversation content so neither overlaps. */
+/** Between the card and the conversation content. */
 export const CONVERSATION_DETAILS_CLEARANCE = 32
 const MIN_CONVERSATION_WIDTH = 640
 const CONVERSATION_PADDING = 32
 const MIN_CARD_HEIGHT = 160
 
-/** Width the conversation lane gives up while the inline card is shown. */
+/** While the inline card is shown. */
 export function conversationDetailsReservedWidth(): number {
   return CONVERSATION_DETAILS_WIDTH + CONVERSATION_DETAILS_GAP + CONVERSATION_DETAILS_CLEARANCE
 }
 
-/** Preserve the centered chat lane until it would touch the card. */
+/** Keeps the chat lane centered until it would touch the card. */
 export const CONVERSATION_DETAILS_LANE_INSET = `clamp(0px, calc(${conversationDetailsReservedWidth() * 2}px + 46rem - 100%), ${conversationDetailsReservedWidth()}px)`
 
-/**
- * Set on the element that holds the timeline, composer and inline card. Scrollers stay full width, so their
- * scrollbar keeps to the edge, and only the chat lane inside them steps aside from the card.
- */
+/** Scrollers stay full width so their scrollbar keeps to the edge; only the chat lane inside them steps aside. */
 export const CONVERSATION_DETAILS_LANE_STYLE = {
   '--chat-lane-inset-end': CONVERSATION_DETAILS_LANE_INSET,
 } as CSSProperties
 
-/**
- * Inline is only used when the card fits beside a still-usable conversation
- * lane; narrow containers fall back to the popover anchored to the header.
- */
+/** Narrow containers fall back to the popover. */
 export function resolveConversationDetailsLayout(width: number, height: number): ConversationDetailsMode {
   const fitsWidth = width - conversationDetailsReservedWidth() - CONVERSATION_PADDING >= MIN_CONVERSATION_WIDTH
   const fitsHeight = height - CONVERSATION_DETAILS_GAP * 2 >= MIN_CARD_HEIGHT

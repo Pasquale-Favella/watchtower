@@ -1,6 +1,5 @@
 import type { HealthGrade, Impact } from '@watchtower/shared/schemas/optimize'
 
-/** Accent-tinted dot color for each severity (ADR 0008). */
 export function impactDot(impact: Impact): string {
   switch (impact) {
     case 'high':
@@ -12,7 +11,6 @@ export function impactDot(impact: Impact): string {
   }
 }
 
-/** Health grade → text color token (ADR 0008). */
 export function healthClass(grade: HealthGrade): string {
   switch (grade) {
     case 'A':
@@ -28,7 +26,6 @@ export function healthClass(grade: HealthGrade): string {
   }
 }
 
-/** Health grade → background color token for score bars. */
 export function healthBar(grade: HealthGrade): string {
   switch (grade) {
     case 'A':
@@ -42,7 +39,6 @@ export function healthBar(grade: HealthGrade): string {
   }
 }
 
-/** Trend badge label; `null` means not enough signal to judge. */
 export function trendLabel(trend: 'active' | 'improving' | null): string {
   if (trend === 'improving') return 'improving'
   if (trend === 'active') return 'active'

@@ -7,7 +7,6 @@ import { AppConfig } from '../config/app-config.js'
 import { type AppPaths, overrideFor } from '../config/environment.js'
 import { queueLogRecord } from '../ingestion/file-errors.js'
 
-/** Compatibility re-export; the model-name predicate is pure pricing logic. */
 export { looksLikeLocalModel }
 
 const warnedUnknownModels = new Set<string>()
@@ -18,10 +17,7 @@ function shouldWarnAboutUnknownModel(name: string, paths: AppPaths | undefined):
   return paths !== undefined && overrideFor(paths, 'WATCHTOWER_VERBOSE') === '1'
 }
 
-/**
- * The verbose-only `pricing.unpriced` notice, gated on `WATCHTOWER_VERBOSE` in the record the caller read from
- * `AppConfig`. A caller with no record (a direct helper call outside a scan) passes `undefined` and gets no notice.
- */
+/** Silent when there is no record to read the verbose gate from (a direct call outside a scan). */
 export function warnAboutUnknownModel(name: string, paths: AppPaths | undefined): void {
   if (!shouldWarnAboutUnknownModel(name, paths)) return
   warnedUnknownModels.add(name)
@@ -33,12 +29,10 @@ export function warnAboutUnknownModel(name: string, paths: AppPaths | undefined)
   })
 }
 
-/** Compatibility entry point for synchronous callers until their query migration. */
 export function reportUnpricedModels(models: Iterable<string>, paths: AppPaths): void {
   for (const model of new Set(models)) warnAboutUnknownModel(model, paths)
 }
 
-/** Reads the isolate's `AppConfig.paths` once, so the verbose gate is the one the root configured. */
 export const PricingDiagnosticsLive = Layer.effect(
   PricingDiagnostics,
   AppConfig.useSync(config =>

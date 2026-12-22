@@ -16,20 +16,18 @@ import { resolveAgentChoice } from './selection.js'
 export interface AgentChoiceInput {
   readonly connections: readonly WorkspaceConnection[]
   readonly connectionId: string
-  /** The caller's own choice. A blank pair means no choice was made. */
+  /** A blank pair means no choice was made. */
   readonly modelId: string
   readonly modeId: string
-  /** Caller-held inspection. It wins while it describes the selected connection, since it can carry session facts. */
+  /** Wins while it describes the selected connection, since it can carry session facts. */
   readonly inspection?: WorkspaceConnectionInspection | null | undefined
-  /** Models observed in the Conversation's native session. Used when the agent's catalog is session-scoped. */
+  /** Used when the agent's catalog is session-scoped. */
   readonly sessionModels?: readonly ModelChoice[] | undefined
 }
 
 /**
- * The model and effort a composer shows and submits for its selected connection: the caller's choice, then the one
- * remembered for the connection, then the agent default, checked against the live and custom models. The agent picker
- * and the composer that renders it both call this with the same input, so a submission uses what the picker shows
- * without the picker writing its resolution back to the caller.
+ * The picker and the composer call this with the same input, so a submission uses what the picker shows without writing
+ * the resolution back.
  */
 export function useAgentChoice(input: AgentChoiceInput) {
   const { connectionId } = input
@@ -41,7 +39,7 @@ export function useAgentChoice(input: AgentChoiceInput) {
   const catalog = withCallerInspection(own.inspection, callerInspection)
   const inspection = remoteData(catalog)
   const preferences = useHarnessModelPreferences(selectedConnection ? connectionInstanceId(selectedConnection) : null)
-  // Selections validate against live plus custom models. Hidden models stay valid, so a hidden choice is kept.
+  // Hidden models stay valid, so a hidden choice is kept.
   const view = withCustomModels(
     catalogView({ inspection: catalog, sessionModels: input.sessionModels }),
     preferences.customModels,

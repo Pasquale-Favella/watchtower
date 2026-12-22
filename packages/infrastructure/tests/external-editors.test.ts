@@ -6,7 +6,6 @@ import { type DetectedEditor, detectEditors, type EditorHost } from '../src/exte
 import { type EditorLauncher, makeExternalEditors } from '../src/external-editors/external-editors-live.js'
 import { editorLaunchArgs, isLaunchablePath } from '../src/external-editors/launch-args.js'
 
-/** An in-memory machine: the files that exist, the directory listings, and the environment. */
 function host(
   platform: NodeJS.Platform,
   files: readonly string[],
@@ -94,7 +93,6 @@ describe('external editor detection', () => {
       const editors = yield* detectEditors(machine)
       expect(ids(editors)).toEqual(['vscode', 'pycharm'])
       expect(commandOf(editors, 'vscode')).toBe('/opt/editors/code')
-      // Detection only looks: Xcode and Notepad++ are never probed off their platforms.
       expect(machine.probed.some(path => path.includes('Xcode') || path.includes('notepad'))).toBe(false)
     }),
   )

@@ -1,12 +1,8 @@
 import { HARNESS_KINDS, type HarnessKind, type HarnessSettingsView } from '@watchtower/shared/schemas/harness-settings'
 
 /**
- * What the picker's welcome panel says when no agent is previewed:
- * - `choose`: agents are available, pick one;
- * - `agent-unavailable`: the agent this chat uses is gone from the list (disabled in Settings or uninstalled);
- * - `all-disabled`: none is available and some were turned off in Settings > Providers;
- * - `none-detected`: none is available and nothing was turned off, so none is installed.
- * The connection list omits disabled agents, so the Harness Settings tell the last two apart.
+ * `agent-unavailable`: the agent this chat uses was disabled or uninstalled. The connection list omits disabled agents,
+ * so the Harness Settings tell `all-disabled` from `none-detected`.
  */
 export type AgentSetupState =
   | { readonly kind: 'choose' }
@@ -17,9 +13,9 @@ export type AgentSetupState =
 export function agentSetupState(input: {
   readonly connectionCount: number
   readonly settings: HarnessSettingsView | null
-  /** True when the selected or locked connection is not in the connection list. */
+  /** The selected or locked connection is not in the connection list. */
   readonly selectionUnavailable?: boolean
-  /** True when the Conversation is bound to its agent, so no other agent can be picked. */
+  /** The Conversation is bound to its agent, so no other can be picked. */
   readonly locked?: boolean
 }): AgentSetupState {
   if (input.selectionUnavailable) return { kind: 'agent-unavailable', locked: input.locked === true }
@@ -31,7 +27,7 @@ export function agentSetupState(input: {
 export interface AgentSetupCopy {
   readonly title: string
   readonly body: string
-  /** Label of the button that opens Settings > Providers, when that is the way forward. */
+  /** Null when Settings is not the way forward. */
   readonly settingsAction: string | null
 }
 
@@ -66,7 +62,6 @@ export function agentSetupCopy(state: AgentSetupState): AgentSetupCopy {
   }
 }
 
-/** Trigger label while the picker has no connection to name. */
 export function agentTriggerFallbackLabel(state: AgentSetupState): string {
   switch (state.kind) {
     case 'all-disabled':

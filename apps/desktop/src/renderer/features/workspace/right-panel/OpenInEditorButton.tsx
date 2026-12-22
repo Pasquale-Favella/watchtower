@@ -25,7 +25,6 @@ interface EditorItemsProps {
   readonly onOpen: (editor: CheckoutEditor) => void
 }
 
-/** "Open in" items: one per editor with its mark, the remembered one checked, and a refresh of the list. */
 export function EditorMenuItems({ picker, disabled, onOpen }: EditorItemsProps): React.JSX.Element {
   const detected = picker.editors._tag === 'Ready' ? picker.editors.data.length : 0
   return (
@@ -45,12 +44,7 @@ export function EditorMenuItems({ picker, disabled, onOpen }: EditorItemsProps):
           No code editors found
         </DropdownMenuItem>
       )}
-      <DropdownMenuItem
-        disabled={picker.refreshing}
-        // Keep the menu open so the refreshed list shows in place.
-        closeOnClick={false}
-        onClick={picker.refresh}
-      >
+      <DropdownMenuItem disabled={picker.refreshing} closeOnClick={false} onClick={picker.refresh}>
         <RefreshCw className={picker.refreshing ? 'motion-safe:animate-spin' : undefined} />
         {picker.refreshing ? 'Looking for editors…' : 'Refresh editors'}
       </DropdownMenuItem>
@@ -61,16 +55,11 @@ export function EditorMenuItems({ picker, disabled, onOpen }: EditorItemsProps):
 export interface OpenInEditorButtonProps {
   readonly picker: ExternalEditorPicker
   readonly pending: boolean
-  /** Opens the file; with an editor, that editor becomes the remembered one. */
   readonly onOpen: (editor?: CheckoutEditor) => void
   readonly onReveal: () => void
   readonly onCopyPath: () => void
 }
 
-/**
- * The split "Open in editor" pill of a file view: the main part opens the file in the remembered editor (its mark and
- * name), the chevron lists the installed editors plus the file manager and the path.
- */
 export function OpenInEditorButton(props: OpenInEditorButtonProps): React.JSX.Element {
   const { picker, pending } = props
   const preferred = picker.preferred

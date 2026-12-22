@@ -19,11 +19,6 @@ import { isOtherNode, seriesColorForModel, seriesKeyForModel } from '../src/rend
 
 const NOW = new Date(2026, 6, 15)
 
-// ── Ledger-backed Spend view (map 03) ──────────────────────────────────────
-// Same scope semantics as the report-based builder above, but facts come from
-// the aggregation seam (range + provider at the SQL read, sessions count by
-// their in-range turns). Fixtures are ported through `portIn`.
-
 function portIn(runtime: EngineRuntime, input: PortInput): void {
   runtime.runSync(Effect.flatMap(LedgerIngest, ingest => ingest.portIn(input)))
 }
@@ -41,9 +36,7 @@ type SpendSessionSpec = {
   date: string
 }
 
-// Distinct native checkouts per project label: the canonical key (not the
-// display name) is the grouping identity, so fixtures must not share one
-// canonical directory across two projects.
+// Projects group by canonical key, not display name, so two projects must not share a directory.
 const SPEND_ROOT = process.platform === 'win32' ? 'C:/workspace' : '/workspace'
 const spendKeyFor = (project: string): string => normalizeProjectPathKey(`${SPEND_ROOT}/${project}`)
 
@@ -239,7 +232,6 @@ describe('spend lib helpers', () => {
       { date: '2026-07-13', cost: 0, segments: [] },
     ]
     const { rows, series } = stackedRows(days)
-    // Series ordered by total cost descending.
     expect(series).toEqual(['Opus 4', 'Sonnet 4', 'GPT-5.2'])
     expect(rows[0]).toEqual({ date: '2026-07-10', 'Opus 4': 16 })
     expect(rows[2]!['GPT-5.2']).toBe(2)

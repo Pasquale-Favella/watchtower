@@ -12,7 +12,7 @@ import { runScan } from './scan.js'
 export const ScanSourcesLive = Layer.effect(
   ScanSources,
   Effect.gen(function* () {
-    // Only the scan's own services are carried over; the caller's fiber keeps its logger, tracer and scope.
+    // Only the scan's own services: the caller's fiber keeps its logger, tracer and scope.
     const services = Context.pick(
       AppConfig,
       OperationalLog,

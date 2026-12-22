@@ -20,7 +20,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && Boolean(target.closest('input, textarea, select, [contenteditable="true"]'))
 }
 
-/** One pending auto-advance at a time; scheduling replaces it and unmounting cancels it. */
+/** Scheduling replaces the pending advance and unmounting cancels it. */
 export function useQuestionAutoAdvance(): {
   readonly schedule: (advance: () => void, delayMs: number) => void
   readonly cancel: () => void
@@ -44,13 +44,12 @@ export function useQuestionAutoAdvance(): {
   return { schedule, cancel }
 }
 
-/** The form's draft, starting from the one remembered for this request (an empty draft when none is). */
 export function useQuestionDraft(request: AgentRequest): [QuestionDraft, Dispatch<SetStateAction<QuestionDraft>>] {
   const registry = useContext(RegistryContext)
   return useState(() => registry.get(questionDraftAtom(questionDraftKey(request))))
 }
 
-/** Keeps the remembered draft in step with the form: remembered while open, forgotten once accepted. */
+/** Remembered while the request is open, forgotten once accepted. */
 export function useQuestionDraftMemory(
   request: AgentRequest,
   draft: QuestionDraft,
@@ -63,8 +62,8 @@ export function useQuestionDraftMemory(
 }
 
 /**
- * Inside the form the questionnaire owns digit shortcuts. This fallback keeps them working while focus is
- * elsewhere in the window (not in a text field), for the first question panel only.
+ * The questionnaire owns digits while it has focus. This fallback works elsewhere in the window (not in a text field),
+ * for the first question panel only.
  */
 export function useQuestionDigitShortcuts(
   formRef: RefObject<HTMLFormElement | null>,

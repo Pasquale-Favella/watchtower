@@ -7,7 +7,7 @@ import {
 } from '@watchtower/shared/rpc/harness-install'
 import * as Effect from 'effect/Effect'
 
-/** The service already fails with the wire error; only defects are logged, and they cross as `unavailable`. */
+/** Only defects are logged; they cross as `unavailable`. */
 const guard = rpcBoundary({
   op: 'rpc.harness-install',
   expected: (error: HarnessInstallRpcError) => error,

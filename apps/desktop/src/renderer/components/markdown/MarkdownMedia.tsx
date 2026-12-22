@@ -69,7 +69,6 @@ export function MarkdownLink({
   )
 }
 
-/** The plain text of a link's children, used as a chat chip's fallback label. */
 function textOf(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
   if (Array.isArray(node)) return node.map(textOf).join('')

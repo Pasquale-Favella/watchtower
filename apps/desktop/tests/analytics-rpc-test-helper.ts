@@ -35,7 +35,6 @@ export interface AnalyticsRpcTestHandlers {
 const unavailable = () => new AnalyticsRpcError({ code: 'unavailable', message: 'Analytics service unavailable' })
 const fromPromise = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: unavailable })
 
-/** Runs real AnalyticsRpcGroup handlers through AtomRpc and RpcTest in renderer query tests. */
 export function makeAnalyticsRpcTestClient(
   runtime: Atom.RegistryRuntimeFactory,
   overrides: AnalyticsRpcTestHandlers = {},

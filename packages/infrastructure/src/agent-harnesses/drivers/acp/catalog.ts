@@ -6,17 +6,9 @@ import * as Schema from 'effect/Schema'
 
 import type { AcpMcpServer } from '../../harnesses/types.js'
 
-/**
- * Capability and catalog translation for the ACP driver: what a connection and a session advertise (models, modes,
- * config options, commands, MCP servers) mapped to the driver's capability contract. Pure functions only.
- */
-
 const MAX_CATALOG_CHOICES = MAX_AGENT_CATALOG_CHOICES
 
-/**
- * One MCP server entry per loopback endpoint. HTTP is used when the agent advertises it; otherwise an endpoint with a
- * stdio bridge is launched as a stdio server. An endpoint with neither path is omitted.
- */
+/** HTTP is preferred, then the stdio bridge; an endpoint the agent can reach through neither is omitted. */
 export function sessionMcpServers(context: AgentSessionContext, httpMcpSupported: boolean): AcpMcpServer[] {
   return (context.mcpEndpoints ?? []).flatMap((endpoint): AcpMcpServer[] => {
     if (httpMcpSupported)
@@ -41,13 +33,11 @@ export function sessionMcpServers(context: AgentSessionContext, httpMcpSupported
   })
 }
 
-/** True when the browser endpoint exists but this agent can receive it through neither HTTP nor its stdio bridge. */
 export function browserMcpUnavailable(context: AgentSessionContext, httpMcpSupported: boolean): boolean {
   const endpoint = context.mcpEndpoints?.find(item => item.name === 'watchtower-browser')
   return Boolean(endpoint && !httpMcpSupported && !endpoint.stdio)
 }
 
-/** The orchestrator is available on ACP through HTTP or its stdio bridge; either path is enough to delegate. */
 export function orchestratorCapability(
   context: AgentSessionContext,
   httpMcpSupported: boolean,
@@ -102,7 +92,7 @@ export function connectionCapabilities(loadSessionSupported: boolean, images = f
   }
 }
 
-/** A blank native value (Copilot's default persona uses "") cannot be a catalog choice, so it is dropped. */
+/** Copilot's default persona uses "", which cannot be a catalog choice. */
 const isRepresentableChoice = (value: string): boolean => value.trim().length > 0
 
 function configCatalog(options: ReadonlyArray<SessionConfigOption>, category: string) {
@@ -131,7 +121,7 @@ function configOptionCatalog(options: ReadonlyArray<SessionConfigOption>) {
       const seen = new Set<string>()
       const choices = optionValues(option)
         .flatMap(item => {
-          // ACP can use the empty value for a selectable default persona, as Copilot does.
+          // The empty value is a selectable default persona in Copilot.
           const hasCatalogValue = isRepresentableChoice(item.value) || item.value === ''
           if (!hasCatalogValue || seen.has(item.value)) return []
           seen.add(item.value)
@@ -297,9 +287,8 @@ export function sessionCapabilities(
           }
         })
       : (modelState ?? [])
-  // Reasoning effort is the run choice offered first; OpenCode reports it as a thought level. Agents
-  // without one keep their session modes.
-  // OpenCode lists its own "default" level; the picker's blank choice already means the agent default.
+  // OpenCode reports reasoning effort as a thought level and lists its own "default" level, which the picker's blank
+  // choice already covers. Agents without efforts keep their session modes.
   const configModes = configCatalog(configOptions, 'mode')
   let modes = response.modes?.availableModes.map(mode => ({ id: mode.id, label: mode.name })) ?? []
   if (configModes.length > 0) modes = configModes
@@ -337,8 +326,6 @@ export const declaredEfforts = (
   configOptions: ReadonlyArray<SessionConfigOption> | null | undefined,
 ): DeclaredEffort[] => configCatalog(configOptions ?? [], 'thought_level').filter(choice => choice.id !== 'default')
 
-/** Config option categories a Run's mode ID may select. */
 export const SELECTABLE_MODE_CATEGORIES: ReadonlyArray<string> = ['mode', 'thought_level']
 
-/** A config id that names a reasoning effort, which agents publish per model. */
 export const MODEL_EFFORT_CONFIG_ID = /(?:^|[-_ ])(?:effort|thought[-_ ]?level|reasoning)(?:$|[-_ ])/i

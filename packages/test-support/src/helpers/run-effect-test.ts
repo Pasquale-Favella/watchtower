@@ -9,8 +9,8 @@ import * as Queue from 'effect/Queue'
 import * as TestClock from 'effect/testing/TestClock'
 
 /**
- * Drive registered TestClock sleeps in order, returning when the program
- * completes and failing if the next sleep exceeds the supplied virtual window.
+ * Adjusts the TestClock to each registered sleep in order; fails if the next sleep exceeds the
+ * virtual window.
  */
 export const runWithTestClockWindow = Effect.fnUntraced(function* <A, E, R>(
   program: Effect.Effect<A, E, R>,
@@ -25,9 +25,8 @@ export const runWithTestClockWindow = Effect.fnUntraced(function* <A, E, R>(
     ...testClock,
     sleep: sleepDuration =>
       Effect.gen(function* () {
-        // startImmediately runs TestClock.sleep through its synchronous
-        // queue insertion before returning, so the notification corresponds
-        // to an actual registered deadline rather than an attempted sleep.
+        // startImmediately registers the deadline before the notification, so it names a sleep that
+        // exists.
         const targetTime = testClock.currentTimeMillisUnsafe() + Duration.toMillis(sleepDuration)
         const sleeper = yield* Effect.forkChild(testClock.sleep(sleepDuration), { startImmediately: true })
         yield* Queue.offer(sleeps, targetTime)

@@ -9,8 +9,7 @@ import { defineProject } from 'vitest/config'
 import { projectTestOptions } from '../../vitest.shared'
 import { reactCompilerBabelPlugin } from './react-compiler.config'
 
-// Renderer code and the tests that render it run through the same React Compiler transform as the app build, so a
-// test sees the compiled components and hooks. Main, worker and Node-only tests skip Babel entirely.
+// Renderer tests run the same compiled output as the app. Main, worker and Node-only tests skip Babel.
 const testsDirectory = fileURLToPath(new URL('./tests', import.meta.url))
 const renderingTests = new Set(
   readdirSync(testsDirectory).filter(
@@ -50,7 +49,6 @@ const reactCompiler: Plugin = {
 export default defineProject({
   plugins: [reactCompiler],
   resolve: {
-    // The same source-root alias as TypeScript and Electron Vite.
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },

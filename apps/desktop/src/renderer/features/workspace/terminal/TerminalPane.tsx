@@ -12,7 +12,6 @@ import type { TerminalPaneStatus } from './terminal-storage.js'
 import { TerminalPaneNotice } from './TerminalPaneNotice'
 import { useTerminalPane } from './use-terminal-pane.js'
 
-/** A selected range of terminal output, with 1-based buffer line numbers. */
 export interface TerminalExcerpt {
   readonly terminalId: TerminalId
   readonly lineStart: number
@@ -26,7 +25,6 @@ export interface TerminalPaneProps {
   readonly onOpenLink?: ((url: string) => void) | undefined
   readonly terminalId: TerminalId
   readonly label: string
-  /** Shown in the drawer's current group. Hidden panes stay mounted so their output keeps flowing. */
   readonly visible: boolean
   readonly focused: boolean
   readonly className?: string | undefined
@@ -37,7 +35,6 @@ export interface TerminalPaneProps {
   readonly onAddToChat?: ((excerpt: TerminalExcerpt) => void) | undefined
 }
 
-/** One xterm instance bound to one session. */
 export function TerminalPane({
   taskId,
   target,

@@ -1,10 +1,8 @@
 import { useCallback, useLayoutEffect, useRef } from 'react'
 
 /**
- * A function whose identity never changes and that calls the latest `handler`. It keeps memoized children and
- * third-party widgets (a code view, an IntersectionObserver ref) from re-rendering or re-subscribing whenever a parent
- * passes a new inline callback. Call it from events, observers and settled requests only, never during render: the
- * handler it calls is the one committed last, written before any passive Effect runs.
+ * Keeps memoized children and third-party widgets from re-subscribing on new inline callbacks. Never call it during
+ * render: it runs the handler committed last.
  */
 export function useStableHandler<Args extends readonly unknown[], Result>(
   handler: (...args: Args) => Result,

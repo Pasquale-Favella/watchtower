@@ -12,10 +12,9 @@ function windowStorage(): PersistedStorage | null {
   }
 }
 
-/** The storage persisted atoms read and write in this registry: the window's localStorage, or a seeded fake in tests. */
+/** The window's localStorage, or a seeded fake in tests. */
 export const persistedStorageAtom: Atom.Atom<PersistedStorage | null> = Atom.keepAlive(Atom.readable(windowStorage))
 
-/** Decodes a stored JSON value with `schema`; a missing, malformed or invalid value reads as `initial`. */
 export function readPersisted<A, I>(
   storage: Pick<Storage, 'getItem'> | null,
   key: string,
@@ -32,7 +31,7 @@ export function readPersisted<A, I>(
   }
 }
 
-/** Encodes `value` with `schema` and stores it as JSON; a full or unavailable storage keeps the value in memory only. */
+/** A full or unavailable storage keeps the value in memory only. */
 export function writePersisted<A, I>(
   storage: Pick<Storage, 'setItem'> | null,
   key: string,
@@ -47,11 +46,7 @@ export function writePersisted<A, I>(
   }
 }
 
-/**
- * A window-wide preference kept in storage under `key`. The first read decodes the stored value with `schema`
- * (falling back to `initial`); every write goes through the atom, which keeps the value and stores it in the same step.
- * Nothing hydrates it from an effect, so its first render already shows the saved value.
- */
+/** Read synchronously from storage, never hydrated by an effect, so the first render already shows the saved value. */
 export function persistedAtom<A, I>(key: string, schema: Schema.Codec<A, I>, initial: A): Atom.Writable<A> {
   return Atom.keepAlive(
     Atom.writable(

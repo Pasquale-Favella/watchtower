@@ -9,11 +9,7 @@ import { nodeAngle, nodeRadius, providerName } from '@/renderer/features/shell/s
 import { motionClass, motionEnabled } from '@/renderer/platform/lib/motion'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/**
- * One detected source on the radar: a dot scattered inside the ring with its
- * label beside it. It eases in when detected and settles with a check once its
- * files are read.
- */
+/** Eases in when detected and settles with a check once its files are read. */
 export function SourceNode({ progress, index }: { progress: SplashProviderProgress; index: number }) {
   const ref = useRef<HTMLDivElement>(null)
   const { provider, done, processed = 0 } = progress

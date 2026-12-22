@@ -12,7 +12,6 @@ import {
 
 import type { PaneView } from './use-terminal-pane.js'
 
-/** What the pane says about a session that is not streaming. */
 function statusLabel(view: PaneView): string {
   switch (view.status) {
     case 'connecting':
@@ -29,8 +28,8 @@ function statusLabel(view: PaneView): string {
 }
 
 /**
- * The state of a pane that is not running a shell. It covers the empty grid until the first snapshot arrives; after
- * that it is a strip below the grid, so earlier output stays readable.
+ * Covers the empty grid until the first snapshot arrives; after that it is a strip below the grid, so earlier output
+ * stays readable.
  */
 export function TerminalPaneNotice(props: {
   readonly view: PaneView

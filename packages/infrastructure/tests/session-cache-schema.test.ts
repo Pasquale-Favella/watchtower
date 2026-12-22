@@ -13,7 +13,6 @@ import { buildFixtureCachedFile } from './fixtures/cached-file.js'
 import { withAppPaths } from './support/app-config.js'
 
 const tempDirs: string[] = []
-/** The cache dir of the running case, handed to the cache Effects as `AppConfig.paths.cacheDir`. */
 let cacheDir = ''
 
 function loadCache() {

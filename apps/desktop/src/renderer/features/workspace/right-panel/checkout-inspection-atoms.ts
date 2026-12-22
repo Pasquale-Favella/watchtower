@@ -16,10 +16,6 @@ type RuntimeServices = typeof runtime extends Atom.AtomRuntime<infer R, unknown>
 
 export type CheckoutReadAtom<A> = Atom.Atom<AsyncResult.AsyncResult<A, unknown>>
 
-/**
- * One read per request, keyed by the request's JSON. It rereads whenever its checkout (or every checkout) is refreshed,
- * and a reread keeps the previous value on screen.
- */
 function checkoutReads<Request extends Inspection.CheckoutScope, A, E>(
   read: (request: Request) => Effect.Effect<A, E, RuntimeServices>,
 ): (key: string) => CheckoutReadAtom<A> {
@@ -47,7 +43,7 @@ export const checkoutDirectoryQueryAtom = checkoutReads((request: Inspection.Lis
   Effect.flatMap(ApplicationClient, client => client('checkout:listEntries', request)),
 )
 
-/** Each request owns its command so parallel file and directory reads cannot replace each other. */
+/** Own command per request, so parallel file and directory reads cannot replace each other. */
 export const checkoutFilePatchAtom = () =>
   runtime.fn<Inspection.FilePatchRequest>()(request =>
     Effect.flatMap(ApplicationClient, client => client('checkout:filePatch', request)),

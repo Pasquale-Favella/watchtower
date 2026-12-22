@@ -29,11 +29,10 @@ import {
 const decodeCreateTask = decodeInput(createTaskCommandSchema, 'Task creation data is invalid')
 const decodeRenameTask = decodeInput(renameTaskCommandSchema, 'Task rename data is invalid')
 const decodeSetTaskArchived = decodeInput(setTaskArchivedCommandSchema, 'Task archive data is invalid')
-// Revalidates a Task after an in-memory change; a failure stays unmapped (database-unavailable), as before.
+// A failure stays unmapped, which `guard` reports as database-unavailable.
 const decodeTask = Schema.decodeEffect(taskSchema)
 
-// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
-// `json_extract` yields whatever the payload holds (null, a number or text); only the number 1 marks Coach.
+// `json_extract` yields whatever the payload holds; only the number 1 marks Coach.
 const projectCoachRow = Schema.Struct({ coach: Schema.NullOr(Schema.Union([Schema.Number, Schema.String])) })
 // `archived` has no CHECK constraint, so it is read as the stored number and compared, never coerced.
 const archivableTaskRow = Schema.Struct({ archived: Schema.Number, payload: Schema.fromJsonString(taskSchema) })
@@ -48,7 +47,7 @@ const openerRunRow = Schema.Struct({
 })
 const openingDepthRow = Schema.Struct({ depth: Schema.Number })
 const countRow = Schema.Struct({ total: Schema.Number })
-/** A Run that can still open a chat: the tool call arrives while it works or waits for an answer. */
+/** A tool call that opens a chat arrives while the Run works or waits for an answer. */
 const OPENING_RUN_STATUSES: ReadonlyArray<string> = ['starting', 'running', 'awaitingInput']
 
 export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'lookupReceipt'>) {
@@ -116,7 +115,7 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
     execute: runId => sql`SELECT COUNT(*) AS total FROM workspace_chat_opening WHERE opener_run_id = ${runId}`,
   })
 
-  /** Checks the opening Run and the limits, inside the creating transaction so two parallel opens cannot both pass. */
+  /** Runs inside the creating transaction so two parallel opens cannot both pass the limits. */
   const admitOpening = Effect.fn('WorkspaceTasks.admitOpening')(function* (
     openedBy: NonNullable<CreateTaskCommand['openedBy']>,
   ) {

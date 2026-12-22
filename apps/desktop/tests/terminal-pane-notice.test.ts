@@ -22,7 +22,7 @@ import type { PaneView } from '../src/renderer/features/workspace/terminal/use-t
 
 const server = vi.hoisted(() => ({ opens: 0 }))
 
-/** A terminal server whose first open cannot start a shell. */
+/** The first open cannot start a shell. */
 vi.mock('@/renderer/platform/lib/application-rpc.js', () => {
   const unexpected = () => Effect.die(new Error('Unexpected terminal request'))
   const snapshot = { status: 'running' as const, exitCode: null, cols: 120, rows: 30, sequence: 0, data: '' }

@@ -96,14 +96,13 @@ describe('WorkspaceConversationForks', () => {
       const tasks = await run(store.listTasks(project.id))
       expect(tasks.items.map(item => item.id)).toContain(created.taskId)
 
-      // The history stops at the fork point: the later turn stays in the source only.
+      // The later turn stays in the source only.
       const seeded = await run(store.readConversationForkContext(created.conversationId))
       expect(seeded?.context).toContain('User: Where does the parser start?')
       expect(seeded?.context).toContain('Assistant: It starts in lexer.ts.')
       expect(seeded?.context).not.toContain('tokenizer')
       expect(await run(store.readConversationForkContext(sourceConversationId))).toBeNull()
 
-      // Linked both ways.
       const sourceLinks = await run(
         Effect.flatMap(WorkspaceConversationForks, forks => forks.links(sourceConversationId)),
       )

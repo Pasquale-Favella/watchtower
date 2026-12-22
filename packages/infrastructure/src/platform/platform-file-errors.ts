@@ -1,7 +1,7 @@
 import * as Cause from 'effect/Cause'
 import * as PlatformError from 'effect/PlatformError'
 
-/** Normalize only a nonempty cause made entirely of official platform errors. */
+/** Maps only a nonempty cause made entirely of platform errors. */
 export function mapPlatformCloseCause<E, E2>(
   cause: Cause.Cause<E>,
   makeError: (error: PlatformError.PlatformError) => E2,

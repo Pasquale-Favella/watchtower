@@ -1,26 +1,7 @@
 import { PERIOD_LABELS } from '@watchtower/shared/lib/period-labels'
 import type { OverviewScope } from '@watchtower/shared/schemas/overview'
 
-/**
- * Prompt builders for the in-app `watchtower-ledger` MCP server — a read-only
- * server over the user's REAL usage data that serves the FULL LIFETIME ledger
- * (nothing is baked at spawn). The briefing gives an agent what turns bare
- * tool names into usable capability: what the server covers (lifetime data),
- * how to filter it (each tool's optional `scope` argument), what the user is
- * currently looking at (the same period/provider caption the UI shows, as a
- * suggested default), and the standing rule to ground answers in the ledger
- * rather than guessing.
- *
- * The briefing is the ONE role definition for the single coach agent — it
- * serves both scopes (coaching analysis AND skill authoring) off the same
- * ledger. It backs the `coach-orient` MCP prompt; Workspace sessions get their
- * ledger instructions from the agent drivers (`ledger-instructions.ts`).
- */
-
-/** "Last 30 days · claude" / "Lifetime · all providers" — the same shape the
- *  control strip shows the user, phrased for the agent. The period labels
- *  come from the shared lib so the agent's data window can never drift from
- *  the UI caption (ADR 0020). */
+/** Uses the shared period labels so the agent's data window cannot drift from the UI caption (ADR 0020). */
 export function scopeWindowLabel(scope: OverviewScope): string {
   const period = scope.range
     ? `custom range ${scope.range.since} → ${scope.range.until}`
@@ -28,17 +9,10 @@ export function scopeWindowLabel(scope: OverviewScope): string {
   return `${period} · ${scope.provider ?? 'all providers'}`
 }
 
-/** The shared MCP briefing: who the agent is (role, posture, and the TWO
- *  scopes — coaching and skill authoring), read-only lifetime access, how to
- *  filter it (the tools' optional `scope` argument), PER-TOOL SELECTION
- *  guidance (when to pick each tool, not just that it exists), the answer
- *  contract (window disclosure, formatting, honesty, token economy), the
- *  skill-authoring spec, and the non-negotiables. `scope` is an optional
- *  HINT — the window the user is currently viewing — never a boundary: the
- *  server serves the whole ledger, and the agent is free to query any
- *  period/provider. Omitted entirely when there is no server (fresh install)
- *  — claiming tools that do not exist would make the agent hallucinate tool
- *  calls. */
+/**
+ * `scope` is only a hint of the window the user is viewing: the server serves the whole ledger. Omit the briefing
+ * when there is no server, or the agent hallucinates tool calls.
+ */
 export function buildLedgerBriefing(scope?: OverviewScope): string {
   const lines = [
     "You are the Watchtower coach — a senior engineering-efficiency analyst inside the user's AI coding-agent usage tracker.",
@@ -48,11 +22,8 @@ export function buildLedgerBriefing(scope?: OverviewScope): string {
     '',
     'You serve TWO scopes off the same ledger:',
     '1. Coaching — guidance and analysis of the user\'s workflow. When asked about spend, usage, sessions, models, efficiency, trends, or "should I…", answer with the numbers the ledger shows.',
-    // NOTE: the skill-authoring stance below is intentionally repeated in the
-    // renderer's craftSkillPrompt (coach-skills/lib.ts) — this briefing covers
-    // first-run and free-typed craft requests, while the chip prompt carries
-    // the same stance inline so later turns (where the briefing is not
-    // restated) still craft correctly. Keep the two in sync.
+    // The skill-authoring stance is repeated in the renderer's craftSkillPrompt (coach-skills/lib.ts), which later
+    // turns rely on. Keep the two in sync.
     '2. Skill authoring — when the user asks you to craft, write, or create a SKILL.md (directly, or via a suggested-skill chip), author the complete skill file yourself, grounded in real usage. (Authoring guidance below.)',
     '',
     '## Data access',

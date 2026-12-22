@@ -10,16 +10,12 @@ import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform
 import { type RoleConnectionReadiness, runRoleLifecycle } from '@/renderer/platform/lib/rpc-events.js'
 import { runtime } from '@/renderer/platform/renderer-runtime.js'
 
-/** The usage ledger's state from main; null until the first status arrives. */
 export const ledgerStatusAtom = Atom.keepAlive(Atom.make<LedgerStatus | null>(null))
 export const ledgerStatusReadinessAtom = Atom.keepAlive(Atom.make<RoleConnectionReadiness>('inactive'))
 
 const ledgerRuntime = runtime(get => Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer))
 
-/**
- * Follows `ledger:status` for the window's life, resubscribing after a dropped connection. When the ledger comes back
- * from damaged or rebuilding, every ledger read reloads.
- */
+/** When the ledger comes back from damaged or rebuilding, every ledger read reloads. */
 export const ledgerStatusSubscriptionAtom = ledgerRuntime.atom(get =>
   runRoleLifecycle(get, {
     readinessAtom: ledgerStatusReadinessAtom,
@@ -35,9 +31,8 @@ export const ledgerStatusSubscriptionAtom = ledgerRuntime.atom(get =>
 )
 
 /**
- * True while a ledger outage keeps the shell open before the ledger has hydrated: from the moment the ledger reads as
- * damaged or rebuilding until the scan after a rebuild hydrates it, so a rebuild never drops the window back to the
- * splash. Without an outage the splash rules are unchanged.
+ * True from the outage until the scan after a rebuild hydrates the ledger, so a rebuild never drops the window back to
+ * the splash.
  */
 export const ledgerOutageHoldsShellAtom = Atom.keepAlive(
   Atom.make(get => {
@@ -48,12 +43,10 @@ export const ledgerOutageHoldsShellAtom = Atom.keepAlive(
   }),
 )
 
-/** Moves the damaged ledger aside and opens a new one (main confirms the ledger is damaged). */
 export const rebuildLedgerAtom = Atom.keepAlive(
   ledgerRuntime.fn<undefined>()(() => Effect.flatMap(ApplicationClient, rpc => rpc('ledger:rebuild', undefined))),
 )
 
-/** Shows the ledger file in the system file manager. */
 export const revealLedgerAtom = Atom.keepAlive(
   ledgerRuntime.fn<undefined>()(() => Effect.flatMap(ApplicationClient, rpc => rpc('ledger:reveal', undefined))),
 )

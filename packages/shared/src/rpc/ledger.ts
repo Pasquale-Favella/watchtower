@@ -12,7 +12,7 @@ const ledgerRpcMessages = {
 } as const
 export type LedgerRpcErrorCode = keyof typeof ledgerRpcMessages
 
-/** Safe failures of the ledger status and recovery calls. No paths or causes cross. */
+/** No paths or causes cross. */
 export class LedgerRpcError extends Schema.TaggedError<LedgerRpcError>()('LedgerRpcError', {
   code: Schema.Literals(['not-damaged', 'unavailable', 'move-failed', 'restart-failed', 'reveal-failed']),
   message: Schema.Literals([
@@ -29,9 +29,8 @@ export class LedgerRpcError extends Schema.TaggedError<LedgerRpcError>()('Ledger
 }
 
 /**
- * The usage ledger's state and its recovery (application window only). `ledger:status` streams the current state
- * first, then every change. `ledger:rebuild` moves a damaged file aside and opens a new ledger; `ledger:reveal`
- * shows the ledger file in the system file manager.
+ * `ledger:status` streams the current state first, then changes. `ledger:rebuild` moves a damaged
+ * file aside, never deletes it.
  */
 export const LedgerRpcGroup = RpcGroup.make(
   Rpc.make('ledger:status', { success: ledgerStatusSchema, error: LedgerRpcError, stream: true }),

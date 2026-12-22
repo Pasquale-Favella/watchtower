@@ -48,9 +48,8 @@ export interface RightPanelControls {
 }
 
 /**
- * The panel as shown for a checkout with no Diff. A Diff tab stored from before is hidden, and the tab that took
- * its place becomes active, as closing it would have done; the panel stays open, showing the surface list when no
- * other tab is left.
+ * Hides a stored Diff tab and activates the tab closing it would have; the panel stays open even when no other tab is
+ * left.
  */
 export function withoutDiffSurface(preference: RightPanelPreference): RightPanelPreference {
   if (!preference.surfaces.includes('diff')) return preference
@@ -58,19 +57,15 @@ export function withoutDiffSurface(preference: RightPanelPreference): RightPanel
   return { ...preference, surfaces: shown.surfaces, active: shown.active }
 }
 
-/** True for Mod+key with no other modifier. Windows reports AltGr as Ctrl+Alt, so Alt excludes it. */
+/** Windows reports AltGr as Ctrl+Alt, so Alt excludes it. */
 function isModKey(event: KeyboardEvent, code: string): boolean {
   const modifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
   return modifier && !event.altKey && !event.shiftKey && event.code === code
 }
 
 /**
- * Open state, tabs and maximize for the changes panel, remembered per Task key. Shortcuts for the
- * current Task: Mod+Alt+B toggles the panel, Mod+D toggles the diff, Mod+T opens the add-surface menu.
- * Mod+D and Mod+T yield to a focused terminal. A null key, such as before the first Task exists, has
- * no remembered state. While the Diff is unavailable, as for a chat in a plain folder, Mod+D does nothing, a
- * Diff tab stored from before is hidden from the returned panel, and the next change drops it from storage
- * first, so tab positions match what is shown.
+ * Null `taskKey`, as before the first Task exists, has no remembered state. While the Diff is unavailable, the next
+ * change drops a stored Diff tab first, so tab positions match what is shown.
  */
 export function useRightPanel(
   taskKey: string | null,

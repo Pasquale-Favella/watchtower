@@ -10,13 +10,6 @@ import * as Schema from 'effect/Schema'
 import { isCodexOrchestratorTool, orchestrationReference, ORCHESTRATOR_MCP_SERVER } from '../../orchestration.js'
 import type { JsonRpcId } from '../json-rpc.js'
 
-/**
- * Protocol translation for the Codex App Server driver: the native notification and request schemas, and pure
- * mappings from them to driver events and tool metadata, and from driver decisions back to native responses.
- * `reduceCodexTurn` and `reviewCodexRequest` decide what a notification or server request does to the active run and
- * return it as data; the process, the JSON-RPC client, channels and the run maps stay in driver.ts.
- */
-
 export const ItemNotification = Schema.Struct({
   threadId: Schema.String,
   turnId: Schema.optional(Schema.String),
@@ -48,7 +41,7 @@ export const ItemNotification = Schema.Struct({
     query: Schema.optional(Schema.String),
     url: Schema.optional(Schema.String),
     tool: Schema.optional(Schema.String),
-    // mcpToolCall items name their MCP server (verified against the app-server v2 ThreadItem schema).
+    // Set on mcpToolCall items (app-server v2 ThreadItem schema).
     server: Schema.optional(Schema.String),
     path: Schema.optional(Schema.String),
     savedPath: Schema.optional(Schema.NullOr(Schema.String)),
@@ -134,8 +127,8 @@ const ApprovalFormSchema = Schema.Struct({ properties: Schema.optional(Schema.Re
 const decodeApprovalForm = Schema.decodeUnknownOption(ApprovalFormSchema)
 
 /**
- * An MCP elicitation that asks only for consent: a form with no fields, which is how Codex asks before an MCP tool
- * call. A form that wants values or a URL is not an approval and is refused rather than answered for the user.
+ * Codex asks before an MCP tool call with a form that has no fields. A form that wants values or a URL is not an
+ * approval and is refused rather than answered for the user.
  */
 export function approvalElicitation(
   details: Schema.Schema.Type<typeof RequestDetails>,
@@ -198,7 +191,6 @@ function codexMcpResultText(result: unknown): string | undefined {
   return decoded.value.content.find(part => part.text !== undefined)?.text
 }
 
-/** The pending native request fields a decision is answered against. */
 export interface CodexPendingAnswer {
   readonly method: string
   readonly permissions?: unknown
@@ -206,7 +198,7 @@ export interface CodexPendingAnswer {
   readonly customQuestionIds: ReadonlySet<string>
 }
 
-/** The native response a decision sends for a pending Codex request, or undefined when the decision does not fit it. */
+/** Undefined when the decision does not fit the request. */
 export function responseFor(pending: CodexPendingAnswer, decision: AgentRequestDecision): unknown | undefined {
   if (pending.method === ELICITATION_METHOD) {
     if (decision.kind === 'approve' && (decision.optionId === undefined || decision.optionId === 'allow-once'))
@@ -457,7 +449,7 @@ export function boundedNativeText(value: string, limit = 8000): string {
   return `${value.slice(0, end)}\n… [truncated]`
 }
 
-/** An orchestration call keeps its tool name, so the timeline can tell a start from a status read. */
+/** Keeps the tool name so the timeline can tell a start from a status read. */
 function codexToolName(item: Schema.Schema.Type<typeof ItemNotification>['item']): string {
   if (item.type === 'mcpToolCall' && item.tool && isCodexOrchestratorTool(item.server, item.tool)) return item.tool
   return item.name?.trim() || item.type || 'tool'
@@ -518,11 +510,11 @@ export function isTerminalEvent(event: AgentDriverEvent): boolean {
   return event.kind === 'turnCompleted' || event.kind === 'turnInterrupted' || event.kind === 'turnFailed'
 }
 
-/** Events above this size (or tool output above `MAX_INLINE_TOOL_OUTPUT_BYTES`) are split. Mirrors the run channel. */
+/** Mirrors the run channel limit. */
 export const MAX_CODEX_EVENT_BYTES = 64 * 1024
 const MAX_INLINE_TOOL_OUTPUT_BYTES = 16000
 const TOOL_OUTPUT_CHUNK_SIZE = 8192
-/** Native requests held at once across a connection; more are refused. */
+/** Per connection; more are refused. */
 export const MAX_PENDING_NATIVE_REQUESTS = 128
 
 const GoalNotification = Schema.Struct({
@@ -531,7 +523,6 @@ const GoalNotification = Schema.Struct({
 })
 const GoalClearedNotification = Schema.Struct({ threadId: Schema.String })
 
-/** A thread goal notification: the raw native goal to normalize, or the goal cleared. */
 export type CodexGoalNotification =
   { readonly _tag: 'GoalUpdated'; readonly nativeGoal: unknown } | { readonly _tag: 'GoalCleared' }
 
@@ -545,11 +536,9 @@ export function codexGoalNotification(method: string, params: unknown): CodexGoa
   return undefined
 }
 
-/** The active run's turn fields the reducer reads and moves. */
 export interface CodexTurnState {
-  /** The native turn the run follows; set by the first notification that names one. */
   readonly nativeTurnId: string | undefined
-  /** The thread goal while the run pursues one; its native turns then come and go inside the run. */
+  /** While the run pursues a goal, native turns come and go inside the run. */
   readonly goal: AgentGoalState | null | undefined
 }
 
@@ -558,18 +547,15 @@ export interface CodexTurnContext {
   readonly generation: number
 }
 
-/** What one turn notification does to the active run. */
 export type CodexTurnStep =
-  /** Another turn's notification, or one a goal run does not follow. Nothing changes. */
+  /** Another turn's notification, or one a goal run does not follow. */
   | { readonly _tag: 'Ignore' }
-  /** Offer the events in order, then: keep the run open, end it (a terminal event was emitted), or fail it because
-   *  Codex ended the turn with a status the driver does not know (never inferred as success). */
+  /** Includes failing the run when Codex ends the turn with an unknown status, never inferred as success. */
   | {
       readonly _tag: 'Emit'
       readonly events: ReadonlyArray<AgentDriverEvent>
       readonly end: 'open' | 'terminal' | 'unrecognized-status'
     }
-  /** A goal run's native turn ended: offer the event, then re-read the goal to settle the run. */
   | {
       readonly _tag: 'GoalTurnEnded'
       readonly event: AgentDriverEvent
@@ -579,7 +565,7 @@ export type CodexTurnStep =
 
 const TERMINAL_TURN_METHODS = new Set(['turn/completed', 'turn/interrupted', 'turn/failed'])
 
-/** Large tool output goes as `toolUpdated` chunks before the completion, so no single event outgrows the channel. */
+/** Chunks go before the completion, so no single event outgrows the channel. */
 function chunkedToolCompletion(event: AgentDriverEvent): ReadonlyArray<AgentDriverEvent> {
   if (
     event.kind !== 'toolCompleted' ||
@@ -601,10 +587,7 @@ function chunkedToolCompletion(event: AgentDriverEvent): ReadonlyArray<AgentDriv
   return events
 }
 
-/**
- * Folds one turn notification (already known to belong to the active, accepted run) into the run's turn state.
- * `nativeTurnId` is the turn the notification names, if any.
- */
+/** The notification must already be known to belong to the active, accepted run. */
 export function reduceCodexTurn(
   state: CodexTurnState,
   method: string,
@@ -676,10 +659,7 @@ export function reduceCodexTurn(
   }
 }
 
-/**
- * How a goal run continues after one of its native turns ended and the goal was re-read: `undefined` while the goal
- * stays active (and no interrupt was asked), otherwise the run's terminal event.
- */
+/** Undefined while the goal stays active and no interrupt was asked. */
 export function codexGoalSettlement(
   goal: AgentGoalState | null,
   turnStatus: 'completed' | 'interrupted' | 'failed',
@@ -698,7 +678,6 @@ export function codexGoalSettlement(
   return { kind: 'turnInterrupted', nativeTurnId }
 }
 
-/** A native request held until the user answers it. */
 export interface CodexPendingRequest extends CodexPendingAnswer {
   readonly nativeId: JsonRpcId
   readonly runId: AgentRunId
@@ -707,7 +686,6 @@ export interface CodexPendingRequest extends CodexPendingAnswer {
   readonly nativeTurnId: string
 }
 
-/** The active run a server request is reviewed against. */
 export interface CodexRequestRun {
   readonly id: AgentRunId
   readonly generation: number
@@ -716,9 +694,8 @@ export interface CodexRequestRun {
 }
 
 export type CodexRequestReview =
-  /** Refuse the request; never infer approval. */
+  /** Never infer approval. */
   | { readonly _tag: 'Reject' }
-  /** Hold the request and show the user the card. */
   | {
       readonly _tag: 'Pending'
       readonly requestId: string
@@ -733,7 +710,6 @@ const SUPPORTED_REQUEST_METHODS = new Set([
   'item/tool/requestUserInput',
 ])
 
-/** Decides whether a Codex server request can be shown for the active run, and builds the held request and its card. */
 export function reviewCodexRequest(input: {
   readonly method: string
   readonly nativeId: JsonRpcId
@@ -748,7 +724,7 @@ export function reviewCodexRequest(input: {
     run.failed ||
     (!SUPPORTED_REQUEST_METHODS.has(method) && elicitation === undefined) ||
     !run.nativeTurnId ||
-    // An elicitation may arrive without a turn; it then belongs to the thread's active Run.
+    // An elicitation may arrive without a turn; it then belongs to the thread's active run.
     (elicitation
       ? details.turnId != null && details.turnId !== run.nativeTurnId
       : details.turnId !== run.nativeTurnId) ||

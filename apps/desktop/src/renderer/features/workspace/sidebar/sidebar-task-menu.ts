@@ -2,7 +2,6 @@ import { chatLinkToken } from '@watchtower/shared/chat-links'
 
 import type { SidebarTask } from './sidebar-task-pages.js'
 
-/** What a chat card's context menu can do. */
 export type SidebarTaskMenuAction = 'rename' | 'copyLink' | 'copyId' | 'copyBranch' | 'archive' | 'unarchive'
 
 export type SidebarTaskCopyAction = Extract<SidebarTaskMenuAction, 'copyLink' | 'copyId' | 'copyBranch'>
@@ -24,7 +23,7 @@ export interface SidebarTaskMenuSubmenu {
 
 export type SidebarTaskMenuEntry = SidebarTaskMenuItem | SidebarTaskMenuSubmenu
 
-/** Why a chat cannot be archived or unarchived now, or null when it can. */
+/** Null when the chat can be archived or unarchived. */
 export type SidebarTaskArchiveBlock = 'run' | 'delegates' | null
 
 const LIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
@@ -50,10 +49,7 @@ export function sidebarTaskArchiveBlockMessage(block: Exclude<SidebarTaskArchive
     : 'Wait for or stop its delegated tasks before archiving.'
 }
 
-/**
- * The chat card's context menu, in groups split by separators: edit, copy, then archive. Copy link leads the copy
- * group because it is what a chat is shared by; the raw id and branch sit one level down.
- */
+/** Groups are split by separators. */
 export function sidebarTaskMenu(
   task: Pick<SidebarTask, 'status' | 'runtime'>,
   options: { readonly archivePending: boolean },
@@ -88,9 +84,8 @@ export function sidebarTaskMenu(
 }
 
 /**
- * The text a copy action puts on the clipboard, or null when the chat has none. A chat link is the composer's chat
- * token with its trailing space: the composer makes a chip only of a token followed by whitespace, so pasted there it
- * becomes a chat chip at once; pasted into Markdown it names the chat (ADR 0051).
+ * Null when the chat has none. The composer makes a chip only of a token followed by whitespace, so a chat link keeps
+ * its trailing space (ADR 0051).
  */
 export function sidebarTaskCopyText(
   action: SidebarTaskCopyAction,

@@ -16,8 +16,6 @@ import { fixtureLedgerMcpQueries } from './fixtures/ledger-mcp-queries.js'
 
 const TOKEN = 'test-bearer-token'
 
-/** Minimal seeded ledger: one source/session/turn, two calls — so the
- *  lifetime scope reports exactly 1 session / 2 calls. */
 async function seedLedger(): Promise<{ dbPath: string; cleanup: () => void }> {
   const dir = mkdtempSync(join(tmpdir(), 'watchtower-ledger-mcp-http-'))
   const dbPath = join(dir, 'ledger.db')
@@ -92,8 +90,8 @@ async function serveLedger(
 }
 
 function authedTransport(url: string): StreamableHTTPClientTransport {
-  // NESTED requestInit — the documented StreamableHTTPClientTransportOptions
-  // shape (a flat RequestInit is silently ignored: no auth header goes out).
+  // `requestInit` must be nested: a flat RequestInit is silently ignored and no auth header goes
+  // out.
   return new StreamableHTTPClientTransport(new URL(url), {
     requestInit: { headers: { authorization: bearerHeaderValue(TOKEN) } },
   })

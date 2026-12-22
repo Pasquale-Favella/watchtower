@@ -196,8 +196,8 @@ describe('LingTai TUI Effect provider', () => {
       JSON.stringify({ source: 'daemon', ts: '2025-01-01T00:00:00Z', input: {}, output: 3, ignored: null }),
       JSON.stringify({ source: 'main', ts: 'invalid timestamp', input: 0, output: 0, thinking: 0, cached: 0 }),
     ]
-    // The shared line reader discards blank lines; malformed nonblank lines
-    // still consume a yielded-line index used by turn IDs and deduplication.
+    // The line reader drops blank lines, but a malformed line still consumes an index used by turn IDs and
+    // deduplication.
     writeFileSync(path, entries.join('\n'))
     const calculateCost = vi.fn(() => 41)
     const parser = createLingTaiTuiProvider().createSessionParser(

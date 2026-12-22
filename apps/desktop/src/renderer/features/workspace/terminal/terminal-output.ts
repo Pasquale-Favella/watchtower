@@ -21,8 +21,8 @@ export function bindTerminalOutput(
     restoreSnapshot(data: string): void {
       pendingSnapshots += 1
       terminal.reset()
-      // xterm parses writes asynchronously. Keep replies muted until this write is parsed,
-      // including when another snapshot has already been queued by a reconnect.
+      // xterm parses writes asynchronously: keep replies muted until this write is parsed, even when a reconnect has
+      // already queued another snapshot.
       terminal.write(data, () => {
         pendingSnapshots -= 1
       })

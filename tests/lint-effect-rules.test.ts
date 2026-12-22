@@ -6,9 +6,8 @@ import { describe, it } from 'vitest'
 import { effectLintPlugin } from '../scripts/lint/effect-rules.mjs'
 
 /**
- * Unit tests for the local React and Effect rules in scripts/lint/effect-rules.mjs.
- * tests/lint-boundaries.test.ts pins where eslint.config.mjs applies them; this
- * file pins what each rule reports.
+ * What each rule reports; tests/lint-boundaries.test.ts covers where eslint.config.mjs applies
+ * them.
  */
 
 RuleTester.describe = describe
@@ -145,7 +144,7 @@ ruleTester.run('prefer-catch-tags', rule('prefer-catch-tags'), {
       errors: [{ messageId: 'catchTag' }],
     },
     {
-      // A nested reason: the error tag is unknown without types, so there is no fix.
+      // The error tag is unknown without types, so there is no fix.
       code:
         effectImport +
         "export const a = (e: Eff) => e.pipe(Effect.catchIf(error => error.reason._tag === 'NotFound', () => Effect.succeed(0)))",
@@ -160,7 +159,7 @@ ruleTester.run('prefer-catch-tags', rule('prefer-catch-tags'), {
       errors: [{ messageId: 'catchReason' }],
     },
     {
-      // The predicate names the error tag, and the handler ignores its argument: Effect.catchReason.
+      // The predicate names the error tag and the handler ignores its argument.
       code:
         effectImport +
         "export const a = (e: Eff) => e.pipe(Effect.catchIf(error => error._tag === 'PlatformError' && error.reason._tag === 'NotFound', () => Effect.succeed(0)))",
@@ -170,7 +169,8 @@ ruleTester.run('prefer-catch-tags', rule('prefer-catch-tags'), {
       errors: [{ messageId: 'catchReason' }],
     },
     {
-      // catchReason hands the handler the reason, not the error, so a handler reading its argument is left alone.
+      // catchReason hands the handler the reason, not the error, so a handler reading its argument
+      // is left alone.
       code:
         effectImport +
         "export const a = (e: Eff) => e.pipe(Effect.catchIf(error => error._tag === 'PlatformError' && error.reason._tag === 'NotFound', error => Effect.succeed(error)))",
@@ -178,7 +178,7 @@ ruleTester.run('prefer-catch-tags', rule('prefer-catch-tags'), {
       errors: [{ messageId: 'catchReason' }],
     },
     {
-      // A comment between branches would be lost, so the rewrite is left to a person.
+      // A comment between branches would be lost, so there is no fix.
       code:
         effectImport +
         "export const a = (e: Eff) => e.pipe(Effect.catch(error => (error._tag === 'A' ? Effect.succeed(1) : /* rest */ Effect.fail(error))))",
@@ -191,7 +191,7 @@ ruleTester.run('prefer-catch-tags', rule('prefer-catch-tags'), {
 ruleTester.run('prefer-effect-fn', rule('prefer-effect-fn'), {
   valid: [
     effectImport + "export const a = Effect.fn('Probe.a')(function* (n: number) { return n })",
-    // Not exported: a module-private helper may stay a plain function.
+    // A module-private helper may stay a plain function.
     effectImport + 'const a = (n: number) => Effect.gen(function* () { return n })',
     // More than the Effect.gen in the body.
     effectImport + 'export function a(n: number) { const m = n + 1\n return Effect.gen(function* () { return m }) }',
@@ -251,7 +251,7 @@ ruleTester.run('no-inline-schema-compile', rule('no-inline-schema-compile'), {
       'const Item = Schema.String\nconst decodeItem = Schema.decodeUnknownSync(Item)\nexport const a = (u: unknown) => decodeItem(u)',
     // The schema is a parameter: nothing to hoist.
     schemaImports + 'export const a = (item: Schema.Codec<string>, u: unknown) => Schema.decodeUnknownSync(item)(u)',
-    // Schema combinators named decodeTo/encodeKeys build schemas, they do not compile codecs.
+    // decodeTo and encodeKeys build schemas; they do not compile codecs.
     schemaImports + 'export const a = () => Schema.String.pipe(Schema.decodeTo(Schema.String))',
   ],
   invalid: [
@@ -265,8 +265,8 @@ ruleTester.run('no-inline-schema-compile', rule('no-inline-schema-compile'), {
       errors: [{ messageId: 'hoist', data: { method: 'decodeUnknownSync' } }],
     },
     {
-      // An imported schema is hoisted below the imports. Both uses want the same insertion, so one fix pass applies
-      // the first; the next pass reuses the hoisted const (case below).
+      // Both uses want the same insertion, so one fix pass applies the first; the next pass reuses
+      // the hoisted const (case below).
       code:
         schemaImports +
         "import { ItemSchema } from './item.js'\nexport const a = (u: unknown) => Schema.is(ItemSchema)(u)\nexport const b = (u: unknown) => Schema.is(ItemSchema)(u)",
@@ -285,7 +285,8 @@ ruleTester.run('no-inline-schema-compile', rule('no-inline-schema-compile'), {
       errors: [{ messageId: 'hoist' }],
     },
     {
-      // The short name is taken, so the result kind is appended; a JSON wrapper names its schema plus Json.
+      // The short name is taken, so the result kind is appended; a JSON wrapper names its schema
+      // plus Json.
       code:
         schemaImports +
         'const itemSchema = Schema.String\nfunction decodeItem() {}\nexport const a = (u: unknown) => Schema.decodeUnknownOption(itemSchema)(u)',

@@ -11,7 +11,6 @@ interface Props {
   readonly selectedPath: string | null
 }
 
-/** Stage, unstage and commit; a confirmed change refreshes the checkout's diff and status. */
 export function CheckoutChangeActions({ scope, selectedPath }: Props): React.JSX.Element {
   const actions = useCheckoutActions(scope)
   const [message, setMessage] = useState('')

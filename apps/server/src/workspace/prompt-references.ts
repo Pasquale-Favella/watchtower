@@ -53,7 +53,7 @@ function normalizedWords(value: string): string {
   return normalizeSearchQuery(value).replace(/\s+/g, ' ')
 }
 
-/** Lower is better. Each word scores its best field; earlier fields (the model's own name) weigh more. */
+/** Lower is better. Each word scores its best field; earlier fields weigh more. */
 function scoreMentionModel(model: MentionModel, words: string): number | null {
   const tokens = words.split(' ').filter(Boolean)
   if (words === normalizedWords(model.label)) return EXACT_NAME_SCORE
@@ -89,8 +89,8 @@ function scoreMentionModel(model: MentionModel, words: string): number | null {
 }
 
 /**
- * Model mentions use literal word starts so short fuzzy queries leave room for files. Matches are ranked before the
- * cap, and every connection keeps its best match, so one large catalog cannot hide another Harness's models.
+ * Literal word starts, so short queries leave room for files. Every connection keeps its best
+ * match, so one large catalog cannot hide the others.
  */
 export function searchMentionModels(models: readonly MentionModel[], query: string): Item[] {
   const spaced = query.replace(/[:/]+/g, ' ').trim().toLowerCase()
@@ -152,7 +152,7 @@ export function searchMentionTasks(tasks: readonly Task[], query: string, exclud
     }))
 }
 
-/** One inventory per host; scans every page, so older chats remain searchable. */
+/** Scans every page, so older chats stay searchable. */
 export function createPromptReferenceIndex(store: WorkspaceStore['Service']) {
   const load = Effect.fn('PromptReferences.load')(function* () {
     const tasks: Task[] = []
@@ -213,15 +213,14 @@ function transcriptEntry(item: WorkspaceConversationPageItem): string {
     if (activity.kind === 'textDelta') lines.push(`Assistant:\n${activity.text}`)
     else if (activity.kind === 'reasoningDelta') lines.push(`Reasoning:\n${activity.text}`)
   }
-  // Driver events retain their structured payload when it is not plain text.
+  // Events without plain text keep their structured payload.
   if (!lines.length) lines.push(JSON.stringify(event))
   return lines.join('\n\n')
 }
 
 /**
- * Immutable snapshots are named by content; the agent reads the referenced file on demand. The prompt token is a
- * Markdown link labelled with the source (the chat title or `#<number> <title>`), and the file name's prefix tells
- * the composer which chip to draw.
+ * Named by content and never rewritten; the agent reads the file on demand. The file name's prefix
+ * tells the composer which chip to draw.
  */
 export function createPromptReferenceFiles(directory: string) {
   async function save(

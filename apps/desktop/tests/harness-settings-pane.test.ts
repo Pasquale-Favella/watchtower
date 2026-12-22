@@ -268,7 +268,7 @@ describe('instances', () => {
       maintenance: null,
     })
     const sorted = sortHarnessInstances(items)
-    // Disabled Antigravity is not "not installed", so it keeps its place between the detected ones.
+    // Disabled Antigravity is not "not installed", so it keeps its place.
     expect(sorted.slice(0, 3).map(item => item.instanceId)).toEqual(['codex', 'antigravity', 'claude_work'])
     expect(sorted.at(-1)?.tone).toBe('not-installed')
     expect(sorted).toHaveLength(items.length)
@@ -400,7 +400,7 @@ describe('generated runtime form', () => {
     expect(typed).toEqual({ ok: true, config: { gcpProject: 'p', apiKey: 'k-123' } })
     if (!typed.ok) throw new Error('unexpected')
     expect(redactSentSecrets('antigravity', typed.config)).toEqual({ gcpProject: 'p', apiKey: { redacted: true } })
-    // Another field's edit sends the stored marker back, which keeps the stored value in main.
+    // Another field's edit sends the marker back, which keeps the stored value in main.
     const other = commitConfigField({ apiKey: { redacted: true } }, field('antigravity', 'gcpProject'), 'p2')
     expect(other).toEqual({ ok: true, config: { apiKey: { redacted: true }, gcpProject: 'p2' } })
     expect(commitConfigField({ apiKey: { redacted: true } }, apiKey, '')).toEqual({ ok: true, config: {} })
@@ -712,16 +712,16 @@ describe('visibleHarnessInstances', () => {
       gemini: { driver: 'gemini', enabled: false },
       claude_off: { driver: 'claude', enabled: false },
     })
-    // Main lists disabled instances without probing them: no executable means the harness was not found.
+    // Main lists disabled instances without probing them: no executable means not found.
     const rows = [
       row('claude'),
       row('grok', { status: 'disabled', binaryPath: undefined, version: undefined }),
       row('gemini', { status: 'disabled', binaryPath: undefined, version: undefined }),
       row('claude_off', { kind: 'claude', status: 'disabled', binaryPath: undefined }),
     ]
-    // An extra instance is the user's own creation, so switching it off never hides it.
+    // An extra instance is the user's own, so switching it off never hides it.
     expect(shown({ settings: toggledOff, rows })).toEqual(['claude', 'claude_off'])
-    // Before the first rows arrive nothing counts as detected, so the noise stays out of the list.
+    // Before the first rows arrive nothing counts as detected.
     expect(shown({ settings: toggledOff, rows: null })).toEqual(['claude_off'])
   })
 
@@ -736,7 +736,7 @@ describe('visibleHarnessInstances', () => {
       rows: [row('gemini', { status: 'disabled', binaryPath: '/bin/gemini' })],
       maintenance: null,
     }).find(item => item.instanceId === 'gemini')
-    // Disabled, it runs nothing: the executable it would use is not shown as the one in use.
+    // A disabled instance runs nothing, so no executable is in use.
     expect(gemini).toMatchObject({ detected: true, tone: 'disabled', binaryPath: null })
   })
 

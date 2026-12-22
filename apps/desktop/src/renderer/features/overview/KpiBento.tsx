@@ -27,9 +27,6 @@ function HeroShell({ className, children }: { className?: string; children: Reac
   )
 }
 
-/** Spend hero (left): big total + WoW badge, a daily-cost area sparkline,
- * and the estimates / local-models breakdown as flat sections. Covers the
- * old "Total spend", "Estimated" and "Saved" metric cards without loss. */
 function SpendHero({ payload }: { payload: OverviewPayload }) {
   const { formatUsd } = useCurrencyFormatter()
   const trend = spendTrend(payload.daily)
@@ -87,9 +84,6 @@ function SpendHero({ payload }: { payload: OverviewPayload }) {
   )
 }
 
-/** Usage + efficiency hero (right): sessions / calls with area sparklines
- * up top, one-shot rate with a recharts gauge below — the mock's right
- * card. Covers the old "Sessions", "Calls" and "One-shot" metric cards. */
 function EfficiencyHero({ payload }: { payload: OverviewPayload }) {
   const rate = payload.kpis.oneShotRate
   return (
@@ -137,10 +131,6 @@ function EfficiencyHero({ payload }: { payload: OverviewPayload }) {
   )
 }
 
-/** KpiBento — the Overview's six KPI cards re-expressed as the reference
- * mock's two-cell bento: spend hero + efficiency hero, with recharts
- * sparklines and a one-shot gauge. No metric is dropped: total / estimated
- * / saved live in the left card, sessions / calls / one-shot in the right. */
 export function KpiBento({ payload }: { payload: OverviewPayload }) {
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-5">
@@ -150,9 +140,7 @@ export function KpiBento({ payload }: { payload: OverviewPayload }) {
   )
 }
 
-/** KpiBentoSkeleton — loading placeholder mirroring the bento's two hero
- * cells (same grid spans and block heights) so the layout doesn't jump
- * when the payload arrives. */
+/** Mirrors the bento's grid spans and heights so the layout does not jump when the payload arrives. */
 export function KpiBentoSkeleton() {
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-5">

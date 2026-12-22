@@ -7,8 +7,8 @@ import * as Layer from 'effect/Layer'
 type Checkouts = WorkspaceCheckouts['Service']
 
 /**
- * Worktree creation for delegations. The Workspace host needs it, but WorkspaceCheckouts is composed on top of the
- * host's store, so the host reads it through this handle, bound once the graph has built WorkspaceCheckouts.
+ * WorkspaceCheckouts is built on top of the host's store, so the host reads it through this handle,
+ * bound once the graph is built.
  */
 export class WorktreeCheckouts extends Context.Service<
   WorktreeCheckouts,
@@ -29,7 +29,6 @@ export class WorktreeCheckouts extends Context.Service<
     }),
   )
 
-  /** Binds the composed WorkspaceCheckouts to the handle. */
   static readonly bindLive: Layer.Layer<never, never, WorktreeCheckouts | WorkspaceCheckouts> = Layer.effectDiscard(
     Effect.gen(function* () {
       const handle = yield* WorktreeCheckouts

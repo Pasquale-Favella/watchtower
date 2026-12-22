@@ -20,9 +20,8 @@ export type AccessNarrowing =
     }
 
 /**
- * The child's access mode. `supported` is the target driver's declared modes, which always contain the fail-safe
- * default. An omitted request inherits the parent mode and steps down when the target lacks it. An explicit request
- * never escalates and never changes silently.
+ * An omitted request inherits the parent's mode and steps down when the target lacks it; an
+ * explicit one never escalates and never changes silently.
  */
 export function narrowChildAccessMode(input: {
   readonly parent: AgentAccessMode

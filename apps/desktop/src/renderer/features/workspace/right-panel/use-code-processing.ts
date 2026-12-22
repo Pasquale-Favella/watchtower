@@ -51,7 +51,6 @@ interface PendingMetadata {
   readonly patch: FilePatch
 }
 
-/** Prepares one batch in the worker; the files that succeed are kept even when another fails. */
 async function prepareMetadata(
   client: CodeProcessingClient,
   pending: readonly PendingMetadata[],
@@ -90,7 +89,7 @@ export function useDiffMetadata(
   const client = useCodeProcessingClient()
   const [cache, setCache] = useState<ReadonlyMap<FilePatch, FileDiffMetadata>>(() => new Map())
   const [error, setError] = useState<string | null>(null)
-  // Every loaded patch without metadata yet. Its identity feeds the Effect below, so it changes only with its inputs.
+  // Its identity feeds the Effect below, so it must change only with its inputs.
   const pending = useMemo(
     () =>
       files.flatMap((file): PendingMetadata[] => {

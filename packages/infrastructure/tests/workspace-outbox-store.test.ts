@@ -15,7 +15,6 @@ import { WorkspaceStoreLive } from '../src/sqlite/workspace/workspace-store.js'
 
 const ts = '2026-10-29T10:00:00Z'
 
-/** A real workspace database, plus a second connection the test uses to seed and inspect outbox rows. */
 const withOutboxDatabase = <A, E>(body: Effect.Effect<A, E, WorkspaceStore | SqlClient.SqlClient>) =>
   Effect.acquireRelease(
     Effect.sync(() => mkdtempSync(join(tmpdir(), 'watchtower-outbox-'))),
@@ -23,7 +22,7 @@ const withOutboxDatabase = <A, E>(body: Effect.Effect<A, E, WorkspaceStore | Sql
   ).pipe(
     Effect.flatMap(directory => {
       const filename = join(directory, 'workspace.sqlite')
-      // The store migrates first; the seeding connection opens the migrated file afterwards.
+      // The store must migrate before the seeding connection opens the file.
       const layer = Sqlite.SqliteClient.layer({ filename }).pipe(Layer.provideMerge(WorkspaceStoreLive({ filename })))
       return Effect.provide(body, layer)
     }),
@@ -65,7 +64,6 @@ const parentRun: BeginRunCommand = {
   prompt: 'Coordinate the audit',
 }
 
-/** A running parent Run with one Delegation per id, none of them settled. */
 const seedDelegations = (ids: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const store = yield* WorkspaceStore
@@ -154,7 +152,6 @@ describe('workspace effect outbox store', () => {
           [2, 1, 'followUp.pump'],
         ])
         expect(claim.nextDueAt).toBe(5_000)
-        // Claimed entries are not handed out twice.
         expect((yield* store.claimOutboxEffects({ ownerEpoch, now: 1_000, limit: 100 })).entries).toEqual([])
 
         const stale = yield* Effect.flip(
@@ -216,11 +213,9 @@ describe('workspace effect outbox store', () => {
         yield* seed('delegation.wake', wake('dlg-2'))
         yield* store.claimOutboxEffects({ ownerEpoch: first.ownerEpoch, now: 0, limit: 100 })
         yield* store.settleOutboxEffect({ id: 3, ownerEpoch: first.ownerEpoch, outcome: { _tag: 'done' } })
-        // A new pump request lands while the claimed one is still running, then the app stops.
         yield* seed('followUp.pump', pump, { dedupeKey: 'followUp.pump' })
 
         const second = yield* store.acquireOwnerEpoch(ts)
-        // The old owner can no longer settle what it claimed.
         const stale = yield* Effect.flip(
           store.settleOutboxEffect({ id: 1, ownerEpoch: first.ownerEpoch, outcome: { _tag: 'done' } }),
         )
@@ -279,7 +274,6 @@ describe('workspace effect outbox store', () => {
         })
 
         expect(yield* settle('dlg-owed', 'pending')).toMatchObject({ wakeState: 'pending', settledAt: ts })
-        // A replayed settlement returns the stored one and owes nothing more.
         yield* settle('dlg-owed', 'pending')
         expect(yield* settle('dlg-direct', 'disposed')).toMatchObject({ wakeState: 'disposed' })
         expect(yield* settle('dlg-cancelled', 'pending')).toMatchObject({ wakeState: 'disposed' })

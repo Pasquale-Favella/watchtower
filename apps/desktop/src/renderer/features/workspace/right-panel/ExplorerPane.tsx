@@ -3,7 +3,6 @@ import { useRef } from 'react'
 
 import { usePanelNumber } from './use-panel-preference.js'
 
-/** Resizable explorer beside the file or diff content. */
 export function ExplorerPane({
   children,
   storageKey = 'watchtower.workspace.file-tree-width.v1',

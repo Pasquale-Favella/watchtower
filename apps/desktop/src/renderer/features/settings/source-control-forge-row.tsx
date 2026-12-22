@@ -33,11 +33,9 @@ export interface ForgeRowProps {
   readonly encryptionAvailable: boolean
   readonly onUpdate: (mutation: SourceControlSettingsMutation) => Promise<SourceControlSettingsCommandResult>
   readonly onOpenUrl: (url: string) => void
-  /** Extra controls on the row, such as GitHub's offer-when-adding switch. */
   readonly action?: ReactNode
 }
 
-/** One forge in Settings › Source control: how it is reached, and the hosts and credentials it uses. */
 export function ForgeRow(props: ForgeRowProps): React.JSX.Element {
   const { definition, discovery, settings } = props
   const [expanded, setExpanded] = useState(false)
@@ -119,7 +117,7 @@ export function ForgeRow(props: ForgeRowProps): React.JSX.Element {
   )
 }
 
-/** The account stays out of view until asked for: it is personal and rarely needed. */
+/** Hidden until asked for, because the account is personal. */
 function AccountReveal({ account }: { readonly account: string }) {
   const [revealedAccount, setRevealedAccount] = useState<string | null>(null)
   return (

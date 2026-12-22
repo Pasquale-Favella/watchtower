@@ -292,7 +292,7 @@ describe('ExecutionService', () => {
       await run(Deferred.await(parentSubmitted).pipe(Effect.timeout('1 second')))
       const update = runtime.runFork(gate.exclusive('codex', Deferred.succeed(updating, undefined)))
 
-      // The tool call uses a fresh runtime fiber, like a live MCP request.
+      // A fresh runtime fiber, like a live MCP request.
       const delegated = runtime.runFork(
         services.delegation.start(
           {
@@ -703,7 +703,7 @@ describe('ExecutionService', () => {
           parentTaskId: task.id,
           parentConversationId: conversation.id,
           task: { ...task, id: child.taskId, projectId: SCRATCH_PROJECT_ID },
-          // Older Delegations carry the checkout in their record alone.
+          // Older Delegations carry the checkout only in their record.
           conversation: { ...conversation, id: child.conversationId },
           record: {
             id: 'scratch-delegation' as never,

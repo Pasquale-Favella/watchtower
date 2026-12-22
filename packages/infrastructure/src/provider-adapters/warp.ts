@@ -556,7 +556,7 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
                     provider: 'warp',
                     model,
                     inputTokens: exchange.inputTokens,
-                    // Warp exposes only conversation totals, so it cannot split output usage by exchange.
+                    // Warp exposes only conversation totals, so output cannot be split by exchange.
                     outputTokens: 0,
                     cacheCreationInputTokens: 0,
                     cacheReadInputTokens: 0,

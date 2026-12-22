@@ -1,12 +1,5 @@
 #!/usr/bin/env node
-// Measures the test ratchets (scripts/lint/test-ratchet-rules.mjs) and
-// prints each rule's total next to its baseline in test-ratchets.json.
-//
-//   node scripts/lint/test-ratchets.mjs          report counts
-//   node scripts/lint/test-ratchets.mjs --write  lower the baseline to the current counts
-//
-// --write never raises a budget: a new manual runtime, polling loop or timer
-// is fixed in the test, not absorbed into the baseline.
+// Reports the test ratchet counts; `--write` lowers the baseline to them and never raises a budget.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 

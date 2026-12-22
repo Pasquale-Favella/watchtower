@@ -22,9 +22,9 @@ import { toggleFavoriteModel } from './model-preferences.js'
 export interface HarnessModelPreferences {
   readonly hidden: readonly string[]
   readonly favorites: readonly string[]
-  /** Preferred order of model slugs; unlisted models follow in discovery order. */
+  /** Unlisted models follow in discovery order. */
   readonly order: readonly string[]
-  /** User-added slugs, merged into the picker as custom entries. */
+  /** Merged into the picker as custom entries. */
   readonly customModels: readonly HarnessCustomModel[]
 }
 
@@ -36,13 +36,14 @@ export const EMPTY_HARNESS_MODEL_PREFERENCES: HarnessModelPreferences = {
   customModels: EMPTY,
 }
 
-/** Read-only Harness Settings view for the Workspace (null while loading or unavailable). */
+/** Null while loading or unavailable. */
 export function useHarnessSettingsView(): HarnessSettingsView | null {
   return remoteData(useRemote(harnessSettingsSlot, HARNESS_SETTINGS_REQUEST, undefined, () => 'harness-settings'))
 }
 
-/** Pure selector, exported for tests and non-hook callers. `instanceId` names one Harness Instance (a connection's
- *  `connectionInstanceId`); a kind's default instance has the kind as its id (ADR 0049). */
+/**
+ * `instanceId` is a connection's `connectionInstanceId`; a kind's default instance has the kind as its id (ADR 0049).
+ */
 export function selectHarnessModelPreferences(
   settings: HarnessSettingsView | null,
   instanceId: string | null | undefined,
@@ -54,7 +55,6 @@ export function selectHarnessModelPreferences(
   return { hidden, favorites, order, customModels }
 }
 
-/** Model hide/favourite/order/custom preferences of one Harness Instance, for the model picker (S5). */
 export function useHarnessModelPreferences(instanceId: string | null | undefined): HarnessModelPreferences {
   const settings = useHarnessSettingsView()
   return useMemo(() => selectHarnessModelPreferences(settings, instanceId), [settings, instanceId])
@@ -63,10 +63,9 @@ export function useHarnessModelPreferences(instanceId: string | null | undefined
 type WriteSettings = (patch: HarnessSettingsMutation) => Promise<HarnessSettingsCommandResult>
 
 /**
- * Stars or un-stars models one at a time. A star writes the whole favourites list, so two writes in flight would each
- * start from the same old list and the later one would undo the earlier. Each toggle therefore waits for the previous
- * write and starts from what that write returned (the settings view only refetches afterwards); once the view itself
- * has changed, from a refetch or another window, the view is the base again.
+ * A star writes the whole favourites list, so overlapping writes would undo each other. Each toggle waits for the
+ * previous write and starts from what it returned, because the settings view only refetches afterwards. Once the view
+ * changes, it is the base again.
  */
 export function createFavoriteToggler(input: {
   readonly write: WriteSettings
@@ -93,10 +92,7 @@ export function createFavoriteToggler(input: {
 }
 
 /**
- * Stars or un-stars a model of a Harness Instance from the picker (one instance's list, or the Favorites view that
- * spans every instance). Writes `set-model-preferences` through the Harness
- * Settings update command, so Settings > Providers shows the same favourites. Writes are serialized and `pending`
- * is true while one is in flight, so the picker disables its stars. Failures raise a toast.
+ * Settings > Providers shows the same favourites. `pending` is true while a write is in flight. Failures raise a toast.
  */
 export function useToggleFavoriteModel(): {
   readonly toggle: (instanceId: string, slug: string) => void
@@ -104,7 +100,7 @@ export function useToggleFavoriteModel(): {
 } {
   const registry = useContext(RegistryContext)
   const view = useHarnessSettingsView()
-  // The toggler reads the view when each queued write starts, which is after this render: it needs the latest one.
+  // Each queued write reads the view when it starts, which is after this render.
   const viewRef = useRef(view)
   useEffect(() => {
     viewRef.current = view

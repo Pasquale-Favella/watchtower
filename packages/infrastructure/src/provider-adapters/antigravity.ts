@@ -45,8 +45,7 @@ class ProviderOperationError extends Schema.TaggedError<ProviderOperationError>(
   message: Schema.String,
 }) {}
 
-// Computed on each call rather than frozen at module load so discovery honors
-// the current home directory (env overrides in tests, and any runtime change).
+// Computed on each call, so a changed home directory is honoured.
 function conversationRoots(): readonly AntigravityConversationRoot[] {
   const home = homedir()
   return [
@@ -221,7 +220,6 @@ function getCachePath(cacheDir: string): string {
   return join(cacheDir, 'antigravity-results.json')
 }
 
-/** The statusline events file under the cache dir (`AppConfig.paths.cacheDir`). */
 export function getAntigravityStatusLineEventsPath(cacheDir: string): string {
   return join(cacheDir, 'antigravity-statusline.jsonl')
 }
@@ -368,12 +366,8 @@ function parseAntigravityServerCandidates(lines: string[]): ServerCandidate[] {
     .filter((server): server is ServerCandidate => server !== null)
 }
 
-// Antigravity's own model-map config sometimes hasn't caught up with a new
-// model yet, so both the config key and displayName can still be the raw
-// placeholder id (e.g. "MODEL_PLACEHOLDER_M26"). Falling through to that
-// value as the "canonical" model would leak an internal placeholder as a
-// model name; 'unknown' is what this file already uses when no model can be
-// resolved at all (see antigravitySqliteModel).
+// Antigravity's model map can lag behind a new model and return an internal placeholder id, which must not be shown
+// as a model name.
 const MODEL_PLACEHOLDER_PATTERN = /^MODEL_PLACEHOLDER_/
 
 function dropPlaceholderModelId(model: string): string {
@@ -492,11 +486,7 @@ export const flushAntigravityCacheEffect = Effect.fn('flushAntigravityCacheEffec
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       if (!memCache) return
-      // If the caller supplied liveCascadeIds, we must run the eviction step
-      // even when no cascade was added or updated this run; otherwise deleted
-      // .pb files would persist in the cache forever once it stops getting
-      // dirty writes. Mark the cache dirty when an eviction happens so the
-      // file write below proceeds.
+      // Runs even when no cascade changed, or deleted conversations would stay in the cache forever.
       if (liveCascadeIds) {
         for (const id of Object.keys(memCache.cascades)) {
           if (!liveCascadeIds.has(id)) {
@@ -509,12 +499,11 @@ export const flushAntigravityCacheEffect = Effect.fn('flushAntigravityCacheEffec
 
       const dir = yield* configuredCacheDir
       yield* cacheIo('mkdir', fs.makeDirectory(dir, { recursive: true }))
-      // Invalid in-memory data is a schema failure, not a recoverable filesystem
-      // outcome. Let it escape and keep dirty set.
+      // Invalid in-memory data is a bug, not a filesystem problem: let it fail and keep the cache dirty.
       const encoded = yield* encodeAntigravityCache(memCache)
       const payload = JSON.stringify(encoded)
       yield* writeFileAtomic(getCachePath(dir), payload, { mode: 0o600 }).pipe(
-        // A completed rename attempt clears dirty even when it was rejected; earlier failures stay dirty.
+        // A failed rename still clears the dirty flag; earlier failures keep it.
         Effect.tapError(error =>
           Effect.sync(() => {
             if (error instanceof AtomicWriteError && error.operation === 'rename') cacheDirty = false
@@ -525,7 +514,7 @@ export const flushAntigravityCacheEffect = Effect.fn('flushAntigravityCacheEffec
             cacheDirty = false
           }),
         ),
-        // Cause.map keeps a close defect next to the failure it accompanies; Effect.mapError would drop it.
+        // Cause.map keeps a close defect next to the failure; Effect.mapError would drop it.
         Effect.catchCause(cause =>
           Effect.failCause(
             Cause.map(cause, error =>
@@ -837,7 +826,6 @@ export function antigravityAppDataDirFromSourcePath(
   return 'antigravity'
 }
 
-// Strip Antigravity-specific suffixes so the pricing DB can match
 const PRICING_ALIASES: Record<string, string> = {
   'gemini-pro': 'gemini-3.1-pro',
 }
@@ -971,16 +959,13 @@ function antigravitySqliteModel(chatFields: readonly ProtoField[]): string {
   return getCanonicalModelId(rawModel, displayName)
 }
 
-// Decode a proto field that carries a time into an ISO-8601 string. Antigravity
-// may encode ChatStartMetadata.created_at as an ISO string, a Timestamp
-// submessage (seconds in field 1), or a bare unix varint. Returns '' when the
-// field is absent or unparseable so the caller can fall back.
+// The field may be an ISO string, a Timestamp message or a bare unix varint. Returns '' when it cannot be read.
 function protoTimestampToIso(field: ProtoField | undefined): string {
   if (!field) return ''
   const text = protoFieldText(field)
   if (text && !Number.isNaN(Date.parse(text))) return new Date(text).toISOString()
   if (field.bytes) {
-    // google.protobuf.Timestamp submessage: seconds (#1), nanos (#2).
+    // google.protobuf.Timestamp: seconds (#1), nanos (#2).
     const tsFields = parseProtoFields(field.bytes)
     const seconds = firstProtoField(tsFields, 1)?.value
     if (seconds !== undefined) {
@@ -997,8 +982,7 @@ function protoTimestampToIso(field: ProtoField | undefined): string {
   return ''
 }
 
-// ChatStartMetadata lives at chatModel(#1).#9; its created_at is #4. Not every
-// gen_metadata row carries it, so this returns '' when missing.
+// ChatStartMetadata is field #9 of chatModel, its created_at #4. Not every row has it.
 function antigravitySqliteCreatedAt(chatFields: readonly ProtoField[]): string {
   const metadataBytes = protoFieldBytes(firstProtoField(chatFields, 9))
   if (!metadataBytes) return ''
@@ -1239,8 +1223,7 @@ const discoverIo = Effect.fnUntraced(function* <A>(
 export const discoverAntigravitySessionsEffect = Effect.fnUntraced(function* (
   roots?: readonly AntigravityConversationRoot[],
 ): Effect.fn.Return<SessionSource[], Error, AppConfig> {
-  // The statusline JSONL is a synthetic source only appended for the real
-  // default roots, not when a caller passes an explicit (test) root set.
+  // The statusline file belongs to the default roots only.
   const includeStatusLineEvents = roots === undefined
   const effectiveRoots = roots ?? conversationRoots()
   const sources: SessionSource[] = []
@@ -1405,8 +1388,8 @@ function parseStatusLineCallsStream(
             }),
         )
 
-        // Grouping needs EOF to decide which singleton runs are final. Retain
-        // only the latest compact event and count for each adjacent run.
+        // Which runs are final is known only at EOF, so only the latest event and a count are kept per adjacent
+        // run.
         const candidates = statusLineCandidates(runsByConversation)
         return Stream.fromIterable(candidates).pipe(
           Stream.mapEffect(candidate =>
@@ -1484,9 +1467,7 @@ function applyAntigravityProject(
   call.project = source.project
 }
 
-// Emit-time safety net for cache-hit / cached-fallback paths, where the calls
-// already carry stable timestamps from a prior parse. Applied to a copy so the
-// cache is never mutated; only fills a still-empty timestamp defensively.
+// A copy, so the cache is never mutated.
 function withFallbackTimestamp(call: ParsedProviderCall, fallbackTimestamp: string): ParsedProviderCall {
   return call.timestamp ? call : { ...call, timestamp: fallbackTimestamp }
 }

@@ -6,7 +6,7 @@ import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
 import { connectionInspectionAtom } from '../connections/connection-atoms.js'
 import { catalogView, knownModels, type ModelChoice } from '../model-picker/catalog.js'
 
-/** One derived atom per set of connection ids; the key is the JSON-encoded id list so equal lists share an atom. */
+/** Keyed by the JSON-encoded id list so equal lists share an atom. */
 const modelsByConnectionFamily = Atom.family((idsKey: string) =>
   Atom.readable(get => {
     const connectionIds: readonly string[] = JSON.parse(idsKey)

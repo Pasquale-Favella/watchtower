@@ -6,46 +6,36 @@ import * as Fiber from 'effect/Fiber'
 import * as Scope from 'effect/Scope'
 import * as Semaphore from 'effect/Semaphore'
 
-/**
- * Coordinates background work per key: one fiber per key drains while there is work. A wake for a key that is already
- * draining is never lost and never starts a second fiber; it makes the running fiber drain once more after its current
- * pass. Many wakes during one pass fold into that one extra pass.
- */
+/** One fiber per key. Wakes during a pass are never lost and fold into one extra pass. */
 export interface KeyedRunCoordinator<K> {
-  /** Starts the key's drain, or asks the running drain for one more pass. Returns without waiting. */
   readonly wake: (key: K) => Effect.Effect<void>
-  /** Wakes the key and waits until it is idle again, so the pass that serves this wake has ended. */
+  /** Waits until the pass that serves this wake has ended. */
   readonly run: (key: K) => Effect.Effect<void>
-  /** Interrupts the key's drain and drops its pending wake. A later wake starts afresh. */
+  /** Also drops the key's pending wake. */
   readonly interrupt: (key: K) => Effect.Effect<void>
-  /** Waits until the key, or every key when none is given, has no drain running. */
+  /** Waits for every key when none is given. */
   readonly awaitIdle: (key?: K) => Effect.Effect<void>
   readonly isActive: (key: K) => Effect.Effect<boolean>
 }
 
 export interface KeyedRunCoordinatorOptions<K, E, R> {
-  /** One pass over the key's work. A failure ends that pass only; a wake that arrived meanwhile is still served. */
+  /** A failure ends that pass only; a wake that arrived meanwhile is still served. */
   readonly drain: (key: K) => Effect.Effect<void, E, R>
-  /** Runs when a key goes from idle to draining, before its first pass. */
+  /** Runs before the first pass of an idle key. */
   readonly started?: ((key: K) => Effect.Effect<void, never, R>) | undefined
-  /** Runs when the key goes idle, with the exit of its last pass (an interruption when it was interrupted). */
+  /** Gets the exit of the last pass. */
   readonly settled?: ((key: K, exit: Exit.Exit<void, E>) => Effect.Effect<void, never, R>) | undefined
-  /** Bounds how many keys run a pass at once. Unbounded by default. */
+  /** How many keys run a pass at once; unbounded by default. */
   readonly concurrency?: number | undefined
 }
 
 interface Entry {
-  /** Set by a wake that arrives while a pass runs; the loop clears it before each pass. */
   pending: boolean
-  /** Completed once the entry is retired, whatever ended it. */
   readonly done: Deferred.Deferred<undefined>
   fiber?: Fiber.Fiber<void, never> | undefined
 }
 
-/**
- * Makes a coordinator whose drain fibers belong to the current Scope: closing it interrupts them, and a wake after that
- * does nothing. The drain runs with the services of the effect that made the coordinator.
- */
+/** Closing the Scope interrupts the drains; a wake after that does nothing. */
 export const makeKeyedRunCoordinator = Effect.fnUntraced(function* <K, E, R>(
   options: KeyedRunCoordinatorOptions<K, E, R>,
 ): Effect.fn.Return<KeyedRunCoordinator<K>, never, Scope.Scope | R> {
@@ -66,8 +56,7 @@ export const makeKeyedRunCoordinator = Effect.fnUntraced(function* <K, E, R>(
       while (true) {
         entry.pending = false
         const last = yield* Effect.exit(pass(key))
-        // No yield between this check and the retirement, so a wake either set `pending` already or finds no entry
-        // and starts a new drain.
+        // No yield between this check and the retirement, or a wake in between would be lost.
         if (!entry.pending) {
           retire(key, entry)
           return last

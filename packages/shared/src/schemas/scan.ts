@@ -21,7 +21,6 @@ export type ScanOptions = Schema.Schema.Type<typeof scanOptionsSchema>
 export const scanStageSchema = Schema.Literals(['pricing', 'parse', 'port-in'])
 export type ScanStage = Schema.Schema.Type<typeof scanStageSchema>
 
-/** Pipeline order of the scan stages, for "has the scan reached stage X". */
 export const SCAN_STAGE_ORDER: Record<ScanStage, number> = { pricing: 0, parse: 1, 'port-in': 2 }
 
 export const scanProgressSchema = Schema.Struct({
@@ -34,14 +33,12 @@ export type ScanProgress = Schema.Schema.Type<typeof scanProgressSchema>
 
 export const perProviderPortSchema = Schema.Struct({
   provider: writable(Schema.String),
-  /** Files ported (new/appended/modified deltas forwarded). */
+  /** Files with new, appended or modified content. */
   ported: writable(finiteNumber),
-  /** Files whose content was unchanged (delta forwarded as a no-op). */
   unchanged: writable(finiteNumber),
-  /** Files that failed to parse (counted; their delta is not forwarded). */
+  /** Files that failed to parse; their delta is not forwarded. */
   failed: writable(finiteNumber),
-  /** Rows/blobs skipped because a declared field failed its extraction schema
-   * (schema-drift signal, never fatal). Surfaced so provider drift is visible. */
+  /** Rows skipped because a declared field failed its schema: a sign of provider format drift. */
   unparsed: writable(finiteNumber),
 })
 export type PerProviderPort = Schema.Schema.Type<typeof perProviderPortSchema>
@@ -50,19 +47,17 @@ export const scanMetadataSchema = Schema.Struct({
   scanId: writable(Schema.String),
   startedAt: writable(Schema.String),
   completedAt: writable(Schema.String),
-  /** Files ported into the ledger (new/appended/modified deltas forwarded). */
+  /** Files with new, appended or modified content. */
   portedFiles: writable(finiteNumber),
-  /** Files whose content was unchanged (delta forwarded as a no-op). */
   unchangedFiles: writable(finiteNumber),
-  /** Files that failed to parse (counted; their delta is not forwarded). */
+  /** Files that failed to parse; their delta is not forwarded. */
   failedFiles: writable(finiteNumber),
   perProvider: writable(mutableArray(perProviderPortSchema)),
   aborted: writable(Schema.Boolean),
 })
 export type ScanMetadata = Schema.Schema.Type<typeof scanMetadataSchema>
 
-/** The per-file reconcile verdict, mirrored from the store's `FileVerdict` so
- * the parse pipeline never imports the store (producer → consumer layering). */
+/** Re-exported so the parse pipeline never imports the store. */
 export const scanDeltaVerdictSchema = fileVerdictSchema
 export type ScanDeltaVerdict = Schema.Schema.Type<typeof scanDeltaVerdictSchema>
 

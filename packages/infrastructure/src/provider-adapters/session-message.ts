@@ -35,13 +35,12 @@ const v2ModelReferenceSchema = Schema.Struct({
 })
 const decodeV2ModelReference = Schema.decodeUnknownResult(v2ModelReferenceSchema)
 
-// Reusable projections describe the canonical values handed to the builder.
-// Raw source aliases stay unknown until selection so an unused sibling cannot
-// invalidate data that the builder actually consumes.
+// Source fields stay unknown until one is selected, so a malformed field that is never used cannot reject the
+// message.
 export const consumedMessageSchema = Schema.Struct({
   role: Schema.String,
   modelID: Schema.optional(Schema.String),
-  // Selected only after calculated pricing returns zero.
+  // Used only when the calculated price is zero.
   cost: Schema.optional(Schema.Unknown),
   tokens: Schema.optional(
     Schema.Struct({
@@ -61,8 +60,6 @@ export const consumedPartSchema = Schema.Struct({
   state: Schema.optional(Schema.Struct({ input: Schema.optional(unknownRecordSchema) })),
 })
 
-// Canonical consumed message facts. Source aliases and unused vendor fields are
-// resolved once at the JSON boundary, before the pure call builder.
 export type MessageData = typeof consumedMessageSchema.Type
 export type PartData = typeof consumedPartSchema.Type
 export type V2ModelReference = typeof v2ModelReferenceSchema.Type
@@ -133,7 +130,6 @@ export function decodeMessageRole(value: unknown): Result.Result<string, unknown
   return Result.isFailure(role) ? Result.fail(role.failure) : Result.succeed(role.success)
 }
 
-/** Decode JSON and only validate the model alias and token counters actually selected. */
 export function decodeMessageJson(text: string): Result.Result<MessageData, unknown> {
   const json = decodeJsonValue(text)
   return Result.isFailure(json) ? Result.fail(json.failure) : decodeMessageValue(json.success)
@@ -149,7 +145,7 @@ export function decodeV2ModelReferenceValue(value: unknown): Result.Result<V2Mod
   return Result.isFailure(decoded) ? Result.fail(decoded.failure) : Result.succeed(decoded.success)
 }
 
-/** Decode one part while retaining its complete tool input for bounded evidence scanning. */
+/** Keeps the whole tool input for the PR evidence scan. */
 export function decodePartValue(value: unknown): Result.Result<PartData, unknown> {
   const rawResult = decodeUnknownPart(value)
   if (Result.isFailure(rawResult)) return Result.fail(rawResult.failure)
@@ -218,8 +214,7 @@ export function parseTimestamp(raw: number): string {
   return new Date(ms).toISOString()
 }
 
-// Pure projection from decoded message/part facts to the provider call. Null
-// means an empty assistant turn with no tokens, cost, or substantive parts.
+// Null for an empty turn: no tokens, cost or substantive parts.
 export function buildAssistantCallResult(opts: {
   providerName: string
   dedupKey: string
@@ -290,8 +285,7 @@ export function buildAssistantCallResult(opts: {
     ) {
       pushEvidence(part.text)
     } else if ((part.type === 'tool' || part.type === 'tool-call' || part.type === 'tool_call') && part.state?.input) {
-      // Preserve unrelated tool input for bounded PR evidence: include strings
-      // directly on input and one object level below it, matching the scan cap.
+      // Strings in the input, or one level below it, may hold PR evidence.
       for (const value of Object.values(part.state.input)) {
         if (typeof value === 'string') pushEvidence(value)
         else if (value && typeof value === 'object' && !Array.isArray(value)) {

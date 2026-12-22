@@ -15,7 +15,6 @@ const decodeSessionDetail = Schema.decodeUnknownEffect(sessionDetailSchema)
 
 const decodeSessionDetailRequest = Schema.decodeUnknownEffect(sessionDetailRequestSchema)
 
-/** Fetch full detail facts for the requested public ID, retaining source identity. */
 export const querySessionDetail = Effect.fn('querySessionDetail')(function* (input: {
   readonly catalogue: PricingCatalogue
   readonly proxyPaths: ProxyPathConfig

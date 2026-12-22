@@ -15,7 +15,6 @@ import { probeMaintenanceCommand } from './launcher.js'
 import { fetchRelease } from './native-release.js'
 import { parseVersion } from './versions.js'
 
-/** The cache key for one lookup: who answers, where it is installed and what is asked. */
 export function latestCacheKey(lookup: LatestLookup): string | null {
   switch (lookup._tag) {
     case 'npm':
@@ -38,15 +37,15 @@ export function latestCacheKey(lookup: LatestLookup): string | null {
   }
 }
 
-/** The `latest` tag through the user's npm, which owns the registry, proxy and sign-in configuration. */
+/** Goes through the user's npm, which owns the registry, proxy and sign-in configuration. */
 const viewRegistryVersion = Effect.fn('viewRegistryVersion')(function* (packageName: string, host: MaintenanceHost) {
   const output = yield* probeCommand(host, 'npm', ['view', '--global', '--json', `${packageName}@latest`, 'version'])
   return output === null ? null : parseNpmView(output)
 })
 
 /**
- * Asks the owner of the installation for the latest version. pnpm, bun and Yarn fall back to the registry when they
- * have no answer. `currentVersion` answers when a manager reports nothing newer. Null means unknown.
+ * pnpm, bun and Yarn fall back to the registry when they have no answer. `currentVersion` answers when a manager
+ * reports nothing newer. Null means unknown.
  */
 export const lookupLatestVersion = Effect.fn('lookupLatestVersion')(function* (
   lookup: LatestLookup,

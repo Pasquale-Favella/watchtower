@@ -5,10 +5,7 @@ import { cn } from '@/renderer/platform/lib/utils'
 
 import { projectMonogram, projectMonogramColor } from './project-avatar.js'
 
-/**
- * The square Project avatar. Projects carry no icon yet, so it shows a tinted monogram;
- * chats with no Project get a loose-chat glyph in the surrounding text colour, so it reads on any surface.
- */
+/** Chats without a Project get a glyph in the surrounding text colour, so it reads on any surface. */
 export function ProjectAvatar({
   projectId,
   name,

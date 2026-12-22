@@ -210,7 +210,7 @@ async function epubPages(archive: PreviewArchive): Promise<PreviewDocument> {
     const href = items.get(item.attributes.idref)
     if (!href) continue
     const html = await archiveXml(archive, `${directory}${href.split('#')[0]}`)
-    // Render only passive text, paragraph and table nodes; publisher scripts and links are never copied.
+    // Only passive text, paragraph and table nodes; publisher scripts and links are never copied.
     pages.push(documentMarkup(html))
   }
   return { kind: 'document', pages, truncated: xmlChildren(packageRoot, 'itemref').length > pages.length }

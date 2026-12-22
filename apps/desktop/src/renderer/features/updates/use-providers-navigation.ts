@@ -5,7 +5,6 @@ import { useCallback, useContext, useEffect } from 'react'
 import { consumeProvidersFocus, providersFocusAtom } from '@/renderer/features/updates/harness-update-notice-atoms'
 import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store'
 
-/** Settings dialog navigation to Settings > Workspace > Providers, optionally focused on one Harness. */
 export function useOpenProvidersSettings(): (kind?: HarnessKind) => void {
   const { setOpen, selectGroup, selectPane } = useSettingsDialogStore()
   const setFocus = useAtomSet(providersFocusAtom)
@@ -20,10 +19,7 @@ export function useOpenProvidersSettings(): (kind?: HarnessKind) => void {
   )
 }
 
-/**
- * The Providers pane's side of `useOpenProvidersSettings`: hands a requested Harness to `select` (once, then the
- * request is cleared). Also covers a request made before the pane mounted. `select` must be stable.
- */
+/** Also covers a request made before the pane mounted. `select` must be stable. */
 export function useProvidersFocus(select: (kind: HarnessKind) => void): void {
   const registry = useContext(RegistryContext)
   const focus = useAtomValue(providersFocusAtom)

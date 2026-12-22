@@ -1,21 +1,3 @@
-/**
- * `CommandRunner` — the §5.3 `Command` step of the sequenced platform
- * adoption (issue #148, Wave 9).
- *
- * Two layers of coverage, deliberately:
- *
- * 1. The PORT, through `CommandRunner.layerWithRunner` (the
- *    `HttpFetch.layerWithFetch` / `HarnessProbe.layerWithProbe` fake-ability):
- *    options pass-through, the "a non-zero exit is not a failure" contract, and
- *    the typed `CommandError`. No process is ever started.
- * 2. The LIVE layer, over `effect/process`'s
- *    `ChildProcess`/`ChildProcessSpawner`. The child is the test runner's own
- *    `process.execPath` — no harness CLI is required or spawned (there is no
- *    `claude` binary on the box) — so the transport, the stdout capture, the
- *    exit code, the spawn-failure mapping and, most importantly, the DEADLINE
- *    are exercised for real. Both termination tests prove the child is killed
- *    (its pid is gone afterwards) rather than merely abandoned.
- */
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -39,9 +21,6 @@ import { describe, expect, it } from 'vitest'
 import { runClaudeAuthProbe } from '../src/agent-harnesses/auth-probe.js'
 import { CommandRunnerLiveLayer } from '../src/agent-harnesses/command-runner-live.js'
 
-/** One `run` through whichever `CommandRunner` layer the case is exercising —
- *  the recording fake or `CommandRunnerLiveLayer` — returned UNRUN so a case can
- *  `Effect.flip`/`fork`/supply a TestClock on it. */
 function runThrough(
   layer: Layer.Layer<CommandRunner>,
   command: string,
@@ -54,7 +33,6 @@ function runThrough(
   }).pipe(Effect.provide(layer))
 }
 
-/** The LIVE layer: a real child process, no installed CLI required. */
 function liveRun(command: string, args: readonly string[], options?: CommandRunOptions) {
   return runThrough(CommandRunnerLiveLayer, command, args, options)
 }
@@ -63,28 +41,20 @@ function liveRunError(command: string, args: readonly string[], options?: Comman
   return Effect.runPromise(liveRun(command, args, options).pipe(Effect.flip))
 }
 
-/** `node -e <source> [arg]` — a real child process that needs no installed CLI. */
 const node = (source: string, ...args: string[]): readonly string[] => ['-e', source, ...args]
 
-/** A child that writes its own pid to `pidFile` and then outlives the test by
- *  an hour. The pid file is how a test observes the child the transport
- *  actually started — the port deliberately does not return a pid. */
+/** The pid file is how a test observes the child, because the port does not return a pid. */
 const HANGING_PIDFILE =
   'require("node:fs").writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 3_600_000)'
 
-/** A child that outlives the test by an hour and reports nothing. */
 const HANGING = node('setTimeout(() => {}, 3_600_000)')
 
-/** A temp dir for one test's pid files, cleaned up by the caller. */
 function pidFileDir(): { path: string; cleanup: () => void } {
   const path = mkdtempSync(join(tmpdir(), 'watchtower-command-runner-'))
   return { path, cleanup: () => rmSync(path, { force: true, recursive: true }) }
 }
 
-/** Reads the pid a child published, waiting for it to appear. The budget is
- *  deliberately generous: the assertions below are about an OS FACT (the child
- *  process is gone), not about a race, so a loaded machine must not decide the
- *  outcome — only a child that truly never started can fail here. */
+/** The budget is generous so a loaded machine never decides the outcome. */
 async function readChildPid(pidFile: string, timeoutMs = 30_000): Promise<number> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
@@ -97,9 +67,6 @@ async function readChildPid(pidFile: string, timeoutMs = 30_000): Promise<number
   }
 }
 
-/** True while the pid is still alive. `process.kill(pid, 0)` is the zero-signal
- *  liveness probe and reports ESRCH for a dead pid on every platform the app
- *  packages for (verified on Windows and POSIX). */
 function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -109,9 +76,6 @@ function isAlive(pid: number): boolean {
   }
 }
 
-/** Polls until the pid is gone, so the assertion is not racing the OS's exit
- *  notification. Returns whether it actually went away. Same load tolerance as
- *  `readChildPid`: the OS may take a moment to reap a killed process. */
 async function waitForDeath(pid: number, timeoutMs = 30_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
@@ -175,12 +139,8 @@ describe('CommandRunner live layer (effect/process, real child)', () => {
     expect(result).toEqual({ stdout: '{"loggedIn":false}', exitCode: 1 })
   })
 
-  // The `.cmd` shim is DOMAIN CODE, and it changes what a missing binary
-  // looks like per platform: on win32 the command is routed through
-  // `cmd.exe /c`, which EXISTS and reports a non-zero exit, while POSIX
-  // surfaces a real ENOENT spawn error. Both shapes predate this slice (the
-  // legacy `execFile` path used the same shim) and both degrade a probe to
-  // `'unknown'`, so each arm is pinned where it applies.
+  // On win32 the command goes through `cmd.exe /c`, which exists and reports a non-zero exit; POSIX surfaces a real
+  // ENOENT.
   it.skipIf(process.platform === 'win32')(
     'maps a missing executable to CommandError reason spawn (POSIX ENOENT)',
     async () => {
@@ -211,13 +171,11 @@ describe('CommandRunner live layer (effect/process, real child)', () => {
     const [cwd, probe, path] = result.stdout.split('|')
     expect(resolve(cwd ?? '').toLowerCase()).toBe(resolve(process.cwd()).toLowerCase())
     expect(probe).toBe('probe-value')
-    // `extendEnv` merged over the parent env instead of replacing it.
     expect(path).not.toBe('undefined')
   })
 
   it('the liveness probe itself is sound: a running child reads alive, a killed one does not', async () => {
-    // Sanity-checks the detector the termination tests below rely on, so a
-    // false "the child is dead" cannot pass by accident.
+    // Checks the detector the termination tests rely on, so a false "the child is dead" cannot pass.
     const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' })
     const pid = child.pid ?? 0
     try {
@@ -230,10 +188,7 @@ describe('CommandRunner live layer (effect/process, real child)', () => {
   })
 
   it('the deadline rides the Effect Clock and fails the run (TestClock)', async () => {
-    // A 60s deadline elapses in zero wall time under the TestClock: the timeout
-    // is provably the Clock's, not a `setTimeout`. The kill itself is observed
-    // on the wall clock in the next two tests, where a child can actually
-    // publish its pid first.
+    // Zero wall time passes, so the timeout is the Effect Clock's and not a `setTimeout`.
     const program = liveRun(process.execPath, HANGING, { timeoutMs: 60_000 })
     const startedAt = Date.now()
     const error = await Effect.runPromise(
@@ -252,14 +207,10 @@ describe('CommandRunner live layer (effect/process, real child)', () => {
     const { path, cleanup } = pidFileDir()
     const pidFile = join(path, 'pid')
     try {
-      // The deadline has to be long enough that the child is really up (and has
-      // published its pid) before it fires, otherwise the assertion below would
-      // be testing the machine's load instead of the kill.
+      // Long enough that the child has published its pid before the deadline fires.
       const error = await liveRunError(process.execPath, node(HANGING_PIDFILE, pidFile), { timeoutMs: 8_000 })
       expect(error).toBeInstanceOf(CommandError)
       expect(error.reason).toBe('timeout')
-      // The child really ran (it published its pid) and the deadline really
-      // terminated it — the port did not merely abandon it.
       expect(await waitForDeath(await readChildPid(pidFile))).toBe(true)
     } finally {
       cleanup()
@@ -272,14 +223,10 @@ describe('CommandRunner live layer (effect/process, real child)', () => {
     try {
       const program = liveRun(process.execPath, node(HANGING_PIDFILE, pidFile))
       const pid = await Effect.runPromise(
-        // Wait for the child to be REALLY up before interrupting it: a fixed
-        // sleep would make this test depend on how fast the machine starts a
-        // process, and an interrupted-before-start child proves nothing.
+        // An interrupted-before-start child would prove nothing.
         Effect.gen(function* () {
           const fiber = yield* Effect.forkChild(program)
           const startedPid = yield* Effect.promise(() => readChildPid(pidFile))
-          // No deadline at all: the only thing that can end this run is the
-          // caller's interruption.
           yield* Fiber.interrupt(fiber)
           return yield* Fiber.join(fiber).pipe(
             Effect.exit,
@@ -287,7 +234,6 @@ describe('CommandRunner live layer (effect/process, real child)', () => {
           )
         }),
       )
-      // The run never completed on its own terms.
       expect(Exit.isSuccess(pid.exit)).toBe(false)
       expect(await waitForDeath(pid.pid)).toBe(true)
     } finally {
@@ -334,8 +280,7 @@ describe('Claude auth probe over the port (no harness CLI is spawned)', () => {
   })
 
   it('the probe deadline still bounds a runner that ignores timeoutMs (TestClock)', async () => {
-    // A runner that never settles: the probe's own Clock deadline is the
-    // backstop that keeps harness detection from hanging.
+    // The probe's own Clock deadline must hold when the runner never settles.
     const { layer } = makeRecordingCommandRunner(() => Effect.never)
     const status = await Effect.runPromise(
       Effect.gen(function* () {

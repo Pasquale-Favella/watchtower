@@ -16,19 +16,10 @@ import { readDirectoryOrEmpty, scanIo } from '../ingestion/scan-io.js'
 import { captureScanPricing, getShortModelName } from '../pricing/models.js'
 import type { ParsedProviderCall, Provider, ProviderScanContext, SessionParser, SessionSource } from './types.js'
 
-// Grok Build (xAI's coding CLI) stores one session per directory at
-// <grok-home>/sessions/<url-encoded-cwd>/<uuid>/, where grok-home is $GROK_HOME
-// or ~/.grok. Each session dir holds summary.json, signals.json, and the ACP
-// log updates.jsonl.
-//
-// Grok does NOT record billable input/output tokens. signals.json carries
-// `contextTokensUsed` (current context fill) and updates.jsonl carries a running
-// `_meta.totalTokens` per streamed chunk; there is no per-call input/output
-// split. We reconstruct an ESTIMATE from the per-turn totalTokens curve. Agentic
-// turns re-send the growing context every call, and that re-sent context is
-// cached server-side, so we bill the unique context (summed per compaction segment) as fresh input,
-// the re-sent remainder as cache reads, and the per-turn growth as output. Cost
-// is flagged estimated; grok-build is priced via its grok-build-0.1 alias.
+// Grok Build records no billable input or output tokens, only a running `_meta.totalTokens` per chunk in
+// updates.jsonl, so usage is an estimate.
+// Each turn re-sends the growing context: the unique context per compaction segment counts as fresh input, the rest
+// as cache reads, and the growth per turn as output.
 
 const toolNameMap: Record<string, string> = {
   bash: 'Bash',
@@ -149,8 +140,7 @@ function decodeSignals(raw: string): GrokSignals | null {
   const firstModel = Result.isSuccess(models) ? decodedString(models.success[0]) : null
   return {
     primaryModelId: decodedString(result.success.primaryModelId),
-    // The legacy parser only reads index zero. A malformed later element is
-    // unrelated input and must not discard that consumed model candidate.
+    // Only the first model is used, so a malformed later one must not discard it.
     modelsUsed: firstModel === null ? [] : [firstModel],
   }
 }
@@ -257,8 +247,7 @@ function finishTotals(state: UpdateTotals): {
     sumFirst += first
     output += Math.max(0, last - first)
   }
-  // Fresh input (summed segment peaks) is billed once; the rest of the per-turn
-  // re-sends are cache reads (Grok caches them, even though it reports nothing).
+  // Grok caches re-sent context but does not report it.
   const cacheRead = Math.max(0, sumFirst - input)
   return {
     input,
@@ -292,8 +281,6 @@ function createParser(source: SessionSource, seenKeys: Set<string>, context?: Pr
         const totals = emptyTotals()
         yield* Stream.runForEach(
           readSessionLinesStream(source.path, undefined, {
-            // Preserve Grok's previous 128 MiB capped read. The shared line
-            // reader also records its standard oversize operational notice.
             maxBytes: MAX_SESSION_FILE_BYTES,
           }),
           line =>

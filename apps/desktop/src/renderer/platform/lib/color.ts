@@ -1,7 +1,7 @@
 export interface HsvColor {
   /** Hue in degrees, 0 to 360. */
   readonly h: number
-  /** Saturation and value as fractions, 0 to 1. */
+  /** Fractions, 0 to 1. */
   readonly s: number
   readonly v: number
 }
@@ -10,7 +10,7 @@ const HEX_COLOR = /^#[0-9a-f]{6}$/i
 
 export const isHexColor = (value: string): boolean => HEX_COLOR.test(value)
 
-/** Parses `#rrggbb`; anything else reads as black so a bad value never breaks a picker. */
+/** Anything but `#rrggbb` reads as black, so a bad value never breaks a picker. */
 export function hexToHsv(hex: string): HsvColor {
   if (!isHexColor(hex)) return { h: 0, s: 0, v: 0 }
   const red = Number.parseInt(hex.slice(1, 3), 16) / 255
@@ -27,7 +27,7 @@ export function hexToHsv(hex: string): HsvColor {
   return { h: (hue * 60 + 360) % 360, s: max === 0 ? 0 : delta / max, v: max }
 }
 
-/** The lowercase `#rrggbb` of a hue (degrees), saturation and value (fractions). */
+/** Hue in degrees, saturation and value as fractions. */
 export function hsvToHex(h: number, s: number, v: number): string {
   const hue = ((h % 360) + 360) % 360
   const channel = (offset: number): number => {

@@ -3,8 +3,7 @@ const { existsSync, readFileSync, readdirSync } = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
 
-// Intentional Windows process smoke coverage even without platform skip guards.
-// Platform-guarded suites are discovered automatically from tests/, not listed here.
+// Windows smoke coverage without platform guards; guarded suites are discovered automatically.
 const BASELINE_SUITES = [
   'packages/infrastructure/tests/agents-process-tree.test.ts',
   'packages/infrastructure/tests/command-runner.test.ts',
@@ -26,8 +25,7 @@ function testDirectories(root) {
 }
 
 function testFiles(root) {
-  // Keep this in sync with the Vitest projects (vitest.config.ts): every workspace package and the root keep their
-  // suites under tests/ (test.include: tests/**/*.test.ts).
+  // Keep in sync with `test.include` of the Vitest projects.
   const files = []
   function walk(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -45,9 +43,8 @@ function windowsOnlyInFile(file, root) {
   const relative = path.relative(root, file).replace(/\\/g, '/')
   if (source.parseDiagnostics.length) throw new Error(relative + ': TypeScript test source could not be parsed')
 
-  // Resolve aliases from the nearest lexical block rather than by module-wide name.
-  // Fail closed on mutable bindings and parameter shadowing: their values
-  // cannot be safely inferred from syntax alone.
+  // Resolves in the nearest lexical block and fails closed on mutable bindings and parameter
+  // shadowing, whose values syntax alone cannot tell.
   function resolveAlias(identifier) {
     for (let scope = identifier.parent; scope; scope = scope.parent) {
       if (ts.isFunctionLike(scope)) {
@@ -111,7 +108,7 @@ function windowsOnlyInFile(file, root) {
     ) {
       const owner = node.expression.expression
       const outer = node.parent
-      // `it`/`test` from vitest, or the @effect/vitest variants `it.effect` / `it.live`.
+      // `it`/`test` from vitest, or `it.effect` / `it.live` from @effect/vitest.
       const base =
         ts.isPropertyAccessExpression(owner) && ['effect', 'live'].includes(owner.name.text) ? owner.expression : owner
       if (

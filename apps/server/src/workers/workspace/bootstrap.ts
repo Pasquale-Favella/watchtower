@@ -30,8 +30,8 @@ export function workspaceWorkerServerProgram(init: unknown): Effect.Effect<never
       const rootScope = yield* Effect.scope
       const sqlScope = yield* Scope.fork(rootScope)
       const onShutdown = Scope.close(sqlScope, Exit.void)
-      // A damaged file is not retried and must not read as a crashed worker: the worker stays up and answers the
-      // handshake with `database-damaged`. Every other open failure still ends the worker.
+      // A damaged file must not read as a crashed worker: the worker stays up and answers the
+      // handshake with `database-damaged`. Any other open failure ends it.
       const store = yield* Layer.buildWithScope(WorkspaceStoreLive({ filename }), sqlScope).pipe(
         Effect.map(context => Context.get(context, WorkspaceStore)),
         Effect.catchIf(
@@ -43,9 +43,8 @@ export function workspaceWorkerServerProgram(init: unknown): Effect.Effect<never
         ? workspaceWorkerRpcServerLayer({ store, onShutdown, onFailure: reportWorkspaceWorkerFailure })
         : damagedWorkspaceWorkerRpcServerLayer(onShutdown)
 
-      // Tracing stays off: this isolate has no Operational log sink or tracer, so a
-      // request span would be built and dropped by the native tracer. A failed request
-      // reports its cause to main through `reportWorkspaceWorkerFailure` instead.
+      // This isolate has no tracer or log sink; failures reach main through
+      // `reportWorkspaceWorkerFailure`.
       return yield* RpcServer.make(WorkspaceWorkerRpcGroup, {
         concurrency: WORKSPACE_WORKER_REQUEST_CAPACITY,
         disableTracing: true,

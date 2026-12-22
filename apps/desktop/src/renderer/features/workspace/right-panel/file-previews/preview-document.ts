@@ -72,7 +72,7 @@ function safeColor(value: string | undefined): string | null {
   return value && /^[\da-f]{6}$/i.test(value) ? `#${value}` : null
 }
 
-/** Converts passive document nodes into a bounded, script-free document fragment. */
+/** The markup must stay passive: text is escaped, and scripts and links are never copied. */
 export function documentMarkup(node: PreviewXmlNode, media?: (node: PreviewXmlNode) => string | null): string {
   if (['script', 'style', 'head', 'title'].includes(node.name)) return ''
   const replacement = media?.(node)

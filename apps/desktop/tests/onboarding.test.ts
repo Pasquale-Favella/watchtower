@@ -85,7 +85,6 @@ describe('onboarding persistence', () => {
     const storage = fakeStorage()
     markOnboarded(storage)
     expect(storage.getItem(ONBOARDING_KEY)).toBe('1')
-    // a fresh read against the same storage sees the completed flag
     expect(isOnboarded(storage)).toBe(true)
   })
 

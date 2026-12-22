@@ -3,11 +3,10 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
-/** Whether the machine's internet connection is metered, so large downloads can wait for the user. */
 export class NetworkCost extends Context.Service<
   NetworkCost,
   {
-    /** Asks the operating system now. False when it cannot tell. */
+    /** False when the operating system cannot tell. */
     readonly metered: Effect.Effect<boolean>
   }
 >()('watchtower/main/NetworkCost') {}
@@ -15,7 +14,6 @@ export class NetworkCost extends Context.Service<
 interface CostQuery {
   readonly command: string
   readonly args: readonly string[]
-  /** Matches the output of a metered connection. */
   readonly metered: RegExp
 }
 

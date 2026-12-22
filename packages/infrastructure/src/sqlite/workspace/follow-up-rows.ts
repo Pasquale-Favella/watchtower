@@ -12,7 +12,6 @@ import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { orInvalidData, type WorkspaceStoreContext } from './store-support.js'
 
-/** A `workspace_follow_up_queue` row as selected by `SELECT position, payload, held`. */
 export const queuedFollowUpRow = Schema.Struct({
   position: Schema.Number,
   payload: Schema.fromJsonString(enqueueFollowUpCommandSchema),
@@ -46,13 +45,13 @@ export function makeFollowUpRows(ctx: WorkspaceStoreContext) {
     `,
   })
 
-  // A failed decode stays unmapped, as before: guard reports it as database-unavailable.
+  // Left unmapped: `guard` reports a failed decode as database-unavailable.
   const readScratchBinding = Effect.fnUntraced(function* (conversationId: BeginRunCommand['conversationId']) {
     const binding = yield* findScratchBinding(conversationId)
     return Option.isSome(binding) ? binding.value.checkoutId : null
   })
 
-  /** Resolves a queued follow-up from its decoded row, binding a scratch-root checkout to its Conversation. */
+  /** Binds a scratch-root checkout to its Conversation. */
   const queuedFollowUpFromRow = Effect.fnUntraced(function* (row: QueuedFollowUpRow) {
     const command = row.payload
     const checkoutId =

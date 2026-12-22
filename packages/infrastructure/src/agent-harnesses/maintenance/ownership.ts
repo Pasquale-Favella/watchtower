@@ -41,7 +41,6 @@ function isChocolatey(path: string, env: MaintenanceHost['env']): boolean {
   return root !== undefined && root !== '' && normalized.startsWith(`${normalizePath(trimSlashes(root))}/`)
 }
 
-/** The global prefix that contains the resolved CLI in its package directory. */
 function npmPrefixFromPath(
   location: HarnessLocation,
   packageName: string,
@@ -71,7 +70,7 @@ function npmPrefixFromPath(
   return null
 }
 
-/** The variable that points the native updater at the home owning this installation, which can differ from the default. */
+/** Points the native updater at the home owning this installation, which can differ from the default. */
 function nativeHomeEnv(spec: HarnessMaintenanceSpec, location: HarnessLocation): Readonly<Record<string, string>> {
   if (!spec.nativeHome) return {}
   for (const path of [location.realPath, location.commandPath]) {
@@ -109,7 +108,7 @@ function resolveNative(
   }
 }
 
-/** Global installs of bun, pnpm and Yarn, recognised by the folder each one keeps them in. */
+/** bun, pnpm and Yarn, recognised by the folder each one keeps its global installs in. */
 const resolveGlobalFolder = Effect.fn('resolveGlobalFolder')(function* (
   packageName: string,
   location: HarnessLocation,
@@ -211,9 +210,8 @@ function resolveSystemManaged(
 }
 
 /**
- * Who installed the Harness CLI and how to update it (ADR 0048 §4). Order: mise (its shim can live in the Nix store),
- * read-only and system installers, the native self-updater, Vite+, bun / pnpm / Yarn, Volta, npm (proven by its
- * prefix), Homebrew (proven by `brew --prefix`), else manual.
+ * The order matters: mise first, since its shim can live in the Nix store. npm is proven by its prefix and Homebrew by
+ * `brew --prefix` (ADR 0048).
  */
 export const resolveInstallation = Effect.fn('resolveInstallation')(function* (
   kind: string,

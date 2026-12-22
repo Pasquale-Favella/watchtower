@@ -191,7 +191,6 @@ describe('ACP Registry prepare', () => {
       expect(memory.exists(executable)).toBe(true)
       expect(memory.modes.get(executable)).toBe(0o755)
       expect(commands.calls.map(call => call.args[0])).toEqual(['-tzf', '-tvzf', '-xzf'])
-      // No staging directory or lock is left behind.
       expect(memory.list(nodePath.join(TOOLS, 'alpha-agent')).filter(file => /staging|[.]lock$/.test(file))).toEqual([])
       const receipt = JSON.parse(memory.read(nodePath.join(TOOLS, 'alpha-agent', 'receipt-binary.json')))
       expect(receipt).toMatchObject({
@@ -275,7 +274,6 @@ describe('ACP Registry prepare', () => {
       ])
       const receipt = JSON.parse(memory.read(nodePath.join(TOOLS, 'beta', 'receipt-npx.json')))
       const script = nodePath.join(prefix, 'lib', 'node_modules', '@scope', 'beta-acp', 'dist', 'cli.js')
-      // node beside npm is preferred over another node on PATH.
       expect(receipt).toMatchObject({
         command: nodePath.join('/usr/bin', 'node'),
         args: [script, '--acp'],

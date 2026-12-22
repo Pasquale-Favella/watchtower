@@ -15,11 +15,10 @@ import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { decodeInput, encode, safeError, storedData, type WorkspaceStoreContext } from './store-support.js'
 
-// Row schemas of this module's queries. Columns are aliased to camelCase in SQL so a row decodes straight into them.
 const workerEpochRow = Schema.Struct({ allocatedEpoch: Schema.Number, retiredEpoch: Schema.Number })
 const nextDueAtRow = Schema.Struct({ nextDueAt: Schema.NullOr(Schema.Number) })
 const deadCountRow = Schema.Struct({ count: Schema.Number })
-// The payload stays text here: a claimed row this version cannot read is given up, not a failed claim.
+// The payload stays text: a claimed row this version cannot read is given up, not a failed claim.
 const claimedEntryRow = Schema.Struct({
   id: Schema.Number,
   kind: Schema.String,
@@ -40,14 +39,12 @@ const decodeClaimCommand = decodeInput(claimOutboxEffectsCommandSchema, 'Outbox 
 const decodeSettleCommand = decodeInput(settleOutboxEffectCommandSchema, 'Outbox settlement is invalid')
 
 /**
- * The workspace effect outbox (ADR 0052). Commands enqueue the side effects they owe inside their own transaction;
- * the owner's dispatcher in main claims due rows, runs them and settles each one. A row is claimed by exactly one owner
- * epoch; a newer owner releases the rows an older one left claimed (see {@link releaseRetiredOutboxClaims}).
+ * Commands enqueue the effects they owe inside their own transaction. A row is claimed by exactly one owner epoch
+ * (ADR 0052).
  */
 export function makeOutbox(ctx: WorkspaceStoreContext) {
   const { sql, guard } = ctx
 
-  // Queries are built once per store, over its connection.
   const findWorkerEpoch = SqlSchema.findOneOption({
     Request: Schema.Void,
     Result: workerEpochRow,
@@ -55,7 +52,6 @@ export function makeOutbox(ctx: WorkspaceStoreContext) {
       sql`SELECT allocated_epoch AS "allocatedEpoch", retired_epoch AS "retiredEpoch" FROM workspace_worker_epoch WHERE singleton = 1`,
   })
 
-  // An aggregate without GROUP BY always returns its one row.
   const findNextDueAt = SqlSchema.findOne({
     Request: Schema.Void,
     Result: nextDueAtRow,
@@ -101,8 +97,8 @@ export function makeOutbox(ctx: WorkspaceStoreContext) {
   })
 
   /**
-   * Enqueues an effect inside the caller's transaction. It is due at once (`available_at = 0`): the dispatcher's clock,
-   * not the command's timestamp, decides retries. A pending row with the same `dedupeKey` already covers this effect.
+   * Must run inside the caller's transaction. Due at once (`available_at = 0`): the dispatcher's clock, not the
+   * command's timestamp, decides retries. A pending row with the same `dedupeKey` already covers the effect.
    */
   const enqueueOutboxEffect = Effect.fnUntraced(function* (
     effect: WorkspaceOutboxEffect,
@@ -116,10 +112,7 @@ export function makeOutbox(ctx: WorkspaceStoreContext) {
     `
   })
 
-  /**
-   * Asks for one follow-up pump scan once this transaction commits. One pending request covers any number of them: the
-   * scan reads every queue head and applies the hold rules itself.
-   */
+  /** One pending request covers any number of them: the scan reads every queue head. */
   const enqueueFollowUpPump = Effect.fnUntraced(function* (
     reason: Extract<WorkspaceOutboxEffect, { readonly _tag: 'followUp.pump' }>['reason'],
   ) {
@@ -128,8 +121,8 @@ export function makeOutbox(ctx: WorkspaceStoreContext) {
   })
 
   /**
-   * Only the current owner may claim or settle: the latest allocated epoch, not yet retired. As for dispatch claims, a
-   * database that never allocated an epoch accepts any epoch above the retired one.
+   * Only the latest allocated, not yet retired epoch owns the outbox. A database that never allocated one accepts
+   * any epoch above the retired one.
    */
   const requireCurrentOwner = Effect.fnUntraced(function* (ownerEpoch: number) {
     const epochs = yield* findWorkerEpoch(undefined)
@@ -161,7 +154,7 @@ export function makeOutbox(ctx: WorkspaceStoreContext) {
             for (const row of rows.sort((left, right) => left.id - right.id)) {
               const { id } = row
               const decoded = yield* Effect.option(decodeEffectPayload(row.payload))
-              // A row this version cannot read would block nothing but itself: it is given up instead of retried.
+              // A row this version cannot read is given up instead of retried.
               if (decoded._tag === 'None' || decoded.value._tag !== row.kind) {
                 yield* sql`UPDATE workspace_effect_outbox SET status = 'dead', last_error = 'invalid-payload' WHERE id = ${id}`
                 abandoned.push({ id, kind: row.kind.slice(0, 200), attempts: row.attempts })
@@ -216,10 +209,7 @@ export function makeOutbox(ctx: WorkspaceStoreContext) {
       }),
     )
 
-  /**
-   * Runs in owner acquisition's transaction: rows an older owner claimed but never settled are pending again (their
-   * handlers are idempotent, so running one twice is safe), and settled `done` rows are dropped.
-   */
+  /** Runs in owner acquisition's transaction. Handlers are idempotent, so running a released row twice is safe. */
   const releaseRetiredOutboxClaims = Effect.fnUntraced(function* (ownerEpoch: number) {
     yield* sql`DELETE FROM workspace_effect_outbox WHERE status = 'done'`
     let released = 0

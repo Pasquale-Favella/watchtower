@@ -15,7 +15,6 @@ import {
 import { type AppPaths, overrideFor } from '../config/environment.js'
 import { captureModelPricingCatalogue, getShortModelName } from '../pricing/models.js'
 
-/** Compatibility re-exports. Remove after report consumers import the pure row module. */
 export { inferProvider, sessionRowFromSummary }
 export type { SessionRow }
 
@@ -39,30 +38,26 @@ type SessionColumn = {
 }
 
 export type SessionTableOptions = {
-  /// Override terminal detection in tests or embedders.
   terminalWidth?: number
 }
 
 function defaultTerminalWidth(paths: AppPaths): number {
   const cols = process.stdout.columns
   if (typeof cols === 'number' && cols > 0) return cols
-  // The seam keeps its own chain: truthy guard, then `parseInt`, then the NaN
-  // default. `COLUMNS=''` stays NaN (not 0) exactly as before, and a threaded
-  // `''` (a defined-empty value the snapshot records verbatim) does too.
+  // The truthy guard keeps `COLUMNS=''` as unset.
   const raw = overrideFor(paths, 'COLUMNS')
   const fromEnv = raw ? Number.parseInt(raw, 10) : NaN
   return Number.isFinite(fromEnv) && fromEnv > 0 ? fromEnv : 120
 }
 
 function frameWidth(columns: SessionColumn[]): number {
-  // Outer borders + one space either side of each cell + inner separators.
+  // Outer borders, one space on each side of a cell, inner separators.
   return 2 + columns.reduce((sum, col) => sum + col.width + 2, 0) + Math.max(0, columns.length - 1)
 }
 
 function fitColumns(columns: SessionColumn[], available: number): SessionColumn[] {
   const fitted = columns.map(col => ({ ...col }))
 
-  // Remove low-value columns before squeezing names into unreadable slivers.
   for (const key of ['turns', 'saved', 'provider', 'calls'] as SessionColumnKey[]) {
     if (frameWidth(fitted) <= available) break
     const index = fitted.findIndex(col => col.key === key && col.optional)
@@ -96,9 +91,8 @@ export function cleanSessionProjectLabel(raw: string): string {
     return parts.at(-1) || 'Unknown'
   }
 
-  // Claude stores a cwd such as /Users/alex/Projects/acme/app as the lossy
-  // directory slug -Users-alex-Projects-acme-app. Strip the private home
-  // prefix and known workspace container without ever exposing the username.
+  // Claude stores the cwd as a lossy slug (-Users-alex-Projects-acme-app). Strip the home prefix so the username is
+  // never shown.
   let label = normalized.replace(/^-?Users-[^-]+-/, '')
   label = label.replace(/^(Projects|Developer|Documents|Desktop|Downloads)-/, '')
   if (label === 'private-tmp' || label === '-private-tmp') return 'Temporary'
@@ -113,8 +107,7 @@ export function cleanSessionProjectLabel(raw: string): string {
     return branch ? `${repo} · ${branch}` : repo
   }
 
-  // Repeated repository leaves are common after canonical worktree folding
-  // (Projects/eywa/eywa). Collapse that noisy shape.
+  // Worktree folding often repeats the repository name (Projects/eywa/eywa).
   const parts = label.split('-').filter(Boolean)
   if (parts.length >= 2 && parts.at(-1) === parts.at(-2)) return parts.at(-1)!
   return label || 'Unknown'
@@ -182,7 +175,6 @@ export function renderTable(rows: SessionRow[], opts: SessionTableOptions, paths
   const available = Math.max(60, opts.terminalWidth ?? defaultTerminalWidth(paths))
   const columns = fitColumns(allColumns, available)
   const values = sorted.map(row => columns.map(col => cellValue(row, col.key)))
-  // Content can use spare room, but never grow beyond the terminal frame.
   for (let i = 0; i < columns.length; i++) {
     const col = columns[i]!
     const longest = Math.max(col.header.length, ...values.map(row => row[i]?.length ?? 0))
@@ -235,53 +227,34 @@ export {
   shortenPrUrl,
 } from '@watchtower/core/analytics/attribution/pr-attribution'
 
-/** Compatibility adapter until report consumers supply captured pricing. */
 export function buildPrAttribution(sessions: SessionSummary[], anchors: SessionSummary[] = []): PrAttribution {
   return buildPrAttributionFromSummaries(sessions, anchors, captureModelPricingCatalogue())
 }
 
-/// Spend attributed to each pull request (thin wrapper over buildPrAttribution).
 export function aggregateByPr(sessions: SessionSummary[], anchors: SessionSummary[] = []): PrRow[] {
   return buildPrAttribution(sessions, anchors).rows
 }
 
-/// Totals across every PR-linked session (thin wrapper over buildPrAttribution).
 export function prLinkedTotals(sessions: SessionSummary[], anchors: SessionSummary[] = []): PrTotals {
   return buildPrAttribution(sessions, anchors).totals
 }
 
 export type BranchRow = {
-  /// The git branch active for the attributed turns, or `null` for spend that
-  /// occurred before any branch was observed within a branch-bearing session.
+  // `null` is spend from before the session's first observed branch.
   branch: string | null
   cost: number
   calls: number
   sessions: number
 }
 
-/// Per-branch spend, carrying each session's last-seen git branch forward across
-/// its turns. The cache stores a turn's branch only when it CHANGES, so a report
-/// must reconstruct each turn's branch from the last stored value — this walks a
-/// session's turns in order and does exactly that.
-///
-/// Only sessions that EVER observed a branch participate: a provider that never
-/// captures branch data (only Claude does today) would otherwise pile all of its
-/// spend into one `null` bucket that dwarfs every real branch. Within a
-/// participating session, turns before the first observed branch are attributed
-/// to a single explicit `null` row the caller can label honestly.
-///
-/// A session that switches branches counts toward EACH branch it touched (like
-/// the by-PR by-reference attribution), so rows must never be summed into a grand
-/// total. Sorted by cost, descending.
+// A turn stores its branch only when it changes, so the last seen one is carried forward.
+// A session counts toward every branch it touched: never sum the rows into a total.
 export function aggregateByBranch(projects: ProjectSummary[]): BranchRow[] {
   const byBranch = new Map<string | null, { cost: number; calls: number; sessions: Set<string> }>()
   for (const project of projects) {
     for (const session of project.sessions) {
-      // Participate when the session observed a branch anywhere in its full
-      // transcript (`everHadBranch`, set pre-date-filter) — falling back to the
-      // turns in hand for producers/fixtures that don't set the flag. A session
-      // that never observed a branch (every non-Claude provider) is skipped so
-      // it can't pile into the null bucket.
+      // Skips sessions that never observed a branch (only Claude records them), which would otherwise swamp the
+      // null row. `everHadBranch` is set before date filtering.
       if (!session.everHadBranch && !session.turns.some(turn => turn.gitBranch)) continue
       let current: string | null = null
       for (const turn of session.turns) {

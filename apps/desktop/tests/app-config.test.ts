@@ -152,9 +152,8 @@ describe('component config pieces', () => {
 })
 
 /**
- * Every `process.env` read left in the backend, by why it stays. Configuration goes through a ConfigProvider
- * (AppConfig and its component pieces); what remains builds or inspects the environment of a child process, or is
- * the config plumbing itself. A new read has to be added here with its reason, or moved onto Config.
+ * Every `process.env` read left in the backend, by why it stays. Add a new read here with its reason, or move it onto
+ * Config.
  */
 const PROCESS_ENV_READS: Readonly<Record<string, string>> = {
   'packages/infrastructure/src/agent-harnesses/antigravity/install-service.ts':
@@ -204,7 +203,7 @@ function readsProcessEnv(path: string): boolean {
 
 describe('process.env inventory', () => {
   it('reads process.env only where the environment of a child process or the config plumbing needs it', () => {
-    // The db and workspace worker entries under workers/ still build their own provider (see the AppConfig hand-off).
+    // These worker entries still build their own provider.
     const workers = join('apps', 'server', 'src', 'workers')
     const readers = [
       join('packages', 'core', 'src'),

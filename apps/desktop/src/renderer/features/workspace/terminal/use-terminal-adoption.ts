@@ -26,7 +26,7 @@ export function useRetainedTaskTerminalTarget(taskId: TaskId): DraftTerminalTarg
   return owners[taskId]
 }
 
-/** A checkout change retains the original shells under their original draft owner. */
+/** After a checkout change, the original shells stay under their original draft owner. */
 export function useTerminalAdoption() {
   const registry = useContext(RegistryContext)
   const adopt = useAtomSet(adoptDraftTerminalsAtom, { mode: 'promise' })

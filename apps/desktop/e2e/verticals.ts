@@ -6,8 +6,7 @@ export async function switchVertical(window: Page, vertical: Vertical): Promise<
   const tourPending = !(await isTourDone(window, vertical))
   await window.getByRole('button', { name: /^Switch application,/ }).click()
   await window.getByRole('menuitem', { name: new RegExp(`^${vertical}`) }).click()
-  // Each vertical shows its own tour on the first visit, and the open modal hides the shell from the
-  // accessibility tree: skip it before checking the switcher.
+  // The first-visit tour is modal and hides the shell from the accessibility tree.
   if (tourPending) await skipTour(window)
   await expect(window.getByRole('button', { name: `Switch application, ${vertical}` })).toBeVisible()
 }

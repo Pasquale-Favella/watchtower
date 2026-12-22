@@ -11,10 +11,8 @@ import { CheckoutResolver } from '../../ports/checkout-resolver.js'
 import { WorkspaceCheckouts } from '../../ports/workspace-checkouts.js'
 import { WorkspaceStore } from '../../ports/workspace-store.js'
 
-/** Branches created for new worktrees are named `watchtower/<token>`. */
 export const WORKTREE_BRANCH_PREFIX = 'watchtower'
 
-/** Folder name for a repository's worktrees. Keeps letters, digits, dots, dashes and underscores. */
 export function worktreeRepositoryFolder(name: string): string {
   const folder = name
     .trim()
@@ -23,7 +21,6 @@ export function worktreeRepositoryFolder(name: string): string {
   return folder.slice(0, 64) || 'repository'
 }
 
-/** Branch and worktree choices for a chat. New worktrees go under `worktreesDirectory/<repository>/`. */
 export const WorkspaceCheckoutsLive = (worktreesDirectory: string) =>
   Layer.effect(
     WorkspaceCheckouts,
@@ -84,7 +81,7 @@ export const WorkspaceCheckoutsLive = (worktreesDirectory: string) =>
           worktreeRepositoryFolder(path.basename(detail.mainCheckout.path)),
           `${WORKTREE_BRANCH_PREFIX}-${token}`,
         )
-        // A retry after the worktree was made but before it was registered reuses it instead of failing.
+        // A retry after the worktree was made but before it was registered reuses it.
         const existing = yield* resolver.resolve(target).pipe(Effect.option)
         const main = yield* resolver.resolve(detail.mainCheckout.path)
         const reusable =

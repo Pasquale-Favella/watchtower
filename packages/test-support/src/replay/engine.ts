@@ -11,7 +11,6 @@ const preview = (frame: unknown): string => {
   return json.length > 4000 ? `${json.slice(0, 4000)}…` : json
 }
 
-/** The live traffic diverged from the transcript, or the driver sent a frame the transcript does not have. */
 export class ReplayMismatch extends Schema.TaggedError<ReplayMismatch>()('ReplayMismatch', {
   transcript: Schema.String,
   line: Schema.Number,
@@ -22,22 +21,19 @@ export class ReplayMismatch extends Schema.TaggedError<ReplayMismatch>()('Replay
   actual: Schema.optional(Schema.Unknown),
 }) {}
 
-/** The fake side of one transport: it delivers inbound frames to the driver and hands over what the driver sent. */
 export interface ReplayPeer {
-  /** Delivers an inbound frame on a channel. */
   readonly deliver: (channel: string, frame: unknown) => Effect.Effect<void>
-  /** Waits for the next frame the driver sends on a channel. */
   readonly next: (channel: string) => Effect.Effect<unknown>
-  /** Outbound frames the driver sent that no transcript line consumed. */
+  /** Frames the driver sent that no transcript line consumed. */
   readonly leftovers: Effect.Effect<ReadonlyArray<{ readonly channel: string; readonly frame: unknown }>>
 }
 
 export interface Replay {
   readonly transcript: Transcript
   readonly bindings: ReplayBindings
-  /** Runs a scenario, failing it as soon as the transcript diverges instead of waiting for a frame that never comes. */
+  /** Fails as soon as the transcript diverges, instead of waiting for a frame that never comes. */
   readonly guard: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | ReplayMismatch, R>
-  /** Waits until every line was replayed or matched, then fails if the driver sent frames the transcript lacks. */
+  /** Also fails if the driver sent frames the transcript lacks. */
   readonly awaitComplete: Effect.Effect<void, ReplayMismatch>
 }
 
@@ -49,9 +45,8 @@ export interface ReplayOptions {
 }
 
 /**
- * Plays a transcript against a peer in a fiber of the caller's Scope. Lines run in order: an `in` line is delivered at
- * once, an `out` line waits for the driver's next frame on its channel and compares it with the recording. Frames on
- * other channels queue meanwhile, so only the order within a channel is asserted.
+ * An `in` line is delivered at once; an `out` line waits for the next frame on its channel. Frames
+ * on other channels queue meanwhile, so only the order within a channel is asserted.
  */
 export const startReplay = Effect.fnUntraced(function* (
   transcript: Transcript,

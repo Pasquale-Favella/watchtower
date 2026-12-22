@@ -49,10 +49,9 @@ type QueryServices =
 
 type QueryHandlers = OperationHandlers<typeof WorkerQueryRpcs, SqlError | Schema.SchemaError, QueryServices>
 
-/** The worker operations answered by an application query. */
 export type LedgerQueryTag = keyof QueryHandlers
 
-/** One application query per operation; each reads the pricing catalogue when it runs. */
+/** Each query reads the pricing catalogue when it runs. */
 const queryHandlers: QueryHandlers = {
   'ledger-mcp:scope': ({ scope }) =>
     queryLedgerMcpScope({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
@@ -87,11 +86,8 @@ const queryHandlers: QueryHandlers = {
     queryOptimizeView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
 
   'skills:view': ({ scope, thresholds }) => {
-    // Schema decoding requires positive integer thresholds and applies
-    // defaults. Invalid IPC values use the default pair (ADR 0005).
+    // Invalid thresholds fall back to the default pair.
     const parsed = decodeSkillsThresholds(thresholds)
-    // Dismissals ride every fetch (ticket 25): the not-a-skill store filters
-    // rejected patterns out of drafts AND opportunities before the gate.
     return querySkillsView({
       scope,
       thresholds: parsed._tag === 'Success' ? parsed.success : DEFAULT_SKILLS_THRESHOLDS,
@@ -145,12 +141,10 @@ export function isLedgerQueryCall(call: DbWorkerCall): call is DbWorkerCall<Ledg
   return Object.hasOwn(queryHandlers, call.tag)
 }
 
-/** The transport chose a query; the application Effect runs in the worker's existing runtime. */
 export function ledgerQueryRequest(
   call: DbWorkerCall<LedgerQueryTag>,
 ): Effect.Effect<unknown, SqlError | Schema.SchemaError, QueryServices> {
-  // The tag selects both the handler and its payload type; TypeScript cannot
-  // correlate the two members of the closed call union.
+  // TypeScript cannot correlate the tag and the payload of the call union.
   const handler = queryHandlers[call.tag] as (
     payload: unknown,
   ) => Effect.Effect<unknown, SqlError | Schema.SchemaError, QueryServices>

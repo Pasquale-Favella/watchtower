@@ -1,4 +1,4 @@
-/** How long the reader must stay away from the end before the "Scroll to end" pill appears. Hiding is immediate. */
+/** How long the reader must stay away from the end before the pill appears. Hiding is immediate. */
 export const SCROLL_PILL_SHOW_DELAY_MS = 150
 
 export interface TimelineFollowState {

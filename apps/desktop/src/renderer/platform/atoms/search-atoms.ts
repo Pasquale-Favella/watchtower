@@ -10,7 +10,7 @@ import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 
 export interface PaletteSearchRequest {
   readonly query: string
-  /** Search is global, but the full visible Scope fences results between views. */
+  /** Search is global, but the Scope keeps results from leaking between views. */
   readonly scope: OverviewScope
 }
 

@@ -13,7 +13,7 @@ import type { RightPanelControls } from './use-right-panel.js'
 
 const NO_CHECKOUT = <InspectionNotice>Choose a project to inspect its checkout.</InspectionNotice>
 
-/** The file browser and one tab per opened file. Closing a file tab saves its pending edits first. */
+/** Closing a file tab saves its pending edits first. */
 export function useFileSurfaces({
   scope,
   controls,

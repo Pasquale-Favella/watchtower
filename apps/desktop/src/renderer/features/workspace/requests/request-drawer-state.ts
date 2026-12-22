@@ -7,7 +7,7 @@ import { approvalDecision, eligibleApprovalOptions, validatedQuestionAnswer } fr
 
 export const PENDING_REQUEST_PAGE_SIZE = 50
 
-/** The first pending-request page. The drawer and the composer read the same page, so they share one query. */
+/** The drawer and the composer read the same page, so they share one query. */
 export const firstPendingRequest = (taskId: TaskId): WorkspaceRequest<'workspace:listPendingRuntimeRequests'> => ({
   taskId,
   afterSequence: 0,
@@ -22,18 +22,18 @@ export interface ApprovalAction {
   readonly decision: AgentRequestDecision
 }
 
-/** The approval buttons the drawer shows: a primary approve, a decline, and the rest behind a menu. */
+/** The remaining options sit behind a menu. */
 export interface ApprovalActions {
   readonly approve: ApprovalAction | null
   readonly decline: ApprovalAction | null
   readonly more: readonly ApprovalAction[]
-  /** Native options whose response semantics are unknown; they are listed but cannot be chosen. */
+  /** Their response semantics are unknown, so they are listed but cannot be chosen. */
   readonly unavailable: readonly ApprovalOption[]
 }
 
 const isBroadScope = (option: ApprovalOption) => option.scope === 'session' || option.scope === 'project'
 
-/** Splits native approval options by the decision they send, preferring a single-use approval as primary. */
+/** Prefers a single-use approval as primary. */
 export function approvalActions(request: AgentRequest): ApprovalActions {
   const eligible = new Set(eligibleApprovalOptions(request).map(option => option.id))
   const actions: ApprovalAction[] = []
@@ -56,12 +56,11 @@ export function approvalActions(request: AgentRequest): ApprovalActions {
 
 export type QuestionAnswers = Readonly<Record<string, string | readonly string[]>>
 
-/** Whether one question has an answer the agent will accept. */
 export function isQuestionAnswered(question: Question, answer: QuestionAnswers[string] | undefined): boolean {
   return validatedQuestionAnswer(question, answer) !== null
 }
 
-/** Picks an option: single-select replaces the answer, multi-select toggles membership. */
+/** Single-select replaces the answer, multi-select toggles it. */
 export function chooseQuestionOption(question: Question, answers: QuestionAnswers, optionId: string): QuestionAnswers {
   if (!question.options.some(option => option.id === optionId)) return answers
   if (!question.multiSelect) return { ...answers, [question.id]: optionId }
@@ -100,13 +99,11 @@ export interface QuestionProgress {
   readonly index: number
   readonly total: number
   readonly isLast: boolean
-  /** The shown question is answered, so Next or Submit can proceed. */
+  /** The shown question is answered. */
   readonly canAdvance: boolean
-  /** Every question is answered. */
   readonly complete: boolean
 }
 
-/** One question at a time: where the drawer stands and what it may do next. */
 export function questionProgress(
   questions: readonly Question[],
   answers: QuestionAnswers,
@@ -125,7 +122,7 @@ export function questionProgress(
   }
 }
 
-/** Digits 1–9 choose the matching option, unless a modifier is held. */
+/** Digits 1 to 9, unless a modifier is held. */
 export function digitShortcutIndex(
   event: { readonly key: string; readonly metaKey: boolean; readonly ctrlKey: boolean; readonly altKey: boolean },
   optionCount: number,
@@ -136,7 +133,7 @@ export function digitShortcutIndex(
   return index < optionCount ? index : null
 }
 
-/** Answerable requests first, oldest first, so the drawer always shows what is blocking the agent. */
+/** Answerable requests first, oldest first, so the drawer always shows what blocks the agent. */
 export function orderRequestsForDrawer<T extends Pick<WorkspacePendingRuntimeRequest, 'sequence'>>(
   items: readonly T[],
   isCurrent: (item: T) => boolean,

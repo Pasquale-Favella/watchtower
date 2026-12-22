@@ -35,7 +35,7 @@ interface Launch {
   readonly args: readonly string[]
 }
 
-/** Windows program roots the app sees; they point at an empty folder so no installed editor is detected. */
+/** Program roots point at an empty folder, so no installed editor is detected. */
 const PROGRAM_ROOTS = ['ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)'] as const
 
 test('the file view opens the file in a detected editor through its pill and menus', async () => {
@@ -51,14 +51,14 @@ test('the file view opens the file in a detected editor through its pill and men
     mkdirSync(join(repository, 'src'), { recursive: true })
     execFileSync('git', ['init', repository], { windowsHide: true, stdio: 'pipe' })
     writeFileSync(join(repository, 'src', 'example.ts'), 'export const value = 1\n')
-    // A stand-in VS Code: an empty file where detection looks. It is never executed: the spawn below is intercepted.
+    // Never executed: the spawn below is intercepted.
     if (process.platform !== 'win32') {
       writeFileSync(join(fakeBin, 'code'), '#!/bin/sh\nexit 0\n')
       chmodSync(join(fakeBin, 'code'), 0o755)
     }
     for (const name of PROGRAM_ROOTS) process.env[name] = programs
-    // The server process launches editors (ADR 0060). The shell starts it from a wrapper entry that records each
-    // editor launch in a file and starts a harmless system command in its place, then loads the built server.
+    // The server launches editors (ADR 0060), so a wrapper entry records each launch and spawns a harmless command
+    // instead.
     const launchLog = join(directory, 'editor-launches.jsonl')
     const serverEntry = join(directory, 'server-entry.cjs')
     writeFileSync(
@@ -151,7 +151,7 @@ test('the file view opens the file in a detected editor through its pill and men
   }
 })
 
-/** The checkout path as main resolves it (a temp folder can sit behind a symlink or a short name). */
+/** As main resolves it: a temp folder can sit behind a symlink or a short name. */
 async function realRepository(app: Awaited<ReturnType<typeof launchApp>>['app'], repository: string): Promise<string> {
   return app.evaluate((_, path) => {
     const main = Reflect.get(globalThis, 'process') as NodeJS.Process & { mainModule?: NodeJS.Module }

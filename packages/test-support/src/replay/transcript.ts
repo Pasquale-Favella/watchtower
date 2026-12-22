@@ -5,10 +5,8 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
 /**
- * One recorded frame. `in` frames travel from the agent to the driver and are replayed; `out` frames travel from the
- * driver to the agent and are asserted. `channel` separates the kinds of traffic a peer carries (JSON-RPC peers use one
- * channel; the Claude SDK peer separates messages, canUseTool callbacks and control calls). `delayMs` is the recorded
- * gap before the frame; replay ignores it. `note` is a free comment for readers of the fixture.
+ * `in` frames travel from the agent to the driver and are replayed; `out` frames are asserted.
+ * `delayMs` is the recorded gap, which replay ignores.
  */
 export const TranscriptLine = Schema.Struct({
   dir: Schema.Literals(['in', 'out']),
@@ -19,7 +17,7 @@ export const TranscriptLine = Schema.Struct({
 })
 export type TranscriptLine = typeof TranscriptLine.Type
 
-/** A parsed line with its 1-based line number in the fixture file. */
+/** `source` is the 1-based line number in the fixture file. */
 export type TranscriptEntry = TranscriptLine & { readonly source: number }
 
 export interface Transcript {
@@ -36,7 +34,6 @@ export class TranscriptError extends Schema.TaggedError<TranscriptError>()('Tran
 
 const decodeLine = Schema.decodeUnknownEffect(Schema.fromJsonString(TranscriptLine))
 
-/** Parses an NDJSON transcript. Blank lines are skipped; line numbers in errors are 1-based. */
 export const parseTranscript = Effect.fnUntraced(function* (name: string, text: string) {
   const lines: TranscriptEntry[] = []
   for (const [index, raw] of text.split(/\r?\n/).entries()) {
@@ -59,7 +56,6 @@ export const parseTranscript = Effect.fnUntraced(function* (name: string, text: 
 
 const TRANSCRIPTS = new URL('../../fixtures/transcripts/', import.meta.url)
 
-/** Loads `tests/fixtures/transcripts/<relativePath>`. */
 export const loadTranscript = Effect.fnUntraced(function* (relativePath: string) {
   const text = yield* Effect.tryPromise({
     try: () => readFile(fileURLToPath(new URL(relativePath, TRANSCRIPTS)), 'utf8'),

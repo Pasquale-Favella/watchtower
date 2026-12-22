@@ -26,12 +26,6 @@ import { harnessInstallationGateLayer } from '../src/agent-harnesses/maintenance
 import { IdGeneratorLive } from '../src/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '../src/sqlite/workspace/workspace-store.js'
 
-/**
- * Two-way delegation (ADR 0054) over the real execution service, coordinator, outbox and SQLite store: a Delegated
- * Task reports to its parent while it works, the parent answers, and either side's harness decides whether a message
- * steers the running turn or waits for the next one.
- */
-
 const ts = '2026-12-16T10:00:00Z'
 const project = {
   id: 'project-1' as never,
@@ -58,7 +52,6 @@ const capabilitiesOf = (steer: boolean): AgentCapabilities => ({
   modes: [],
 })
 
-/** A connection whose harness steers a running turn, and one that only queues. */
 const STEERING = { id: 'connection-steer', driverId: 'steer-driver', label: 'Steering' }
 const QUEUEING = { id: 'connection-queue', driverId: 'queue-driver', label: 'Queue only' }
 
@@ -67,7 +60,6 @@ interface Submitted {
   readonly prompt: string
 }
 
-/** Builds the services and drives each Run by hand: a test pushes the events of the Run it is acting for. */
 const harness = Effect.gen(function* () {
   const submitted = yield* Queue.unbounded<Submitted>()
   const finished = yield* Queue.unbounded<DispatchClaim>()
@@ -183,7 +175,6 @@ const harness = Effect.gen(function* () {
   const nextFinished = Queue.take(finished).pipe(Effect.timeout('10 seconds'))
   const push = (runId: string, ...events: ReadonlyArray<AgentDriverEvent>) =>
     Effect.flatMap(scriptOf(runId), script => Queue.offerAll(script, events))
-  /** Ends a Run's turn with its answer and waits for its worker to finish. */
   const complete = (runId: string, answer?: string) =>
     Effect.gen(function* () {
       yield* push(runId, ...(answer ? [{ kind: 'textDelta' as const, text: answer }] : []), {
@@ -206,7 +197,6 @@ const harness = Effect.gen(function* () {
     ),
   )
 
-  /** Opens the parent chat on a connection and starts its first turn, which stays open until the test ends it. */
   const openParent = (connection: typeof STEERING) =>
     Effect.gen(function* () {
       yield* store.registerProject({ project, mainCheckout: checkout })
@@ -237,7 +227,6 @@ const harness = Effect.gen(function* () {
       return caller
     })
 
-  /** Starts one delegate on a connection and returns the parent's view and the delegate's own caller scope. */
   const delegate = (parent: DelegationCallerScope, connection: typeof STEERING) =>
     Effect.gen(function* () {
       const summary = yield* delegations.start(parent, {
@@ -261,7 +250,6 @@ const harness = Effect.gen(function* () {
       return { id: summary.delegationId, record, caller }
     })
 
-  /** The parent Runs a settlement wake started. */
   const wakeRuns = Effect.map(store.readTaskSnapshot(task.id, 50), snapshot =>
     snapshot.runs.filter(run => run.id.startsWith('queued-run:delegation-wake:')),
   )
@@ -310,7 +298,6 @@ describe('two-way delegation', () => {
           expect(chatMessageBody(steered)).toBe('Halfway: the race is in the cache warm-up.')
           expect(steered).toContain(`your delegated task ${child.id}`)
 
-          // The parent's timeline names the delegate as the sender, at the point of the turn where it arrived.
           const page = yield* h.store.readConversationPage(conversation.id, 0, 100)
           const steer = page.items.find(item => item.event.kind === 'steerRecorded')
           expect(steer?.event.data['chatSender']).toMatchObject({
@@ -319,7 +306,6 @@ describe('two-way delegation', () => {
             delegation: { id: child.id, from: 'delegate' },
           })
 
-          // The report is not a settlement: the Delegation is still live and owes no wake yet.
           expect(yield* settledRecord(h.store, child.id)).toMatchObject({ settledAt: null, wakeState: 'notDue' })
           yield* h.complete(child.caller.runId, 'The cache warm-up races the loader.')
           expect(yield* settledRecord(h.store, child.id)).toMatchObject({ status: 'completed', wakeState: 'pending' })
@@ -347,7 +333,6 @@ describe('two-way delegation', () => {
           expect(sent.delivery).toBe('queued')
           expect(h.steers).toEqual([])
 
-          // The parent's running turn ends; its queue starts the next turn with the report.
           yield* h.complete(parent.runId)
           const next = yield* h.nextSubmitted
           expect(next.runId).toMatch(/^queued-run:chat-message:/)
@@ -381,12 +366,12 @@ describe('two-way delegation', () => {
           expect(asked.delivery).toBe('steered')
           const waiting = yield* Effect.forkChild(h.chats.wait(child.caller, { chat: 'parent', timeoutMs: 10_000 }))
 
-          // The delegate's harness cannot steer, so the answer queues for it and its wait reads it.
+          // The delegate's harness cannot steer, so the answer queues and its wait reads it.
           const answered = yield* h.delegations.send(parent, child.id, { message: 'Use Postgres.' })
           expect(answered.status).toBe('running')
           const reply = yield* Fiber.join(waiting)
           expect(reply).toMatchObject({ timedOut: false, reply: { role: 'agent', text: 'Use Postgres.' } })
-          // Read by the wait, the answer does not start a second child turn.
+          // Read by the wait, the answer must not start a second child turn.
           expect(yield* h.store.listQueuedFollowUps(child.record.childConversationId, { limit: 10 })).toMatchObject({
             items: [],
           })
@@ -420,7 +405,6 @@ describe('two-way delegation', () => {
 
           yield* h.chats.send(child.caller, { chat: 'parent', message: 'Which database?', mode: 'auto' })
           yield* h.delegations.send(parent, child.id, { message: 'Use Postgres.' })
-          // The delegate ends its turn without waiting: the answer becomes its next turn, still in this Delegation.
           yield* h.complete(child.caller.runId, 'Waiting for an answer.')
           const continued = yield* h.nextSubmitted
           expect(continued.runId).toMatch(/^queued-run:delegation-message:/)
@@ -474,7 +458,7 @@ describe('two-way delegation', () => {
             child.caller.runId,
           ])
 
-          // The parent may still answer, but the delegate cannot reply to that answer: the chain has ended.
+          // The hop limit is reached: the parent may still answer, but the delegate cannot reply.
           yield* h.delegations.send(parent, child.id, { message: 'Answer 3.' })
           expect((yield* report('Thanks!').pipe(Effect.flip)).code).toBe('hop-limit')
           yield* h.complete(child.caller.runId, 'Done.')
@@ -499,12 +483,10 @@ describe('two-way delegation', () => {
             .send(child.caller, { chat: 'task-other', message: 'Hello', mode: 'auto' })
             .pipe(Effect.flip)
           expect(elsewhere.code).toBe('invalid-request')
-          // A delegate reaches only its parent: it opens no chats and is offered no choices for one.
           const opened = yield* h.chats.open(child.caller, { message: 'Start a side project.' }).pipe(Effect.flip)
           expect(opened.code).toBe('invalid-request')
           const choices = yield* h.chats.capabilities(child.caller).pipe(Effect.flip)
           expect(choices.code).toBe('invalid-request')
-          // The parent's id names the same chat as the alias.
           const byId = yield* h.chats.send(child.caller, { chat: task.id, message: 'Progress.', mode: 'auto' })
           expect(byId).toMatchObject({ chat: task.id, delivery: 'steered' })
           const read = yield* h.chats.read(child.caller, { chat: 'parent', limit: 5 })

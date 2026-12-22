@@ -6,9 +6,7 @@ export type ExportFileContent = { readonly name: string; readonly contents: stri
 
 const CSV_FORMULA_PREFIX = /^[\t\r\n=+\-@\uFF1D\uFF0B\uFF0D\uFF20]/
 
-/** Canonical header line per CSV file, kept in one place so tables with no
- * rows still export their headers instead of 0-byte files. A parity test
- * pins these against the live row builders to catch key drift. */
+/** Tables with no rows still export their header line. */
 export const CSV_TABLE_HEADERS: Record<string, readonly string[] | ((code: string) => readonly string[])> = {
   'daily.csv': code => [
     'Date',

@@ -23,13 +23,13 @@ export function configValuesForOptions(
   )
 }
 
-/** A valid explicit choice wins. Otherwise show the agent's reported default. */
+/** A valid explicit choice wins, else the agent's reported default. */
 export function configValueForOption(option: AgentConfigOption, values: Readonly<Record<string, string>>): string {
   const value = values[option.id]
   return value !== undefined && option.options.some(choice => choice.id === value) ? value : option.currentValue
 }
 
-/** Uses model-reported effort levels when known, while keeping independent agent and mode options. */
+/** Uses model-reported effort levels when known and keeps independent agent and mode options. */
 export function configOptionsForModel(
   options: readonly AgentConfigOption[],
   model: Pick<ModelChoice, 'modes'> | undefined,
@@ -51,12 +51,12 @@ export function configOptionsForModel(
   })
 }
 
-/** Put model effort first and session mode last, with other agent options between them. */
+/** Model effort first, session mode last, other agent options between. */
 export function orderedConfigOptions(options: readonly AgentConfigOption[]): readonly AgentConfigOption[] {
   return [...options].sort((left, right) => configOptionOrder(left) - configOptionOrder(right))
 }
 
-/** Keep the native mode/effort control when config metadata does not already represent the same choice. */
+/** False when config metadata already represents the same choice. */
 export function needsNativeChoiceControl(title: 'Effort' | 'Mode', options: readonly AgentConfigOption[]): boolean {
   if (title === 'Effort') return !options.some(option => isModelSpecificConfigOption(option.id, options))
   return !options.some(isModeConfigOption)
@@ -72,7 +72,7 @@ function configOptionOrder(option: AgentConfigOption): number {
   return 1
 }
 
-/** Drops model-bound controls after a model change and keeps independent agent and mode selections. */
+/** For a model change: independent agent and mode selections are kept. */
 export function withoutModelSpecificConfigValues(
   values: Readonly<Record<string, string>>,
   options: readonly AgentConfigOption[] = [],

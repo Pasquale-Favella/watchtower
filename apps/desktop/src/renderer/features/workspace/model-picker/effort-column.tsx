@@ -19,10 +19,7 @@ function moveBetweenRows(event: KeyboardEvent<HTMLDivElement>) {
   next.focus()
 }
 
-/**
- * The model picker's effort column: the agent default, then the selected model's levels. The header names the
- * control and the model it applies to. A model without levels says so instead of hiding the column.
- */
+/** A model without levels says so instead of hiding the column. */
 export function EffortColumn({
   title,
   modelLabel,

@@ -6,7 +6,6 @@ import type * as Effect from 'effect/Effect'
 import type { LedgerMcpQueries } from './query-api.js'
 import { createLedgerMcpServer } from './server.js'
 
-/** Ledger request workflow over the shared loopback transport. */
 export function handleLedgerMcpHttpRequest(
   req: IncomingMessage,
   res: ServerResponse,

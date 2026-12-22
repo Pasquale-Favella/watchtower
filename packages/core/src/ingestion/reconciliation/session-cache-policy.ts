@@ -19,9 +19,8 @@ export function reconcileFile(current: FileFingerprint, cached: CachedFile | und
 
   if (
     cached.lastCompleteLineOffset !== undefined &&
-    // Defensive: never resume past the file's current end. A truncate-then-regrow
-    // can leave the cached offset stranded beyond live bytes; reading from there
-    // would silently drop the appended tail, so fall back to a full re-parse.
+    // A file truncated and regrown can leave the cached offset past its end; reading from there
+    // would drop the appended tail.
     cached.lastCompleteLineOffset <= current.sizeBytes &&
     fp.dev === current.dev &&
     fp.ino === current.ino &&
@@ -33,10 +32,8 @@ export function reconcileFile(current: FileFingerprint, cached: CachedFile | und
   return { action: 'modified' }
 }
 
-// ── Dedup Merge ────────────────────────────────────────────────────────
-// When appending incremental data, streaming Claude messages can re-emit
-// the same dedup key with updated usage. Merge by key: keep the earliest
-// timestamp, take incoming usage/tools/bashCommands/skills (latest wins).
+// Streaming Claude messages repeat a dedup key with updated usage: keep the earliest timestamp,
+// take the rest from the latest.
 
 export function mergeCallByDedupKey(existing: CachedCall, incoming: CachedCall): CachedCall {
   return {

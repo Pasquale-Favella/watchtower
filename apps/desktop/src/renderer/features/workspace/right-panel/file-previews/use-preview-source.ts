@@ -9,7 +9,7 @@ import { runtime } from '@/renderer/platform/renderer-runtime.js'
 
 const sourceRuntime = runtime(Layer.empty)
 
-/** The Atom Scope retains the local URL until its viewer releases the resource. */
+/** The Atom Scope retains the local URL until its viewer releases it. */
 export function usePreviewSource(
   dataUrl: string | null | undefined,
   content: string | null | undefined,

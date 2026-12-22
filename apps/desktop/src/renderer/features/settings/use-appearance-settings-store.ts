@@ -16,7 +16,6 @@ const DEFAULT_APPEARANCE: Appearance = {
   reduceMotion: defaultPreferences.reduceMotion,
 }
 
-/** Settings › General › Appearance: the persisted appearance preferences plus the OS signals the pane explains. */
 export function useAppearanceSettingsStore() {
   const { theme, accent, reduceMotion } = useAtomValue(preferencesAtom)
   const setPreferences = useAtomSet(setPreferencesAtom)
@@ -24,7 +23,7 @@ export function useAppearanceSettingsStore() {
   const systemReducedMotion = useMediaQuery(PREFERS_REDUCED_MOTION_QUERY)
   return {
     appearance: { theme, accent, reduceMotion } satisfies Appearance,
-    /** Whether the app is rendering dark right now, after following the OS for `system`. */
+    /** After following the OS for `system`. */
     dark: themeIsDark(theme, systemDark),
     systemDark,
     systemReducedMotion,

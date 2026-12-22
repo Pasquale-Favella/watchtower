@@ -12,7 +12,6 @@ export function paletteSearchRequest(open: boolean, input: string, debounced: st
   return open && query.length > 0 && query === settledQuery ? { query, scope } : null
 }
 
-/** Activates session search only for an open palette and a settled input. */
 export function usePaletteSearch(open: boolean, input: string) {
   const debounced = useAtomValue(debouncedSearchTextAtom)
   const scope = useAtomValue(overviewScopeAtom)

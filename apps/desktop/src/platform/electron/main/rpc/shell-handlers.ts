@@ -9,7 +9,7 @@ import { BackgroundShell } from '@/platform/electron/main/background-shell.js'
 
 const unavailable = () => new ShellRpcError({ code: 'unavailable', message: 'Shell unavailable' })
 
-/** Every native operation remains under its existing owner and authenticated connection. */
+/** Serializes native commands of one connection. */
 export function shellHandlers(sender: WebContents) {
   const commands = Semaphore.makeUnsafe(1)
   return ShellRpcGroup.merge(OrbRpcGroup).toLayer({

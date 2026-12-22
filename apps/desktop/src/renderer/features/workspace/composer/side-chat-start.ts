@@ -6,7 +6,7 @@ import type { SideChatBinding } from '@watchtower/shared/schemas/workspace-side-
 import type { WorkspaceRequest } from '../lib.js'
 import type { PendingStartStore } from '../pending-start/pending-start-state.js'
 
-/** The agent the parent composer would use, which a side chat's first Run starts with. */
+/** The parent composer's agent. */
 export interface SideChatAgent {
   readonly connection: WorkspaceConnection | null
   /** The connection can open a session and submit to it. */
@@ -37,9 +37,8 @@ export interface SideChatStartDeps {
 }
 
 /**
- * Opens a side chat of a Conversation and, when `prompt` is not empty, starts its first Run with the parent's agent.
- * Resolves null when no side chat was created. A side chat whose first Run never started is removed again and the
- * error rethrown, so the composer keeps its text.
+ * Resolves null when no side chat was created. One whose first Run never started is removed and the error rethrown, so
+ * the composer keeps its text.
  */
 export async function startSideChat(
   input: {

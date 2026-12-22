@@ -14,8 +14,7 @@ describe('CommandRunner fast child startup', () => {
           Effect.gen(function* () {
             const handle = yield* runner.start(process.execPath, ['-e', 'process.stdout.write("fast-child-output")'])
             const exitCode = yield* handle.exitCode
-            // Read only after exit: output must remain buffered across the
-            // child finishing before the caller subscribes to stdout.
+            // Read only after exit: output must stay buffered until the caller subscribes.
             const output = yield* Stream.mkString(Stream.decodeText(handle.stdout))
             return { output, exitCode }
           }),

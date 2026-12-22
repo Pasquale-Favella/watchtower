@@ -20,8 +20,6 @@ export class FxRates extends Context.Service<
     readonly setDisplayCurrency: (code: string) => Effect.Effect<void, SqlError | SchemaError>
   }
 >()('watchtower/fx/FxRates') {
-  /** Live FX adapter over the composed ledger config port. Service methods
-   * stay as Effects so SQL and row-decoding failures reach callers unchanged. */
   static readonly layer: Layer.Layer<FxRates, never, LedgerConfig> = Layer.effect(
     FxRates,
     Effect.gen(function* () {

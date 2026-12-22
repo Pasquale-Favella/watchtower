@@ -65,7 +65,6 @@ function compactElapsedTime(value: string, nowMs: number): string {
   return `${Math.floor(minutes / 1440)}d`
 }
 
-/** One chat card in the workspace sidebar: Project avatar and status, title, then run details. */
 export function SidebarTaskRow({
   task,
   projectLabel,
@@ -81,7 +80,6 @@ export function SidebarTaskRow({
 }: {
   readonly task: SidebarTask
   readonly projectLabel: string
-  /** The chat belongs to no Project (it lives in a scratch Project). */
   readonly scratch: boolean
   readonly selected: boolean
   readonly revealForTaskId: TaskId | null
@@ -98,7 +96,7 @@ export function SidebarTaskRow({
   const [draft, setDraft] = useState(task.title)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
-  // The rename input exists only while editing, so it takes focus with its text selected as soon as it mounts.
+  // The input exists only while editing, so it takes focus as soon as it mounts.
   const attachInput = useCallback((input: HTMLInputElement | null) => {
     inputRef.current = input
     input?.focus()

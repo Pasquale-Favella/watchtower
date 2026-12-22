@@ -17,7 +17,6 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-/** A spec whose ACP server ships as a bundled npm package. */
 function codexSpec(bundled: HarnessSpec['bundled']): HarnessSpec {
   return {
     kind: 'codex',

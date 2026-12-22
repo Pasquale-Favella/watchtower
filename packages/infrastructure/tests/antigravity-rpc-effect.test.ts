@@ -28,7 +28,7 @@ const state = vi.hoisted(() => ({
   processKill: vi.fn(),
   agentOptions: [] as Array<{ rejectUnauthorized: boolean }>,
   oversizedCountdown: 0,
-  /** Called on each execFile and HTTPS request, so a test waits for the call instead of polling for it. */
+  /** Lets a test wait for the call instead of polling for it. */
   onExec: undefined as (() => void) | undefined,
   onRequest: undefined as (() => void) | undefined,
 }))
@@ -170,7 +170,6 @@ import { appConfigWithPaths, withAppPaths } from './support/app-config.js'
 let createAntigravityProvider: typeof import('../src/provider-adapters/antigravity.js').createAntigravityProvider
 let extractAntigravityModelMap: typeof import('../src/provider-adapters/antigravity.js').extractAntigravityModelMap
 
-/** Forks the pull of the first parsed call; interrupting the fiber stops the scan. */
 function forkFirstParsedCall(parser: Parameters<typeof providerParserIterator>[0]) {
   return Effect.forkChild(
     Stream.runHead(
@@ -181,7 +180,6 @@ function forkFirstParsedCall(parser: Parameters<typeof providerParserIterator>[0
   )
 }
 
-/** Interrupts the scan fiber (which settles any in-flight native work) and asserts it ended interrupted. */
 const interruptScan = <A, E>(fiber: Fiber.Fiber<A, E>) =>
   Effect.gen(function* () {
     yield* Fiber.interrupt(fiber)
@@ -190,7 +188,6 @@ const interruptScan = <A, E>(fiber: Fiber.Fiber<A, E>) =>
   })
 
 let root = ''
-/** This case's cache dir, handed to the provider as `AppConfig.paths.cacheDir`. */
 const cacheDir = (): string => join(root, 'cache')
 
 const source = (): SessionSource => ({

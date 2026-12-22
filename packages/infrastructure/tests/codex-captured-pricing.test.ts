@@ -47,7 +47,6 @@ const MODEL = 'codex-captured-pricing-model'
 
 let root = ''
 
-/** `AppConfig` whose cache dir is this case's temp dir, so the Codex result cache never touches the real one. */
 function tempCacheConfig() {
   return appConfigWithPaths({ cacheDir: join(root, 'cache') })
 }

@@ -44,7 +44,6 @@ export const unexpectedCheckoutInspectionHandlers = CheckoutInspectionRpcGroup.t
   'checkout:writeFile': unexpected,
 })
 
-/** The ledger reads as ready and is never rebuilt or revealed in a data-query test. */
 export const unexpectedLedgerHandlers = LedgerRpcGroup.toLayer({
   'ledger:status': () => Stream.concat(Stream.make({ _tag: 'ready' } as const), Stream.never),
   'ledger:rebuild': unexpected,
@@ -240,7 +239,6 @@ export const unexpectedWorkspaceHandlers = WorkspaceRpcGroup.toLayer({
   'workspace:events': () => Stream.die(new Error('Unexpected workspace subscription in a data-query test')),
 })
 
-/** Keep data-query tests on the production group while refusing unrelated capabilities. */
 export const unexpectedNativeHandlers = Layer.mergeAll(
   nativeHandlers({
     startScan: unexpected,

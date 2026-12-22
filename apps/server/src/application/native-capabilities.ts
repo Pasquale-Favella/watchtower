@@ -20,23 +20,20 @@ import { DbWorker } from '../workers/db-worker.js'
 import { exportCsvZip } from './export-csv-zip.js'
 
 export interface NativeApplicationPorts {
-  /** Succeeds once the db-worker owns the ledger; fails while the ledger is damaged or being rebuilt. Run per call. */
+  /** Fails while the ledger is damaged or being rebuilt, so run it on every call. */
   readonly workerReady: Effect.Effect<void, unknown>
-  /** The ledger reads served by the local MCP endpoint. */
   readonly ledgerQueries: LedgerMcpQueries
-  /** Asks the db-worker to write the CSV export into a staging folder. */
   readonly requestCsvFolder: (stagingPath: string) => Promise<ExportResult>
   readonly version: string
   readonly skillDirectory: string
   readonly exportDirectory: () => string
-  /** The shell's save dialog (ADR 0060); null when the user cancelled it. */
+  /** Null when the user cancelled. */
   readonly showSaveDialog: (options: HostSaveDialog) => Promise<string | null>
 }
 
 export type NativeApplicationServices = FileSystem.FileSystem | FileWriter | LocalLedgerMcp | DbWorker
 
-/** The local ledger MCP endpoint could not be started, so there is no connection to hand out. An expected outcome:
- *  the endpoint logs its own start failure. */
+/** An expected outcome: the endpoint logs its own start failure. */
 export class LedgerMcpUnavailableError extends Schema.TaggedError<LedgerMcpUnavailableError>()(
   'LedgerMcpUnavailableError',
   {},
@@ -54,7 +51,6 @@ function connectionDetails(endpoint: LedgerMcpEndpoint): LedgerMcpConnection {
   }
 }
 
-/** The existing main-owned operations are shared by RPC and the temporary legacy edge. */
 export function createNativeApplicationCapabilities(
   ports: NativeApplicationPorts,
 ): NativeRpcCapabilities<NativeApplicationServices> {
@@ -119,7 +115,7 @@ export function createNativeApplicationCapabilities(
       )
     }),
     exportData: Effect.fn('nativeApplication.exportData')(function* (input) {
-      // A damaged or rebuilding ledger refuses the export before a save dialog asks for a file it cannot write.
+      // Checked before a save dialog asks for a file the export cannot write.
       yield* ready
       const worker = yield* DbWorker
       if (input.destination) return yield* worker[`export:${input.format}`]({ outputPath: input.destination })

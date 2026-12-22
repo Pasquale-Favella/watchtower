@@ -23,7 +23,7 @@ export function pairFromPayload(payload: ComparePayload | null): ComparePair | u
 
 export const compareRequestKey = ({ scope, pair }: CompareRequest): string => JSON.stringify([scope, pair ?? null])
 
-/** The pair to select when the shown one is missing or not among the loaded models; null while the shown pair stands. */
+/** Null while the shown pair stands. */
 export function pairToSelect(
   models: ReadonlyArray<{ readonly model: string }> | undefined,
   pair: ComparePair | undefined,
@@ -75,17 +75,16 @@ export function createCompareAtoms(query: CompareQuery = applicationCompareQuery
     key: compareRequestKey,
     query,
   })
-  /** What the user picked; undefined until they pick one. */
   const compareSelectionAtom = Atom.keepAlive(Atom.make<ComparePair | undefined>(undefined))
-  /** The user's pick, corrected against the models the loaded payload offers. Nothing is written back to the pick. */
+  /** Corrected against the loaded models, without writing back to the pick. */
   const effectiveCompareSelectionAtom = Atom.readable(get => {
     const selection = get(compareSelectionAtom)
     const payload = Option.getOrNull(AsyncResult.value(get(compareSlot.resultAtom)))
     return pairToSelect(payload?.models, selection ?? pairFromPayload(payload)) ?? selection
   }).pipe(Atom.withEquality(samePair))
   /**
-   * The request for the slot. The previous payload only seeds the pair when the scope changes or the pick does, so it
-   * is read without subscribing: a payload arriving for the same scope and pick never re-requests it.
+   * The previous payload is read without subscribing, so a payload arriving for the same scope and pick never
+   * re-requests.
    */
   const compareRequestAtom = Atom.readable((get): CompareRequest => {
     const scope = get(overviewScopeAtom)

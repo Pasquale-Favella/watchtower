@@ -44,7 +44,7 @@ export function WorkspaceView() {
   )
 }
 
-/** A new chat starts in the remembered Project only while that Project still loads; otherwise it starts without one. */
+/** Uses the remembered Project only while it still loads. */
 function SelectedProjectNewChat({
   projectId,
   onProjectChange,

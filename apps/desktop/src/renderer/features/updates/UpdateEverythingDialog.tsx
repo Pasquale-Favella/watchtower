@@ -82,7 +82,6 @@ function ManualRow({ item }: { readonly item: HarnessUpdateItem }): React.JSX.El
   )
 }
 
-/** Confirmation for "Update everything": the app update plus each one-click Harness update, each opt-out. */
 export function UpdateEverythingDialog({
   open,
   onOpenChange,

@@ -247,8 +247,6 @@ function readSteps(
   return steps
 }
 
-// ── Application Optimize query ────────────────────────────────────────────
-
 type OptimizeRuntime = ReturnType<typeof openLedgerFixture>['runtime']
 
 const emptyAssistantSetup = AssistantSetup.of({
@@ -423,7 +421,6 @@ describe('computeTrend', () => {
         hasRecentActivity: true,
       }),
     ).toBe('resolved')
-    // Without recent activity there is no comparison to make.
     expect(
       computeTrend({
         recentCount: 0,
@@ -433,7 +430,6 @@ describe('computeTrend', () => {
         hasRecentActivity: false,
       }),
     ).toBeNull()
-    // Recent rate well below half the baseline rate reads as improving.
     expect(
       computeTrend({
         recentCount: 1,
@@ -534,7 +530,7 @@ describe('detectLowReadEditRatio', () => {
     const finding = detectLowReadEditRatio(steps)
     expect(finding).not.toBeNull()
     expect(finding!.id).toBe('read-edit-ratio')
-    // ratio 1.0:1, under the 2.0 high threshold.
+    // Ratio 1.0:1, under the 2.0 high threshold.
     expect(finding!.impact).toBe('high')
   })
 
@@ -556,7 +552,7 @@ describe('detectCacheBloat', () => {
     const finding = detectCacheBloat(apiCalls, undefined, NOW)
     expect(finding).not.toBeNull()
     expect(finding!.id).toBe('warmup-heavy')
-    // The lower-quartile call is 20k. Session sums do not supply this baseline.
+    // The baseline is the lower-quartile call (20k), not a session sum.
     expect(finding!.tokensSaved).toBe((100_000 - 20_000) * 10)
     expect(finding!.fix).toMatchObject({ destination: 'prompt' })
   })

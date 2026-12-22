@@ -122,7 +122,7 @@ const MAX_REPLAY_BYTES = 2 * 1024 * 1024
 const MAX_COMPLETED_CHANNELS = 32
 const MAX_PREPARED_CHANNELS = 32
 const REPLAY_CURSOR_PREFIX = 'acp-replay:'
-/** How long a poisoned connection waits for the agent to acknowledge session/cancel before closing the transport. */
+/** Time for the agent to acknowledge session/cancel before the transport closes. */
 const POISON_CANCEL_GRACE = '250 millis'
 const ACP_RUN_CHANNEL_LIMITS: RunChannelLimits = {
   maxEvents: MAX_EVENTS,
@@ -145,13 +145,12 @@ const driverConfigurationSchema = Schema.Struct({
 })
 
 export interface AcpDriverFactoryOptions {
-  /** Trusted Electron executable for bundled ACP entries; Node mode is rejected when absent. */
+  /** Node mode for bundled ACP entries is rejected when absent. */
   readonly runtimeExecutable?: string
-  /** Immutable variable-name policy. Values are inherited from the parent process, never copied here. */
+  /** Variable names only: values are inherited from the parent process, never copied here. */
   readonly scrubEnvironment?: ReadonlyArray<string>
-  /** Explicitly retain named inherited API-key variables that are scrubbed by default. */
+  /** Named inherited API-key variables to keep although they are scrubbed by default. */
   readonly preserveEnvironment?: ReadonlyArray<string>
-  /** Development transcript recording; absent (the default) records nothing. */
   readonly transcripts?: TranscriptFiles | undefined
 }
 
@@ -164,7 +163,6 @@ export interface AcpDriverDependencies {
   readonly clientVersion?: string
 }
 
-/** Runs an Effect from an SDK callback with the context the connection captured when it opened. */
 type ConnectionRunner = <A, E>(effect: Effect.Effect<A, E>) => Promise<A>
 
 interface AcpRunChannel {
@@ -203,7 +201,7 @@ interface PendingQuestion extends Omit<PendingPermission, 'kind' | 'options' | '
   readonly resolve: (response: CreateElicitationResponse) => void
 }
 
-/** An MCP tool approval sent as a field-less elicitation; it takes consent, not answers. */
+/** An MCP tool approval sent as a field-less elicitation: it takes consent, not answers. */
 interface PendingConsent extends Omit<PendingPermission, 'kind' | 'options' | 'resolve'> {
   readonly kind: 'consent'
   readonly resolve: (response: CreateElicitationResponse) => void
@@ -223,9 +221,11 @@ interface AcpSessionState {
   readonly identity: AgentSessionIdentity
   readonly browserMcpUnavailable: boolean
   readonly queues: Map<AgentRunId, AcpRunChannel>
-  /** Open tool calls that are orchestration tools. Their later updates usually omit the title that names them. */
+  /**
+   * Later updates of a tool call usually omit the title that names it, so open orchestration calls are remembered.
+   */
   readonly orchestrationToolCalls: Set<string>
-  /** The guidance that rides ahead of the next prompt of a session this connection opened with the ledger or orchestrator attached. */
+  /** Guidance sent ahead of the next prompt. */
   endpointInstructionsPending: string | null
   readonly completedRuns: Array<AgentRunId>
   readonly permissions: Map<string, PendingRequest>
@@ -247,7 +247,6 @@ interface AcpSessionState {
 interface AcpStateRef {
   readonly runPromise: ConnectionRunner
   current?: AcpSessionState
-  /** Native IDs of disposable catalog probe sessions. */
   probes?: Set<string>
   promptCatalogProbe?: {
     readonly earlyCommands: Map<string, AgentPromptCatalog['commands']>
@@ -261,7 +260,9 @@ interface AcpConnectionState {
   readonly transport: JsonRpcTransport
   readonly runPromise: ConnectionRunner
   readonly loadSessionSupported: boolean
-  /** Which delegation guidance this agent reads: Claude and Codex agents defer MCP tools behind their own lookups. */
+  /**
+   * Claude and Codex agents defer MCP tools behind their own lookups, so they read different delegation guidance.
+   */
   readonly orchestrationHarness: OrchestrationHarness
   readonly browserMcpHttpSupported: boolean
   readonly initializeModels?: AcpSessionModelState | undefined
@@ -273,17 +274,16 @@ interface AcpConnectionState {
 
 const driverFailure = driverFailures('acp')
 
-/** Classifies an ACP SDK rejection: the two JSON-RPC codes ACP defines map to their kind, anything else to `Fallback`. */
 function toDriverFailure(
   operation: AgentDriverOperation,
   error: unknown,
   Fallback: AgentDriverFailureClass = ProtocolError,
 ): AgentDriverFailure {
   if (isAgentDriverFailure(error)) return error
-  // -32000: the agent requires authentication.
+  // Authentication required (ACP).
   if (error instanceof RequestError && error.code === -32000)
     return driverFailure(AuthenticationRequiredError, operation, error)
-  // -32800: the request was cancelled or the connection closed.
+  // Request cancelled or connection closed (ACP).
   if (error instanceof RequestError && error.code === -32800)
     return driverFailure(DriverDisconnectedError, operation, error)
   return driverFailure(Fallback, operation, error)
@@ -292,9 +292,8 @@ function toDriverFailure(
 const unsupported = unsupportedOperations('acp')
 
 /**
- * Answers an MCP tool approval by the Run's access mode, as tool permissions are: orchestration tools outside
- * approval-required, reading orchestration tools always, ledger tools always, and any tool under full access.
- * Otherwise the user decides.
+ * Ledger tools and reading orchestration tools never ask; other orchestration tools ask only under
+ * approval-required, any other tool unless full access.
  */
 async function requestToolConsent(
   stateRef: AcpStateRef,
@@ -371,21 +370,15 @@ async function requestToolConsent(
   })
 }
 /**
- * An agent may publish reasoning effort only for the model its session is on (OpenCode does), so the
- * catalog probe asks every model in turn on disposable sessions. The first few answers decide whether the
- * agent has per-model efforts at all, so an agent without them pays almost nothing; the rest is bounded
- * by a deadline and a model that did not answer in time simply keeps no declared efforts.
+ * OpenCode publishes reasoning effort only for the model its session is on, so the catalog probe asks every model
+ * in turn on disposable sessions. The first few answers decide whether the agent has per-model efforts at all.
  */
 const MODEL_EFFORT_SESSION_LIMIT = 8
 const MODEL_EFFORT_DISCOVERY_SAMPLE = 4
 const MODEL_EFFORT_PROBE_DEADLINE = '3 seconds'
 const MODEL_EFFORT_REQUEST_DEADLINE = '1 second'
 
-/**
- * Reads the per-model reasoning efforts of an agent that publishes them only for the session's current
- * model. Each answer arrives as the session config options after a model switch; results are collected in
- * `found`, which keeps whatever answered before the caller's deadline.
- */
+/** `found` keeps whatever answered before the caller's deadline. */
 function probeModelEfforts(
   client: ClientSideConnection,
   modelOptionId: string,
@@ -517,10 +510,7 @@ function recordReplay(state: AcpSessionState, event: AgentDriverEvent): void {
   state.replayBytes += bytes
 }
 
-/**
- * Records an event in the history replay while a session loads, otherwise offers it to the active run. An event past
- * the run's bounded buffer fails the run and poisons the connection.
- */
+/** An event past the run's bounded buffer fails the run and poisons the connection. */
 function emitEvent(state: AcpSessionState, event: AgentDriverEvent): Effect.Effect<void, AgentDriverFailure> {
   return Effect.gen(function* () {
     if (state.closed) return yield* driverFailure(DriverDisconnectedError, 'events')
@@ -566,7 +556,7 @@ function selectSessionOptions(
   return Effect.gen(function* () {
     let configOptions = optionsForSession(response)
     const sessionDefaults = configOptions
-    // The model goes first: an agent such as OpenCode offers different effort levels per model.
+    // The model goes first: OpenCode offers different effort levels per model.
     if (context.modelId) {
       const custom = customModelIds.includes(context.modelId)
       const nativeModel = response.models?.availableModels.find(model => model.modelId === context.modelId)
@@ -606,7 +596,7 @@ function selectSessionOptions(
       const modeOverridden =
         configuredMode !== undefined && Object.hasOwn(context.configValues ?? {}, configuredMode.id)
       if (modeOverridden) {
-        // The explicit config value is applied below and takes precedence over the general mode selection.
+        // The explicit config value applied below takes precedence.
       } else if (configuredMode) {
         const updated = yield* Effect.tryPromise({
           try: () =>
@@ -643,7 +633,7 @@ function selectSessionOptions(
       }
       const option = configOptions.find(candidate => candidate.id === configId)
       if (!option || !optionValues(option).some(choice => choice.value === value)) {
-        // Effort levels belong to the model: one the selected model does not offer leaves its own default in place.
+        // An effort the selected model does not offer leaves the model default in place.
         const known = option ?? sessionDefaults.find(candidate => candidate.id === configId)
         const modelBound = known ? known.category === 'thought_level' : MODEL_EFFORT_CONFIG_ID.test(configId)
         if (context.modelId && modelBound) continue
@@ -1171,7 +1161,7 @@ function createConnection(
   clientVersion: string,
 ): Effect.Effect<AgentDriverConnection, AgentDriverFailure, Scope.Scope> {
   return Effect.gen(function* () {
-    // Captured once for the SDK callbacks; the connection Scope stays out so a callback never borrows it.
+    // The connection Scope stays out so an SDK callback never borrows it.
     const connectionScope = yield* Scope.Scope
     const effectContext = Context.omit(Scope.Scope)(yield* Effect.context<Scope.Scope>())
     const runPromise: ConnectionRunner = Effect.runPromiseWith(effectContext)
@@ -1233,10 +1223,7 @@ function createConnection(
         transportClosed = value
       },
     }
-    /**
-     * Fails the active run and tears the connection down: the native session gets a short grace period to acknowledge
-     * the cancel, then the transport closes. The teardown runs as a fiber of the connection scope.
-     */
+    /** The native session gets a short grace period to acknowledge the cancel before the transport closes. */
     const poisonConnection = (session: AcpSessionState, error: AgentDriverFailure): Effect.Effect<void> =>
       Effect.suspend(() => {
         if (connectionState.closed) return Effect.void
@@ -1499,8 +1486,8 @@ function createConnection(
             modes: response.modes ?? connectionState.initializeModes,
           })
           const configOptions = response.configOptions ?? []
-          // The probe switches models by option id, so the gate is on the id itself: `category` is an optional
-          // protocol hint, while OpenCode publishes its model option under the fixed id `model`.
+          // Gate on the id: `category` is an optional protocol hint, while OpenCode publishes its model option as
+          // `model`.
           const modelOptionId = configOptions.find(option => option.id === 'model')?.id
           const modelEffortsArePerModel =
             declaredEfforts(configOptions).length === 0 && modelOptionId !== undefined && capabilities.models.length > 0
@@ -1561,7 +1548,7 @@ function defaultTransportFactory(
     const { command, argsJson = [], nodeRuntime } = configuration.success
     const runtime = options.runtime
     const args = [...argsJson, ...shimLaunchArgs(command, runtime?.args ?? [])]
-    // Per-process resources (a private temp directory, say) live in the connection's Scope.
+    // Per-process resources, such as a private temp directory, live in the connection's Scope.
     return (runtime?.prepareEnvironment ?? Effect.succeed({})).pipe(
       Effect.flatMap(prepared => {
         const env = runtime
@@ -1579,7 +1566,6 @@ function defaultTransportFactory(
   }
 }
 
-/** Apply the fixed inherited-environment policy and the one supported bundled-runtime setting. */
 export function acpSpawnEnvironment(
   scrubEnvironment: ReadonlyArray<string> = ACP_SCRUBBED_ENVIRONMENT,
   nodeRuntime?: 'electron',

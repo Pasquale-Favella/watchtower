@@ -46,9 +46,8 @@ export interface TerminalPaneBinding {
   readonly hostRef: RefObject<HTMLDivElement | null>
   readonly termRef: RefObject<Terminal | null>
   readonly view: PaneView
-  /** Starts a new shell in an exited session. */
   readonly restart: () => void
-  /** Opens the session again after it failed. A first open that failed left no session to restart. */
+  /** For a failed session: a first open that failed left no session to restart. */
   readonly retry: () => void
 }
 
@@ -59,10 +58,7 @@ function pasteClipboard(term: Terminal): void {
     .catch(() => undefined)
 }
 
-/**
- * Binds one xterm instance to a Task-scoped session. The pane view and the status reported to the
- * owner change together, in the same event that moves the session.
- */
+/** The pane view and the status reported to the owner must change together. */
 export function useTerminalPane({
   owner,
   terminalId,
@@ -88,7 +84,7 @@ export function useTerminalPane({
   const publishFromSession = useEffectEvent((next: Omit<PaneView, 'attached'>) =>
     publish({ ...next, attached: lastSequenceRef.current !== null }),
   )
-  // A (re)bound session reports the status the pane shows now, as the owner may not have seen it for this terminal yet.
+  // A (re)bound session reports its current status, as the owner may not have seen it for this terminal yet.
   const announceStatus = useEffectEvent(() => onStatusChange(terminalId, view.status))
   const openLink = useEffectEvent((uri: string) => {
     const open = onOpenLink ?? session.openLink

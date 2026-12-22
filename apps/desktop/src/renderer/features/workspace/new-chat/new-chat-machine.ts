@@ -1,10 +1,7 @@
 import { WORKSPACE_PROMPT_MAX_LENGTH } from '@watchtower/shared/schemas/prompt-context'
 import * as Schema from 'effect/Schema'
 
-/**
- * The stored new-chat draft as a pure state machine. The state is the draft text; storage writes come back as effects
- * that the driver in `new-chat-state.ts` performs. A failed write keeps the text in this window.
- */
+/** Pure state machine; `new-chat-state.ts` performs the writes. A failed write keeps the text in this window. */
 
 export const NEW_CHAT_DRAFT_MAX_LENGTH = WORKSPACE_PROMPT_MAX_LENGTH
 export const NEW_CHAT_DRAFT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
@@ -14,10 +11,10 @@ const decodeStoredDraft = Schema.decodeUnknownOption(storedDraftSchema)
 export type StoredNewChatDraft = Schema.Schema.Type<typeof storedDraftSchema>
 
 export type NewChatDraftEvent =
-  /** `stored` is the raw stored value, or null when nothing is stored or it could not be read. */
+  /** `stored` is the raw value, or null when nothing is stored or it could not be read. */
   | { readonly type: 'hydrate'; readonly stored: string | null; readonly now: number }
   | { readonly type: 'edit'; readonly text: string; readonly now: number }
-  /** Clears the draft only while it still holds `expectedText`, so an acknowledgement never erases newer typing. */
+  /** Clears only while the draft still holds `expectedText`, so an acknowledgement never erases newer typing. */
   | { readonly type: 'clear-if-unchanged'; readonly expectedText: string; readonly now: number }
 
 export type NewChatDraftEffect =

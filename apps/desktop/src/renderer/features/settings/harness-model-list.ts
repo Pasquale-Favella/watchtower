@@ -6,8 +6,6 @@ import {
 
 import type { HarnessModelPreferences } from '@/renderer/features/harnesses/public'
 
-// ── Models ───────────────────────────────────────────────────────────────────
-
 export interface DiscoveredModel {
   readonly id: string
   readonly label: string
@@ -32,7 +30,7 @@ export interface HarnessModelRow {
 
 export interface HarnessModelList {
   readonly rows: readonly HarnessModelRow[]
-  /** Every slug in preferred order before grouping; the base for move up/down. */
+  /** Preferred order before grouping; the base for move up/down. */
   readonly baseOrder: readonly string[]
 }
 
@@ -45,7 +43,7 @@ export function preferencesFromSettings(settings: HarnessInstanceView | undefine
   }
 }
 
-/** Slugs listed in `order` come first in that order; the rest follow in their original order. */
+/** Slugs missing from `order` follow in their original order. */
 export function applyModelOrder<T extends { readonly slug: string }>(
   items: readonly T[],
   order: readonly string[],
@@ -64,7 +62,7 @@ export function applyModelOrder<T extends { readonly slug: string }>(
     .map(entry => entry.item)
 }
 
-/** Discovered models plus custom ones, ordered, then grouped favourites, shown, hidden. Custom models are never hidden. */
+/** Grouped favourites, shown, hidden. Custom models are never hidden. */
 export function buildModelList(input: {
   readonly discovered: readonly DiscoveredModel[]
   readonly preferences: HarnessModelPreferences
@@ -109,7 +107,6 @@ export function filterModelRows(rows: readonly HarnessModelRow[], query: string)
 
 export const MODEL_FILTER_THRESHOLD = 8
 
-/** Swaps `slug` with its neighbour inside its own group and returns the new full order. */
 export function moveModel(list: HarnessModelList, slug: string, direction: -1 | 1): readonly string[] {
   const row = list.rows.find(candidate => candidate.slug === slug)
   if (!row) return list.baseOrder
@@ -129,7 +126,6 @@ export function toggleSlug(slugs: readonly string[], slug: string, present: bool
   return present ? [...without, slug] : without
 }
 
-/** Hides every discovered model, or shows them all when they are already all hidden. */
 export function nextHiddenForBulk(list: HarnessModelList, hidden: readonly string[], hideAll: boolean): string[] {
   const builtIn = new Set(list.rows.filter(row => !row.isCustom && !row.unreported).map(row => row.slug))
   const kept = hidden.filter(slug => !builtIn.has(slug))
@@ -166,7 +162,7 @@ export function modelCountsLabel(counts: ModelCounts): string {
 export type CustomModelCheck =
   { readonly ok: true; readonly model: HarnessCustomModel } | { readonly ok: false; readonly message: string }
 
-/** Validates a custom model. `taken` holds every slug already listed (discovered and custom); `editing` is exempt. */
+/** `taken` holds discovered and custom slugs; `editing` is exempt. */
 export function checkCustomModel(
   input: { readonly slug: string; readonly name: string },
   taken: ReadonlySet<string>,
@@ -184,7 +180,6 @@ export function checkCustomModel(
   return { ok: true, model: name === '' || name === slug ? { slug } : { slug, name } }
 }
 
-/** Adds a custom model, or replaces the one named `editing`. */
 export function upsertCustomModel(
   models: readonly HarnessCustomModel[],
   model: HarnessCustomModel,

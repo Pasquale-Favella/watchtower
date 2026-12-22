@@ -28,7 +28,6 @@ function SectionHeading({
   )
 }
 
-/** Settings › General: appearance (theme, accent colour, motion) and application information. */
 export function GeneralPane(): React.JSX.Element {
   const { appearance, dark, systemDark, systemReducedMotion, isDefault, setAppearance, resetAppearance } =
     useAppearanceSettingsStore()

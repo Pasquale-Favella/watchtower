@@ -5,24 +5,23 @@ import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import type * as Scope from 'effect/Scope'
 
-/** A fully resolved process launch for an ACP-speaking Harness Instance (ADR 0049). Main-only: it can carry
- *  decrypted secrets in `env`, so it never crosses RPC and is never logged. */
+/** Can carry decrypted secrets in `env`: never send it over RPC or log it (ADR 0049). */
 export interface HarnessLaunch {
   readonly command: string
   readonly args: readonly string[]
-  /** Variables layered over the scrubbed host environment (instance env and driver-specific values). */
   readonly env: Readonly<Record<string, string>>
-  /** Variable names removed from the inherited host environment before `env` is applied. */
+  /** Removed from the inherited environment before `env` is applied. */
   readonly scrubEnv?: readonly string[]
   readonly cwd?: string
-  /** Version reported by the resolver (managed release record or registry version), when known. */
   readonly version?: string
-  /** Per-process resources acquired in the Scope of the process that runs this launch (created on start, released
-   *  on exit). Its variables are layered over `env`. Resolution and detection never run it. */
+  /**
+   * Acquired in the Scope of the launched process and layered over `env`. Resolution and detection
+   * never run it.
+   */
   readonly prepareSession?: Effect.Effect<Readonly<Record<string, string>>, HarnessLaunchUnavailable, Scope.Scope>
 }
 
-/** Why an instance cannot launch. `message` is a fixed, user-facing sentence with no paths or secrets. */
+/** `message` is a fixed, user-facing sentence with no paths or secrets. */
 export class HarnessLaunchUnavailable extends Schema.TaggedError<HarnessLaunchUnavailable>()(
   'HarnessLaunchUnavailable',
   {
@@ -43,17 +42,13 @@ export class HarnessLaunchUnavailable extends Schema.TaggedError<HarnessLaunchUn
 export interface HarnessLauncherInput {
   readonly instanceId: string
   readonly instance: StoredHarnessInstance
-  /** Decrypted environment of the instance (HarnessSettingsStore.resolvedEnvironment). */
+  /** Decrypted. */
   readonly environment: Readonly<Record<string, string>>
-  /** Decrypted secret config fields (HarnessSettingsStore.resolvedSecretConfig). */
+  /** Decrypted. */
   readonly secrets: Readonly<Record<string, string>>
 }
 
-/**
- * Launch resolvers for drivers that are not plain PATH-detected CLIs: `acp-registry` (registry or local ACP
- * agents) and `antigravity` (managed runtime or custom binary). The runtime connection catalog asks these for
- * every enabled instance of those drivers; the B1-registry and B1-antigravity slices provide implementations.
- */
+/** For drivers that are not plain CLIs found on PATH: `acp-registry` and `antigravity`. */
 export class HarnessLaunchers extends Context.Service<
   HarnessLaunchers,
   {
@@ -61,7 +56,6 @@ export class HarnessLaunchers extends Context.Service<
     readonly antigravity: (input: HarnessLauncherInput) => Effect.Effect<HarnessLaunch, HarnessLaunchUnavailable>
   }
 >()('watchtower/core/HarnessLaunchers') {
-  /** Default until the real resolvers are composed: every external instance reports unavailable. */
   static readonly unavailable: Layer.Layer<HarnessLaunchers> = Layer.succeed(
     HarnessLaunchers,
     HarnessLaunchers.of({

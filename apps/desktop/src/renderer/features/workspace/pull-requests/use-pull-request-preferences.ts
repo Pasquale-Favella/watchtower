@@ -48,7 +48,7 @@ export function usePullRequestReviewDraft(identity: string) {
     value: readReviewDrafts()[identity] ?? EMPTY_DRAFT,
   }))
   const value = state.identity === identity ? state.value : (readReviewDrafts()[identity] ?? EMPTY_DRAFT)
-  // Updates made back to back before the next render each build on the previous one.
+  // Updates made before the next render each build on the previous one.
   const latest = useRef<{ readonly identity: string; readonly value: ReviewDraft } | null>(null)
   return {
     value,

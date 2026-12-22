@@ -1,6 +1,5 @@
 import { SuggestedSkillChips } from './SuggestedSkillChips.js'
 
-/** Starter prompts on the Coach & Skills welcome. Each one seeds the composer; none is sent. */
 const STARTER_PROMPTS = [
   'Where am I wasting tokens?',
   'Summarise my last 30 days of work',
@@ -8,8 +7,7 @@ const STARTER_PROMPTS = [
   'What patterns should I turn into skills?',
 ]
 
-/** The Coach & Skills welcome shown above the composer in a new coach chat. Every control seeds the
- *  composer through onSeed; nothing here sends a message. */
+/** Every control only seeds the composer; nothing here sends a message. */
 export function CoachWelcome({ onSeed, disabled = false }: { onSeed: (prompt: string) => void; disabled?: boolean }) {
   return (
     <div className="mb-8 flex w-full flex-col items-center gap-8 text-center">

@@ -1,11 +1,3 @@
-/**
- * Harness spec registry — collects all drivable harness specs.
- * A new harness is a new spec file here + an entry in this array.
- * No changes needed to detect.ts or the core seam.
- *
- * Order follows the per-spec preference field (claude → … → pi); detection
- * iterates specs generically, so array order is cosmetic only.
- */
 import claude from './claude.js'
 import cline from './cline.js'
 import codex from './codex.js'

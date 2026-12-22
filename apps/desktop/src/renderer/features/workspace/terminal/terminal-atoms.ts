@@ -51,7 +51,6 @@ function publish(key: string, event: TerminalSessionEvent): void {
   for (const listener of [...(listeners.get(key) ?? [])]) listener(event)
 }
 
-/** Registers a pane for one session's events. Frames are delivered synchronously, in server order. */
 export function subscribeTerminalSession(
   taskId: TerminalOwner,
   terminalId: TerminalId,
@@ -67,7 +66,7 @@ export function subscribeTerminalSession(
   }
 }
 
-/** Queues input or a resize for one attached session. Commands are sent in the order they were queued. */
+/** Commands are sent in the order they were queued. */
 export function sendTerminalCommand(taskId: TerminalOwner, terminalId: TerminalId, command: SessionCommand): boolean {
   const queue = commandQueues.get(terminalSessionKey(taskId, terminalId))
   return queue !== undefined && Queue.offerUnsafe(queue, command)
@@ -75,11 +74,11 @@ export function sendTerminalCommand(taskId: TerminalOwner, terminalId: TerminalI
 
 const failureMessage = (error: unknown): string => (isTerminalRpcError(error) ? error.message : CONNECTION_LOST)
 
-/** Why a restart command was rejected. Nothing retries it, so a lost connection is not reported as reconnecting. */
+/** Nothing retries a restart, so a lost connection is not reported as reconnecting. */
 export const restartFailureMessage = (error: unknown): string =>
   isTerminalRpcError(error) ? error.message : terminalRpcMessages.failed
 
-/** Reconnect waits double from the minimum up to the maximum. */
+/** Doubles from the minimum up to the maximum. */
 function reconnectDelayMs(attempt: number): number {
   return Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * 2 ** attempt)
 }
@@ -160,8 +159,8 @@ function createSessionAtom(taskId: TerminalOwner, terminalId: TerminalId) {
 }
 
 /**
- * The family key of one session: its owner target and terminal id. The target is rebuilt field by field, so the
- * same session always gets the same key (one attachment), whatever property order the caller's object had.
+ * Rebuilds the target field by field, so the same session gets the same key (one attachment) whatever the caller's
+ * property order.
  */
 export function terminalSessionAtomKey(owner: TerminalOwner, terminalId: TerminalId): string {
   const target = terminalTarget(owner)
@@ -180,10 +179,7 @@ export function terminalSessionAtomKey(owner: TerminalOwner, terminalId: Termina
 const sessionAtomKeySchema = Schema.fromJsonString(Schema.Tuple([terminalTargetSchema, terminalIdSchema]))
 const decodeSessionAtomKey = Schema.decodeUnknownSync(sessionAtomKeySchema)
 
-/**
- * One live attachment per session, keyed by `terminalSessionAtomKey`. Mounting it opens the session if needed, then
- * streams its snapshot and output. Unmounting ends the stream; the server keeps the process running.
- */
+/** Mounting opens the session if needed. Unmounting ends the stream; the server keeps the process running. */
 export const terminalSessionAtom = Atom.family((key: string) => {
   const [target, terminalId] = decodeSessionAtomKey(key)
   return createSessionAtom(target, terminalId)

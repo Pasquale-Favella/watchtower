@@ -29,14 +29,13 @@ const guardUpdate = rpcBoundary({
   expected: (error: HarnessSettingsError) => rpcError(rpcCode[error.code]),
   unexpected: () => rpcError('unavailable'),
 }).effect
-/** Refresh failures carry no contract of their own: every one is logged and reported as `unavailable`. */
+/** Every failure is logged and crosses as `unavailable`. */
 const guardRefresh = rpcBoundary({
   op: 'rpc.harness-settings.refresh',
   expected: () => undefined,
   unexpected: () => rpcError('unavailable'),
 }).effect
 
-/** Thin transport over the main-owned store and the composed Harness refresh. */
 export function harnessSettingsHandlers(options: { readonly refresh?: Effect.Effect<void, unknown> } = {}) {
   return Layer.unwrap(
     Effect.gen(function* () {

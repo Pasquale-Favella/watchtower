@@ -23,7 +23,6 @@ function removeFixture(directory: string): void {
   rmSync(directory, { recursive: true, force: true })
 }
 
-/** Owns the real worker runtime until the current test finishes, including failures. */
 export function openLedgerFixture(): LedgerFixture {
   const directory = mkdtempSync(join(tmpdir(), 'watchtower-ledger-fixture-'))
   const dbPath = join(directory, 'ledger.db')
@@ -47,7 +46,7 @@ export function openLedgerFixture(): LedgerFixture {
   }
 }
 
-/** Fixes a query's wall-clock input while retaining the live sleep/monotonic clock. */
+/** Fixes only the wall clock; sleeps and the monotonic clock stay live. */
 export function atTime<A, E, R>(effect: Effect.Effect<A, E, R>, now: Date): Effect.Effect<A, E, R> {
   const millis = now.getTime()
   const nanos = BigInt(millis) * 1_000_000n

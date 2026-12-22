@@ -6,8 +6,9 @@ import * as Ref from 'effect/Ref'
 
 import { LifecycleEvents } from '../lifecycle-events.js'
 
-/** The updater's last status, as the desktop shell reports it (ADR 0060). The server only carries it to the windows
- *  on the application lifecycle stream; a server without a shell keeps the idle status. */
+/**
+ * Reported by the desktop shell, which owns the updater; without a shell it stays idle (ADR 0060).
+ */
 export class HostUpdateStatus extends Context.Service<
   HostUpdateStatus,
   {

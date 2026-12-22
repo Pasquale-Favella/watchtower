@@ -2,12 +2,9 @@ import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
-// Shared by every owned SQLite store (ADR 0053). Queries are `SqlSchema` functions; these helpers turn the two
-// failures `SqlSchema` adds (`SchemaError`, and `NoSuchElementError` from `findOne`/`findNonEmpty`) into the
-// store's own error with a fixed message, so schema issue text never crosses a port. Each store wraps them once
-// with its error constructor (workspace: `orInvalidData` / `orNotFound` in `workspace/store-support.ts`).
+// `SqlSchema` failures become the store's own error with a fixed message, so schema issue text never crosses a port
+// (ADR 0053).
 
-/** Replaces a `SchemaError` with `onInvalid(error)`; every other failure passes through unchanged. */
 export const mapSchemaError =
   <E2>(onInvalid: (error: Schema.SchemaError) => E2) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, Exclude<E, Schema.SchemaError> | E2, R> =>
@@ -17,7 +14,6 @@ export const mapSchemaError =
       R
     >
 
-/** Replaces the `NoSuchElementError` of `SqlSchema.findOne`/`findNonEmpty` with `onMissing()`; other failures pass through. */
 export const mapNoSuchElement =
   <E2>(onMissing: () => E2) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, Exclude<E, Cause.NoSuchElementError> | E2, R> =>
@@ -27,10 +23,7 @@ export const mapNoSuchElement =
       R
     >
 
-/**
- * A reusable decoder for a value that enters the store untyped (a command from the worker protocol, page options),
- * failing with `onInvalid()` instead of the schema issue. Build it once at module level.
- */
+/** Build it once at module level. */
 export const decodeInputWith =
   <E2>(onInvalid: (error: Schema.SchemaError) => E2) =>
   <S extends Schema.Constraint>(schema: S) => {

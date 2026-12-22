@@ -3,9 +3,7 @@ import type { CompareFormatFn } from '@watchtower/shared/schemas/compare'
 import { type ActiveCurrency, formatUsd } from '@/renderer/platform/lib/currency'
 import { formatCompact } from '@/renderer/platform/lib/models'
 
-/** Format a comparison value per the metric's format function (ADR 0008),
- * using the `fmtMetric` rules: `—` for null, USD for cost, whole percents,
- * two-decimal ratios, compact tokens, and comma integers for counts. */
+/** ADR 0008 */
 export function compareValue(value: number | null, fn: CompareFormatFn, currency: ActiveCurrency): string {
   if (value === null) return '—'
   switch (fn) {

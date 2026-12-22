@@ -4,9 +4,7 @@ import { type PricingCatalogue, resolveModelNameAlias } from '../../domain/prici
 import { inferProvider } from '../../domain/sessions/session-row.js'
 
 export type PrRow = {
-  /// Full PR URL (the aggregation key).
   url: string
-  /// Short display form, `owner/repo#123` for GitHub URLs, else the URL.
   label: string
   cost: number
   savingsUSD: number
@@ -14,29 +12,18 @@ export type PrRow = {
   calls: number
   firstStarted: string
   lastEnded: string
-  /// True when any contributing session used the legacy even-split fallback
-  /// (session-level prLinks but no surviving per-turn refs), so this row's share
-  /// is an approximation rather than genuine turn-level attribution.
+  // True when a contributing session had only session-level prLinks, so this share is an even
+  // split.
   approx: boolean
-  /// Short model names that processed this PR's attributed calls, ordered by
-  /// attributed cost descending, deduplicated.
   models: string[]
-  /// Per-model raw feeders for Alias-merged models (`models` holds the merged
-  /// identity). Present only when a merge happened — the lightweight
-  /// provenance affordance so a merge never hides where spend came from.
+  // Raw model ids per merged model; present only when an Alias merge happened.
   modelProvenance?: Record<string, string[]>
-  /// Attributed cost per task category (from the turns' classification), ordered
-  /// by cost descending. Omitted for legacy approx rows: with no turn-level
-  /// attribution there is no honest per-category split.
+  // Omitted for approx rows: without turn data there is no honest per-category split.
   categories?: Array<{ name: string; cost: number }>
 }
 
 const GITHUB_PR_RE = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/
-// Generic forge label: strip the host and the trailing
-// (pull|pulls|merge_requests|merge-requests|pull-requests)/<n> (GitLab keeps a
-// `/-` segment before merge_requests), then keep the last two path segments:
-// `acme/repo/pull/12` -> `acme/repo#12`, `group/sub/repo/-/merge_requests/42`
-// -> `sub/repo#42`. Falls back to the raw URL when nothing matches.
+// GitLab keeps a `/-` segment before merge_requests, and may nest groups.
 const GENERIC_PR_RE =
   /^https?:\/\/[^/]+\/(.+?)\/(?:-\/)?(?:pull|pulls|merge_requests|merge-requests|pull-requests)\/(\d+)(?:[/?#].*)?$/
 
@@ -52,10 +39,8 @@ export function shortenPrUrl(url: string): string {
   return url
 }
 
-/// One PR's slice of a session's spend. `models`/`categories` map a key (model
-/// name / task category) to the attributed cost carried under it. `provenance`
-/// maps a model key to the raw model ids folded into it via an Alias (empty
-/// when no merge happened), so a merged row never hides where spend came from.
+// `provenance` maps a model key to the raw ids an Alias folded into it; empty when no merge
+// happened.
 export type PrContribution = {
   cost: number
   calls: number
@@ -66,16 +51,12 @@ export type PrContribution = {
   provenance: Map<string, Set<string>>
 }
 
-/// A single session's PR-attributed spend: `perUrl` is the turn-level split
-/// across the PRs it referenced; `unattributed` is the spend that belongs to no
-/// specific PR (turns before the session's first PR reference).
+// `unattributed` is spend from turns before the session's first PR reference.
 export type SessionPrAttribution = {
   perUrl: Map<string, PrContribution>
   unattributed: { cost: number; calls: number; savingsUSD: number }
 }
 
-// Minimal structural shape a SessionSummary satisfies, so the state machine is
-// unit-testable without constructing a full session fixture.
 type AttributableSession = {
   turns: Array<{
     prRefs?: string[]
@@ -86,10 +67,8 @@ type AttributableSession = {
   totalCostUSD: number
   apiCalls: number
   totalSavingsUSD: number
-  /// The PR set carried into the in-range turn slice: the refs of the last turn
-  /// BEFORE the report's range start that referenced any PR. Seeds `current` so a
-  /// PR referenced before the range still owns its later, in-range, ref-less turns
-  /// (mirrors the branch carry-forward). Set by the parser; absent in unit tests.
+  // Refs of the last PR-referencing turn before the range start: that PR still owns later ref-less
+  // turns.
   prRefsAtRangeStart?: string[]
 }
 
@@ -106,9 +85,6 @@ function setFor(m: Map<string, Set<string>>, key: string): Set<string> {
   return set
 }
 
-/// Record an Alias merge for provenance: the raw model id folded into its
-/// resolved identity. No-op when the call was never merged, so unaliased
-/// contributions stay byte-identical to before.
 function addProvenance(m: Map<string, Set<string>>, resolved: string, raw: string | undefined): void {
   if (!raw || raw === resolved) return
   setFor(m, resolved).add(raw)
@@ -149,29 +125,15 @@ function ensureContribution(map: Map<string, PrContribution>, url: string): PrCo
   return e
 }
 
-// Split an integer `total` across `n` buckets as evenly as possible, giving the
-// first `total % n` buckets the extra unit (largest-remainder, deterministic by
-// bucket order). Keeps per-PR call counts integral so aggregated rows never
-// over- or under-count from independent per-row rounding (a 1-call, 2-PR turn
-// allocates [1, 0], not [0.5, 0.5] that would each round up to 1).
+// Largest-remainder split, so integer call counts still sum to `total`.
 export function allocateEven(total: number, n: number): number[] {
   const base = Math.floor(total / n)
   const extra = total - base * n
   return Array.from({ length: n }, (_, i) => base + (i < extra ? 1 : 0))
 }
 
-/// A subagent (sidechain) session's spend plus its non-self-linking descendants,
-/// pre-aggregated for folding into the PR its launching parent turn was working
-/// on. `models` keys are the (possibly alias-resolved) model names callers
-/// recorded (the row builder collapses them to short names, exactly like a
-/// turn's own calls); `provenance` maps those keys to the raw model ids folded
-/// into them via an Alias; `categories` are TaskCategory. All three sum to
-/// `cost` (derived from the same sessions), so folding never adds a
-/// rounding gap. `foldedSessions` counts the subtree (self plus folded
-/// descendants); `spawnAtMs` is the TOP child's first-activity epoch (the whole
-/// subtree resolves against the top parent through the top child's spawn);
-/// `firstTs`/`lastTs` are the subtree's real activity span, used for the PR row's
-/// date range when the parent has no in-range turns of its own.
+// A subagent subtree to fold into its launching turn's PR. `spawnAtMs` is the top child's first
+// activity; `firstTs`/`lastTs` span the whole subtree. The maps must sum to `cost`.
 export type ChildFold = {
   agentId: string
   cost: number
@@ -190,26 +152,15 @@ function parseMs(ts: string | undefined): number {
   return ts ? Date.parse(ts) : NaN
 }
 
-// A child "self-links" when it referenced its own PR: it then attributes
-// standalone (its own turn-level attribution is more precise) and is NEVER folded
-// into a parent, so its spend is counted exactly once. A child with no links is
-// folded only. This mutual exclusion is what prevents a double-charge.
+// A child with its own PR links attributes standalone and must never fold into a parent, or its
+// spend is counted twice.
 function selfLinks(session: { prLinks?: string[] }): boolean {
   return !!session.prLinks?.length
 }
 
-// A session id alone is NOT globally unique: imported or duplicated transcripts,
-// or two providers, can reuse one id, letting two parents claim one child and
-// corrupting the attribution map. Key parents (and a child's parent reference) by
-// provider + id so linkage stays one-to-one; the ambiguity skip in
-// resolveSubagentAttribution handles a genuine same-provider id collision.
-// Subagent linkage (parentSessionId / agentSpawnLinks / spawnPrSets) is Claude
-// only, and a fold ANCHOR has no in-range turns to infer a provider from, so a
-// linkage-bearing session is always attributed to 'claude'; this keeps a parent
-// and its child on the same key.
-// NUL delimiter for composite keys: it cannot appear in a provider name, project
-// name, or session id, so keys never collide (a plain space collides for a name
-// or id that contains a space).
+// Session ids are not unique across providers, so parents are keyed by provider + id. Subagent
+// linkage is Claude-only, and a fold anchor has no in-range turns to infer a provider from. NUL
+// separates keys because it cannot appear in a provider, project or session id.
 const KEY_SEP = String.fromCharCode(0)
 
 function linkageProvider(session: SessionSummary): string {
@@ -223,18 +174,11 @@ function providerParentKey(session: SessionSummary): string {
   return `${linkageProvider(session)}${KEY_SEP}${session.parentSessionId ?? ''}`
 }
 
-// Row-level distinct-session key: provider + project + sessionId, NUL-delimited so a
-// project name or session id containing a space never collides (undercounting
-// distinct sessions in a PR row).
 function rowSessionKey(session: SessionSummary): string {
   return `${linkageProvider(session)}${KEY_SEP}${session.project}${KEY_SEP}${session.sessionId}`
 }
 
-// Recursive canonical normalizer: sorts every OBJECT's keys so serialization is
-// order-independent, and preserves ARRAY order (the caller pre-sorts arrays whose
-// semantics are set-like). Emitting the normalized structure through JSON.stringify
-// (rather than delimiter concatenation) means no separator can collide across
-// distinct inputs.
+// Sorts object keys but keeps array order: callers pre-sort arrays that are sets.
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize)
   if (value && typeof value === 'object') {
@@ -249,20 +193,14 @@ function canonicalize(value: unknown): unknown {
 
 const sortedCopy = (a: readonly string[] | undefined): string[] => [...(a ?? [])].sort()
 
-// A record whose value arrays are SET-semantic (sorted), for spawnPrSets.
 function sortedRecord(rec: Record<string, string[]> | undefined): Record<string, string[]> {
   const out: Record<string, string[]> = {}
   for (const k of Object.keys(rec ?? {})) out[k] = sortedCopy(rec![k])
   return out
 }
 
-// Distinguishes two DIFFERENT records that happen to share a session id (duplicate
-// or imported data): identical copies produce the same fingerprint and fold once,
-// any difference marks the key ambiguous so it folds into NEITHER parent/subtree.
-// The fingerprint serializes the COMPLETE fold-determining state, canonically:
-// session-level linkage AND the per-turn sequence (timestamp, prRefs, cost, calls,
-// savings, per-model cost). Set-semantic fields (PR-ref lists, ambiguous ids,
-// spawnPrSets values) are sorted; the turn list keeps its order (sequence-semantic).
+// Tells identical copies of a session (fold once) from different records sharing an id (fold
+// neither). Set-like fields are sorted; turn order is significant.
 function sessionFingerprint(s: SessionSummary): string {
   return JSON.stringify(
     canonicalize({
@@ -293,17 +231,12 @@ function sessionFingerprint(s: SessionSummary): string {
   )
 }
 
-/// Provider-aware, fingerprint-qualified identity of a session: two sessions share
-/// it ONLY when they are the same provider+id AND a proven-identical record. Used to
-/// dedupe a fold anchor against a genuinely-identical surviving session without
-/// dropping a different-provider or different-record session that shares a raw id.
+// Same only for the same provider + id and an identical record, so a different record sharing the
+// raw id is not dropped.
 export function sessionIdentity(session: SessionSummary): string {
   return `${providerSessionKey(session)}${KEY_SEP}${sessionFingerprint(session)}`
 }
 
-/// Index every sidechain (subagent) session by the parent that spawned it, keyed
-/// by provider + `parentSessionId`. A child whose parent is absent from the scan
-/// is never looked up, so it stays a standalone orphan.
 export function buildSubagentIndex(sessions: SessionSummary[]): Map<string, SessionSummary[]> {
   const index = new Map<string, SessionSummary[]>()
   for (const session of sessions) {
@@ -316,12 +249,8 @@ export function buildSubagentIndex(sessions: SessionSummary[]): Map<string, Sess
   return index
 }
 
-// Aggregate a child session and its non-self-linking descendants, depth-first.
-// `claimed` is ONE set per parent resolution (shared across all direct children),
-// so a descendant reachable through two paths (duplicate/diamond ids) folds
-// exactly once and a parent-link cycle terminates. A self-linking descendant is
-// skipped: it attributes standalone. `spawnAtMs` stays the TOP child's, since the
-// whole subtree resolves against the top parent.
+// `claimed` must be shared by all direct children of a parent: it folds a descendant reachable by
+// two paths once and stops parent-link cycles. `spawnAtMs` stays the top child's.
 function buildChildFold(
   child: SessionSummary,
   index: Map<string, SessionSummary[]>,
@@ -356,8 +285,6 @@ function buildChildFold(
     foldedSessions: 1,
   }
   for (const gc of index.get(providerSessionKey(child)) ?? []) {
-    // Skip a descendant whose id is ambiguous (two conflicting records share it):
-    // fold neither, consistent with the parent-level rule.
     if (claimed.has(gc.sessionId) || selfLinks(gc) || ambiguous.has(providerSessionKey(gc))) continue
     const gcf = buildChildFold(gc, index, claimed, ambiguous)
     fold.cost += gcf.cost
@@ -373,33 +300,20 @@ function buildChildFold(
   return fold
 }
 
-/// A folded child resolved against its parent: to a PR set (`prSet` non-empty), to
-/// the parent's unattributed spend (`prSet` null, `unlinked` false), or unlinked
-/// (`unlinked` true, contributes NOTHING to by-PR, the orphan semantics).
+// `prSet: null` means the parent's unattributed spend; `unlinked` means it contributes nothing.
 export type ResolvedChild = { fold: ChildFold; prSet: string[] | null; unlinked: boolean }
 
 function turnStartTs(turn: { timestamp?: string; assistantCalls: Array<{ timestamp?: string }> }): string {
   return turn.assistantCalls[0]?.timestamp || turn.timestamp || ''
 }
 
-// Grace window for a child whose spawn pairing was AMBIGUOUS (the parent recorded
-// its agentId, so we KNOW it spawned this child, but the exact launching turn could
-// not be pinned) and whose first activity lands just after the parent's last turn.
-// The repo has no session-idle gap constant to reuse, so 30 minutes is used as a
-// conservative window: within it the child folds to the parent's last turn rather
-// than vanish; beyond it, it stays unlinked.
+// For a child the parent did spawn but whose launching turn is unknown: starting within this window
+// after the parent's last turn, it folds into that turn instead of vanishing.
 const AMBIGUOUS_SPAWN_GRACE_MS = 30 * 60 * 1000
 
-/// Resolve a fold to the PR its launching parent turn was working on, using the
-/// parent's UNFILTERED turn data so a date range cannot misattribute:
-///   1. spawn `tool_use` id to `parent.spawnPrSets` (built at assembly from the
-///      FULL turn list), so a spawn in a pre-range turn still yields the right PR;
-///      an empty set there means the spawn had no active PR, so unattributed.
-///   2. else the child's first-activity epoch bucketed into the parent's turn PR
-///      carry (seeded from `prRefsAtRangeStart`). Timestamps compare as epoch ms
-///      (mixed UTC offsets order correctly). Activity strictly AFTER the parent's
-///      last timestamp is unlinked (contributes nothing); before the first turn it
-///      carries the pre-range set (or unattributed).
+// Uses the parent's unfiltered turns so a date range cannot misattribute. An empty `spawnPrSets`
+// entry means the spawn had no active PR. Without a spawn id, first activity is matched to the
+// parent's turns by epoch ms, since timestamps mix UTC offsets.
 function resolveChild(parent: SessionSummary, fold: ChildFold): ResolvedChild {
   const spawnId = parent.agentSpawnLinks?.[fold.agentId]
   if (
@@ -414,17 +328,11 @@ function resolveChild(parent: SessionSummary, fold: ChildFold): ResolvedChild {
   if (Number.isNaN(ms)) return { fold, prSet: null, unlinked: true }
   const lastMs = parseMs(parent.lastTimestamp)
   if (!Number.isNaN(lastMs) && ms > lastMs) {
-    // After the parent's last turn: normally unlinked. But if the spawn pairing was
-    // AMBIGUOUS (we know it was spawned here, just not which turn) and the child
-    // started within the grace window, extend the fallback to the parent's LAST
-    // turn rather than lose it. A truly-absent pairing (no agentId at all) does not
-    // qualify: we cannot confirm this parent spawned it.
     const ambiguousPairing = !!parent.ambiguousSpawnAgentIds?.includes(fold.agentId)
     if (!(ambiguousPairing && ms - lastMs <= AMBIGUOUS_SPAWN_GRACE_MS)) {
       return { fold, prSet: null, unlinked: true }
     }
-    // Fall through: every turn has start <= lastMs <= ms, so the walk below carries
-    // `current` to the last turn's PR set.
+    // Falls through: the walk below ends on the last turn's PR set.
   }
   let current: string[] | null = parent.prRefsAtRangeStart?.length ? parent.prRefsAtRangeStart : null
   for (const turn of parent.turns) {
@@ -437,11 +345,7 @@ function resolveChild(parent: SessionSummary, fold: ChildFold): ResolvedChild {
   return { fold, prSet: current, unlinked: false }
 }
 
-/// Resolve every folded child to its parent's PR set, once. Keyed by the parent's
-/// provider + sessionId. Parents come from each project's `sessions` AND its
-/// `subagentAnchors` (PR-linked parents kept only for folding). When two DISTINCT
-/// parents share a key (true duplicate data), the child is folded into NEITHER
-/// (deterministic skip, stays standalone): correctness over coverage.
+// When two distinct parents share a key the child folds into neither (correctness over coverage).
 export type SubagentAttribution = Map<string, ResolvedChild[]>
 
 export function resolveSubagentAttribution(
@@ -449,12 +353,8 @@ export function resolveSubagentAttribution(
   anchors: SessionSummary[] = [],
 ): SubagentAttribution {
   const index = buildSubagentIndex(sessions)
-  // A provider+sessionId key is AMBIGUOUS when it is carried by more than one
-  // DISTINCT record (different fingerprint) across ALL candidate sessions and
-  // anchors, regardless of whether each has prLinks: a child pointing at that id
-  // cannot tell which record spawned it. Such a key folds into NEITHER parent and
-  // its subtree is skipped (correctness over coverage). Identical duplicates share
-  // a fingerprint, so they are not ambiguous and fold once.
+  // A key is ambiguous when distinct records carry it, with or without prLinks: a child cannot tell
+  // which one spawned it.
   const fpByKey = new Map<string, Set<string>>()
   const note = (s: SessionSummary): void => {
     const k = providerSessionKey(s)
@@ -471,14 +371,14 @@ export function resolveSubagentAttribution(
   const resolveParent = (parent: SessionSummary): void => {
     if (!parent.prLinks?.length) return
     const k = providerSessionKey(parent)
-    if (out.has(k)) return // already resolved for this key
+    if (out.has(k)) return
     if (ambiguous.has(k)) {
       out.set(k, [])
       return
-    } // ambiguous parent id: fold nothing
+    }
     const direct = index.get(k)
     if (!direct?.length) return
-    const claimed = new Set<string>() // one claimed set across all direct children
+    const claimed = new Set<string>()
     const resolved: ResolvedChild[] = []
     for (const child of direct) {
       if (claimed.has(child.sessionId) || selfLinks(child) || ambiguous.has(providerSessionKey(child))) continue
@@ -491,22 +391,9 @@ export function resolveSubagentAttribution(
   return out
 }
 
-/// Attribute a session's spend to the PRs it referenced, at TURN granularity.
-///
-/// Walk the turns in order carrying `current` = the PR set of the most recent
-/// turn that referenced any PR (seeded from `prRefsAtRangeStart` so a reference
-/// made before the report window still owns its in-range follow-up turns). Each
-/// turn's cost/savings are split evenly across a multi-PR set (a merge-sweep turn
-/// touching several PRs); calls are split by largest-remainder so they stay whole.
-/// Each contribution also records the models of its calls and the turn's task
-/// category, both weighted by the same split share. Turns before the first
-/// reference land in `unattributed` (genuine session overhead).
-///
-/// Legacy fallback: a session whose transcript already expired keeps its
-/// session-level `prLinks` but has NO per-turn `prRefs`. With no turn boundaries
-/// to attribute by, split the whole session evenly across its prLinks, mark every
-/// portion `approx`, and carry the session's model union (its calls still name
-/// their models) but NO category breakdown, since none can be honestly assigned.
+// Each turn belongs to the PRs most recently referenced, split evenly across them; turns before the
+// first reference are unattributed. A session with only session-level `prLinks` (expired
+// transcript) is split evenly and marked `approx`, without categories.
 export function attributeSessionPrSpend(session: AttributableSession): SessionPrAttribution {
   const perUrl = new Map<string, PrContribution>()
   const unattributed = { cost: 0, calls: 0, savingsUSD: 0 }
@@ -574,13 +461,8 @@ export function attributeSessionPrSpend(session: AttributableSession): SessionPr
   return { perUrl, unattributed }
 }
 
-/// PR-attribution totals. `attributedCost` is the sum of the per-PR rows;
-/// `unattributedCost` is pre-reference overhead not tied to any specific PR;
-/// `cost` = attributed + unattributed = the PR-linked spend INCLUDING folded
-/// subagent runs, so it exceeds the parents' own spend. `sessions` counts distinct
-/// PR-linked PARENT sessions ONLY (0-cost fold anchors are excluded); it is
-/// `subagentSessions` (folded subtrees: children plus descendants) that explains
-/// the extra spend.
+// `cost` = attributed + unattributed, including folded subagent runs, so it can exceed the parents'
+// own spend. `sessions` counts parent sessions only, without fold anchors.
 export type PrTotals = {
   cost: number
   sessions: number
@@ -590,12 +472,7 @@ export type PrTotals = {
 }
 export type PrAttribution = { rows: PrRow[]; totals: PrTotals }
 
-/// Spend by pull request, at turn granularity, with subagent runs folded into the
-/// PR each was working on. Computed in ONE pass so `aggregateByPr` (rows) and
-/// `prLinkedTotals` (totals) never disagree; the payload builder should call this
-/// once and read both. Rows carry ATTRIBUTED cost/calls and ARE summable; `approx`
-/// marks legacy even-split rows; `models`/`categories` are the attributed
-/// breakdowns. Sorted by cost, descending.
+// Rows and totals come from one pass so they cannot disagree.
 export function buildPrAttribution(
   sessions: SessionSummary[],
   anchors: SessionSummary[],
@@ -625,11 +502,7 @@ export function buildPrAttribution(
   let parentSessions = 0
   let subagentSessions = 0
 
-  // Add one contribution (a parent turn's share, or a folded child's share) to a
-  // PR row. `sessionKey` is the contributing PARENT's identity, so a folded child
-  // does not inflate the row's distinct-session count beyond its parent. Empty
-  // timestamps (a 0-turn anchor) never widen the span; folded children pass their
-  // OWN activity span, which is what dates an anchor-only row.
+  // `sessionKey` is the parent's, so a folded child does not raise the row's session count.
   const addTo = (
     url: string,
     sessionKey: string,
@@ -673,10 +546,8 @@ export function buildPrAttribution(
     byUrl.set(url, row)
   }
 
-  // Fold one parent's resolved children into rows + totals, ONCE per parent key: two
-  // duplicate parent sessions share a provider+sessionId key and the SAME resolved
-  // children, so folding for each would double-count. An unlinked child contributes
-  // nothing; a child with no active PR goes to unattributed (no row).
+  // Once per key: duplicate parent sessions share the same resolved children and would
+  // double-count.
   const foldedKeys = new Set<string>()
   const foldChildren = (parent: SessionSummary): void => {
     const key = providerSessionKey(parent)
@@ -740,8 +611,7 @@ export function buildPrAttribution(
     unattributedCost += unattributed.cost
     foldChildren(session)
   }
-  // Anchor parents: fold their children only. NOT counted in `sessions`, and no
-  // own spend (they have no in-range turns).
+  // Anchors have no in-range turns: they fold children but do not count as sessions.
   for (const anchor of anchors) {
     if (!anchor.prLinks?.length) continue
     foldChildren(anchor)
@@ -749,14 +619,7 @@ export function buildPrAttribution(
 
   const rows = [...byUrl.entries()]
     .map(([url, r]) => {
-      // Collapse raw model names to short display names, summing costs that map
-      // to the same short name, then order by attributed cost (name asc breaks
-      // ties for a stable order). Keep every real model: `<synthetic>` is an
-      // internal accounting bucket, not a model a person chose or can act on.
-      // The desktop renders the rest as wrapping chips, so an opaque "+N" never
-      // hides which model did the work. Alias merges ride along as provenance
-      // keyed by the same short name, so a repriced row still names its raw
-      // feeders (the Models/Overview/Spend sections expose the same mapping).
+      // `<synthetic>` is an internal accounting bucket, not a model the user chose.
       const shortCosts = new Map<string, number>()
       const shortProvenance = new Map<string, Set<string>>()
       for (const [raw, mc] of r.models) {
@@ -780,11 +643,7 @@ export function buildPrAttribution(
         name: CATEGORY_LABELS[cat as TaskCategory] ?? cat,
         cost,
       }))
-      // Mixed row: live per-turn categories exist AND part of the row came from a
-      // legacy even-split (no turn data). Add a synthetic line for the legacy
-      // share so the expansion reconciles with the row cost instead of silently
-      // dropping it. A legacy-only row keeps no categories (it surfaces as "no
-      // per-turn detail"), so there is nothing to reconcile there.
+      // Makes the categories of a part-legacy row add up to its cost.
       if (categories.length > 0 && r.legacyCost > 0) {
         categories.push({ name: 'Legacy estimate (no per-turn detail)', cost: r.legacyCost })
       }

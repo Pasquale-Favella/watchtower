@@ -35,10 +35,7 @@ interface ActiveMark {
   readonly anchor: HTMLSpanElement | null
 }
 
-/**
- * A rail of one mark per user message on the left edge of the timeline. Marks light up while their turn is on
- * screen, hovering previews the exchange, and clicking or the arrow keys jump to the message.
- */
+/** One mark per user message. */
 export function TimelineMinimap({
   items,
   list,
@@ -173,8 +170,8 @@ export function TimelineMinimap({
                 'bottom-full mb-1.5',
                 interactive ? 'pointer-events-auto' : 'pointer-events-none',
               )}
-              // Steps fire on press: immediate, and never lost when the transcript under the overlay re-targets the
-              // pointer before release. Keyboard activation still arrives as a click without pointer detail.
+              // Steps fire on press, so they are not lost when the transcript under the overlay re-targets the pointer
+              // before release. Keyboard activation still arrives as a click without pointer detail.
               onPointerDown={event => {
                 if (event.button !== 0 || event.pointerType === 'touch') return
                 event.preventDefault()

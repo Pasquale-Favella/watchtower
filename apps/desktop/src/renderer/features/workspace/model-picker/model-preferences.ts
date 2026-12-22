@@ -3,19 +3,19 @@ import type { HarnessCustomModel } from '@watchtower/shared/schemas/harness-sett
 import type { CatalogView, ModelChoice } from './catalog.js'
 import type { HarnessModelPreferences } from './harness-preferences-hooks.js'
 
-/** What the picker applies on top of the live catalog (Settings > Providers, ADR 0048). */
+/** From Settings > Providers (ADR 0048). */
 export type ModelListPreferences = Pick<HarnessModelPreferences, 'hidden' | 'favorites' | 'order' | 'customModels'>
 
 export interface PreferredModels {
-  /** Visible models: hidden ones dropped, then ordered by the user's order and discovery order. */
+  /** Hidden ones dropped; the user's order first, then discovery order. */
   readonly models: readonly ModelChoice[]
-  /** The favourite subset of `models`, in the same order. */
+  /** A subset of `models`, in the same order. */
   readonly favorites: readonly ModelChoice[]
 }
 
 /**
- * Live models plus the user's custom slugs. Live discovery stays authoritative: a custom slug the agent already
- * lists is not repeated. A custom model is labelled by its name (or slug) and claims no capabilities.
+ * Live discovery stays authoritative: a custom slug the agent already lists is not repeated. A custom model claims no
+ * capabilities.
  */
 export function selectableModels(
   live: readonly ModelChoice[],
@@ -37,9 +37,8 @@ export function selectableModels(
 }
 
 /**
- * Drops hidden models (a custom model is never hidden), orders the rest (the user's order first, then discovery
- * order) and marks favourites. A hidden model stays when it is `keepVisibleId`, the current selection, so an
- * existing choice never silently disappears. It is flagged `isHidden`.
+ * A custom model is never hidden. A hidden one stays, flagged `isHidden`, while it is `keepVisibleId`, so an existing
+ * choice never silently disappears.
  */
 export function applyModelPreferences(input: {
   readonly models: readonly ModelChoice[]
@@ -74,7 +73,7 @@ export function applyModelPreferences(input: {
   return { models, favorites: models.filter(model => model.isFavorite === true) }
 }
 
-/** Stable partition: favourites first, everything else after, each group keeping its order. */
+/** Each group keeps its order. */
 export function groupFavoritesFirst<Row extends { readonly isFavorite?: boolean | undefined }>(
   rows: readonly Row[],
 ): Row[] {
@@ -82,9 +81,8 @@ export function groupFavoritesFirst<Row extends { readonly isFavorite?: boolean 
 }
 
 /**
- * The catalog a selection is validated against: live models plus custom ones, with hidden models still valid so a
- * Conversation that chose one is not reset. A session catalog that listed nothing stays unknown, since custom
- * slugs alone must not make it look exhaustive.
+ * For validating a selection: hidden models stay valid, so a Conversation that chose one is not reset. A session
+ * catalog that listed nothing stays unknown, because custom slugs must not make it look exhaustive.
  */
 export function withCustomModels(view: CatalogView, customModels: readonly HarnessCustomModel[]): CatalogView {
   if (customModels.length === 0) return view
@@ -95,7 +93,7 @@ export function withCustomModels(view: CatalogView, customModels: readonly Harne
   return view
 }
 
-/** The catalog the model list shows: custom models merged, hidden ones removed, ordered, favourites marked. */
+/** For the model list: hidden models removed, ordered, favourites marked. */
 export function withModelPreferences(
   view: CatalogView,
   preferences: ModelListPreferences,
@@ -110,7 +108,7 @@ export function withModelPreferences(
   return view.kind === 'listed' ? { kind: 'listed', models } : { kind: 'session', models }
 }
 
-/** The preference lists `set-model-preferences` carries after starring or un-starring one model. */
+/** Returns the whole lists, as `set-model-preferences` replaces them. */
 export function toggleFavoriteModel(
   preferences: Pick<ModelListPreferences, 'hidden' | 'favorites' | 'order'>,
   slug: string,

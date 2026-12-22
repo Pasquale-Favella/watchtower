@@ -13,7 +13,6 @@ import {
 import type { DbWorkerData } from '../src/workers/protocol.js'
 import type { DbWorkerCall, DbWorkerTag } from '../src/workers/rpc-operations.js'
 
-/** Typed calls the supervisor tests send. */
 export const overviewCall = (period: OverviewPeriod | OverviewScope = 'today'): DbWorkerCall<'overview:query'> => ({
   tag: 'overview:query',
   payload: { scope: typeof period === 'string' ? { period } : period },
@@ -121,7 +120,6 @@ class ControlledTransportImpl implements ControlledTransport {
   readonly request = (request: DbWorkerCall): Effect.Effect<unknown, unknown> =>
     Effect.tryPromise({ try: () => this.send(request), catch: cause => cause })
 
-  /** Open once the boot handshake resolves; the scope closes the transport. */
   readonly open: Effect.Effect<DbWorkerTransport, Error, Scope.Scope> = Effect.addFinalizer(() =>
     Effect.promise(() => this.close()),
   ).pipe(
@@ -222,7 +220,6 @@ function controlledParts(
   return { workers, transports, init, spawnWorker, makeTransport }
 }
 
-/** A client that owns its lifetime until `shutdown`, on the live Clock. */
 export function makeControlledDbWorker(
   responder?: Responder,
   onWorker?: (worker: ControlledWorker, transport: ControlledTransport) => void,
@@ -232,7 +229,7 @@ export function makeControlledDbWorker(
   return { client, workers, transports }
 }
 
-/** A client owned by the current scope; its supervisor runs on the caller's Clock (TestClock under `it.effect`). */
+/** The supervisor runs on the caller's Clock (TestClock under `it.effect`). */
 export const makeScopedControlledDbWorker = (
   responder?: Responder,
   onWorker?: (worker: ControlledWorker, transport: ControlledTransport) => void,

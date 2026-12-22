@@ -11,15 +11,7 @@ import * as Schema from 'effect/Schema'
 
 import { isClaudeOrchestratorTool, orchestrationReference } from '../../orchestration.js'
 
-/**
- * Protocol translation for the Claude Agent SDK driver: pure mappings from SDK messages, tool calls and permission
- * prompts to driver events, request cards and tool metadata. `translateClaudeMessage` folds one SDK message into the
- * translation state and returns what the driver must do; the SDK query, its input queue, run channels and pending
- * requests stay in driver.ts.
- */
-
 const MAX_TOOL_TEXT_BYTES = 8192
-/** Tool input and output text is bounded to this many bytes before it is chunked into events. */
 export const MAX_TOOL_CONTENT_BYTES = 128 * 1024
 const TOOL_TEXT_CHUNK_SIZE = 1000
 
@@ -224,9 +216,8 @@ export const questionRequest = (
 }
 
 /**
- * Approval choices as the Claude Code client presents them: Approve and Decline primary, the session-wide
- * grant and Cancel behind the extra-options menu. Claude withholds a standing grant for some requests
- * (`suppressAlwaysAllowRule`), and then the only choices are Approve and Decline.
+ * Claude withholds a standing grant for some requests (`suppressAlwaysAllowRule`); then only Approve and Decline
+ * are offered.
  */
 export const makeAskRequest = (
   toolName: string,
@@ -296,23 +287,17 @@ interface StreamedTool {
   readonly truncated: boolean
 }
 
-/** What the translator remembers between SDK messages. Replaced, never mutated, by `translateClaudeMessage`. */
+/** Replaced, never mutated, by `translateClaudeMessage`. */
 export interface ClaudeTranslationState {
-  /** The run the SDK is working on: set when the SDK pulls or echoes its prompt, cleared when its turn ends. */
+  /** Set when the SDK pulls or echoes its prompt, cleared when its turn ends. */
   readonly currentRunId: AgentRunId | undefined
-  /** Runs that already reported `turnStarted`. */
   readonly startedRunIds: ReadonlySet<AgentRunId>
-  /** Open tool calls and the run that owns each. */
   readonly activeTools: ReadonlyMap<string, AgentRunId>
-  /** Open tool calls to the orchestration endpoint, whose result carries a delegation reference. */
   readonly orchestrationToolIds: ReadonlySet<string>
-  /** Subagents started under each tool call. */
   readonly delegateChildrenByTool: ReadonlyMap<string, ReadonlyMap<string, DelegateChild>>
-  /** Running subagent tasks, by SDK task id. */
   readonly delegateTasks: ReadonlyMap<string, { readonly runId: AgentRunId; readonly toolCallId: string }>
-  /** Tool calls whose input is streaming, by content block index. */
+  /** Keyed by content block index. */
   readonly streamedTools: ReadonlyMap<number, StreamedTool>
-  /** The streamed assistant message, so deltas get a stable item id. */
   readonly streamMessageId: string | undefined
 }
 
@@ -327,25 +312,21 @@ export const initialClaudeTranslationState: ClaudeTranslationState = {
   streamMessageId: undefined,
 }
 
-/** Session facts the translator reads; it never changes them. */
 export interface ClaudeMessageContext {
   readonly nativeSessionId: string
-  /** The session passed its own API key, so the SDK must report that key as its credential. */
+  /** The SDK must then report that key as its credential. */
   readonly usesOwnApiKey: boolean
-  /** The run whose streamed prompt has this uuid, while the driver waits for the SDK to echo it. */
   readonly runForUserMessage: (uuid: string) => AgentRunId | undefined
 }
 
-/** What the driver does for one SDK message, in order. */
 export type ClaudeMessageOutput =
-  /** Offer the event to the run's channel; no run means the event has no owner and is dropped. */
+  /** No run means the event has no owner and is dropped. */
   | { readonly _tag: 'Emit'; readonly runId: AgentRunId | undefined; readonly event: AgentDriverEvent }
-  /** The SDK echoed the run's prompt: confirm acceptance and forget the uuid. */
   | { readonly _tag: 'Accepted'; readonly runId: AgentRunId; readonly userMessageUuid: string }
-  /** The run's turn ended (its terminal event was emitted): settle acceptance, requests and the channel. */
+  /** Follows the run's terminal event. */
   | { readonly _tag: 'TurnEnded'; readonly runId: AgentRunId }
 
-/** A message that ends the session: another native session's message, or a credential the session did not pass. */
+/** Each ends the session: a message from another native session, or a credential the session did not pass. */
 export type ClaudeMessageFailure = 'session-mismatch' | 'authentication-required'
 
 export interface ClaudeMessageTranslation {
@@ -360,7 +341,6 @@ const sdkMessageSessionId = (message: SDKMessage): string | undefined =>
 const isOurApiKeyAuth = (message: SDKMessage): boolean =>
   message.type === 'system' && message.subtype === 'init' && message.apiKeySource === 'ANTHROPIC_API_KEY'
 
-/** Tool text bounded and split into `toolUpdated` chunks. */
 function toolTextEvents(
   toolCallId: string,
   field: 'input' | 'output',
@@ -381,7 +361,6 @@ function toolTextEvents(
   return events
 }
 
-/** The full tool input as chunks, and the plan when the tool is TodoWrite. */
 function toolInputEvents(toolCallId: string, name: string, input: unknown): AgentDriverEvent[] {
   const events: AgentDriverEvent[] = []
   const encoded = encodeToolInput(input, MAX_TOOL_CONTENT_BYTES)
@@ -407,7 +386,6 @@ function toolInputEvents(toolCallId: string, name: string, input: unknown): Agen
   return events
 }
 
-/** Working copy of the state for one message; the caller sees only the finished value. */
 interface Draft {
   currentRunId: AgentRunId | undefined
   startedRunIds: Set<AgentRunId>
@@ -432,10 +410,7 @@ const draftOf = (state: ClaudeTranslationState): Draft => ({
   streamMessageId: state.streamMessageId,
 })
 
-/**
- * Folds one SDK message into the translation state. Returns the next state and the driver's work in order, or a
- * failure that ends the session (then no output applies).
- */
+/** On a failure the session ends and no output applies. */
 export function translateClaudeMessage(
   state: ClaudeTranslationState,
   message: SDKMessage,
@@ -704,24 +679,22 @@ export function translateClaudeMessage(
   return finish()
 }
 
-/** The held `canUseTool` call a decision answers. */
 export interface ClaudeToolRequest {
   readonly toolName: string
   readonly toolInput: Record<string, unknown>
   readonly toolUseID: string
   readonly suggestions?: ReadonlyArray<PermissionUpdate>
-  /** Set when the tool is AskUserQuestion and its input decoded. */
   readonly questions?: ParsedAskUserQuestion
 }
 
-/** The answer when the request could not reach the user or the run ended under it. Never an approval. */
+/** Never an approval. */
 export const undeliveredPermissionResult: PermissionResult = {
   behavior: 'deny',
   message: 'The request could not be delivered to the user. Do not retry without explicit approval.',
   interrupt: true,
 }
 
-/** The native `canUseTool` answer for the user's decision. Anything that does not fit the request is a denial. */
+/** Anything that does not fit the request is a denial. */
 export function permissionResultFor(request: ClaudeToolRequest, decision: AgentRequestDecision): PermissionResult {
   const { toolName, toolInput, toolUseID } = request
   if (decision.kind === 'approve') {

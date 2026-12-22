@@ -3,10 +3,7 @@ import { type Dispatch, type RefObject, useEffect, useLayoutEffect } from 'react
 
 import { SCROLL_PILL_SHOW_DELAY_MS, type TimelineFollowEvent, type TimelineFollowState } from './follow-state.js'
 
-/**
- * Mirrors the list's own end and follow flags into the follow reducer. The reading position is saved when the
- * subscription ends.
- */
+/** The reading position is saved when the subscription ends. */
 export function useTimelineFollowSubscription(
   listRef: RefObject<LegendListRef | null>,
   dispatch: Dispatch<TimelineFollowEvent>,
@@ -30,7 +27,7 @@ export function useTimelineFollowSubscription(
   }, [listRef, dispatch, rememberPosition])
 }
 
-/** The scroll-to-end pill appears only after it has been pending for a moment, so a brief scroll does not flash it. */
+/** Delayed so a brief scroll does not flash the pill. */
 export function useScrollPillDelay(pill: TimelineFollowState['pill'], dispatch: Dispatch<TimelineFollowEvent>): void {
   useEffect(() => {
     if (pill !== 'pending') return
@@ -39,7 +36,6 @@ export function useScrollPillDelay(pill: TimelineFollowState['pill'], dispatch: 
   }, [pill, dispatch])
 }
 
-/** Runs the callback after every commit in which its identity changed, before the browser paints. */
 export function useRunOnLayout(callback: () => void): void {
   useLayoutEffect(callback, [callback])
 }

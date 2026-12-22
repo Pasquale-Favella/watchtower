@@ -38,9 +38,8 @@ type WorkerContext = Pick<DbWorkerContext, 'dispatchEffect' | 'close'>
 type FatalHandler = (error: WorkerRpcError) => void
 
 export interface DbWorkerRpcServerOptions {
-  /** Construct the existing worker context/runtime and wire its broadcasts here. */
   readonly createContext: (emit: DbWorkerEmit) => Promise<WorkerContext>
-  /** Notify the existing supervisor that this worker generation is no longer usable. */
+  /** This worker generation is no longer usable. */
   readonly onFatal: FatalHandler
 }
 
@@ -114,7 +113,7 @@ class WorkerRpcServerStateImpl implements WorkerRpcServerStateService {
       catch: error => (error instanceof WorkerRpcError ? error : this.operationError(error, failureCode)),
     }).pipe(
       Effect.flatMap(context =>
-        // A tag and its payload come from the same generated handler signature.
+        // The tag and its payload come from the same generated handler signature.
         context.dispatchEffect({ tag, payload } as DbWorkerCall).pipe(
           Effect.map(value => {
             if (tag === 'worker:shutdown') this.contextClosePromise ??= Promise.resolve()
@@ -271,7 +270,6 @@ class WorkerRpcServerStateImpl implements WorkerRpcServerStateService {
   }
 }
 
-/** Build one typed RPC handler layer over the worker's existing context. */
 export function dbWorkerRpcServerLayer(options: DbWorkerRpcServerOptions) {
   const stateLayer = Layer.effect(
     WorkerRpcServerState,
@@ -288,8 +286,6 @@ export function dbWorkerRpcServerLayer(options: DbWorkerRpcServerOptions) {
   const command = <Tag extends DbWorkerTag>(tag: Tag, payload: DbWorkerPayload<Tag>) =>
     Effect.flatMap(WorkerRpcServerState, state => state.dispatch(tag, payload, 'command-failed'))
 
-  // One handler layer per service group; each `toLayer` record must name
-  // every RPC of its group, and the merged layer serves WorkerRpcGroup.
   const lifecycle = WorkerLifecycleRpcs.toLayer({
     'worker:ready': () => Effect.flatMap(WorkerRpcServerState, state => state.ready()),
     'worker:shutdown': payload => command('worker:shutdown', payload),

@@ -8,8 +8,9 @@ import {
   MAX_AGENT_CATALOG_CHOICES,
 } from './execution.js'
 
-/** Renderer-safe description of a detected Harness Connection.
- * Launch commands, arguments, environment and credential references are intentionally absent.
+/**
+ * Renderer-safe: launch commands, arguments, environment and credential references are left out on
+ * purpose.
  */
 export const workspaceConnectionSchema = Schema.Struct({
   connectionId: Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(128)),
@@ -42,8 +43,10 @@ const choiceFactsSchema = Schema.Struct({
   items: Schema.Array(agentModelChoiceSchema).check(Schema.isMaxLength(MAX_AGENT_CATALOG_CHOICES)),
 })
 
-/** Connection inspection does not open a native session for a Run. A driver may probe its catalogs with a
- *  disposable one; choices it cannot list stay session-scoped. */
+/**
+ * Never opens a native session for a Run. A driver may probe with a disposable one; choices it
+ * cannot list stay session-scoped.
+ */
 export const workspaceConnectionInspectionSchema = Schema.Struct({
   connectionId: workspaceConnectionSchema.fields.connectionId,
   driverId: workspaceConnectionSchema.fields.driverId,
@@ -51,13 +54,12 @@ export const workspaceConnectionInspectionSchema = Schema.Struct({
     state: Schema.Literals(['initialized', 'not-established']),
     version: Schema.optional(Schema.String),
   }),
-  /** Sign-in as the agent reported it. Most agents cannot report one, so it stays unknown. */
+  /** `unknown` for most agents, which cannot report a sign-in. */
   authentication: Schema.Literals(['unknown', 'authenticated', 'unauthenticated']),
-  /** The signed-in account, such as "Claude Max Subscription" and its email, when the agent reports one. */
   account: Schema.optional(agentAccountSchema),
-  /** Why the agent needs attention, phrased for the user (for example how to sign in). */
+  /** Phrased for the user, such as how to sign in. */
   statusMessage: Schema.optional(Schema.String.check(Schema.isMaxLength(512))),
-  /** Access modes the connection can enforce natively. Absent means only approval-required is known. */
+  /** Modes enforced natively; absent means only approval-required is known. */
   accessModes: Schema.optional(Schema.Array(agentAccessModeSchema)),
   capabilities: Schema.Struct({
     openSession: capabilitySchema,

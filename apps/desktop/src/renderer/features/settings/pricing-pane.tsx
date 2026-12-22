@@ -22,11 +22,7 @@ import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-forma
 
 const SKELETON_ROW_IDS = ['row-1', 'row-2', 'row-3', 'row-4'] as const
 
-/** Settings › Pricing: full CRUD against the store's price-override config
- * table — set/update an override or add a new model, and remove one to revert
- * its stored calls to the pipeline-computed cost. Rates are USD per 1M tokens.
- * The model is picked with the shared model combobox — existing overrides,
- * aliased targets, and usage models not priced yet. */
+/** Rates are USD per 1M tokens. Removing an override reverts its stored calls to the computed cost. */
 export function PricingPane() {
   const {
     overrides: overrideQuery,
@@ -38,8 +34,6 @@ export function PricingPane() {
     unpriced,
   } = useOverridePricingStore()
   const { currency } = useCurrencyFormatter()
-  // The usage models with no price yet — the same query-derived split the
-  // aliases pane uses, so a not-yet-priced model can be priced directly.
   const overrides = remoteData(overrideQuery)
   const aliases = remoteData(aliasQuery)
   const [model, setModel] = useState('')
@@ -47,9 +41,6 @@ export function PricingPane() {
   const [output, setOutput] = useState('')
   const [error, setError] = useState<string | null>(null)
 
-  // Picker candidates: existing overrides with their rates, every aliased
-  // target, and the query-derived usage models not priced yet — deduped so
-  // each model appears once (first group wins).
   const modelGroups = useMemo<ModelPickerGroup[]>(
     () =>
       dedupeGroups([

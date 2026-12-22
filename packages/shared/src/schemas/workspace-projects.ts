@@ -16,15 +16,14 @@ const workspaceProjectTargetFields = {
   path: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(32_768), Schema.isPattern(/^[^\0]+$/)),
 }
 
-/** Registers an absolute folder path as a Project without initializing Git.
- * `createIfMissing` creates a missing folder (recursively) before registering it. */
+/** Does not initialize Git. `createIfMissing` creates the folder recursively. */
 export const registerWorkspaceProjectSchema = Schema.Struct({
   ...workspaceProjectTargetFields,
   createIfMissing: Schema.optional(Schema.Boolean),
 })
 export type RegisterWorkspaceProject = Schema.Schema.Type<typeof registerWorkspaceProjectSchema>
 
-/** For a missing folder, defer creation and canonicalization until the store has checked the command receipt. */
+/** Creates a missing folder only after the store has checked the command receipt. */
 export type RegisterProjectWithPreparation = RegisterProjectCommand & {
   readonly prepareDirectory?: Effect.Effect<string, WorkspaceStoreError>
 }
@@ -37,7 +36,7 @@ export type WorkspaceProjectRegistration = Schema.Schema.Type<typeof workspacePr
 
 export const WORKSPACE_DIRECTORY_BROWSE_LIMIT = 500
 
-/** Absolute or `~`-anchored directory path; the listing covers its immediate subfolders. */
+/** Absolute or `~`-anchored; the listing covers its immediate subfolders. */
 export const browseWorkspaceDirectoriesSchema = Schema.Struct({
   directoryPath: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096), Schema.isPattern(/^[^\0]+$/)),
 })
@@ -45,7 +44,7 @@ export type BrowseWorkspaceDirectories = Schema.Schema.Type<typeof browseWorkspa
 
 export const workspaceDirectoryListingSchema = Schema.Struct({
   parentPath: Schema.String,
-  /** False when the browsed directory is missing or unreadable. */
+  /** False when the directory is missing or unreadable. */
   exists: Schema.Boolean,
   isRepository: Schema.Boolean,
   entries: Schema.Array(
@@ -54,12 +53,12 @@ export const workspaceDirectoryListingSchema = Schema.Struct({
 })
 export type WorkspaceDirectoryListing = Schema.Schema.Type<typeof workspaceDirectoryListingSchema>
 
-/** `owner/name` on GitHub; the shape is also what keeps it from reading as a CLI option. */
+/** `owner/name`; the pattern also keeps it from reading as a CLI option. */
 export const githubRepositorySchema = Schema.String.check(
   Schema.isMaxLength(201),
   Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/),
 )
-/** Any Git remote except option-shaped input; transports Git disables stay disabled. */
+/** Rejects input shaped like an option. */
 export const gitRemoteUrlSchema = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isMinLength(1),
@@ -75,7 +74,7 @@ export type ProjectRemoteSource = Schema.Schema.Type<typeof projectRemoteSourceS
 export const projectPublishTargetSchema = Schema.Literals(['none', 'github-private'])
 export type ProjectPublishTarget = Schema.Schema.Type<typeof projectPublishTargetSchema>
 
-/** Creates the folder when missing and initializes Git when absent; an existing checkout is only registered. */
+/** Creates the folder and initializes Git when needed; an existing checkout is only registered. */
 export const createWorkspaceProjectSchema = Schema.Struct({
   ...workspaceProjectTargetFields,
   publish: projectPublishTargetSchema,
@@ -112,7 +111,10 @@ export const projectSetupErrorCodeSchema = Schema.Literals([
 ])
 export type ProjectSetupErrorCode = Schema.Schema.Type<typeof projectSetupErrorCodeSchema>
 
-/** Fixed per code: Git and gh output can carry credentials or local paths, so it never crosses the boundary. */
+/**
+ * Fixed texts: Git and gh output can carry credentials or local paths and must never cross the
+ * boundary.
+ */
 export const PROJECT_SETUP_MESSAGES = {
   'target-not-empty': 'The destination folder is not empty.',
   'git-unavailable': "Git isn't installed on this machine. Install Git to create a project.",

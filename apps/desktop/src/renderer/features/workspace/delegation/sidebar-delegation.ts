@@ -5,7 +5,7 @@ import type { MascotMood } from '@/renderer/components/mascot/WatchtowerMascot.j
 
 export type TaskSectionId = 'attention' | 'working' | TaskStatus
 
-/** The mascot moods a sidebar row can act out; quiet lifecycle rows keep a plain status dot instead. */
+/** Quiet lifecycle rows keep a plain status dot instead. */
 export type SidebarTaskMood = Extract<
   MascotMood,
   'queued' | 'starting' | 'working' | 'stopping' | 'approval' | 'question' | 'alert' | 'delegating'
@@ -69,7 +69,7 @@ export function sidebarTaskPresentation(task: {
   return ownTaskSignal(runtime) ?? ((children?.active ?? 0) > 0 ? working('Working', 'delegating') : lifecycle)
 }
 
-/** The mascot mood for a sidebar row, or null when the row is quiet and shows its lifecycle dot. */
+/** Null when the row is quiet and shows its lifecycle dot. */
 export function sidebarTaskMood(task: {
   readonly status: TaskStatus
   readonly runtime: WorkspaceTaskRuntimeSummary

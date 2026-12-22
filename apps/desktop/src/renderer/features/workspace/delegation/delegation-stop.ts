@@ -3,10 +3,7 @@ export interface StopDelegationCommand {
   readonly delegationId: string
 }
 
-/**
- * One stop request per click. A Delegated Task that already has a stop in flight ignores further clicks,
- * so a double click cannot send two cancel commands.
- */
+/** A double click must not send two cancel commands. */
 export class DelegationStopGuard {
   private readonly inFlight = new Set<string>()
 

@@ -25,8 +25,7 @@ import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** Row-level pricing management: retarget/remove an alias per raw source,
- * edit/remove the Price override on the effective model. */
+/** An alias belongs to a raw source, an override to the effective model. */
 export interface PricingRowActions {
   onEditAlias: (source: { provider: string; model: string }, currentTarget: string) => void
   onRemoveAlias: (sourceModel: string) => void

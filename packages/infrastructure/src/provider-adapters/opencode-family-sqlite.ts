@@ -28,54 +28,24 @@ import {
 } from './session-message.js'
 import type { ParsedProviderCall, ProviderScanContext, SessionParser, SessionSource } from './types.js'
 
-// ─────────────────────────────────────────────────────────────────────────────
-// THIS IS NOT A GENERIC SQLITE READER.
-//
-// It reads the OpenCode-FAMILY SQLite schema: the one tool wrote, plus the
-// forks that write the same tables — `tokens_input` / `tokens_output` /
-// `tokens_cache_read` / `tokens_cache_write` / `cost` / `model_id` /
-// `parent_id`, and `CAST(data AS BLOB)` for every text column. A tool whose
-// SQLite layout differs in any of those is NOT served by this file, whatever
-// its filename suggests.
-//
-// Which schema GENERATION a tool is read as is a per-provider policy, declared
-// in that tool's own file through `SqliteProviderConfig.generations` — never
-// decided here. A provider opts into a generation by naming it; this module
-// only knows how to read the generations the family has published and how to
-// pick, per DB and per session, among the ones a provider declared. That is
-// the isolation ADR 0006 asks for: a change made for OpenCode cannot alter
-// what kilo-code reads, because kilo-code names no OpenCode-2.x table.
-//
-// ── STRUCTURAL PROPERTY: NO SQL HERE IS BUILT BY INTERPOLATION. ────────────
-// Every statement that names a table is a LITERAL inside a `SqliteGeneration`
-// method. The mechanism below never concatenates a name off a descriptor into
-// a statement: it only calls a method, or runs a statement a method returned.
-// A reader verifies the property by reading this file — there is no `${` inside
-// any `SELECT`.
-//
-// It is a structural property, not a promise, because `SqliteGeneration` is
-// exported: a descriptor's table names are reachable from any provider file, so
-// a future provider could build one out of config and put anything in those
-// fields. Owning the statements is what makes such a string inert here instead
-// of merely improbable. `tests/sqlite-generation-policy.test.ts` pins it.
-// ─────────────────────────────────────────────────────────────────────────────
+// Reads only the OpenCode family's schema: the tool itself and forks that write the same tables. Each provider
+// declares which schema generations it may be read as, so OpenCode's migrations cannot affect a fork (ADR 0006).
+// Statements that name a table are literals inside a generation and never interpolated: descriptors are exported,
+// so a table name could come from anywhere.
 
 type MessageRow = {
   session_id: string
   id: string
   time_created: number
   data: Uint8Array | string
-  /// The 2.x normalizer has already decoded this value from the same source row.
+  // Set by the 2.x normalizer, which has already decoded this row.
   decodedData?: MessageData
-  /// The selected consumed fields failed while the 2.x raw row was decoded.
+  // The 2.x normalizer could not decode the fields it needs.
   decodedFailure?: boolean
 }
 
-/// One OpenCode 2.x row of `session_message`. Before the `session_part`
-/// migration the message content is inline in the `data` JSON blob; after it an
-/// assistant row keeps `content: []` and its parts arrive as `V2PartRow`s.
-/// `type` + `seq` are the only structural columns the legacy shape has no
-/// equivalent for.
+// After the `session_part` migration an assistant row keeps `content: []` and its parts arrive as `V2PartRow`s;
+// before it, content is inline in `data`.
 export type V2MessageRow = {
   session_id: string
   id: string
@@ -85,19 +55,14 @@ export type V2MessageRow = {
   data: Uint8Array | string
 }
 
-/// One OpenCode 2.x row of `session_part` (migration
-/// `20261029002625_session_part`): one assistant content element, keyed by
-/// (`message_id`, `ordinal`). `data` is the same encoded element the inline
-/// `content` array held; `type` is the authoritative part type.
+// From OpenCode migration `20261029002625_session_part`. `type` is authoritative over any type inside `data`.
 export type V2PartRow = {
   message_id: string
   type: string
   data: Uint8Array | string
 }
 
-/// One projected top-level session row, as discovery reads it. The `CAST(... AS
-/// BLOB)` on the text columns is what lets the reader hand them to `blobToText`
-/// instead of letting the driver decode invalid UTF-8 in a V8 CHECK abort.
+// Text columns are read as BLOB: node:sqlite aborts the process on invalid UTF-8.
 export type SessionRow = {
   id: string
   directory: Uint8Array | string | null
@@ -148,8 +113,7 @@ const decodeV2PartRow = Schema.decodeUnknownResult(v2PartRowSchema)
 const decodeObject = Schema.decodeUnknownResult(objectSchema)
 const decodeNumericCost = Schema.decodeUnknownResult(Schema.Number)
 
-/// The vendor's own per-session rollup — what the session row itself claims it
-/// spent, used only as a fallback for a session whose messages yielded nothing.
+// The session row's own totals, used only when its messages yield nothing.
 export type SessionTotals = {
   cost: number
   input: number
@@ -160,73 +124,39 @@ export type SessionTotals = {
   model: string | undefined
 }
 
-/// The `{ messages, partsByMsg }` pair the parse loop consumes, whatever shape
-/// the generation's rows arrived in.
 export type NormalizedMessages = {
   messages: MessageRow[]
   partsByMsg: Map<string, PartData[]>
-  /// Raw rows read out of the generation's `part` table, for the verbose
-  /// "yielded 0 calls" notice only. A generation with no part table reports 0 —
-  /// the same number the pre-2.x code reported for it.
+  // For the verbose "yielded 0 calls" notice only.
   partRowCount: number
 }
 
-/// One write generation of the family's schema, as a COMPLETE STRATEGY: every
-/// statement that names one of its tables lives on it, and the mechanism that
-/// drives it only ever calls a method. A provider file names a generation; it
-/// never writes SQL the reader then splices a table name into.
-///
-/// `sessionTable` / `messageTable` / `partTable` are the generation's own
-/// bookkeeping — what it is, what the availability probe reports missing, what
-/// a test asserts a provider named. No statement is built from them here.
+// One schema generation of the family. Every statement that names one of its tables lives here; the table name
+// fields are only for logs and tests.
 export type SqliteGeneration = {
-  /// Stable name for logs, warnings and tests. Never parsed for behaviour.
   label: string
-  /// Where the sessions (and the per-session token/cost rollup) live.
   sessionTable: string
-  /// Where the messages live.
   messageTable: string
-  /// Where the parts live, or `null` for a generation that can be read without
-  /// one — 2.x, whose `session_part` table only exists from a later migration
-  /// on, so it is read when present and never required.
+  // `null` when the generation can be read without a part table.
   partTable: string | null
-  /// Read this generation's messages for one session and shape them into what
-  /// the shared parse loop already consumes — including the parts query for a
-  /// generation that HAS a part table, so no generation's read order is
-  /// decided out here.
   normalizeMessages: (db: SqliteDatabase, sessionId: string) => NormalizedMessages
-  /// The session's own vendor rollup, or `null` when there is none / the read
-  /// failed ordinarily. A fallback only: a null here costs nothing.
+  // `null` when there are none or the read failed: this is only a fallback.
   readSessionTotals: (db: SqliteDatabase, sessionId: string) => SessionTotals | null
-  /// The exact session directory for the canonical project identity, or
-  /// `undefined` when the schema has no `directory` column. A missing path
-  /// costs the session its project identity, never its history.
+  // `undefined` when the schema has no `directory` column: the session loses its project, not its history.
   readSessionDirectory: (db: SqliteDatabase, sessionId: string) => string | undefined
-  /// Whether THIS generation holds this session id — the per-session routing
-  /// check, so a session that never migrated is read where its rows live.
+  // Checked per session: one that never migrated is read where its rows live.
   hasSession: (db: SqliteDatabase, sessionId: string) => boolean
-  /// Every top-level, unarchived session this generation holds, for discovery.
   projectSessions: (db: SqliteDatabase) => SessionRow[]
-  /// Which of this generation's own tables this DB cannot serve, in
-  /// declaration order (session, message, part). Empty means available; a
-  /// non-empty list is the `schema-drift` warning's evidence.
+  // In declaration order; empty means the generation is available.
   missingTables: (db: SqliteDatabase) => string[]
 }
 
-/// Every declared generation whose tables ALL exist and are readable, in
-/// declaration order — most-preferred first. A generation missing ANY of its
-/// tables is not available: half a migration is not a readable generation, and
-/// reading it would find no messages at all. The availability probe lives on the
-/// generation, so "which tables prove this generation readable" is part of the
-/// generation's own statement set and never re-derived here.
+// A generation missing any table is not available: half a migration would read as no messages.
 function availableGenerations(db: SqliteDatabase, generations: readonly SqliteGeneration[]): SqliteGeneration[] {
   return generations.filter(g => g.missingTables(db).length === 0)
 }
 
-/// Which write generation this DB is on: the FIRST generation the provider
-/// declared whose tables are all readable, or null when none is. Busy errors
-/// propagate out of the probe, so a live-but-contended DB aborts the file
-/// instead of being recorded as an empty (fully scanned) period.
+// The first declared generation that is readable. A busy database throws, so it is not recorded as an empty period.
 export function detectGeneration(
   db: SqliteDatabase,
   generations: readonly SqliteGeneration[],
@@ -234,14 +164,8 @@ export function detectGeneration(
   return availableGenerations(db, generations)[0] ?? null
 }
 
-/// The generation this SPECIFIC session id is read through. A tool that froze
-/// its older tables at a migration keeps them readable: a session id that never
-/// migrated is still fully readable where it lives, and reading it through the
-/// newer message table would find nothing and drop its whole history. So the
-/// per-session id decides, not the DB: the first declared generation that
-/// actually holds this id wins, and an id in none of them falls back to the
-/// preferred generation. That is one rule, stated without naming any one tool's
-/// tables.
+// Chosen per session, not per database: a session that never migrated exists only in the older tables. An unknown
+// id uses the preferred generation.
 function generationForSession(
   db: SqliteDatabase,
   sessionId: string,
@@ -253,9 +177,6 @@ function generationForSession(
   return available[0]!
 }
 
-/// The tables a provider declared but could not read — the `schema-drift`
-/// warning's evidence. Only reached when NO declared generation was available.
-/// The names come from each generation, in its own declaration order.
 function missingTables(db: SqliteDatabase, generations: readonly SqliteGeneration[]): string[] {
   const missing: string[] = []
   for (const generation of generations) {
@@ -282,12 +203,7 @@ export type SqliteProviderConfig = {
   displayName: string
   dbDir: string
   dbFilePrefix: string
-  /// The schema generations this tool's DB may be on, MOST-PREFERRED FIRST.
-  ///
-  /// This is the tool's own policy statement, and it is the only place one can
-  /// be made: the reader above resolves whatever is declared here and never
-  /// assumes a generation exists. A tool that has not migrated declares one
-  /// generation and is therefore unreachable by any other tool's migration.
+  // Most preferred first. The reader never assumes a generation that is not declared here.
   generations: readonly SqliteGeneration[]
 }
 
@@ -317,9 +233,6 @@ const LEGACY_PARTS_SQL = `WITH RECURSIVE session_tree(id) AS (
           WHERE session_id IN (SELECT id FROM session_tree)
           ORDER BY message_id, id`
 
-/// The 1.x generation's remaining statements, over the `session` table. Each
-/// names its table outright; none of them is assembled from a descriptor field
-/// by the mechanism that runs it.
 const LEGACY_SESSION_TOTALS_SQL = `SELECT cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, model_id FROM session WHERE id = ?`
 
 const LEGACY_SESSION_DIR_SQL = `SELECT CAST(directory AS BLOB) AS directory FROM session WHERE id = ?`
@@ -328,17 +241,8 @@ const LEGACY_HAS_SESSION_SQL = `SELECT id FROM session WHERE id = ?`
 
 const LEGACY_PROJECTION_SQL = `SELECT id, CAST(directory AS BLOB) AS directory, CAST(title AS BLOB) AS title, time_created FROM session WHERE time_archived IS NULL AND parent_id IS NULL ORDER BY time_created DESC`
 
-/// The walk returns whole rows; content arrives inline inside each row's `data`
-/// blob, or in `session_part` (below) on a DB past that migration. The ORDER
-/// BY is the tie-break chain:
-/// `time_created` alone is not unique across a forked session tree, and
-/// `session_id` + `seq` make the order total and stable across runs.
-///
-/// `child.time_archived IS NULL` mirrors the legacy walk's filter on purpose, so
-/// the two generations agree about which sub-agent sessions contribute. Without
-/// it a v2 parent would pull in an archived child's tokens where the legacy path
-/// would not — inert on a database that has never archived a child, a silent
-/// over-count on one that has.
+// `time_created` is not unique across a forked session tree, so `session_id` and `seq` make the order stable.
+// Archived children are excluded, as in the 1.x walk, or their tokens would be over-counted.
 const V2_MESSAGES_SQL = `WITH RECURSIVE session_tree(id) AS (
             SELECT id FROM session_v2 WHERE id = ?
             UNION
@@ -352,9 +256,7 @@ const V2_MESSAGES_SQL = `WITH RECURSIVE session_tree(id) AS (
           WHERE session_id IN (SELECT id FROM session_tree)
           ORDER BY time_created ASC, session_id ASC, seq ASC`
 
-/// The parts of the same walked tree, from the optional `session_part` table
-/// (OpenCode migration `20261029002625_session_part`). Ordered by message, then
-/// by `ordinal` — the order OpenCode itself rebuilds a message's content in.
+// Ordered by message and `ordinal`, as OpenCode rebuilds the content.
 const V2_PARTS_SQL = `WITH RECURSIVE session_tree(id) AS (
             SELECT id FROM session_v2 WHERE id = ?
             UNION
@@ -370,8 +272,6 @@ const V2_PARTS_SQL = `WITH RECURSIVE session_tree(id) AS (
 
 const V2_PART_TABLE_PROBE_SQL = 'SELECT 1 AS one FROM session_part LIMIT 1'
 
-/// The 2.x generation's remaining statements, over the `session_v2` table.
-/// Same discipline as the 1.x block above: every table is named in the literal.
 const V2_SESSION_TOTALS_SQL = `SELECT cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, model_id FROM session_v2 WHERE id = ?`
 
 const V2_SESSION_DIR_SQL = `SELECT CAST(directory AS BLOB) AS directory FROM session_v2 WHERE id = ?`
@@ -385,23 +285,10 @@ function decodeRecord(value: unknown): Record<string, unknown> | null {
   return Result.isSuccess(decoded) ? decoded.success : null
 }
 
-/// Normalize OpenCode 2.x `session_message` rows into the 1.x `MessageRow` /
-/// `PartData` pair the parse loop already consumes, so v2 needs NO downstream
-/// change: cost and token math stay in the shared `buildAssistantCallResult`.
-///
-/// Drops: `idle`, `synthetic`, `system` and the `*-switched` rows (none is a
-/// model call). Keeps `compaction` — a compaction request is a real completion
-/// carrying its own cost + tokens, and 1.x counted it as an assistant message,
-/// so skipping it would undercount every compacted 2.x session. A compaction
-/// still `running` has no cost and no tokens, so the shared builder drops it on
-/// its own `allZero && !hasActivity` rule.
-///
-/// `partRows` are the `session_part` rows of the same walk, already in
-/// (`message_id`, `ordinal`) order. An assistant row that has part rows reads
-/// as those parts FOLLOWED BY whatever inline content it still holds — the order
-/// OpenCode itself rebuilds it in, so a message an older build wrote inline
-/// after the split loses nothing. A row with no part rows keeps its inline
-/// content, which is how every pre-migration message reads.
+// Drops rows that are not model calls (`idle`, `synthetic`, `system`, `*-switched`). Keeps `compaction`, a real
+// completion with its own cost and tokens.
+// `partRows` must be ordered by message and ordinal. Inline content follows them, because an older build may still
+// write inline after the migration.
 export function v2RowsToLegacyShape(
   rows: readonly V2MessageRow[],
   partRows: readonly V2PartRow[] = [],
@@ -434,10 +321,8 @@ export function v2RowsToLegacyShape(
 
     const rawData: Record<string, unknown> = { role: 'assistant' }
 
-    // 2.x nests the model as a `{ id, providerID }` ref where 1.x wrote a bare
-    // `modelID` string next to a sibling `providerID`. `buildAssistantCallResult`
-    // keys off `modelID`, and the pricing resolver tries a provider-prefixed
-    // id before the bare one, so the ref is rebuilt as `providerID/id`.
+    // 2.x nests the model as `{ id, providerID }`. Rebuilt as `providerID/id`, because pricing tries the prefixed
+    // id first.
     const model = payload['model']
     const modelRef = decodeV2ModelReferenceValue(model)
     if (Result.isFailure(modelRef)) rawData['modelID'] = model
@@ -459,8 +344,7 @@ export function v2RowsToLegacyShape(
     if (Result.isSuccess(cost)) rawData['cost'] = cost.success
     rawData['tokens'] = payload['tokens']
     const decodedData = decodeMessageValue(rawData, 'assistant')
-    // Keep the raw projection for the exported legacy-shape helper, but carry
-    // decoded data into the parser so it does not validate the same row twice.
+    // `decodedData` spares the parser a second validation of the same row.
     messages.push({
       ...base,
       data: JSON.stringify(rawData),
@@ -478,10 +362,7 @@ export function v2RowsToLegacyShape(
   return { messages, partsByMsg }
 }
 
-/// Each `session_part` row's encoded content element, grouped by message in row
-/// order. The row's `type` column wins over any `type` inside `data`, as it
-/// does in OpenCode's own part decoding. Unreadable data is skipped, never
-/// thrown: one corrupt part costs that part, not the session.
+// The row's `type` wins over any type inside `data`, as in OpenCode. A corrupt part is skipped, not the session.
 function groupPartRowContent(partRows: readonly V2PartRow[]): Map<string, unknown[]> {
   const grouped = new Map<string, unknown[]>()
   for (const partRow of partRows) {
@@ -496,9 +377,6 @@ function groupPartRowContent(partRows: readonly V2PartRow[]): Map<string, unknow
   return grouped
 }
 
-/// 2.x assistant content elements, inline or from `session_part`, in the 1.x
-/// `PartData` shape the shared builder consumes: text, reasoning and tool only,
-/// empty text dropped, a tool's `state` narrowed to its `input`.
 function contentToParts(content: readonly unknown[]): PartData[] {
   const parts: PartData[] = []
   for (const element of content) {
@@ -528,14 +406,7 @@ function contentToParts(content: readonly unknown[]): PartData[] {
   return parts
 }
 
-/// The family's 1.x generation: `session` / `message` / `part`, messages already
-/// in the shared shape, parts already separate rows. Published as part of the
-/// FAMILY's schema, not as any one tool's — a tool declares it whether it is
-/// OpenCode itself, a fork, or a tool that merely borrowed the layout.
-///
-/// Every statement that names one of those tables is below, written out. The
-/// table names in the fields are there for logs and for tests to assert on; no
-/// statement above or below is assembled from them.
+// Forks declare this generation too, so do not adapt it to a single tool.
 export const OPENCODE_FAMILY_1X: SqliteGeneration = {
   label: '1.x',
   sessionTable: 'session',
@@ -562,16 +433,13 @@ export const OPENCODE_FAMILY_1X: SqliteGeneration = {
         list.push(parsed)
         partsByMsg.set(part.message_id, list)
       } catch {
-        // skip corrupt part data
+        // corrupt part data
       }
     }
     return { messages, partsByMsg, partRowCount: rawParts.length }
   },
-  /// The session row's own vendor rollup. Tolerant by design: a schema without
-  /// these columns (or a row that will not read) yields `null`, which costs the
-  /// caller a session-level fallback call and nothing else. A busy DB is NOT
-  /// ordinary: swallowing it here would report a live-but-contended schema as
-  /// one that claimed no totals, so it propagates like the probe's does.
+  // A schema without these columns yields `null`. A busy database throws, so it does not pass for a session without
+  // totals.
   readSessionTotals(db, sessionId) {
     try {
       const rows = db.query<SessionTokenRow>(LEGACY_SESSION_TOTALS_SQL, [sessionId])
@@ -591,10 +459,7 @@ export const OPENCODE_FAMILY_1X: SqliteGeneration = {
       return null
     }
   },
-  /// Older vendor schemas have no `directory` column — then this yields
-  /// `undefined` and the session flows to the orphan bucket instead of aborting
-  /// the whole parse (same degradation shape as the totals read above, busy
-  /// re-thrown the same way).
+  // Older schemas have no `directory` column. A busy database throws.
   readSessionDirectory(db, sessionId) {
     try {
       const rows = db.query<{ directory: Uint8Array | string }>(LEGACY_SESSION_DIR_SQL, [sessionId])
@@ -615,8 +480,6 @@ export const OPENCODE_FAMILY_1X: SqliteGeneration = {
   projectSessions(db) {
     return db.query<SessionRow>(LEGACY_PROJECTION_SQL)
   },
-  /// Declaration order is the order the pre-2.x `schema-drift` warning reported
-  /// its missing tables in.
   missingTables(db) {
     const missing: string[] = []
     if (!tableIsReadable(db, 'SELECT 1 AS one FROM session LIMIT 1')) missing.push('session')
@@ -626,14 +489,8 @@ export const OPENCODE_FAMILY_1X: SqliteGeneration = {
   },
 }
 
-/// The family's 2.x generation: `session_v2` / `session_message`, plus the
-/// OPTIONAL `session_part` table (OpenCode migration
-/// `20261029002625_session_part`), rows shaped by `v2RowsToLegacyShape`. The
-/// part table is read when it is readable and never required, so a 2.x DB that
-/// predates that migration stays available and reads its inline content. `partTable`
-/// stays `null` because it names a REQUIRED table. OpenCode 2.x
-/// freezes the 1.x tables at the upgrade, so a DB carries both generations at
-/// once — which is why the reader resolves per session, not per DB.
+// `session_part` is optional, and `partTable` stays `null` because it names a required table.
+// OpenCode 2.x freezes the 1.x tables at the upgrade, so one database holds both generations.
 export const OPENCODE_FAMILY_2X: SqliteGeneration = {
   label: '2.x',
   sessionTable: 'session_v2',
@@ -644,9 +501,7 @@ export const OPENCODE_FAMILY_2X: SqliteGeneration = {
       const decoded = decodeV2MessageRow(raw)
       return Result.isSuccess(decoded) ? [decoded.success] : []
     })
-    // Probed per read rather than per DB: a DB past the migration that is still
-    // empty, or one that never ran it, reads inline content either way. A busy
-    // probe re-throws inside `tableIsReadable`, same as the availability probe.
+    // A database without the part table, or with an empty one, reads inline content. A busy probe throws.
     const rawParts = tableIsReadable(db, V2_PART_TABLE_PROBE_SQL) ? db.query(V2_PARTS_SQL, [sessionId]) : []
     const partRows = rawParts.flatMap(raw => {
       const decoded = decodeV2PartRow(raw)
@@ -655,9 +510,6 @@ export const OPENCODE_FAMILY_2X: SqliteGeneration = {
     const shape = v2RowsToLegacyShape(rows, partRows)
     return { ...shape, partRowCount: rawParts.length }
   },
-  /// 2.x writes the same rollup columns on `session_v2`, so the fallback reads
-  /// the same totals by the same field mapping. Same tolerance, same re-throw
-  /// of busy: only the table in the statement differs from 1.x.
   readSessionTotals(db, sessionId) {
     try {
       const rows = db.query<SessionTokenRow>(V2_SESSION_TOTALS_SQL, [sessionId])
@@ -697,8 +549,7 @@ export const OPENCODE_FAMILY_2X: SqliteGeneration = {
   projectSessions(db) {
     return db.query<SessionRow>(V2_PROJECTION_SQL)
   },
-  /// `session_part` is optional, so it is never reported missing: a 2.x DB that
-  /// predates that migration is still a fully readable generation.
+  // `session_part` is optional, so it is never reported missing.
   missingTables(db) {
     const missing: string[] = []
     if (!tableIsReadable(db, 'SELECT 1 AS one FROM session_v2 LIMIT 1')) missing.push('session_v2')
@@ -707,13 +558,7 @@ export const OPENCODE_FAMILY_2X: SqliteGeneration = {
   },
 }
 
-/// The shared reader, parameterized by whichever tools the family covers — so
-/// the AppPaths seam is ONE slot for the whole family, not one per tool. The
-/// reader reads exactly one key, `WATCHTOWER_VERBOSE`, and only through it —
-/// the notice below is the reader's sole env consumer.
-///
-/// `paths` is the record the factory was pinned to, if any; without one the
-/// stream reads this isolate's `AppConfig.paths` when it runs.
+// `paths` pins the record; without it the stream reads `AppConfig.paths` when it runs.
 export function createSqliteSessionParser(
   source: SessionSource,
   seenKeys: Set<string>,
@@ -929,8 +774,8 @@ export function createSqliteSessionParser(
               return Stream.empty
             }),
           )
-          // EOF and expected read failures close through the typed channel. The
-          // scope finalizer is the fallback for early stop or interruption.
+          // Closed here so that a close failure stays a typed error; the scope finalizer covers an early stop or
+          // interruption.
           return Stream.concat(
             Stream.concat(messageStream, fallbackStream),
             Stream.fromEffectDrain(sqlite.closeOwned(acquired)),
@@ -948,15 +793,7 @@ export function createSqliteSessionParser(
   }
 }
 
-/// Every declared generation's top-level unarchived sessions, in declaration
-/// order and DEDUPED BY ID: a session present in two generations' tables is
-/// surfaced once, by the preferred generation. That is what the pre-2.x union's
-/// `NOT IN (SELECT id FROM session_v2)` was hand-rolling — it only ever existed
-/// to stop the second projection re-emitting an id the first had, and it had to
-/// name another generation's table to do it. Iterating declared generations in
-/// order gets the same result without naming any tool's tables: the preferred
-/// generation claims the id, and the older generation only contributes the ids
-/// that never migrated.
+// A session present in two generations is returned once, by the preferred one.
 function projectAvailableGenerations(db: SqliteDatabase, available: readonly SqliteGeneration[]): SessionRow[] {
   const rows: SessionRow[] = []
   const claimed = new Set<string>()

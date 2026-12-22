@@ -30,16 +30,16 @@ const SECURE_STORAGE_UNAVAILABLE = 'Secure storage is unavailable on this system
 export interface HarnessRuntimeFormProps {
   readonly instanceId: HarnessInstanceId
   readonly driver: HarnessDriver
-  /** The saved configuration. Secret fields hold the redaction marker, never a value. */
+  /** Secret fields hold the redaction marker, never a value. */
   readonly config: HarnessInstanceConfigView | undefined
   readonly encryptionAvailable: boolean
-  /** The binary the lifecycle probe uses now; shown as the binary path placeholder. */
+  /** Used by the lifecycle probe now; shown as the placeholder. */
   readonly binaryInUse: string | null
-  /** Saves one field. Resolves with the validation message or the failure of the write. */
+  /** Resolves with the validation message or the failure of the write. */
   readonly onSaveField: (field: HarnessConfigFormField, input: string | boolean) => Promise<ActionOutcome>
 }
 
-/** A secret never comes back, so the field starts empty, saves what is typed on blur or Enter and then forgets it. */
+/** A secret never comes back, so the field starts empty and forgets what was typed once saved. */
 function SecretInput({
   id,
   field,
@@ -82,7 +82,7 @@ function SecretInput({
   )
 }
 
-/** One generated field with its own save state, so one field's pending save or failure never touches another. */
+/** Own save state, so one field's pending save or failure never touches another. */
 function RuntimeFieldRow({
   instanceId,
   field,
@@ -193,11 +193,7 @@ function RuntimeFieldRow({
   )
 }
 
-/**
- * The Runtime section: a form generated from the driver's config annotations (control, label, description,
- * placeholder, order, hidden, clear-when-empty, secret). Each field saves on its own when it loses focus or on Enter,
- * and keeps its own pending and error state. Renders nothing for a driver whose annotated fields are all hidden.
- */
+/** Generated from the driver's config annotations. Renders nothing when they are all hidden. */
 export function HarnessRuntimeForm({ driver, ...rest }: HarnessRuntimeFormProps) {
   const fields = harnessConfigFormFields(driver).filter(field => !field.hidden)
   if (fields.length === 0) return null

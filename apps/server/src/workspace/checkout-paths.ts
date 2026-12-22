@@ -6,7 +6,6 @@ import * as Effect from 'effect/Effect'
 import { COACH_PROJECT_ID } from './coach-project.js'
 import { WorkspaceHost } from './host.js'
 
-/** Why a checkout could not be resolved; callers map it onto their own fixed RPC errors. */
 export type CheckoutPathFailure = 'not-found' | 'unavailable'
 
 export function guardGitCheckoutPath<R>(
@@ -18,7 +17,7 @@ export function guardGitCheckoutPath<R>(
       : resolve(request)
 }
 
-/** Resolves a Project checkout (its main checkout when unnamed) to its stored path. Archived records do not resolve. */
+/** The main checkout when unnamed. Archived records do not resolve. */
 export const resolveCheckoutPath = Effect.fnUntraced(function* (request: {
   readonly projectId: ProjectId
   readonly checkoutId?: WorkspaceCheckoutId | undefined
@@ -37,7 +36,7 @@ export const resolveCheckoutPath = Effect.fnUntraced(function* (request: {
   return checkout.path
 })
 
-/** Uses the requested checkout during first submission, then the most recent Run's checkout. */
+/** The requested checkout during the first submission, then the latest Run's. */
 export const resolveTaskCheckoutPath = Effect.fnUntraced(function* (
   taskId: TaskId,
   requestedCheckoutId?: WorkspaceCheckoutId,

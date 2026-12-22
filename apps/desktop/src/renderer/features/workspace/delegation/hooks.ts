@@ -27,14 +27,13 @@ const decodeDelegationId = Schema.decodeUnknownOption(delegationIdSchema)
 
 const decodeTaskId = Schema.decodeUnknownOption(taskIdSchema)
 
-/** Narrows an identifier read from a tool call to a Task id, or null when it is not one. */
 export function toTaskId(value: string | null | undefined): TaskId | null {
   if (!value) return null
   const decoded = decodeTaskId(value)
   return decoded._tag === 'Some' ? decoded.value : null
 }
 
-/** Live delegation state refreshes while a mounted reader needs it. Hidden windows do not poll. */
+/** Hidden windows do not poll. */
 const POLL_INTERVAL_MS = 3000
 
 interface Poll {
@@ -80,14 +79,12 @@ function usePollWhileMounted<A>(atom: Atom.Atom<A> | null): void {
   }, [atom, registry])
 }
 
-/** Narrows an identifier read from a tool call to a Delegation id, or null when it is not one. */
 export function toDelegationId(value: string | null | undefined): DelegationId | null {
   if (!value) return null
   const decoded = decodeDelegationId(value)
   return decoded._tag === 'Some' ? decoded.value : null
 }
 
-/** Delegated Tasks started by this Task, live while mounted. */
 export function useDelegations(parentTaskId: TaskId | null) {
   const atom = parentTaskId ? delegationListAtom(parentTaskId) : null
   usePollWhileMounted(atom)
@@ -96,22 +93,21 @@ export function useDelegations(parentTaskId: TaskId | null) {
   return { remote, items: data?.items ?? [], truncated: data?.truncated ?? false }
 }
 
-/** One Delegated Task by id, live while mounted. Timeline rows know only their tool call's identifier. */
+/** Timeline rows know only their tool call's identifier. */
 export function useDelegationRecord(delegationId: DelegationId | null) {
   const atom = delegationId ? delegationRecordAtom(delegationId) : null
   usePollWhileMounted(atom)
   return remoteOf(useAtomValue(atom ?? idleDelegationRecordAtom))
 }
 
-/** Reads one Delegation record now, for an action that needs the whole result rather than the list's preview. */
 export function useReadDelegation(): (delegationId: DelegationId) => Promise<DelegationRecord> {
   const read = useWorkspaceOperation(readDelegationAtom)
   return useCallback((delegationId: DelegationId) => read({ delegationId }), [read])
 }
 
 /**
- * The parent a child Task was delegated from. The Task detail does not carry this, so it is read from the
- * runtime summary in the Task list (including child Tasks). A child outside the first page reads as not delegated.
+ * The Task detail does not carry the parent, so it is read from the Task list. A child outside the first page reads as
+ * not delegated.
  */
 export function useDelegatedFrom(projectId: ProjectId | null, taskId: TaskId | null) {
   const request = useMemo(
@@ -130,16 +126,12 @@ export function useParentRunActive(taskId: TaskId | null): boolean {
   return (remoteData(snapshot)?.runs ?? []).some(run => isRunActive(run))
 }
 
-/** Opens a Delegated Task. Children share their parent's Project, so selecting the Task is enough. */
 export function useOpenDelegatedTask(): (taskId: TaskId) => void {
   const { selectTask } = useWorkspaceNavigation()
   return useCallback((taskId: TaskId) => selectTask(taskId), [selectTask])
 }
 
-/**
- * Stop for Delegated Tasks. Each click sends one `delegation:cancel`, and a row with a stop in flight is
- * disabled. Lists and the record refresh when the stop settles.
- */
+/** A row with a stop in flight is disabled. Lists and the record refresh when the stop settles. */
 export function useCancelDelegation() {
   const registry = useContext(RegistryContext)
   const command = useWorkspaceOperation(cancelDelegationAtom)

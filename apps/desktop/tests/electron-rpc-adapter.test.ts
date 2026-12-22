@@ -221,7 +221,6 @@ describe('Electron RPC adapters', () => {
       closed++
     }, 1)
     const port = new FakeMessagePort()
-    // Replace the first connection through its normal disconnect/reconnect path.
     bridge.disconnect(1)
     const next = bridge.connect()
     ipc.deliver(PORT, { _tag: 'Ready', version: 1, requestId: 2, generation: 2 }, [port])
@@ -343,7 +342,6 @@ describe('Electron RPC adapters', () => {
     bridge.onClose(() => (closed = true), 1)
     sender.emit('did-start-navigation', {}, 'file:///app/index.html', false, true)
     expect(teardowns).toHaveLength(1)
-    // Main-initiated navigation closes the transferred endpoint and notifies preload.
     expect(closed).toBe(true)
     expect(await bridge.connect()).toEqual({ _tag: 'Connected', generation: 2 })
     expect(connections).toHaveLength(2)

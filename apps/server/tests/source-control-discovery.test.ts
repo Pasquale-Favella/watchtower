@@ -22,7 +22,9 @@ const TOKEN = 'gho_secretTokenValue1234567890'
 
 const spawnFailure = (command: string) => Effect.fail(new CommandError({ reason: 'spawn', message: 'ENOENT', command }))
 
-/** `account` is what `gh config get user` prints. glab and az are absent unless a response is given. */
+/**
+ * `account` is what `gh config get user` prints. glab and az are absent unless a response is given.
+ */
 function fakeRunner(responses: {
   git?: string | null
   gh?: string | null
@@ -86,7 +88,7 @@ describe('source control output parsing', () => {
 const AZ_ACCOUNT = 'private-user@example.invalid'
 const notRequired = (kind: 'bitbucket' | 'forgejo') => ({ kind, cli: 'not-required', version: null, account: null })
 const unavailable = (kind: 'gitlab' | 'azure-devops') => ({ kind, cli: 'unavailable', version: null, account: null })
-/** The per-forge list, in FORGE_KINDS order, with glab and az absent unless given. */
+/** In FORGE_KINDS order. */
 const forges = (
   github: { cli: string; version: string | null; account: string | null },
   gitlab: object = unavailable('gitlab'),

@@ -5,11 +5,7 @@ import { cn } from '@/renderer/platform/lib/utils'
 
 import { ChatReferenceChip } from '../prompt/ChatReferenceChip.js'
 
-/**
- * The link between a chat and the chats its agent opened (`chat_open`), shown both ways under the chat header.
- * Compose it from a `ChatOpeningsFrom` (this chat was opened by another) and a `ChatOpeningsOpened` (chats this
- * one opened); each chip reads the linked chat's current title and opens it.
- */
+/** Links between a chat and the chats its agent opened (`chat_open`), shown both ways. */
 function ChatOpenings({ className, ...props }: React.ComponentProps<'section'>) {
   return (
     <section
@@ -24,7 +20,6 @@ function ChatOpenings({ className, ...props }: React.ComponentProps<'section'>) 
   )
 }
 
-/** The chat whose agent opened this one. */
 function ChatOpeningsFrom({ taskId, conversationId }: { readonly taskId: string; readonly conversationId: string }) {
   return (
     <span data-slot="chat-openings-from" className="flex min-w-0 items-center gap-1.5">
@@ -34,7 +29,7 @@ function ChatOpeningsFrom({ taskId, conversationId }: { readonly taskId: string;
   )
 }
 
-/** The chats this one's agent opened, newest first. */
+/** Newest first. */
 function ChatOpeningsOpened({ chats }: { readonly chats: ReadonlyArray<OpenedChat> }) {
   if (chats.length === 0) return null
   return (

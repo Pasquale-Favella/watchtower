@@ -1,4 +1,3 @@
-/** Keeps the most recent terminal output within a byte budget, dropping the oldest chunks first. */
 export class TerminalScrollback {
   private chunks: Array<{ readonly data: string; readonly bytes: number }> = []
   private head = 0
@@ -46,7 +45,7 @@ export class TerminalScrollback {
   }
 }
 
-/** The last `capacity` bytes of `text`, starting on a character boundary. */
+/** Starts on a character boundary. */
 function tailUtf8(text: string, capacity: number): string {
   const buffer = Buffer.from(text, 'utf8')
   let start = buffer.length - capacity

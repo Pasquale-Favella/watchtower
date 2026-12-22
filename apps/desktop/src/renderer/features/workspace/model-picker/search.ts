@@ -4,9 +4,8 @@ export interface SearchableRow {
 }
 
 /**
- * Ranks rows for a query of whitespace tokens. Every token must occur in the label or the id.
- * An exact label or id match comes first, then labels starting with the query; ties keep their order.
- * A blank query keeps every row in its declared order.
+ * Every token must occur in the label or the id. Exact matches come first, then labels starting with the query; ties
+ * keep their order.
  */
 export function rankModelRows<Row extends SearchableRow>(rows: readonly Row[], query: string): Row[] {
   const normalized = query.trim().toLowerCase()

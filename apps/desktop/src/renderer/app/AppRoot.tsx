@@ -12,7 +12,6 @@ import { Splash } from '@/renderer/features/shell/splash/Splash'
 import { useShellStore } from '@/renderer/features/shell/use-shell-store'
 import { useSyncAppVerticalFromRoute } from '@/renderer/platform/hooks/use-app-vertical-store'
 
-/** Owns window bootstrap and renders Splash until ledger hydration completes. */
 export function AppRoot() {
   useAppBootstrap()
   useSyncAppVerticalFromRoute()

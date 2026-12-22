@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 import type { DesktopConnectionResult, DesktopRpcBridge } from '../src/platform/electron/preload/rpc.js'
 import { createServerRoutedBridge, type ServerSocket } from '../src/platform/electron/preload/server-route.js'
 
-/** The shell's MessagePort bridge, in memory. */
 function fakeDesktop(result: DesktopConnectionResult) {
   const sent: string[] = []
   const receivers = new Set<(frame: unknown) => void>()
@@ -36,7 +35,7 @@ function fakeDesktop(result: DesktopConnectionResult) {
   }
 }
 
-/** A WebSocket that opens on the next turn unless told to fail. */
+/** Opens on the next turn unless told to fail. */
 function fakeSocket(options: { readonly fail?: boolean } = {}) {
   const listeners = new Map<string, Array<(event?: { readonly data: unknown }) => void>>()
   const sent: string[] = []

@@ -11,8 +11,7 @@ export const coachChatSlot = createRpcQuerySlot({
     ApplicationClient.query('workspace:getCoachChat', {}, { serializationKey }),
 })
 /**
- * True from the moment the first message of a new chat is sent until its Run is admitted. It lives in the registry, not
- * in the composer, so New chat stays disabled even after the composer unmounts when the chat appears.
+ * In the registry, not in the composer: New chat must stay disabled after the composer unmounts when the chat appears.
  */
 export const coachChatStartingAtom = Atom.keepAlive(Atom.make(false))
 export const saveSkillAtom = ApplicationClient.mutation('skills:save')

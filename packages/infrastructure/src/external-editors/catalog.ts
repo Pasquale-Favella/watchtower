@@ -1,12 +1,11 @@
 import type { ExternalEditorIcon, ExternalEditorId } from '@watchtower/shared/schemas/external-editors'
 
 /**
- * How an editor's command line places the cursor:
- * - `goto`: VS Code and its forks, `--goto path:line:column`;
- * - `path-position`: Zed and Sublime Text, `path:line:column` as the path argument;
- * - `jetbrains`: `--line L --column C path`, with a 0-based column;
- * - `xed`: Xcode's `xed --line L path`;
- * - `notepad-plus-plus`: `-nL -cC path`.
+ * - `goto` (VS Code and forks): `--goto path:line:column`
+ * - `path-position` (Zed, Sublime Text): `path:line:column`
+ * - `jetbrains`: `--line L --column C path`, with a 0-based column
+ * - `xed`: `--line L path`
+ * - `notepad-plus-plus`: `-nL -cC path`
  */
 export type EditorLaunchStyle = 'goto' | 'path-position' | 'jetbrains' | 'xed' | 'notepad-plus-plus'
 
@@ -15,18 +14,17 @@ export interface EditorDefinition {
   readonly label: string
   readonly icon: ExternalEditorIcon
   readonly style: EditorLaunchStyle
-  /** Command names looked up on PATH (Linux and macOS, and `.exe` on Windows), in preference order. */
+  /** In preference order. */
   readonly commands: readonly string[]
-  /** macOS: bundle names under `/Applications` and `~/Applications`, and the launcher inside `<bundle>.app`. */
+  /** Bundle names under `/Applications` and `~/Applications`; the launcher is inside `<bundle>.app`. */
   readonly mac?: { readonly bundles: readonly string[]; readonly launcher: string }
-  /** Windows: install folders under the program roots and the GUI executable in them. */
+  /** Folders are relative to the program roots. */
   readonly windows?: {
     readonly folders: readonly string[]
     readonly executable: string
   }
-  /** JetBrains: install folder prefixes (`IntelliJ IDEA 2025.1`, `PyCharm Community Edition 2024.3`). */
+  /** Folder prefixes: the version follows (`IntelliJ IDEA 2025.1`). */
   readonly jetbrains?: { readonly folders: readonly string[] }
-  /** Only these platforms carry the editor. */
   readonly platforms?: readonly NodeJS.Platform[]
 }
 
@@ -68,7 +66,7 @@ function jetbrains(
   }
 }
 
-/** Every editor Watchtower knows, in the order a first open prefers them. */
+/** In the order a first open prefers them. */
 export const EDITOR_CATALOG: readonly EditorDefinition[] = [
   codeFork('vscode', 'VS Code', 'vscode', 'code', 'Visual Studio Code', ['Microsoft VS Code'], 'Code.exe'),
   codeFork('cursor', 'Cursor', 'cursor', 'cursor', 'Cursor', ['cursor', 'Cursor'], 'Cursor.exe'),

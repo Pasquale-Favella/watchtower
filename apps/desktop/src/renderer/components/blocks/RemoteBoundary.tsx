@@ -5,7 +5,6 @@ import { ErrorPanel } from '@/renderer/components/blocks/ErrorPanel'
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import type { Remote } from '@/renderer/platform/lib/remote.js'
 
-/** The small notice shown above stale data after a refresh failed. */
 export function RefreshFailedNotice({ message }: { readonly message: string }) {
   return (
     <p role="status" className="text-destructive text-[11px]">
@@ -15,10 +14,8 @@ export function RefreshFailedNotice({ message }: { readonly message: string }) {
 }
 
 /**
- * The error of a read shown beside content that renders without it: the damaged-ledger state when the ledger is
- * unavailable, the shared error panel when the first read failed, a refresh-failed notice when the data is stale,
- * nothing otherwise. `stale` says content from earlier reads (a list
- * merged from previous pages) is still on screen, so a failed read reads as a failed refresh.
+ * For content that also renders without the read. `stale` says earlier data is still on screen, so a failed read shows
+ * as a failed refresh.
  */
 export function RemoteNotice({
   remote,
@@ -41,9 +38,7 @@ export function RemoteNotice({
 }
 
 /**
- * Renders one remote read the same way everywhere: a labelled skeleton before the first value, the shared error panel
- * when the first read failed, and the data (with a refresh-failed notice when it is stale) once it is ready. A read the
- * usage ledger refused because it is damaged or being rebuilt shows the damaged-ledger state instead.
+ * A read refused because the usage ledger is damaged or rebuilding shows the damaged-ledger state instead of an error.
  */
 export function RemoteBoundary<V>({
   remote,
@@ -52,9 +47,7 @@ export function RemoteBoundary<V>({
   children,
 }: {
   readonly remote: Remote<V>
-  /** Announced to assistive technology while the default skeleton shows. */
   readonly loadingLabel?: string
-  /** Replaces the default skeleton before the first value. */
   readonly loading?: ReactNode
   readonly children: (data: V, refreshing: boolean) => ReactNode
 }) {

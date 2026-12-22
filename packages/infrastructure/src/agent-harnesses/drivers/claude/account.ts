@@ -29,7 +29,6 @@ const titleCase = (value: string) =>
     .map(part => `${part.charAt(0).toUpperCase()}${part.slice(1).toLowerCase()}`)
     .join(' ')
 
-/** "Claude Max Subscription" from the SDK's subscription type. */
 export function claudeSubscriptionLabel(subscriptionType: string): string {
   const plan = SUBSCRIPTION_LABELS[compact(subscriptionType)] ?? titleCase(subscriptionType)
   const normalized = compact(plan)
@@ -43,8 +42,8 @@ const isApiKeyMethod = (method: string | undefined) =>
   method !== undefined && ['apikey', 'anthropicapikey', 'anthropicauthtoken'].includes(compact(method))
 
 /**
- * Sign-in from the SDK's account info: a cloud provider or any token source counts as signed
- * in; with no token, an API key or account fields still do. Only their total absence means signed out.
+ * A cloud provider, token source, API key or any account field counts as signed in; only the absence of all means
+ * signed out.
  */
 export function claudeSignIn(account: AccountInfo): NonNullable<AgentCatalogProbe['signIn']> {
   const hasApiKey = account.apiKeySource !== undefined && account.apiKeySource !== 'none'

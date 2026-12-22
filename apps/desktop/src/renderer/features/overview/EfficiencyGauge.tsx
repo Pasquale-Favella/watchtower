@@ -1,9 +1,7 @@
-/** EfficiencyGauge — a semicircular one-shot dial (track + value arc +
- * needle + hub) drawn as deterministic SVG: center, radius and angles are
- * fixed, so the arc can never clip or drift out of alignment the way a
- * chart-library pie with implicit centering does. A native `<title>`
- * names the value on hover. `value` is 0..1, null renders the muted
- * track only. */
+/**
+ * Fixed SVG geometry, so the arc never clips or drifts like a chart-library pie. `value` is 0..1; null shows the track
+ * only.
+ */
 export function EfficiencyGauge({ value }: { value: number | null }) {
   const pct = value === null ? null : Math.min(1, Math.max(0, value))
   const cx = 80
@@ -25,9 +23,7 @@ export function EfficiencyGauge({ value }: { value: number | null }) {
     >
       <svg viewBox="0 0 160 100" className="h-auto w-full" aria-hidden="true">
         <title>{pct === null ? 'One-shot rate unavailable' : `One-shot success rate: ${Math.round(pct * 100)}%`}</title>
-        {/* Track */}
         <path d={arc} fill="none" stroke="var(--muted)" strokeWidth={15} strokeLinecap="round" />
-        {/* Value */}
         {pct !== null && pct > 0.005 && (
           <path
             d={arc}
@@ -39,7 +35,6 @@ export function EfficiencyGauge({ value }: { value: number | null }) {
             strokeDasharray={`${pct * 100} 100`}
           />
         )}
-        {/* Needle + hub */}
         {pct !== null && (
           <line x1={cx} y1={cy} x2={nx} y2={ny} stroke="var(--foreground)" strokeWidth={3} strokeLinecap="round" />
         )}

@@ -21,7 +21,6 @@ const activityIcons = {
   awaitingApproval: <ShieldQuestionIcon className="size-3.5" />,
 } as const
 
-/** The live row after the latest item while a Run has not settled. The ticker only runs while it is shown. */
 export function ActivityRow({ activity }: { readonly activity: ConversationActivity }): React.JSX.Element {
   const waiting = activity.label === 'awaitingAnswer' || activity.label === 'awaitingApproval'
   const elapsed = useElapsedMs(activity.since, !waiting)

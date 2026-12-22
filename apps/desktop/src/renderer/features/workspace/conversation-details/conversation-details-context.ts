@@ -4,7 +4,6 @@ import { createContext, type ReactNode, useContext } from 'react'
 
 import type { ConversationDetailsItems } from './use-conversation-details-items.js'
 
-/** What the conversation details card describes and the panels it can open. */
 export interface ConversationDetailsTarget {
   readonly taskId?: TaskId | undefined
   readonly conversationId?: ConversationId | null | undefined
@@ -20,15 +19,14 @@ export interface ConversationDetailsTarget {
   readonly onOpenSideChat?: ((id: string) => void) | undefined
 }
 
-/** What every conversation details section reads: the target, which items are shown, and the shared run state. */
 export interface ConversationDetailsContextValue {
   readonly target: ConversationDetailsTarget
   readonly visible: ConversationDetailsItems
-  /** The checkout the version-control rows act on; null without a Project. */
+  /** Null without a Project. */
   readonly scope: CheckoutScope | null
   /** True while a Run may still be changing the checkout, so git actions stay blocked. */
   readonly activeRun: boolean
-  /** Announces a result to screen readers through the card's live region. */
+  /** Uses the card's screen-reader live region. */
   readonly announce: (message: string) => void
 }
 

@@ -4,7 +4,6 @@ function mediaQueryList(query: string): MediaQueryList | undefined {
   return typeof window === 'undefined' ? undefined : window.matchMedia?.(query)
 }
 
-/** Whether a CSS media query matches, kept current as the OS or viewport changes. */
 export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(
     onChange => {

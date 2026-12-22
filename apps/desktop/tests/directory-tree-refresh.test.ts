@@ -36,7 +36,7 @@ function listing(path: string, directories: readonly string[]): DirectoryListing
   } as DirectoryListing
 }
 
-/** Every folder read waits until the test answers it; `answer` settles the oldest open read of a path. */
+/** `answer` settles the oldest open read of a path. */
 const setup = Effect.gen(function* () {
   const registry = yield* Effect.acquireRelease(
     // Node removals run on a microtask, so `settle` also lets an unmounted explorer go.
@@ -70,7 +70,7 @@ const setup = Effect.gen(function* () {
         open.push({ request, resolve })
       }),
   )
-  /** Mounts what `useDirectoryTree` mounts for one explorer; the returned function unmounts it. */
+  /** Mirrors what `useDirectoryTree` mounts for one explorer. */
   const mountExplorer = (explorer: DirectoryTarget) =>
     Effect.sync(() => {
       const releases = [
@@ -87,12 +87,12 @@ const setup = Effect.gen(function* () {
       if (!read) throw new Error(`no open read for ${path}`)
       read.resolve(listing(path, directories))
     })
-  /** Lets every promise chain started so far run to its end: reads settle through a few promise steps. */
+  /** Reads settle through a few promise steps. */
   const settle = Effect.promise(async () => {
     for (let step = 0; step < 20; step++) await Promise.resolve()
   })
   const openPaths = () => open.map(read => read.request.path).sort()
-  /** Explorer `''` with `src` and `src/lib` expanded, so the cache holds three folders. */
+  /** Three cached folders: the root, `src` and `src/lib`. */
   const loadTree = Effect.gen(function* () {
     const unmount = yield* mountExplorer(target(''))
     yield* settle
@@ -125,7 +125,7 @@ describe('directory tree refresh', () => {
       yield* settle
       expect(open).toHaveLength(0)
 
-      // Showing the tree again after every explorer closed keeps the cached folders.
+      // Reopening the tree after every explorer closed keeps the cached folders.
       unmount()
       yield* settle
       yield* mountExplorer(target(''))
@@ -142,7 +142,7 @@ describe('directory tree refresh', () => {
       yield* settle
 
       yield* refreshCheckout(checkoutInspectionKey(scope))
-      // Both explorers show src and src/lib: one generation reads each folder once.
+      // Both explorers show src and src/lib, yet each folder is read once.
       expect(openPaths()).toEqual(['', 'src', 'src/lib'])
       const cached = registry.get(tree.directoryTreeStateAtom(JSON.stringify([scope.projectId, null]))).listings
       expect([...cached.keys()].sort()).toEqual(['', 'src', 'src/lib'])

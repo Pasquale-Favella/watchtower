@@ -19,7 +19,7 @@ import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
 const LEDGER_TOAST_ID = 'ledger:recovery'
 
-/** The usage ledger's state; null until main reported it. Keeps the status subscription for the window. */
+/** Null until main reported it. */
 export function useLedgerStatus(): LedgerStatus | null {
   const registry = useContext(RegistryContext)
   useEffect(() => {
@@ -28,19 +28,16 @@ export function useLedgerStatus(): LedgerStatus | null {
   return useAtomValue(ledgerStatusAtom)
 }
 
-/** True while the ledger is damaged or being rebuilt: ledger reads fail with `LedgerUnavailable`. */
 export function useLedgerUnavailable(): boolean {
   const status = useLedgerStatus()
   return status !== null && isLedgerUnavailableStatus(status)
 }
 
-/** True while a ledger outage keeps the shell open although the ledger has not hydrated (no splash). */
 export function useLedgerOutageHoldsShell(): boolean {
   useLedgerStatus()
   return useAtomValue(ledgerOutageHoldsShellAtom)
 }
 
-/** The damaged-ledger state and its two actions. */
 export function useLedgerRecovery() {
   const status = useLedgerStatus()
   const rebuildResult = useAtomValue(rebuildLedgerAtom)

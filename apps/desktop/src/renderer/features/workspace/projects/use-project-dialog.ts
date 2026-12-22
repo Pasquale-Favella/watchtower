@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 
 import { workspaceProjectDialogOpenAtom } from './project-dialog-atoms.js'
 
-/** One toast slot for the outcome of Add project, so adding twice in a row updates it in place. */
+/** One toast slot, so adding twice in a row updates it in place. */
 const PROJECT_ADDED_TOAST_ID = 'workspace:project-added'
 
 export function useWorkspaceProjectDialog() {
@@ -14,7 +14,7 @@ export function useWorkspaceProjectDialog() {
     isOpen,
     open: () => setOpen(true),
     close: () => setOpen(false),
-    /** Confirms a finished Add project with a success toast (the sidebar keeps no notice line of its own). */
+    /** The sidebar has no notice line of its own. */
     confirmAdded: (message: string) => {
       toast.success(message, { id: PROJECT_ADDED_TOAST_ID })
     },

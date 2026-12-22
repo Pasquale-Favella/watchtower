@@ -20,7 +20,7 @@ test('find in diff searches a partial patch without full file contents', async (
   let launched: Awaited<ReturnType<typeof launchApp>> | undefined
   try {
     execFileSync('git', ['init', repository], { windowsHide: true, stdio: 'pipe' })
-    // The patch for this change exceeds the inspection budget, so its metadata stays partial.
+    // Large enough to exceed the inspection budget, so the metadata stays partial.
     const lines = Array.from({ length: 40_000 }, (_, index) => `export const item${index} = "original-value-${index}"`)
     writeFileSync(join(repository, 'large.ts'), `${lines.join('\n')}\n`)
     execFileSync('git', ['add', '.'], { cwd: repository, windowsHide: true, stdio: 'pipe' })

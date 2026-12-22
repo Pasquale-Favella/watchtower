@@ -15,18 +15,11 @@ import { scanIo } from '../ingestion/scan-io.js'
 import { captureScanPricing } from '../pricing/models.js'
 import type { ParsedProviderCall, Provider, ProviderScanContext, SessionParser, SessionSource } from './types.js'
 
-// Codebuff (formerly Manicode) uses a credit-based billing system. The local
-// chat-messages.json doesn't record per-call token counts the way Claude Code
-// or Codex do -- only `credits` on completed assistant messages. We convert
-// credits to USD using Codebuff's retail pay-as-you-go rate so the cost shows
-// up in the dashboard even when tokens are absent. The rate intentionally
-// rounds up to the public PAYG tier ($0.01 / credit) so we never understate
-// spend; users on a subscription plan get a conservative upper bound.
+// chat-messages.json records only credits. They are priced at the public pay-as-you-go rate, so subscribers see an
+// upper bound.
 const USD_PER_CREDIT = 0.01
 
-// Codebuff's chat history lives under `~/.config/manicode/` (the legacy
-// product name is still on disk). Development and staging channels use
-// `manicode-dev` and `manicode-staging` -- we walk all three when present.
+// Codebuff still writes under its former name, Manicode; `-dev` and `-staging` are its other channels.
 const CHANNELS = ['manicode', 'manicode-dev', 'manicode-staging'] as const
 const PROVIDER_NAME = 'codebuff'
 const ENV_DIR = 'CODEBUFF_DATA_DIR'
@@ -39,9 +32,6 @@ const modelDisplayNames: Record<string, string> = {
   'codebuff-max': 'Codebuff Max',
 }
 
-// Codebuff's native tool names map to the canonical tool set so
-// classifier heuristics (edit/read/bash/etc.) behave consistently with the
-// other providers.
 const toolNameMap: Record<string, string> = {
   read_files: 'Read',
   read_file: 'Read',
@@ -62,8 +52,6 @@ const toolNameMap: Record<string, string> = {
   fetch_url: 'WebFetch',
 }
 
-// Tool names we ignore for classification -- they're not useful signals for
-// distinguishing "coding" vs "exploration" vs "planning" work.
 const IGNORED_TOOLS = new Set(['suggest_followups', 'end_turn'])
 
 const recordSchema = Schema.Record(Schema.String, Schema.Unknown)
@@ -275,9 +263,8 @@ const discoverChannelEffect = Effect.fnUntraced(function* (root: string): Effect
       const messagesPath = join(chatDir, 'chat-messages.json')
       if (!(yield* isFileEffect(messagesPath))) continue
 
-      // Resolve the real cwd from run-state.json so sessions group by the
-      // originating project directory instead of the sanitized chat folder
-      // name (which is often the same for many users).
+      // The chat folder name is sanitized and often shared by many projects, so the real cwd is read from
+      // run-state.json.
       const runState = yield* readJsonEffect(join(chatDir, 'run-state.json'))
       const cwd = extractCwd({ runState })
       const project = cwd ? basename(cwd) : projectName
@@ -307,20 +294,9 @@ const discoverSessionsInBaseEffect = Effect.fnUntraced(function* (
   return results
 })
 
-// Downstream aggregation groups sessions by `(provider, sessionId, project)`
-// (see src/parser.ts). Codebuff chat folders are ISO timestamps, which means
-// the same `chatId` can legitimately appear under each channel root
-// (`manicode`, `manicode-dev`, `manicode-staging`) and even resolve to the
-// same project cwd. To keep those sessions distinct we include the channel
-// identity in the sessionId. The channel is derived from the fixed path
-// structure Codebuff writes on disk: `<channelRoot>/projects/<project>/chats/<chatId>`.
-// Returns null when the path doesn't match that shape so the caller can fall
-// back to a plain chatId.
-//
-// We use '/' as the channel/chatId separator rather than ':' because
-// src/parser.ts builds its session key as `${provider}:${sessionId}:${project}`
-// and reconstructs the sessionId with `key.split(':')[1]` -- any colon inside
-// sessionId would get truncated to just the channel name downstream.
+// The same chat id can exist under several channels, so the channel is part of the session id
+// (`<channel>/projects/<project>/chats/<chatId>`).
+// Joined with `/`: the parser splits its session key on `:`.
 function extractChannelFromChatDir(chatDir: string): string | null {
   const chatsDir = dirname(chatDir)
   if (basename(chatsDir) !== 'chats') return null
@@ -339,8 +315,7 @@ function createParser(
   const parseEffect = Effect.fn('parseCodebuffSession')(function* (
     onUnparsedCall?: Effect.Effect<void>,
   ): Effect.fn.Return<Stream.Stream<ParsedProviderCall, Error>, Error> {
-    // Keep the legacy uncapped, single source read. In particular, do not stat
-    // first or route this through the capped shared whole-file reader.
+    // Uncapped on purpose: do not route this through the size-limited shared reader.
     const raw = yield* scanIo(() => readFile(join(source.path, 'chat-messages.json'), 'utf-8')).pipe(
       catchUnlessScanAborted(() => Effect.succeed(null)),
     )
@@ -383,8 +358,7 @@ function createParser(
           const usage = hasDirect ? directUsage : stashedUsage
           const stashedModel = stashedUsage.model
 
-          // Skip messages with neither credits nor tokens -- they're typically
-          // in-progress mode dividers or empty framing blocks.
+          // Usually in-progress mode dividers or empty framing blocks.
           if (
             credits === 0 &&
             usage.input === 0 &&
@@ -407,13 +381,7 @@ function createParser(
 
           const decodedModel = decodeString(selectedModel)
           if (Result.isFailure(decodedModel)) {
-            // The old parser passed truthy malformed model values through to
-            // the canonical string schema, which omitted and tallied the row.
-            // Keep that verdict here without falling through to a sibling
-            // model field or using an unsafe cast. As before, the row is
-            // marked seen and consumes its pending prompt before omission.
-            // Pricing now receives only valid models; malformed rows are
-            // omitted before calling it instead of passing an invalid value.
+            // A malformed model omits and counts the row instead of falling back to a sibling field.
             pendingUserMessage = ''
             if (onUnparsedCall) yield* onUnparsedCall
             return Result.fail(undefined)
@@ -423,9 +391,7 @@ function createParser(
           const acc = { tools: [] as string[], bash: [] as string[] }
           collectBlockTools(field(msg, 'blocks'), acc)
 
-          // Prefer calculated cost from tokens when available (multi-provider
-          // models routed through Codebuff still show up in LiteLLM); otherwise
-          // fall back to the credit-based approximation.
+          // Token pricing is preferred; credits are only an approximation.
           let costUSD = yield* Effect.try({
             try: () => pricing.calculateCost(model, usage.input, usage.output, usage.cacheWrite, usage.cacheRead, 0),
             catch: cause => (cause instanceof Error ? cause : new Error(String(cause), { cause })),
@@ -475,8 +441,7 @@ export function createCodebuffProvider(baseDir?: string, paths?: AppPaths): Prov
     const resolved = yield* resolveAppPaths(paths)
     const envOverride = overrideFor(resolved, ENV_DIR)
     const dir = getCodebuffBaseDir(baseDir, resolved)
-    // Match the old resolver: raw truthy env overrides force one root even if
-    // trimming resolves them back to the default path.
+    // Any override forces a single root, even when it resolves to the default path.
     const singleRoot = Boolean(envOverride) || dir !== defaultDir
     return yield* discoverSessionsInBaseEffect(dir, singleRoot)
   })

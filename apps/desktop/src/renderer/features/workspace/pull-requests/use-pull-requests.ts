@@ -36,9 +36,8 @@ import {
 const idleReadAtom = Atom.make(AsyncResult.initial<never, never>())
 
 /**
- * Reads one request of a pull request read family as `Remote`: a refresh (the poll, a write, the refresh button)
- * keeps the data on screen, and a failed refresh keeps it with a stale error. `null` reads nothing and returns null,
- * so a view that asked for nothing renders nothing rather than a loading state.
+ * A failed refresh keeps the data with a stale error. `null` reads nothing and returns null, so the view renders
+ * nothing rather than a loading state.
  */
 function usePullRequestRead<Request, A>(
   family: (key: string) => PullRequestReadAtom<A>,
@@ -67,7 +66,7 @@ export const usePullRequestDiff = (request: PullRequestInput<'pull-requests:diff
 export const usePullRequestThreads = (request: PullRequestInput<'pull-requests:threads'> | null) =>
   usePullRequestRead(pullRequestThreadsQueryAtom, request)
 
-/** One toast slot for pull request commands, so a repeated failure updates the visible toast. */
+/** One toast slot, so a repeated failure updates the visible toast. */
 const PULL_REQUEST_COMMAND_TOAST_ID = 'workspace:pull-request:command'
 
 function showCommandFailure(cause: unknown): void {
@@ -81,9 +80,8 @@ function showCommandFailure(cause: unknown): void {
 }
 
 /**
- * Writes to one pull request (`target.number`), or creates one in the checkout (`number: null`). `pending` is true
- * while a write to that same target is in flight, and a write asked for meanwhile is dropped (it resolves as not done);
- * writes to other pull requests do not block it. A failure shows the shared toast.
+ * `number: null` creates one. A write asked for while another to the same target is in flight is dropped and resolves
+ * as not done; other pull requests do not block it.
  */
 export function usePullRequestCommands(target: PullRequestWriteTarget) {
   const registry = useContext(RegistryContext)
@@ -93,7 +91,7 @@ export function usePullRequestCommands(target: PullRequestWriteTarget) {
   const busy = () => registry.get(inFlightAtom) > 0
   return {
     pending: inFlight > 0,
-    // Every run goes through its own atom, so two in flight never resolve with each other's result.
+    // Own atom per run, so two in flight never resolve with each other's result.
     execute: (command: PullRequestCommand): Promise<boolean> =>
       busy()
         ? Promise.resolve(false)
@@ -121,10 +119,7 @@ export function usePullRequestCommands(target: PullRequestWriteTarget) {
 
 const idlePollAtom = Atom.make(null)
 
-/**
- * Refreshes the checkout's pull request reads: the returned command refreshes them now, and while `visible` they
- * refresh every 30 seconds and on window focus.
- */
+/** The returned command refreshes now; while `visible` it also happens every 30 seconds and on window focus. */
 export function usePullRequestRefresh(scope: Pick<CheckoutScope, 'projectId' | 'checkoutId'>, visible: boolean) {
   const key = pullRequestsKey(scope)
   useAtomMount(visible ? pullRequestPollAtom(key) : idlePollAtom)
@@ -132,7 +127,6 @@ export function usePullRequestRefresh(scope: Pick<CheckoutScope, 'projectId' | '
   return () => refresh(key)
 }
 
-/** Opens Settings › Workspace › Source control, where forge hosts and credentials are configured. */
 export function useOpenSourceControlSettings() {
   const setOpen = useAtomSet(setSettingsOpenAtom)
   const selectGroup = useAtomSet(selectSettingsGroupAtom)

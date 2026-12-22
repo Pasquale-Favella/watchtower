@@ -34,7 +34,6 @@ export function delegationStatusTone(status: DelegationStatus): DelegationTone {
   return statusTones[status]
 }
 
-/** A Delegated Task that has not settled yet. Its wake, if any, has not been queued. */
 export function isLiveDelegation(record: Pick<DelegationRecord, 'status' | 'settledAt'>): boolean {
   return record.settledAt === null && liveStatuses.has(record.status)
 }
@@ -44,14 +43,13 @@ export function hasPendingWake(record: Pick<DelegationRecord, 'settledAt' | 'wak
 }
 
 /**
- * A settled Delegated Task whose result waits for the user. The wake is held when the parent Task
- * has no active Run to receive it, so the parent shows a note instead of starting work on its own.
+ * The wake is held while the parent Task has no active Run to receive it, so the parent shows a note instead of
+ * starting work on its own.
  */
 export function heldWake(record: Pick<DelegationRecord, 'settledAt' | 'wakeState'>, parentRunActive: boolean): boolean {
   return record.settledAt !== null && record.wakeState === 'pending' && !parentRunActive
 }
 
-/** Records the parent strip shows: live delegations and settled ones whose wake is still held. */
 export function stripDelegations(
   records: readonly DelegationRecord[],
   parentRunActive: boolean,
@@ -60,9 +58,8 @@ export function stripDelegations(
 }
 
 /**
- * Queued prompts a person can act on. A delegation wake or a message from another chat that is not paused delivers
- * itself when the Run is free, so it is left out of the list; a paused one stays because Resume lives on its row.
- * `queueIndex` is the place in the full queue and `number` the place in the shown list.
+ * A wake or chat message that is not paused delivers itself when the Run is free, so it is left out; a paused one stays
+ * because Resume lives on its row. `queueIndex` is the place in the full queue, `number` in the shown list.
  */
 export function visibleQueuedFollowUps<
   T extends { readonly origin?: 'user' | 'delegation' | 'chat' | undefined; readonly held?: boolean | undefined },
@@ -84,7 +81,7 @@ export interface DelegationTally {
   readonly needsApproval: number
 }
 
-/** Counts live delegations by their status. A pending request takes precedence over the status. */
+/** A pending request takes precedence over the status. */
 export function delegationTally(records: readonly DelegationRecord[]): DelegationTally {
   const tally = { running: 0, queued: 0, waiting: 0, needsAnswer: 0, needsApproval: 0 }
   for (const record of records) {
@@ -98,7 +95,7 @@ export function delegationTally(records: readonly DelegationRecord[]): Delegatio
   return tally
 }
 
-/** `2 running · 1 queued · 1 needs answer`, or null when nothing is live. */
+/** `2 running · 1 queued · 1 needs answer`; null when nothing is live. */
 export function delegationTallyLabel(tally: DelegationTally): string | null {
   const parts = [
     tally.running > 0 ? `${tally.running} running` : null,
@@ -111,16 +108,15 @@ export function delegationTallyLabel(tally: DelegationTally): string | null {
 }
 
 export interface DelegationHeadline {
-  /** The state to lead with: what needs the user first, then what is running, then what is queued. */
+  /** What needs the user leads, then running, then queued. */
   readonly phase: 'Waiting' | 'Running' | 'Queued'
   readonly tone: DelegationTone
-  /** What follows the phase: `2 delegates`, or the requests that need the user. */
+  /** `2 delegates`, or the requests that need the user. */
   readonly detail: string
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
-/** The one-line summary of live delegations, or null when nothing is live. */
 export function delegationHeadline(tally: DelegationTally): DelegationHeadline | null {
   const total = tally.running + tally.queued + tally.waiting + tally.needsAnswer + tally.needsApproval
   if (total === 0) return null
@@ -144,14 +140,13 @@ const attentionRank = (record: DelegationRecord): number => {
   return 4
 }
 
-/** Rows in the order a person should read them: needs attention, running, queued, then held results. Newest first within a group. */
+/** Needs attention, running, queued, then held results; newest first within a group. */
 export function sortStripDelegations(records: readonly DelegationRecord[]): readonly DelegationRecord[] {
   return [...records].sort(
     (a, b) => attentionRank(a) - attentionRank(b) || Date.parse(b.createdAt) - Date.parse(a.createdAt),
   )
 }
 
-/** The waiting request of one delegation, as the parent should describe it. */
 export function delegateWaitingLabel(record: Pick<DelegationRecord, 'pendingRequest'>): string | null {
   if (record.pendingRequest?.kind === 'question') return 'Delegate waiting · Needs answer'
   if (record.pendingRequest?.kind === 'approval') return 'Delegate waiting · Needs approval'

@@ -1,4 +1,4 @@
-/** Frozen snapshot adapter used only by the independent legacy view oracle. */
+/** Frozen: used only by the independent legacy view oracle. */
 import {
   type LedgerQuerySnapshot,
   makeLedgerQuerySnapshot,
@@ -10,7 +10,6 @@ import { captureModelPricingCatalogue, captureProxyPaths } from '../../src/prici
 
 export type { LedgerQuerySnapshot }
 
-/** Only the native reads consumed by the frozen calculation oracle. */
 export interface LegacyLedgerReader {
   runQueriesSync<A, E>(operation: (queries: LedgerQueriesPort) => Effect.Effect<A, E>): A
   runRepositorySync<A, E>(operation: (config: LedgerConfigPort) => Effect.Effect<A, E>): A

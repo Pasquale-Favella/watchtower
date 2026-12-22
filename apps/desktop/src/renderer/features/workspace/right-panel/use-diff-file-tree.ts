@@ -19,7 +19,7 @@ const TREE_CSS = `:host {
 type DiffTreeModel = ReturnType<typeof useFileTree>['model']
 type DiffTreePresentation = ReturnType<typeof diffTreePresentation>
 
-/** Applies the changed paths and their git status to the tree model without echoing selection events. */
+/** Must not echo selection events. */
 function syncTreePaths(
   model: DiffTreeModel,
   previous: readonly string[] | null,
@@ -43,7 +43,6 @@ function syncTreePaths(
   }
 }
 
-/** Selects the file at `selectedPath`, expands its folders and scrolls it into view without echoing selection events. */
 function revealTreeSelection(
   model: DiffTreeModel,
   presentation: DiffTreePresentation,
@@ -66,7 +65,6 @@ function revealTreeSelection(
   syncing.current = false
 }
 
-/** Owns the `@pierre/trees` model for the changed-files tree and keeps it in sync with the diff and the selection. */
 export function useDiffFileTree(
   files: readonly DiffFile[],
   selectedPath: string | null,

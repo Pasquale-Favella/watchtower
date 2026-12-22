@@ -1,6 +1,6 @@
 import { PREFERENCES_STORAGE_KEY, type PreferenceStorage } from '@/renderer/platform/lib/preferences.js'
 
-/** Adapts one renderer window without reading browser globals at module load. */
+/** Browser globals are not read at module load. */
 export function browserPreferenceStorage(browser: Window): PreferenceStorage {
   return {
     getItem: key => browser.localStorage.getItem(key),

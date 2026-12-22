@@ -18,12 +18,8 @@ import {
 } from '../src/logging/operational-log.js'
 
 /**
- * A7: the Operational-log `Tracer`. The proof is the FILE, not a spy — every
- * case reads the emitted JSON lines back, so each one also proves
- * `sanitizeOperationalRecord` ran on the way out. `isPackaged: false`
- * everywhere because the writer is the file-level enforcement point and a
- * packaged build drops `debug` (spans file at `debug` on purpose); the dev
- * echo is the one that can show them.
+ * Every case reads the emitted lines back from the file, which also proves the sanitizer ran. Spans file at
+ * `debug`, which packaged builds drop.
  */
 
 let dir = ''
@@ -63,10 +59,7 @@ function readRaw(logDir: string): string {
     .join('\n')
 }
 
-/** A bare span, built directly, so `endTime` is chosen rather than clocked.
- * Attributes go on through `span.attribute` because the `Tracer.span` options
- * carry no attributes — the core adds them the same way
- * (`internal/effect.js:2679`). */
+/** Built directly so `endTime` is chosen rather than clocked. `Tracer.span` options carry no attributes. */
 function startSpan(
   tracer: Tracer.Tracer,
   name: string,
@@ -93,7 +86,6 @@ describe('A7 Operational-log Tracer: one record per application/repository span 
     const logDir = tempLogDir()
     await initOperationalLog({ logDir, isPackaged: false })
     const tracer = makeOperationalLogTracer('main')
-    // Chosen, not clocked: 2_500_000ns of a 1_000_000ns start is exactly 2.5ms.
     const span = startSpan(tracer, 'HttpFetch.fetch', 1_000_000n)
     span.end(3_500_000n, Exit.succeed('ok'))
     closeOperationalLog()
@@ -119,8 +111,7 @@ describe('A7 Operational-log Tracer: one record per application/repository span 
     await initOperationalLog({ logDir, isPackaged: false })
     startSpan(makeOperationalLogTracer('main'), 'never.ended', 1_000_000n)
     closeOperationalLog()
-    // A start line per span would double the file volume for no diagnostic
-    // gain, so the flipped assertion IS the property: this is 0, not 1.
+    // No start line per span: it would double the file volume.
     expect(readRecords(logDir)).toHaveLength(0)
   })
 
@@ -135,8 +126,7 @@ describe('A7 Operational-log Tracer: one record per application/repository span 
     const records = readRecords(logDir)
     expect(records).toHaveLength(1)
     expect(records[0]).toMatchObject({ event: SPAN_EVENT, op: 'LedgerIngest.write', code: 'type', durationMs: 1 })
-    // The error channel carries user and ledger data: the `Exit` is never
-    // rendered, only the `errorCodeFor` slug.
+    // The error channel carries user and ledger data, so only the error code may be filed.
     const raw = readRaw(logDir)
     expect(raw).not.toContain('gpt-5')
     expect(raw).not.toContain('456.78')
@@ -221,12 +211,7 @@ describe('A7: the layer is what a fiber actually reads', () => {
     const work = Effect.fn('CommandRunner.start')(function* () {
       return yield* Effect.succeed('started')
     })
-    // Control arm: with nothing provided, the `Tracer.Tracer` reference
-    // resolves to Effect's own `nativeTracer`, which builds a `NativeSpan` and
-    // drops it. That is the bug A7 fixes, so it is asserted, not assumed — if
-    // the emission ever silently disappeared from the tracer, both arms would
-    // read 0 and this test would fail instead of passing on a vacuous
-    // assertion.
+    // Control arm: without the tracer the span goes nowhere, so the next assertion is not vacuous.
     await Effect.runPromise(work())
     expect(readRecords(logDir)).toHaveLength(0)
     await Effect.runPromise(work().pipe(Effect.provide(OperationalLogTracerLayer('main'))))
@@ -259,9 +244,7 @@ describe('A7: span attributes ride the sanitizer, not the seam', () => {
     const logDir = tempLogDir()
     await initOperationalLog({ logDir, isPackaged: false })
     const tracer = makeOperationalLogTracer('main')
-    // `Effect.fn(name, { attributes })` attributes are Effect-internal, never
-    // vetted ledger facts — same contract as an `Effect.log` annotation. One of
-    // them even tries to speak for the record it rides on.
+    // One attribute even tries to overwrite a field of its own record.
     const span = startSpan(tracer, 'Scan.apply', 0n, {
       op: 'spoofed',
       prompt: 'secret prompt body',
@@ -274,8 +257,7 @@ describe('A7: span attributes ride the sanitizer, not the seam', () => {
     expect(records).toHaveLength(1)
     expect(records[0]).toMatchObject({ op: 'Scan.apply' })
     expect(records[0]).not.toHaveProperty('prompt')
-    // `file` is allowlisted, so it survives reduced to a basename — the same
-    // rewrite every other `file` record gets.
+    // `file` is allowlisted but reduced to a basename.
     expect(records[0]).toMatchObject({ file: 'sessions.json' })
     expect(readRaw(logDir)).not.toContain('alice')
   })

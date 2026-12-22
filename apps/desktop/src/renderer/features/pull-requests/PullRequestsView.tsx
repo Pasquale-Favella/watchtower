@@ -25,8 +25,7 @@ function openPr(event: MouseEvent<HTMLAnchorElement>, url: string, open: (url: s
   open(url)
 }
 
-// Keyboard activation for the button-role row, guarded so Enter/Space fired on
-// the inner link (its own control) never doubles up as a row toggle.
+// Enter or Space on the inner link must not also toggle the row.
 function rowKeyDown(event: KeyboardEvent<HTMLDivElement>, toggle: () => void): void {
   if (event.target !== event.currentTarget) return
   if (event.key === 'Enter' || event.key === ' ') {
@@ -161,10 +160,6 @@ function PrRowView({ pr, expanded, onToggle }: { pr: PullRequestRow; expanded: b
   )
 }
 
-/** Bento summary: the hero card carries the salient number (attributed spend)
- * with its supporting details, flanked by two compact MetricCards for the
- * pull-request and session counts. Each label carries an info tooltip with a
- * practical explanation of what its number represents. */
 function HeroMini({ label, info, children }: { label: string; info?: string; children: React.ReactNode }) {
   return (
     <div className="min-w-0">

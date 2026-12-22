@@ -16,7 +16,6 @@ const storedSchema = Schema.Struct({
 })
 const decodeStored = Schema.decodeUnknownOption(storedSchema)
 export interface SourceControlPreferences {
-  /** Whether add-project offers cloning from and publishing to GitHub. */
   readonly githubOffered: boolean
   /** The method a merge starts with; each merge can still change it. */
   readonly mergeMethod: MergeMethod
@@ -33,7 +32,7 @@ export const MERGE_METHOD_OPTIONS: readonly { readonly value: MergeMethod; reado
   { value: 'rebase', label: 'Rebase and merge' },
 ]
 
-/** Decodes stored preferences over the defaults. Missing, malformed or unreadable storage yields null. */
+/** Null for missing, malformed or unreadable storage. */
 export function decodeSourceControlPreferences(raw: string | null): SourceControlPreferences | null {
   if (!raw) return null
   try {
@@ -68,7 +67,7 @@ function save(registry: AtomRegistry.AtomRegistry, change: Partial<SourceControl
   }
 }
 
-/** Renderer-only Source control preferences: nothing here is read by the main process. */
+/** Renderer-only: nothing here is read by the main process. */
 export function useSourceControlPreferences() {
   const registry = useContext(RegistryContext)
   hydrate(registry)
@@ -82,7 +81,6 @@ export function useSourceControlPreferences() {
   }
 }
 
-/** The merge method a pull request uses: the per-PR choice, else the configured default. */
 export function effectiveMergeMethod(chosen: MergeMethod | null, configured: MergeMethod): MergeMethod {
   return chosen ?? configured
 }

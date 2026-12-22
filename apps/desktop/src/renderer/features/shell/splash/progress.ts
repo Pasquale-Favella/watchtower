@@ -10,28 +10,27 @@ export function providerName(id: string): string {
     .join(' ')
 }
 
-/** Stable pseudo-random in [0, 1) per provider id. */
+/** Stable in [0, 1) per provider id. */
 function hashUnit(id: string, salt: number): number {
   let h = 2166136261 ^ salt
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
   return ((h >>> 0) % 10000) / 10000
 }
 
-/** How far a source sits from the center, as a fraction of the ring's radius:
- * clear of the logo disc and inside the ring, varied per provider id so the
- * constellation looks scattered rather than ringed. */
+/** A fraction of the ring's radius, clear of the logo disc and varied per provider id so sources look scattered. */
 export function nodeRadius(id: string): number {
   return 0.5 + hashUnit(id, 2) * 0.38
 }
 
-/** Where the nth detected source sits on the radar, in degrees clockwise
- * from 12 o'clock. The golden angle spreads sources evenly whatever their
- * number, and starting at 40° keeps the first label off the top edge. */
+/**
+ * Degrees clockwise from 12 o'clock. The golden angle spreads any number of sources evenly; starting at 40° keeps the
+ * first label off the top edge.
+ */
 export function nodeAngle(index: number): number {
   return (40 + index * 137.508) % 360
 }
 
-/** 0 prices → 1 sessions → 2 dashboard (every detected provider settled). */
+/** 0 prices, 1 sessions, 2 dashboard (every detected provider settled). */
 export function stepIndex(stage: ScanStage | null, providers: SplashProviderProgress[]): number {
   if (providers.length > 0 && providers.every(p => p.done)) return 2
   if (stage !== null && SCAN_STAGE_ORDER[stage] >= SCAN_STAGE_ORDER.parse) return 1

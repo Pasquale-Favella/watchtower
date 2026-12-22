@@ -5,10 +5,7 @@ import { resultErrorMessage } from '@/renderer/platform/hooks/use-remote-query.j
 
 import { type SidebarTaskPageRef, sidebarTaskPagesAtom, sidebarTaskPagesKey } from './sidebar-task-pages-atoms.js'
 
-/**
- * The sidebar's chats from every live cursor page, merged per Project, and one error per failed page. Each page is
- * kept live by its own SidebarTaskPageRefresh loader.
- */
+/** Reads only: each page is kept live by its own SidebarTaskPageRefresh. */
 export function useSidebarTaskPages(pages: ReadonlyArray<SidebarTaskPageRef>) {
   const { loaded, failures } = useAtomValue(sidebarTaskPagesAtom(sidebarTaskPagesKey(pages)))
   const taskErrors = useMemo(

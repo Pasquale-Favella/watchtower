@@ -1,7 +1,5 @@
 import { buildLedgerBriefing } from '@watchtower/infrastructure/agent-harnesses/prompts'
 
-/** One zero-argument prompt template the SDK serves as the standard user
- *  message shape. */
 export interface LedgerPromptDef {
   name: string
   title: string
@@ -10,10 +8,8 @@ export interface LedgerPromptDef {
 }
 
 export function buildLedgerPrompts(): LedgerPromptDef[] {
-  // The server serves the full lifetime ledger (no spawn-time scope), so the
-  // briefing describes the lifetime window and the tools' optional `scope`
-  // argument. This MCP server is session-independent and cannot know the
-  // window currently selected in the UI.
+  // This server is session-independent and cannot know the window selected in the UI, so the
+  // briefing describes the lifetime ledger and the `scope` argument.
   const briefing = buildLedgerBriefing()
   return [
     {

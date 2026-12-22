@@ -270,7 +270,7 @@ async function checkRendererRpc(window) {
   console.log('Packaged sandbox RPC query and admitted configuration write passed over MessagePort.')
 }
 
-// Workspace acceptance is metadata-only: never start a native agent Run.
+// Metadata only: never start a native agent Run.
 function isolatedLaunchEnvironment(env) {
   if (process.platform !== 'win32') return env
   const isolated = Object.fromEntries(Object.entries(env).filter(([key]) => key.toLowerCase() !== 'path'))
@@ -285,7 +285,7 @@ function isolatedLaunchEnvironment(env) {
   return isolated
 }
 
-/** A launch that never finishes leaves nothing to inspect afterwards, so read the stuck process while it still runs. */
+/** A stalled launch leaves nothing to inspect afterwards, so read the process while it runs. */
 function reportStalledMacLaunch(executablePath, profile) {
   const read = (command, args) => {
     try {
@@ -306,7 +306,7 @@ function reportStalledMacLaunch(executablePath, profile) {
   reportOperationalLog(profile)
 }
 
-/** Pauses the stuck main script through its inspector and prints where it is running. */
+/** Pauses the stuck main script through its inspector. */
 async function reportMainScriptStack(listening) {
   const ports = [...listening.matchAll(/127\.0\.0\.1:(\d+)/g)].map(match => match[1])
   for (const port of ports) {
@@ -475,10 +475,10 @@ async function checkWorkspace(app, window, profile, repository) {
   return result.created.taskId
 }
 
-/** Runs a command in a real shell: the packaged node-pty, its unpacked native files and the macOS spawn helper. */
+/** Covers the packaged node-pty, its unpacked native files and the macOS spawn helper. */
 async function checkTerminal(window, taskId) {
   const terminal = { taskId, terminalId: 'term-1' }
-  // The shell joins the two parts, so the marker appears in its output and not in the echoed command line.
+  // The shell joins the two parts, so the marker matches its output and not the echoed command.
   const data = 'echo WT_PACKAGED_"TERMINAL"\r'
   await window.evaluate(
     async ({ terminal, data }) => {
@@ -502,7 +502,7 @@ async function closePackagedApp(app) {
   const child = app.process()
   const started = performance.now()
   let timer
-  // Electron can exit while inherited Playwright pipes remain open on Windows.
+  // Electron can exit while inherited Playwright pipes stay open on Windows.
   child.once('exit', () => {
     for (const stream of child.stdio) stream?.destroy()
   })
@@ -677,8 +677,8 @@ async function main() {
   }
   const executablePath = resolveExecutablePath(options)
   const profilePrefix = 'watchtower-packaged-'
-  // Outside the checkout: a profile inside a Git repository turns off chats without a project (ADR 0047).
-  // The real path keeps profile comparisons stable across /var symlinks and 8.3 short names.
+  // Outside the checkout: a profile inside a Git repository turns off chats without a project (ADR 0047). The real path
+  // keeps comparisons stable across /var symlinks and 8.3 short names.
   const fixtureRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), '.watchtower-packaged-'))
   const profile = path.join(fixtureRoot, `${profilePrefix}profile`)
   const repository = path.join(fixtureRoot, 'repository')
@@ -757,7 +757,7 @@ async function main() {
       await checkRendererRpc(window)
       await window.getByRole('button', { name: 'Switch application, Workspace' }).click()
       await window.getByRole('menuitem', { name: /^Analytics/ }).click()
-      // The first visit to Analytics opens its own tour, which hides the shell until it is dismissed.
+      // The first visit to Analytics opens a modal tour that hides the shell.
       await skip.click()
       await expect(skip).toBeHidden()
       await expect(window.getByRole('button', { name: 'Switch application, Analytics' })).toBeVisible()
@@ -995,7 +995,7 @@ async function main() {
       console.log(
         'Packaged export CSV/JSON, marker/schema/currency coherence, protected destination and main-owned Workspace connection RPC passed.',
       )
-      // This is the RPC Settings uses to copy the Local MCP config.
+      // The RPC Settings uses to copy the Local MCP config.
       const connection = await window.evaluate(() => window.rpcProbe.call('ledger-mcp:connection'))
       const server = JSON.parse(connection.config).mcpServers['watchtower-ledger']
       assert.equal(server.type, 'http')
@@ -1024,12 +1024,10 @@ async function main() {
           inputPricePerMillion: 0,
           outputPricePerMillion: 2,
         })
-        // Clear also reclaims SQLite storage and recursively measures the profile.
-        // SQLite may wait five seconds per busy maintenance statement.
+        // Clear reclaims SQLite storage and measures the profile; SQLite may wait five seconds per busy statement.
         const clearStarted = performance.now()
         const info = await call('settings:clear', null, 30000).catch(async error => {
-          // Tell a stuck SQL connection (the file-only read answers, the SQL read does not) from a
-          // stuck worker (neither answers), so the next failure names its stage.
+          // Tells a stuck SQL connection (only the file read answers) from a stuck worker (neither does).
           const probe = tag =>
             call(tag, null, 10000).then(
               () => 'answered',
@@ -1090,9 +1088,7 @@ async function main() {
       workspaceChecked = true
       await checkTerminal(window, taskId)
 
-      // Exercise the packaged background shell with its actual windows. A
-      // renderer `window.close()` would destroy the page; closing the native
-      // BrowserWindow follows the app's hide-and-float lifecycle.
+      // Close the native window: a renderer `window.close()` would destroy the page instead of hiding it.
       await app.evaluate(({ BrowserWindow }) => {
         const main = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('index.html'))
         if (!main) throw new Error('Packaged main BrowserWindow is missing')
@@ -1118,8 +1114,7 @@ async function main() {
       await expect(beaconButton).toBeVisible({ timeout: 30000 })
       await expect(panel.getByText('Spend over time', { exact: true })).toBeVisible({ timeout: 60000 })
 
-      // The first-close peek can open between pointer-down and pointer-up.
-      // Let that one-time lifecycle finish before testing a user toggle.
+      // The first-close peek can open between pointer-down and pointer-up, so let it finish first.
       await expect
         .poll(
           async () => (await inspectNativeWindows(app)).find(surface => surface.basename === 'orb-panel.html')?.visible,
@@ -1159,7 +1154,7 @@ async function main() {
         `Packaged ${process.platform} boot, RPC/SQL/MCP/export/FX/clear flows, and one reused app/beacon/panel with sandboxed renderers passed.`,
       )
     } catch (error) {
-      // What the app was doing when a check failed (a queued worker operation, a stalled scan) is only in its log.
+      // Only the operational log tells what the app was doing when a check failed.
       reportOperationalLog(profile)
       throw error
     } finally {

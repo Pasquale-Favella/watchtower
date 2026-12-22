@@ -5,7 +5,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/u
 
 import { composerActionHintRows } from './composer-state.js'
 
-/** The submit button's tooltip: the keys that send, queue or steer, and what each does. */
 export function ComposerActionTooltip({
   busy,
   canSteer,

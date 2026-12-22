@@ -33,7 +33,7 @@ describe('the open Project read shared by conversation views', () => {
     // The same Project again is a no-op, so views that agree never disturb each other.
     registry.set(requestAtom, openProjectRequest(scratch))
     expect(selections).toBe(1)
-    // A view that asked for nothing would clear it, and the next view would have to start the read over.
+    // A view that asked for nothing would clear it, and the next view would restart the read.
     registry.set(requestAtom, null)
     registry.set(requestAtom, openProjectRequest(scratch))
     expect(selections).toBe(2)

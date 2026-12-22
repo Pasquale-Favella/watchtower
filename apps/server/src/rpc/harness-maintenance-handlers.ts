@@ -13,18 +13,17 @@ const rpcError = (code: HarnessMaintenanceRpcError['code']) =>
 
 const toRpcError = (error: HarnessMaintenanceError) => rpcError(error.code)
 
-/** Expected failures keep their code; a defect is logged and reported as the operation's own failure code. */
+/** A defect is logged and reported as the operation's own failure code. */
 const guard = (unexpected: 'check-failed' | 'update-failed') =>
   rpcBoundary({ op: 'rpc.harness-maintenance', expected: toRpcError, unexpected: () => rpcError(unexpected) }).effect
 const guardCheck = guard('check-failed')
 const guardUpdate = guard('update-failed')
 
-/** Thin transport over the main-owned Harness Maintenance service (ADR 0048). Defects surface as fixed
- *  codes, never as tool output. */
 export function harnessMaintenanceHandlers() {
   return Layer.unwrap(
     Effect.gen(function* () {
-      // Optional so a composition without the service answers `unavailable` instead of failing to build.
+      // Optional, so a composition without the service answers `unavailable` instead of failing to
+      // build.
       const service = yield* Effect.serviceOption(HarnessMaintenance)
       if (service._tag === 'None') {
         const unavailable = () => Effect.fail(rpcError('unavailable'))

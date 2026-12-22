@@ -13,16 +13,7 @@ import { Cause, Effect, Exit, Fiber, Stream } from 'effect'
 import { readSessionLinesStream } from '../src/ingestion/fs-utils.js'
 import { claudeSlugFallbackPath } from '../src/ingestion/parser.js'
 
-// Canonical project identity (#103): one checkout, one grouping key,
-// whatever the provider's spelling. Expected values are hand-written
-// literals from the observed repro, not recomputed by the code.
-//
-// The seam only normalizes native-absolute paths: a foreign-format path
-// (Windows spelling on POSIX, POSIX spelling on Windows) passes through
-// untouched because it can never be walked here. The unification fixtures
-// below therefore branch on the platform so the suite is green on both
-// Windows dev machines and Linux CI; the foreign-format tests cover the
-// opposite branch on each platform.
+// Only paths absolute on the current platform are normalized, so the fixtures branch on the platform.
 const NATIVE =
   process.platform === 'win32'
     ? {
@@ -51,8 +42,7 @@ describe('normalizeProjectPathKey', () => {
   })
 
   it('passes foreign-format paths through untouched (never lowercased or refolded)', () => {
-    // A path that is not absolute on the current platform cannot be walked
-    // here, so the key derivation must not reinterpret it.
+    // A foreign-format path cannot be walked here, so it must not be reinterpreted.
     const foreign = process.platform === 'win32' ? '/Users/tester/proj' : 'C:/Users/tester/proj'
     expect(normalizeProjectPathKey(foreign)).toBe(foreign)
   })
@@ -96,8 +86,7 @@ describe('deriveCanonicalProjectKey', () => {
   })
 
   it('stays lexical: worktree folding happens upstream, the seam only normalizes', () => {
-    // Callers canonicalize linked worktrees via resolveCanonicalProjectPath
-    // before deriving the key; the seam itself never touches the filesystem.
+    // Callers canonicalize linked worktrees first; this function never touches the filesystem.
     expect(deriveCanonicalProjectKey(NATIVE.worktree.input, undefined, 'codex')).toBe(NATIVE.worktree.expected)
   })
 })

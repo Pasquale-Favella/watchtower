@@ -46,7 +46,6 @@ export const LedgerExportReadsLive = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
 
-    // The export materializes its rows in one transaction and decodes them after it commits.
     const decodeSessions = decodeMaterializedRows(rowSchemaOf(exportRows.sessions))
     const decodeTurns = decodeMaterializedRows(rowSchemaOf(exportRows.turns))
     const decodeCalls = decodeMaterializedRows(rowSchemaOf(exportRows.calls))

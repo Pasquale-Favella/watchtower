@@ -112,7 +112,6 @@ describe('chat_open over the real execution service', () => {
           const prompts = new Map<string, string>()
           const box: { chats?: ChatMessageService['Service'] } = {}
 
-          /** A session whose script is chosen from the prompt it is submitted. */
           const sessionFor = (runId: string, nativeSessionId = `native-${runId}`): AgentDriverSession => {
             const script = Deferred.makeUnsafe<Stream.Stream<AgentDriverEvent>>()
             const after = (gate: Deferred.Deferred<undefined>, events: ReadonlyArray<AgentDriverEvent>) =>
@@ -229,7 +228,6 @@ describe('chat_open over the real execution service', () => {
           yield* executionService.start(openerCommand)
           yield* Deferred.await(openerSubmitted).pipe(Effect.timeout('5 seconds'))
 
-          // The opener lists what it can choose, and what an omitted choice inherits.
           const choices = yield* chats.capabilities(opener)
           expect(choices).toMatchObject({
             accessMode: 'auto',
@@ -242,7 +240,6 @@ describe('chat_open over the real execution service', () => {
           })
           expect(choices.connections.map(item => item.connectionId)).toEqual(['connection-1', 'connection-2'])
 
-          // Opened with every choice inherited: same project, checkout, connection, model, effort and access.
           const opened = yield* chats.open(opener, {
             message: 'Fix the CSV export timezone bug in src/export/csv.ts.',
             reportBack: true,
@@ -277,7 +274,6 @@ describe('chat_open over the real execution service', () => {
             origin: 'chat',
             chatSender: { taskId: 't-opener', conversationId: 'c-opener', runId: 'run-opener', hop: 1 },
           })
-          // The link shows both ways.
           expect((yield* store.readTaskDetail(opened.chat)).openedFrom).toEqual({
             taskId: 't-opener',
             conversationId: 'c-opener',
@@ -288,7 +284,6 @@ describe('chat_open over the real execution service', () => {
             expect.objectContaining({ taskId: opened.chat, conversationId: opened.conversation, title: opened.title }),
           ])
 
-          // A retry with the same key finds the same chat and starts nothing more.
           const retried = yield* chats.open(opener, {
             message: 'Fix the CSV export timezone bug in src/export/csv.ts.',
             reportBack: true,
@@ -297,7 +292,6 @@ describe('chat_open over the real execution service', () => {
           expect(retried).toMatchObject({ chat: opened.chat, delivery: 'existing' })
           expect((yield* store.readTaskSnapshot(opened.chat, 10)).runs).toHaveLength(1)
 
-          // Another project, connection and model, named by name; the catalog of connection-2 is unknown.
           const elsewhere = yield* chats.open(opener, {
             message: 'Bump the shared lint config.',
             project: 'other PROJECT',
@@ -316,11 +310,9 @@ describe('chat_open over the real execution service', () => {
           expect(elsewhereSnapshot.task.projectId).toBe('p-2')
           expect(elsewhereSnapshot.runContexts?.[0]).toMatchObject({ checkoutId: 'co-2', modelId: 'custom-model' })
 
-          // An override of model and effort on the same connection is checked against its catalog.
           const lowEffort = yield* chats.open(opener, { message: 'Draft the changelog.', effort: 'LOW' })
           expect(lowEffort).toMatchObject({ connection: 'connection-1', model: 'model-a', effort: 'low' })
 
-          // Invalid choices are refused with the valid values, and nothing is created.
           const before = (yield* store.listTasks(project.id)).total
           expect(yield* failure(chats.open(opener, { message: 'x', project: 'Nowhere' }))).toEqual({
             code: 'project-unavailable',
@@ -347,14 +339,12 @@ describe('chat_open over the real execution service', () => {
           })
           expect((yield* store.listTasks(project.id)).total).toBe(before)
 
-          // The run's opening budget is the limit; the fourth open uses it up.
           yield* chats.open(opener, { message: 'Check the docs links.' })
           expect(yield* failure(chats.open(opener, { message: 'One too many.' }))).toMatchObject({
             code: 'open-limit',
           })
           expect((yield* chats.capabilities(opener)).opensLeft).toBe(0)
 
-          // The opener ends its turn; the opened chat reports back, which starts a turn in the opener.
           yield* Deferred.succeed(releaseOpener, undefined)
           const openedCaller: DelegationCallerScope = {
             projectId: project.id,

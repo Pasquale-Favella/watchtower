@@ -70,7 +70,7 @@ class FakeBrowserView implements WorkspacePreviewView {
     signal?: AbortSignal,
   ): Promise<unknown> {
     if (operation === 'waitFor' && input.text === 'own-timeout') {
-      // Like the page automation: the wait fails with its own reason once its own limit passes.
+      // Like the page automation, the wait fails with its own reason once its own limit passes.
       await new Promise(resolve => setTimeout(resolve, input.timeoutMs ?? 0))
       if (signal?.aborted) throw new Error('Browser operation was cancelled.')
       throw new Error('The browser page did not reach the requested condition before the timeout (page: loading).')

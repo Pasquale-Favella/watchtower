@@ -48,7 +48,7 @@ export type GoalTurnBoundaryResult =
 
 export const isAgentRunTerminal = (status: AgentRunStatus): boolean => terminalRunStatuses.has(status)
 
-/** A finished attempt is immutable. Retrying always creates a new AgentRun. */
+/** A finished Run is immutable; retrying always creates a new one. */
 export const transitionAgentRun = (
   run: AgentRun,
   status: AgentRunStatus,
@@ -76,7 +76,7 @@ export const transitionAgentRun = (
   }
 }
 
-/** A goal can advance its native turn identity only after its prior turn completed. */
+/** A goal can start its next native turn only after the previous one completed. */
 export const startAgentGoalTurn = (run: AgentRun, nativeTurnId: string, at: string): GoalTurnBoundaryResult => {
   if (run.goal?.status !== 'active') return { ok: false, reason: 'goal-not-active' }
   if (run.nativeTurnId != null) return { ok: false, reason: 'turn-already-running' }
@@ -89,7 +89,6 @@ export const startAgentGoalTurn = (run: AgentRun, nativeTurnId: string, at: stri
   return { ok: true, run: { ...run, nativeTurnId } }
 }
 
-/** Ends one native turn while preserving the owning Run and its durable Goal state. */
 export const completeAgentGoalTurn = (run: AgentRun, nativeTurnId: string): GoalTurnBoundaryResult => {
   if (run.goal == null || run.nativeTurnId !== nativeTurnId) return { ok: false, reason: 'stale-turn' }
   return { ok: true, run: { ...run, nativeTurnId: null } }
@@ -107,15 +106,13 @@ const allowedTaskTransitions: Readonly<Record<TaskStatus, ReadonlySet<TaskStatus
 export type TaskTransitionResult =
   { readonly ok: true; readonly status: TaskStatus } | { readonly ok: false; readonly reason: 'invalid-transition' }
 
-/** Task delivery is independent of the completion state of any AgentRun. */
 export const transitionTaskStatus = (current: TaskStatus, next: TaskStatus): TaskTransitionResult =>
   allowedTaskTransitions[current].has(next) ? { ok: true, status: next } : { ok: false, reason: 'invalid-transition' }
 
-/** Reject stale native callbacks after a session has been replaced or resumed. */
+/** Rejects stale native callbacks after a session was replaced or resumed. */
 export const isCurrentSessionGeneration = (sessionGeneration: number, callbackGeneration: number): boolean =>
   sessionGeneration === callbackGeneration
 
-/** A retry creates a new attempt ID and links to the prior attempt. */
 export const makeRetryReference = (previousRun: AgentRun): Pick<AgentRun, 'retryOfRunId' | 'attempt'> => ({
   retryOfRunId: previousRun.id,
   attempt: previousRun.attempt + 1,

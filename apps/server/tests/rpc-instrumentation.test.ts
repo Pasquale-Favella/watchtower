@@ -144,7 +144,6 @@ describe('RpcInstrumentation', () => {
   })
 })
 
-/** The typed failure an exit carries, or undefined for a success, defect or interruption. */
 const failureOf = (exit: Exit.Exit<unknown, unknown>) => {
   if (exit._tag === 'Success') return undefined
   const found = Cause.findError(exit.cause)

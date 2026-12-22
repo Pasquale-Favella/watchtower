@@ -42,7 +42,6 @@ const unexpectedWorker: FakeDbWorkerRequest = async tag => {
   throw new Error(`unexpected worker operation: ${tag}`)
 }
 
-/** The capability never calls these itself; it only hands them to the local endpoint. */
 const ledgerQueries = {} as LedgerMcpQueries
 
 function serviceLayer(local = fakeLocal(), worker = unexpectedWorker) {

@@ -4,7 +4,6 @@ import * as Layer from 'effect/Layer'
 import * as SqlClient from 'effect/sql/SqlClient'
 import type { SqlError } from 'effect/sql/SqlError'
 
-/** Uses the SQL client already owned by the worker runtime. */
 export const LedgerMaintenanceLive = Layer.effect(
   LedgerMaintenance,
   Effect.gen(function* () {

@@ -28,14 +28,12 @@ const PR_B = 'https://github.com/acme/repo/pull/34'
 const PR_C = 'https://github.com/acme/repo/pull/56'
 const PR_D = 'https://github.com/acme/repo/pull/78'
 
-// ── Ledger-backed Pull Requests view (map 03) ──────────────────────────────
-
 type PrSessionSpec = {
   provider: string
   localDate: string
   prLinks: string[]
   turnCosts: Array<{ cost: number; prRefs?: string[] }>
-  /** Stored model id for every call (defaults to the fixture's `demo-model`). */
+  /** Defaults to the fixture's `demo-model`. */
   model?: string
 }
 
@@ -104,9 +102,9 @@ const PR_SPECS: PrSessionSpec[] = [
   { provider: 'claude', localDate: '2026-07-10', prLinks: [PR_A], turnCosts: [{ cost: 10, prRefs: [PR_A] }] },
   { provider: 'opencode', localDate: '2026-07-20', prLinks: [PR_A], turnCosts: [{ cost: 5, prRefs: [PR_A] }] },
   { provider: 'claude', localDate: '2026-08-01', prLinks: [PR_B], turnCosts: [{ cost: 8, prRefs: [PR_B] }] },
-  // Legacy session: prLinks but no per-turn refs -> approx row, kept as an estimate.
+  // Legacy session: prLinks without per-turn refs.
   { provider: 'claude', localDate: '2026-07-15', prLinks: [PR_C], turnCosts: [{ cost: 3 }] },
-  // Unattributed lead-in turn plus an attributed turn.
+  // An unattributed lead-in turn, then an attributed one.
   {
     provider: 'claude',
     localDate: '2026-07-25',
@@ -126,8 +124,7 @@ describe('queryPullRequestsView (aggregation seam scope)', () => {
     expect(prA.cost).toBe(15)
     expect(prA.sessions).toBe(2)
     expect(prA.calls).toBe(2)
-    // Legacy session (prLinks but no per-turn refs) is kept as an honest
-    // estimate with no category breakdown instead of being dropped.
+    // A legacy session is kept as an estimate without a category breakdown.
     const prC = payload.rows.find(r => r.url === PR_C)!
     expect(prC.cost).toBe(3)
     expect(prC.categories).toBeUndefined()
@@ -198,10 +195,9 @@ describe('queryPullRequestsView (aggregation seam scope)', () => {
     expect(payload.rows[0]!.cost).toBeCloseTo(expected, 9)
     expect(payload.attributedCost).toBeCloseTo(expected, 9)
     expect(payload.distinctCost).toBeCloseTo(expected, 9)
-    // Same rules as every other Section: the Models lens agrees on the money…
+    // The Models lens must agree on the money.
     const models = queryModels(runtime, { period: 'lifetime' }, new Date(2026, 7, 6))
     expect(models.byModel[0]!.costUSD).toBeCloseTo(expected, 9)
-    // …and the row carries the merge provenance instead of hiding it.
     expect(models.byModel[0]!.sourceModels).toEqual(['demo-model'])
     expect(payload.rows[0]!.modelProvenance).toEqual({
       [models.byModel[0]!.modelDisplayName]: ['demo-model'],
@@ -216,7 +212,7 @@ describe('queryPullRequestsView (aggregation seam scope)', () => {
     setModelAlias(runtime, 'demo-model', 'claude-sonnet-4-6')
     setPriceOverride(runtime, 'claude-sonnet-4-6', { inputPricePerMillion: 3, outputPricePerMillion: 15 })
 
-    // Fixture usage: 100 in @ $3/M + 50 out @ $15/M (input+output only, Models-lens rule).
+    // Fixture usage: 100 in @ $3/M + 50 out @ $15/M (input and output only, like the Models lens).
     const expected = (100 / 1_000_000) * 3 + (50 / 1_000_000) * 15
     const payload = queryPullRequests(runtime, { period: 'lifetime' }, new Date(2026, 7, 6))
     expect(payload.rows[0]!.cost).toBeCloseTo(expected, 9)

@@ -76,7 +76,6 @@ const catalog = [
   },
 ]
 
-/** Drives a Run through claim and acceptance, the path the execution service takes before a Run is live. */
 const acceptRun = (store: WorkspaceStore['Service'], command: BeginRunCommand) =>
   Effect.gen(function* () {
     yield* store.beginRun(command)
@@ -113,7 +112,6 @@ const errorCodeOf = (result: ToolResult): string | undefined => {
   return text ? (JSON.parse(text) as { code?: string }).code : undefined
 }
 
-/** The real delegation services over a temp SQLite file; execution accepts each child Run and records it. */
 function buildRuntime(filename: string) {
   const storeLayer = WorkspaceStoreLive({ filename })
   const registry = Layer.succeed(
@@ -301,7 +299,8 @@ describe('orchestrator MCP endpoint over the real delegation service', () => {
     const cancelled = await callTool(parentClient, 'delegation_cancel', { id: cancelledDelegationId })
     expect(cancelled.isError).toBeFalsy()
     expect(cancelled.structuredContent).toMatchObject({ id: cancelledDelegationId, cancelRequested: true })
-    // A claimed child settles as cancelled only once its Run reports back; until then the request is recorded.
+    // A claimed child settles as cancelled only once its Run reports back; until then the request
+    // is recorded.
     const status = await callTool(parentClient, 'delegation_status', { id: cancelledDelegationId })
     expect(status.structuredContent).toMatchObject({ status: 'running', cancelRequested: true })
   }, 30_000)

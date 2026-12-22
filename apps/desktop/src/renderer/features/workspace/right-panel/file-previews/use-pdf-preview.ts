@@ -4,10 +4,7 @@ import { type RefObject, useEffect, useEffectEvent, useState } from 'react'
 import { pdfPreviewSize } from './pdf-preview-model.js'
 import { readPreviewFile } from './read-preview-file.js'
 
-/**
- * Reads `source` and opens it with pdf.js. Results are dropped once `signal` aborts; the returned
- * function destroys the loading task.
- */
+/** Results are dropped once `signal` aborts; the returned function destroys the loading task. */
 function loadPdfDocument(
   source: string,
   wasmUrl: string | undefined,
@@ -43,12 +40,11 @@ function loadPdfDocument(
   }
 }
 
-/** Invalidates every search that is still walking the document. */
+/** Stops every search that is still walking the document. */
 function invalidateSearches(searchGeneration: RefObject<number>): void {
   searchGeneration.current++
 }
 
-/** Opens the PDF at `source` for as long as the preview shows it; teardown also cancels running searches. */
 export function usePdfDocument(
   source: string,
   wasmUrl: string | undefined,
@@ -75,7 +71,7 @@ export function usePdfDocument(
   }, [source, wasmUrl, searchGeneration])
 }
 
-/** The rendered width of `root`, 640 until the first measurement. */
+/** 640 until the first measurement. */
 export function usePdfViewportWidth(root: RefObject<HTMLElement | null>): number {
   const [width, setWidth] = useState(640)
   useEffect(() => {
@@ -92,7 +88,6 @@ interface PdfPageTarget {
   readonly textContainer: RefObject<HTMLDivElement | null>
 }
 
-/** Draws one page and its text layer; the returned function cancels both and drops late failures. */
 function renderPdfPage(
   document: PDFDocumentProxy,
   pageNumber: number,
@@ -153,7 +148,6 @@ function renderPdfPage(
   }
 }
 
-/** Renders the current page into `canvas` and its text layer, again whenever the page, width or zoom changes. */
 export function usePdfPageRender(
   document: PDFDocumentProxy | null,
   pageNumber: number,

@@ -164,8 +164,8 @@ describe('Kiro captured scan pricing', () => {
       configure()
       const firstParser = provider.createSessionParser(source, new Set())
 
-      // Change the alias after the parser factory captures pricing but before its
-      // first filesystem read; this parser must retain the earlier target.
+      // Changed after the parser factory captures pricing but before its first read: the parser must keep the
+      // earlier target.
       configure(NEXT_MODEL)
       const first = await collect(firstParser)
       const next = await collect(provider.createSessionParser(source, new Set()))

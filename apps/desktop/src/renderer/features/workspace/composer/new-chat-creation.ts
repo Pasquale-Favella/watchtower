@@ -26,7 +26,7 @@ import type { useTerminalAdoption } from '../terminal/use-terminal-adoption.js'
 import { PREVIOUS_CHECKOUT_DRAWER } from '../terminal/use-terminal-group-context.js'
 import type { PromptAttachments } from './composer-types.js'
 
-/** Everything a new chat's first send fixed, kept so a failed creation retries with the same command ids. */
+/** Kept so a failed creation retries with the same command ids. */
 export type CreationIntent = {
   readonly commandId: string
   readonly projectId: ProjectId | null
@@ -37,7 +37,7 @@ export type CreationIntent = {
   readonly modeId: string | null
   readonly configValues: Readonly<Record<string, string>>
   readonly accessMode: AgentAccessMode
-  /** Set when the chat runs in a new worktree created from this base branch. */
+  /** Null when the chat runs in the current checkout. */
   readonly worktree: { readonly commandId: string; readonly baseBranch: string } | null
   readonly title: string
   readonly prompt: string
@@ -52,7 +52,7 @@ export type CreationIntent = {
 type NewChatDraft = ReturnType<typeof useNewChatDraft>
 
 export interface NewChatCreationDeps {
-  /** The scratch or Coach Project a chat without a Project is created in. */
+  /** The scratch or Coach Project, for a chat without a Project. */
   readonly ensureProject: () => Promise<WorkspaceProjectRegistration>
   readonly createWorktree: (request: WorkspaceCommandInput<'workspace:createWorktree'>) => Promise<WorkspaceCheckout>
   readonly createTask: (
@@ -79,11 +79,7 @@ export interface NewChatCreationDeps {
   readonly setError: (error: string | null) => void
 }
 
-/**
- * Creates a new chat's Task (with its Project and worktree when needed), hands the draft, attachments and panels to
- * its Conversation, navigates there and starts the first Run. A failure before the Task exists is shown here, with the
- * intent kept for a retry.
- */
+/** A failure before the Task exists is shown here, with the intent kept for a retry. */
 export async function runNewChatCreation(creation: CreationIntent, deps: NewChatCreationDeps): Promise<void> {
   const {
     ensureProject,
@@ -111,7 +107,7 @@ export async function runNewChatCreation(creation: CreationIntent, deps: NewChat
       target = await ensureProject()
       targetProjectId = target.project.id
     }
-    // The worktree is made on send, before the Task, so a refused worktree leaves nothing behind.
+    // Before the Task, so a refused worktree leaves nothing behind.
     const worktree = creation.worktree
       ? await createWorktree({
           commandId: creation.worktree.commandId,
@@ -156,8 +152,8 @@ export async function runNewChatCreation(creation: CreationIntent, deps: NewChat
     const retained = draftRef.current
     copyDraftToConversation(receipt.conversationId, retained)
     attachments.copyTo(receipt.conversationId, creation.attachments)
-    // A "No project" chat runs in a folder the server picks on its first Run. Pinning the scratch root
-    // here would make the composer look for a native session in the wrong checkout on every follow-up.
+    // A "No project" chat runs in a folder the server picks on its first Run. Pinning the scratch root would make every
+    // follow-up look for a session in the wrong checkout.
     const scratch = (target ?? currentProject)?.project.isScratch === true
     saveConversationPreference(
       receipt.conversationId,

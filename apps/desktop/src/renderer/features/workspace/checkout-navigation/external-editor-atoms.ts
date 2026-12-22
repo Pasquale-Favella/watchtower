@@ -12,17 +12,14 @@ const runtime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
 )
 
-/** Reactivity key of the installed-editor list. */
 export const EXTERNAL_EDITORS_KEY = 'external-editors'
 
-/** The code editors installed on this machine, as main last detected them. */
 export const externalEditorsQueryAtom = ApplicationClient.query(
   'editors:list',
   { refresh: false },
   { serializationKey: EXTERNAL_EDITORS_KEY, reactivityKeys: [EXTERNAL_EDITORS_KEY], timeToLive: '10 minutes' },
 )
 
-/** Detects the installed editors again, then rereads the list. */
 export const refreshExternalEditorsAtom = Atom.keepAlive(
   runtime.fn<undefined>()(() =>
     Effect.gen(function* () {
@@ -33,7 +30,7 @@ export const refreshExternalEditorsAtom = Atom.keepAlive(
   ),
 )
 
-/** The editor the user last opened a file in; null until the first choice, when the first detected editor applies. */
+/** Null until the first choice, when the first detected editor applies. */
 export const preferredEditorAtom = persistedAtom(
   'watchtower.workspace.preferred-editor.v1',
   Schema.NullOr(checkoutEditorSchema),

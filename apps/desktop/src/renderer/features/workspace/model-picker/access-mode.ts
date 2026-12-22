@@ -35,9 +35,8 @@ export const accessModeConfig: Readonly<Record<AgentAccessMode, Omit<AccessModeO
 const ALL_ACCESS_MODES = Object.keys(accessModeConfig) as AgentAccessMode[]
 
 /**
- * The modes the connection enforces, in a fixed order, and the mode a Run really gets. A connection
- * that has not reported its modes yet offers them all and keeps the chosen one; sending waits for the inspection,
- * so a mode the agent cannot enforce is never sent. A known list falls back to its first mode.
+ * A connection that has not reported its modes offers them all; sending waits for the inspection, so an unenforceable
+ * mode is never sent. A known list falls back to its first mode.
  */
 export function resolveAccessMode(
   mode: AgentAccessMode,

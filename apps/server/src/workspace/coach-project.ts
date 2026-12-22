@@ -6,14 +6,12 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 
-/** The fixed id of the hidden Coach project; `ensureCoachProject` registers it under this id. */
 export const COACH_PROJECT_ID = projectIdSchema.make('workspace-coach-project')
 export const COACH_CHECKOUT_ID = workspaceCheckoutIdSchema.make('workspace-coach-checkout')
 
 /**
- * Registers the hidden Coach project over a plain managed folder. It never runs Git: the folder is a 'directory'
- * checkout without a repository identity, even inside an enclosing repository. A Git-backed record from an earlier
- * install (kind 'main' with an identity) is accepted as it is, and its folder is left alone.
+ * Never runs Git: the folder is a plain directory checkout even inside a repository. A Git-backed
+ * record from an older install is accepted as it is.
  */
 export const ensureCoachProject = Effect.fn('ensureCoachProject')(function* (
   store: WorkspaceStore['Service'],
@@ -31,7 +29,7 @@ export const ensureCoachProject = Effect.fn('ensureCoachProject')(function* (
   if (existing && (!existing.project.isCoach || existing.mainCheckout.id !== COACH_CHECKOUT_ID))
     return yield* invalidIdentity
   yield* fs.makeDirectory(directory, { recursive: true })
-  // Directory mode canonicalizes the folder without invoking Git.
+  // Directory mode canonicalizes without invoking Git.
   const root = (yield* resolver.resolve(directory, 'directory')).canonicalPath
   if (existing) {
     if (existing.mainCheckout.path !== root) return yield* invalidIdentity
@@ -50,5 +48,5 @@ export const ensureCoachProject = Effect.fn('ensureCoachProject')(function* (
   })
 })
 
-/** Call once during application startup, before the first Workspace request. */
+/** Call once at startup, before the first Workspace request. */
 export const sweepCoachChats = (store: WorkspaceStore['Service']) => store.sweepCoachChats()

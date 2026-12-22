@@ -67,8 +67,7 @@ export const sessionRowSchema = Schema.Struct({
   project: writable(Schema.String),
   provider: writable(Schema.String),
   models: writable(mutableArray(Schema.String)),
-  /** Per-model raw feeders for Alias-merged rows (`models` holds the merged
-   * identity). Present only when a merge happened. */
+  /** Raw model ids per merged model; present only when an Alias merge happened. */
   modelProvenance: writable(Schema.optional(Schema.Record(Schema.String, mutableArray(Schema.String)))),
   cost: writable(finiteNumber),
   savingsUSD: writable(finiteNumber),

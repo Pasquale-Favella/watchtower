@@ -5,7 +5,7 @@ export function promptAnnotationLabel(annotation: PromptAnnotation): string {
   return label.length > 64 ? `${label.slice(0, 63).replace(/[\uD800-\uDBFF]$/, '')}…` : label
 }
 
-/** Detailed browser context is delivered to the Harness without replacing the user's editable draft. */
+/** Reaches the harness without changing the user's editable draft. */
 export function promptWithAnnotationContext(prompt: string, attachments: readonly PromptAttachment[]): string {
   const annotations = attachments.flatMap(item =>
     item.annotation ? [{ id: item.id, context: item.annotation.context }] : [],

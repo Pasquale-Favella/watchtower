@@ -101,7 +101,7 @@ test('composer drives an isolated protocol peer, restores drafts and approval st
     await header.getByRole('button', { name: 'Terminal', exact: true }).click()
     const draftTerminal = window.locator('[data-terminal-owner="drawer"]')
     await expect(draftTerminal).toBeVisible()
-    // Input reaches the shell once the session runs, which its first output (the prompt) shows.
+    // Input reaches the shell only once the prompt shows.
     await expect(draftTerminal.locator('.xterm-rows')).toContainText(/\S/)
     const terminalInput = draftTerminal.locator('.xterm-helper-textarea').first()
     await terminalInput.pressSequentially('echo WT_TERMINAL_ADOPTION')
@@ -279,7 +279,7 @@ test('composer drives an isolated protocol peer, restores drafts and approval st
     await newPrompt.fill('/mdl')
     await expect(newChat.getByRole('option', { name: /^\/model\b/ })).toBeVisible()
     await newPrompt.press('Escape')
-    // Clear and retype the way a person does: a synthetic fill does not always reach the editor right after Escape.
+    // A synthetic fill does not always reach the editor right after Escape.
     await newPrompt.press('ControlOrMeta+a')
     await newPrompt.press('Backspace')
     await expect(newPrompt).toHaveText('')
@@ -295,7 +295,7 @@ test('composer drives an isolated protocol peer, restores drafts and approval st
     await newPrompt.fill('@Fixture:Gemini')
     await expect(newChat.getByRole('option', { name: /^Fixture model/ })).toBeVisible()
     await newPrompt.press('Tab')
-    // A model mention is a chip; its text stays `model:<connection>/<model>` for the agent.
+    // The agent receives the chip as `model:<connection>/<model>`.
     const modelChip = newPrompt.locator('[data-composer-model]')
     await expect(modelChip).toHaveCount(1)
     await expect(modelChip).toHaveAttribute('aria-label', /fixture-model/)
@@ -506,7 +506,7 @@ test('composer drives an isolated protocol peer, restores drafts and approval st
     await newPrompt.press('Tab')
     await expect(newPrompt.locator('[data-composer-reference]')).toContainText('Inspect this checkout')
     await newPrompt.fill('Independent second draft')
-    // A chat dragged from the sidebar drops into the composer as a chat chip, after the text already there.
+    // The chip goes after the text already there.
     const chatDrag = await window.evaluateHandle(() => new DataTransfer())
     await window
       .getByRole('button', { name: /^Inspect this checkout,/ })

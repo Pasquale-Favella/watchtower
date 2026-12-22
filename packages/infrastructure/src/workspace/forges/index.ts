@@ -8,7 +8,6 @@ import { makeForgejoAdapter } from './forgejo.js'
 import { makeGitHubAdapter } from './github.js'
 import { makeGitLabAdapter } from './gitlab.js'
 
-/** Every forge's pull request adapter. Requires CommandRunner, FileSystem and an HttpClient. */
 export const ForgePullRequestAdaptersLive = Layer.effect(
   ForgePullRequestAdapters,
   Effect.all({

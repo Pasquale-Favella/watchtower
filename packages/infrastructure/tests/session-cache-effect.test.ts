@@ -15,7 +15,6 @@ import {
 } from '../src/ingestion/session-cache.js'
 import { withAppPaths } from './support/app-config.js'
 
-/** Runs a cache Effect against this case's temp cache dir (`AppConfig.paths.cacheDir`) on the Node filesystem. */
 const withFileSystem = <A, E>(
   effect: Effect.Effect<A, E, import('effect/FileSystem').FileSystem | AppConfig>,
 ): Effect.Effect<A, E, never> => effect.pipe(withAppPaths({ cacheDir }), Effect.provide(NodeFileSystem.layer))

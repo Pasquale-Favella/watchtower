@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { detectHarnesses } from '../src/agent-harnesses/detect.js'
 import { harnessSpecs } from '../src/agent-harnesses/harnesses/index.js'
 
-/** A commandExists lookup seeded with installed binaries. */
 function lookup(installed: string[]): (cmd: string) => string | null {
   const set = new Set(installed)
   return cmd => (set.has(cmd) ? `C:\\bin\\${cmd}.exe` : null)

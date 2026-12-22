@@ -5,8 +5,7 @@ function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause), { cause })
 }
 
-/** Only a native IO leaf belongs here. Its pending work settles before an
- * interruption of the scan fiber is observed. */
+/** Only for native IO leaves: uninterruptible, so an interruption lands after the pending IO settles. */
 export function scanIo<A>(operation: () => Promise<A>): Effect.Effect<A, Error> {
   return Effect.uninterruptible(Effect.tryPromise({ try: operation, catch: toError }))
 }
@@ -16,10 +15,8 @@ export function readDirectoryOrEmpty(path: string): Effect.Effect<string[], Erro
 }
 
 /**
- * An interruption point for a long in-memory loop. The run loop only yields
- * between Effect operations, so a loop of plain JavaScript would hold the
- * thread until it finishes. Yielding once every `every` calls lets a pending
- * interrupt land without paying a scheduler hop per item.
+ * A plain JavaScript loop holds the thread and cannot be interrupted; yielding every `every` calls lets an
+ * interrupt land cheaply.
  */
 export function makeYieldPoint(every = 512): Effect.Effect<void> {
   let calls = 0

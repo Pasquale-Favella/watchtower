@@ -1,15 +1,3 @@
-/**
- * Effect primitives contract for the Coach harness layer (ADR 0030, §4.3 slice).
- *
- * Each test pins a primitive that F0–F4 build on, against fakes mirroring the
- * current seam shapes (detect.ts / snapshot.ts):
- *  1. probe timeouts that degrade to `{ ok: false }` instead of hanging;
- *  2. parallel detect with per-probe timeout + bounded concurrency;
- *  3. Scope-based instance teardown (deterministic, LIFO, isolated scopes);
- *  4. run interrupt with a drain barrier and an always-reaped child;
- *  5. §4.3: snapshot Scope + FiberHandle (probe batch ownership, Deferred
- *     flight coalescing) and MainLive flat composition (no second runtime).
- */
 import {
   Deferred,
   Effect,
@@ -32,14 +20,9 @@ import { HarnessProbe } from '../src/agent-harnesses/snapshot.js'
 import { HttpFetch } from '../src/ingestion/fetch-utils.js'
 import { appConfigWithValues, readConfigValues } from './support/app-config.js'
 
-// ---------------------------------------------------------------------------
-// Fakes mirroring the current seam shapes (detect.ts)
-// ---------------------------------------------------------------------------
-
 type ProbeError =
   { readonly _tag: 'SpawnFailed'; readonly message: string } | { readonly _tag: 'AuthWall'; readonly message: string }
 
-/** Fake agent handshake: resolves after `latencyMs`, or never when hung. */
 const fakeHandshake = (latencyMs: number | 'never', modelCount = 3): Effect.Effect<readonly string[], ProbeError> =>
   latencyMs === 'never'
     ? Effect.never
@@ -49,7 +32,7 @@ describe('effect: probe with timeout (pain 1 — inspect() hangs forever today)'
   it('a hung handshake becomes a TimeoutException, not a hung picker', async () => {
     const result = await Effect.runPromise(
       fakeHandshake('never').pipe(
-        Effect.timeout(100), // <- inspect() has NO equivalent today
+        Effect.timeout(100), // ms
         Effect.exit,
       ),
     )
@@ -59,7 +42,6 @@ describe('effect: probe with timeout (pain 1 — inspect() hangs forever today)'
   it('timeoutOption maps a hung probe to the { ok:false } inspect arm — never throws', async () => {
     const outcome = await Effect.runPromise(
       fakeHandshake('never').pipe(
-        // The runner's contract: failed probe => pickers absent, chat unblocked.
         Effect.timeoutOption(100),
         Effect.map(o => (o._tag === 'Some' ? { ok: true as const, models: o.value } : { ok: false as const })),
       ),
@@ -108,14 +90,14 @@ describe('effect: parallel detect with per-probe timeout (pain 2 — sequential 
             })),
           ),
         ),
-        { concurrency: 14 }, // <- detectHarnesses() is a sequential for-loop today
+        { concurrency: 14 },
       ),
     )
     const elapsed = Date.now() - startedAt
     expect(snapshots).toHaveLength(14)
     expect(snapshots.find(s => s.kind === 'harness-7')?.status).toBe('error')
     expect(snapshots.filter(s => s.status === 'ready')).toHaveLength(13)
-    // Sequential would take ~700ms+; concurrent takes ~ the timeout bound.
+    // Sequential would take about 700 ms.
     expect(elapsed).toBeLessThan(650)
   })
 })
@@ -152,12 +134,9 @@ describe('effect: Scope-based instance registry (pain 3 — manual cleanup() tod
         Effect.sync(() => events.push(`spawn ${id}`)),
         () => Effect.sync(() => events.push(`kill ${id}`)),
       ).pipe(Scope.provide(scope))
-    // Two independent scopes = two CODEX_HOME-style isolated instances.
     const { scopeA, scopeB } = await Effect.runPromise(Effect.all({ scopeA: Scope.make(), scopeB: Scope.make() }))
     await Effect.runPromise(acquire('codex_personal', scopeA))
     await Effect.runPromise(acquire('codex_work', scopeB))
-    // Closing A's scope reaps ONLY A's child — B keeps running. The manual
-    // cleanup()-in-finally pattern cannot express this without bespoke maps.
     await Effect.runPromise(Scope.close(scopeA, Exit.succeed('done')))
     expect(events).toEqual(['spawn codex_personal', 'spawn codex_work', 'kill codex_personal'])
     await Effect.runPromise(Scope.close(scopeB, Exit.succeed('done')))
@@ -167,8 +146,7 @@ describe('effect: Scope-based instance registry (pain 3 — manual cleanup() tod
 
 describe('effect: interrupt + drain barrier (pain 4 — iterator.return() juggling today)', () => {
   it('interrupting a run still flushes buffered events before settle', async () => {
-    // ONE program, ONE runtime: fork + events + interrupt + barrier all in the
-    // same scope (cross-runPromise fork parenting proved unreliable under test).
+    // One runtime for fork, events, interrupt and barrier: fork parenting across runPromise calls is unreliable.
     const result = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -195,20 +173,20 @@ describe('effect: interrupt + drain barrier (pain 4 — iterator.return() juggli
               ),
               Stream.runDrain,
               Effect.ensuring(
-                // Drain barrier: buffered/derived events flush BEFORE the child dies.
+                // Buffered events flush before the child dies.
                 Deferred.succeed(drain, undefined).pipe(Effect.andThen(Ref.update(killCount, n => n + 1))),
               ),
             ),
           )
           yield* Deferred.await(buffered)
-          yield* Fiber.interrupt(fiber) // <- cancel
-          yield* Deferred.await(drain) // <- barrier run() lacks today
+          yield* Fiber.interrupt(fiber)
+          yield* Deferred.await(drain)
           return { drained: [...drained], kills: yield* Ref.get(killCount) }
         }),
       ),
     )
     expect(result.drained).toEqual(['event-0', 'event-1'])
-    expect(result.kills).toBe(1) // child always reaped
+    expect(result.kills).toBe(1)
   }, 15000)
 })
 
@@ -309,14 +287,10 @@ describe('effect: run teardown barrier (§4.3 — acquireRelease + timeoutOption
   })
 })
 
-/** Fake fetch shared by both flat-composition cases: the capability seams only
- *  read `ok`/`status`/`json`, so the payload shape is irrelevant here. */
 function fakeOkFetch(): typeof fetch {
   return (async () => new Response(JSON.stringify({ rates: { EUR: 0.9 } }), { status: 200 })) as typeof fetch
 }
 
-/** The one probe request both cases drive through `HarnessProbe` (read-only, so
- *  a single shared value keeps the two cases byte-comparable). */
 const codexProbeRequest: Parameters<HarnessProbe['Service']['probe']>[0] = {
   name: 'codex',
   kind: 'codex',
@@ -348,8 +322,6 @@ describe('effect: MainLive flat composition (§4.3 — one runtime, test fakes)'
   })
 
   it('AppConfig joins the flat merge: startup-immutable Config beside fetch + probe fakes', async () => {
-    // Mirrors MainLive's flat shape with test fakes (no second runtime, zero
-    // process.env mutation): appConfigWithValues carries the full value shape.
     const testLive = Layer.mergeAll(
       HttpFetch.layerWithFetch(fakeOkFetch()),
       HarnessProbe.layerWithProbe(() =>
@@ -375,8 +347,6 @@ describe('effect: MainLive flat composition (§4.3 — one runtime, test fakes)'
         }
       }).pipe(Effect.provide(testLive)),
     )
-    // AppConfig carries the Effect-reachable values; the provider-home/platform
-    // roots are its `paths` record (see tests/env.test.ts).
     expect(rows).toEqual({
       gatewayKey: 'test-gateway-key',
       ttlMs: Infinity,

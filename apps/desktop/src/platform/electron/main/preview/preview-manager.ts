@@ -51,7 +51,7 @@ export interface WorkspacePreviewWindow {
 }
 
 export interface WorkspacePreviewAdapter {
-  /** A Project's pages share one persistent browser profile; pages without a Project share the default one. */
+  /** Pages of one Project share a persistent browser profile; pages without a Project share the default one. */
   readonly createView: (projectId?: string) => WorkspacePreviewView
 }
 
@@ -93,7 +93,7 @@ export function fitWorkspacePreviewBounds(
   }
 }
 
-/** Owns browser pages independently of the renderer's selected chat and mounted panels. */
+/** Outlives the renderer's selected chat and mounted panels. */
 export class WorkspacePreviewManager {
   private readonly tabs = new Map<string, BrowserTab>()
   private readonly bindings = new Map<string, { host: WorkspacePreviewWindow; ownerKey: string }>()
@@ -174,7 +174,6 @@ export class WorkspacePreviewManager {
     return tab.state
   }
 
-  /** Console output and failed requests of an agent-readable tab, after `since`. */
   diagnostics(
     taskId: string,
     sessionId: string,
@@ -419,7 +418,7 @@ export class WorkspacePreviewManager {
     }
   }
 
-  /** The endpoint supplies Task/Session authority; tool arguments can only select tabs within it. */
+  /** The endpoint supplies Task and Session authority; tool arguments only select tabs within it. */
   agentTab(
     taskId: string,
     sessionId: string,

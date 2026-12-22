@@ -63,7 +63,7 @@ export const createExportAtoms = (client: ExportClient = ApplicationClient) => {
   let nextRequestId = 0
 
   const send = (get: Atom.FnContext, event: ExportEvent): void => {
-    // Async command contexts retain their invocation snapshot; reducers need the live state.
+    // Async command contexts keep their invocation snapshot; reducers need the live state.
     const current = get.registry.get(machineAtom)
     const next = transitionExport(current, event)
     if (next !== current) get.registry.set(machineAtom, next)

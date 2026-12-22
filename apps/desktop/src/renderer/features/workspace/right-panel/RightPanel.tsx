@@ -36,17 +36,13 @@ import { usePanelCloseShortcut, useWideViewport } from './use-right-panel-sync.j
 
 export { RightPanelTabs as Tabs } from './RightPanelTabs.js'
 
-/**
- * Owns the panel's tabs for `controls` and the surfaces that can fill them. Compose it from `Frame`, `Header`,
- * `Tabs`, `Actions`/`Action`, `Launcher` and `Surfaces`. A visited surface stays mounted while hidden.
- */
+/** A visited surface stays mounted while hidden. */
 export function Root({
   controls,
   surfaces,
   children,
 }: {
   readonly controls: RightPanelControls
-  /** In launcher order. */
   readonly surfaces: ReadonlyArray<RightPanelSurfaceDefinition>
   readonly children: React.ReactNode
 }): React.JSX.Element {
@@ -100,7 +96,6 @@ export function Root({
   )
 }
 
-/** Docks the panel beside the chat on wide windows, with a resize handle, and opens it as a sheet on narrow ones. */
 export function Frame({ children }: { readonly children: React.ReactNode }): React.JSX.Element {
   const { controls } = useRightPanelContext()
   const wide = useWideViewport()
@@ -125,7 +120,7 @@ export function Frame({ children }: { readonly children: React.ReactNode }): Rea
   )
 }
 
-/** Clamps against the viewport and the chat width beside the panel, measured when the user resizes. */
+/** Measured when the user resizes, not on every render. */
 function clampPanelWidth(width: number, panel: HTMLElement): number {
   return clampRightPanelWidth(width, window.innerWidth, panel.parentElement?.clientWidth ?? window.innerWidth)
 }
@@ -189,7 +184,6 @@ export function Actions({ className, ...props }: React.ComponentProps<'div'>): R
   )
 }
 
-/** An icon button in the header; `label` is its accessible name and tooltip. */
 export function Action({
   label,
   onClick,
@@ -213,7 +207,6 @@ export function Action({
   )
 }
 
-/** The empty state: one button per registered surface, shown while no tab is open. */
 export function Launcher(): React.ReactNode {
   const { controls, registry } = useRightPanelContext()
   if (controls.surfaces.length > 0) return null
@@ -247,7 +240,6 @@ export function Launcher(): React.ReactNode {
   )
 }
 
-/** Every visited tab's body, each rendered by the definition that owns its kind. */
 export function Surfaces(): React.JSX.Element {
   const { controls, registry, mounted } = useRightPanelContext()
   return (
@@ -263,7 +255,7 @@ export function Surfaces(): React.JSX.Element {
   )
 }
 
-/** The tab panel of one surface. Hidden panels stay mounted and inert. */
+/** Hidden panels stay mounted and inert. */
 export function Surface({
   surface,
   className,

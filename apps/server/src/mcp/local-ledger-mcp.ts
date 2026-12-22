@@ -8,7 +8,6 @@ import * as Semaphore from 'effect/Semaphore'
 import { acquireLedgerMcp, type LedgerMcpEndpoint } from './ledger-endpoint.js'
 import type { LedgerMcpQueries } from './query-api.js'
 
-/** App-owned endpoint for Settings and the legacy HTTP Coach attachment. */
 export class LocalLedgerMcp extends Context.Service<
   LocalLedgerMcp,
   {

@@ -11,7 +11,7 @@ import {
 
 export { type InitialCheckoutChoice, initialWorktreeError } from './initial-checkout-machine.js'
 
-/** Retains the worktree command identity if its result needs to be retried. */
+/** Keeps the command id, so a retry repeats the same worktree command. */
 export function createInitialCheckoutPreparation(newCommandId: () => string) {
   let state: InitialCheckoutState = initialCheckoutState
   const step = (event: InitialCheckoutEvent) => {

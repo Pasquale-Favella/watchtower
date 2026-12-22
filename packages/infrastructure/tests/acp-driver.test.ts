@@ -46,7 +46,7 @@ interface FakeAcpState {
   readonly permissionOutcomes: Array<{ readonly outcome: string; readonly optionId?: string }>
   readonly questionOutcomes: Array<unknown>
   permissionOptions?: PermissionOption[]
-  /** The MCP tool call the 'toolApproval' mode asks about; defaults to an orchestration tool. */
+  /** Used by the 'toolApproval' mode; defaults to an orchestration tool. */
   toolApproval?: { readonly message: string; readonly tool: string }
   blockCancelWrite: boolean
   finishPrompt?: () => void
@@ -54,11 +54,8 @@ interface FakeAcpState {
   mode: PromptMode
   allowLoad: boolean
   httpMcpSupported: boolean
-  /** Report OpenCode-style model and thought-level config options. */
   openCodeOptions?: boolean
-  /** Report Copilot-style config options, including an empty default persona value. */
   copilotOptions?: boolean
-  /** Publish reasoning effort only for the model the session is on, as OpenCode does. */
   modelDependentEffort?: boolean
   omitModeConfigOption?: boolean
   initializeMetadata?: unknown
@@ -2157,7 +2154,6 @@ describe('generic ACP driver', () => {
       { id: 'build', label: 'Build' },
       { id: 'plan', label: 'Plan' },
     ])
-    // Every model was switched to on a disposable session to read its own effort set.
     expect(fake.configCalls).toEqual([
       { configId: 'model', value: 'openai/gpt' },
       { configId: 'model', value: 'plain/model' },

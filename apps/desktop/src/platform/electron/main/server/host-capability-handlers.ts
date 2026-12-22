@@ -14,20 +14,18 @@ import * as Stream from 'effect/Stream'
 import { BrowserWindow, dialog, shell } from 'electron'
 
 export interface HostCapabilityHandlerOptions {
-  /** The Workspace browser endpoint of one Agent Session, held until the scope closes. */
   readonly browserSession: (
     session: HostBrowserSession,
   ) => Effect.Effect<HostMcpEndpoint, HostCapabilityError, Scope.Scope>
 }
 
-/** Only the capability's code crosses; a cipher failure or a native defect is logged here with its cause. */
+/** Only the code crosses; the cause is logged here. */
 const boundary = rpcBoundary<HostCapabilityError | SecretCipherError, HostCapabilityError>({
   op: 'rpc.host-capabilities',
   expected: error => (error._tag === 'HostCapabilityError' ? error : undefined),
   unexpected: () => new HostCapabilityError({ code: 'failed' }),
 })
 
-/** A dialog is modal to the focused window, as it was when the engine ran in this process. */
 const parentWindow = (): BrowserWindow | undefined => BrowserWindow.getFocusedWindow() ?? undefined
 
 const fileFilters = (filters: HostOpenDialog['filters']) =>
@@ -55,7 +53,6 @@ const showSaveDialog = Effect.fn('HostCapabilities.saveDialog')(function* (reque
   return picked.canceled || !picked.filePath ? null : picked.filePath
 })
 
-/** What the shell serves the Watchtower server over its capability connection (ADR 0060). */
 export function hostCapabilityHandlers(options: HostCapabilityHandlerOptions) {
   return HostCapabilityRpcGroup.toLayer(
     Effect.map(SecretCipher, cipher => ({

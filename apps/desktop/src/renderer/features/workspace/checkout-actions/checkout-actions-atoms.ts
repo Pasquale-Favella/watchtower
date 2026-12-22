@@ -19,7 +19,7 @@ const runtime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
 )
 
-/** One checkout's Git status, keyed by its inspection key; it rereads whenever the checkout is refreshed. */
+/** Rereads whenever the checkout is refreshed. */
 export const checkoutStatusQueryAtom = Atom.family((checkoutKey: string) =>
   windowRuntime.withReactivity([CHECKOUT_INSPECTION_KEY, checkoutKey])(
     runtime.atom(
@@ -30,7 +30,7 @@ export const checkoutStatusQueryAtom = Atom.family((checkoutKey: string) =>
   ),
 )
 
-/** Each change refreshes the checkout it changed once it succeeds. */
+/** Each change refreshes its checkout once it succeeds. */
 export const checkoutStageAtom = () =>
   runtime.fn<CheckoutScope & { readonly paths: readonly string[] }>()(
     request =>
@@ -59,15 +59,12 @@ export const checkoutCommitAtom = () =>
     { concurrent: true },
   )
 
-/** How many stage, unstage and commit runs are in flight for one checkout, keyed by its inspection key. */
+/** Stage, unstage and commit runs in flight, keyed by the checkout inspection key. */
 export const checkoutActionsInFlightAtom = Atom.family((checkoutKey: string) =>
   Atom.keepAlive(Atom.make(0)).pipe(Atom.withLabel(`checkout-actions-in-flight:${checkoutKey}`)),
 )
 
-/**
- * Runs one checkout change on its own single-use atom (so concurrent changes never resolve with each other's result),
- * counted in the checkout's in-flight count while it runs.
- */
+/** Single-use atom per run, so concurrent changes never resolve with each other's result. */
 export function runCheckoutAction<Arg extends CheckoutScope, Success, Failure>(
   registry: AtomRegistry.AtomRegistry,
   create: () => Atom.AtomResultFn<Arg, Success, Failure>,

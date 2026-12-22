@@ -21,7 +21,6 @@ afterEach(() => {
 
 const claudeDirs = () => Effect.succeed(['claude-home'])
 
-/** The settings read under the ambient `AppConfig` (only the Claude config-dir default reads it). */
 const settingsInfo = (...args: Parameters<typeof settingsInfoEffect>) =>
   settingsInfoEffect(...args).pipe(Effect.provide(ambientAppConfig))
 

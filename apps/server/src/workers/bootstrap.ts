@@ -24,7 +24,7 @@ const defaultDependencies: DbWorkerContextBootstrapDependencies = {
   makeLogSink: makeWorkerOperationalLogSink,
 }
 
-/** Creates the sole worker runtime/context and closes its SQL driver on context construction failure. */
+/** Disposes the runtime when building the context fails, so the ledger is not left open. */
 export function createDbWorkerContext(
   init: DbWorkerData,
   emit: DbWorkerEmit,
@@ -47,7 +47,7 @@ export function createDbWorkerContext(
       )
       if (Exit.isSuccess(context)) return context.value
 
-      // Keep cleanup masked and preserve the construction cause if cleanup also fails.
+      // The construction cause wins even if the cleanup also fails.
       yield* Effect.exit(runtime.disposeEffect)
       return yield* Effect.failCause(context.cause)
     }),
@@ -56,15 +56,13 @@ export function createDbWorkerContext(
 
 type RunContextEffect = <A, E>(effect: Effect.Effect<A, E>) => Promise<A>
 
-/** Worker-thread root using the official Effect NodeWorkerRunner RPC protocol. */
 export function dbWorkerServerProgram(
   init: DbWorkerData,
   runContextEffect: RunContextEffect,
 ): Effect.Effect<never, unknown> {
   return Effect.scoped(
     Effect.gen(function* () {
-      // Main passes its AppConfig paths; only a fixture without them reads the environment here. The engine runtime
-      // builds this isolate's AppConfig around them.
+      // Main passes the paths it read; only a fixture without them reads the environment here.
       const appPaths = init.appPaths ?? (yield* readProcessAppPathsEffect(init.cacheDir))
       const worker: DbWorkerData = { ...init, appPaths }
 
@@ -74,16 +72,14 @@ export function dbWorkerServerProgram(
       const handlers = dbWorkerRpcServerLayer({
         createContext: emit => runContextEffect(createDbWorkerContext(worker, emit)),
         onFatal: () => {
-          // The main-side worker supervisor owns termination after the typed
-          // stream or readiness failure has crossed the RPC boundary.
+          // The main-side supervisor terminates the worker, after the failure has crossed the RPC
+          // boundary.
           process.exitCode = 1
         },
       })
 
-      // The built-in server span stays off: it would run on this program's default
-      // tracer, which drops it. Each request is traced instead inside the worker
-      // runtime (`DbWorkerContext.dispatchEffect`), whose Operational tracer files
-      // `rpc.worker.<tag>` at debug like the main RpcInstrumentation spans.
+      // Its span would run on this program's default tracer, which drops it;
+      // `DbWorkerContext.dispatchEffect` traces each request instead.
       return yield* RpcServer.make(WorkerRpcGroup, { disableTracing: true }).pipe(
         Effect.provideService(RpcServer.Protocol, protocol),
         Effect.provide(handlers),

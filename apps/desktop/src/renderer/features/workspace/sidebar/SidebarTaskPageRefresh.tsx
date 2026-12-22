@@ -4,10 +4,7 @@ import { useMemo } from 'react'
 import { useWorkspaceSidebarTasks, type WorkspaceRequest } from '../hooks.js'
 import { SIDEBAR_TASK_PAGE_SIZE } from './sidebar-task-pages.js'
 
-/**
- * Invisible loader that keeps one cursor page of one Project's chats live. The sidebar reads the merged pages from the
- * store (useSidebarTaskPages), so nothing is passed back up.
- */
+/** Renders nothing: it keeps one cursor page live in the store, where the sidebar reads it. */
 export function SidebarTaskPageRefresh({
   projectId,
   afterId,

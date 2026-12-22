@@ -13,7 +13,7 @@ import { spendSlot } from '@/renderer/features/spend/spend-atoms'
 import { restartRpcQuery } from '@/renderer/platform/atoms/rpc-query.js'
 import { searchSlot } from '@/renderer/platform/atoms/search-atoms.js'
 
-/** Called only after a successful clear. Configuration and conversation state survive. */
+/** Call only after a successful clear. Configuration and conversation state survive. */
 export function resetLedgerQueries(registry: AtomRegistry.AtomRegistry): void {
   Atom.batch(() => {
     restartRpcQuery(registry, overviewSlot)

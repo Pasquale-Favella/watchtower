@@ -94,7 +94,7 @@ test('add project registers folders without Git, creates new repositories and cl
     await addProject.getByRole('option', { name: /^Clone from Git URL/ }).click()
     await url.fill(remote)
     await url.press('Enter')
-    // made-here is an empty folder since projects no longer start with Git, so a non-empty destination is needed.
+    // made-here is an empty folder, which clone accepts; a non-empty destination is needed.
     await destination.fill(join(directory, 'fresh-app'))
     await expect(addProject.getByRole('button', { name: 'Clone (Enter)', exact: true })).toBeEnabled()
     await destination.press('Enter')

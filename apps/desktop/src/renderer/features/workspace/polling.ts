@@ -10,7 +10,7 @@ type RefreshTargets = readonly WorkspaceQueryRefreshTarget[] | (() => readonly W
 
 interface WorkspaceQueryPollingOptions<Requirements> {
   readonly targets: RefreshTargets
-  /** Queries that change outside the app but are too costly to poll: refreshed when the window comes back instead. */
+  /** Too costly to poll: refreshed when the window comes back instead. */
   readonly returnTargets?: RefreshTargets
   readonly beforeRefresh?: Effect.Effect<unknown, never, Requirements>
   readonly intervalMs?: number
@@ -20,7 +20,7 @@ interface WorkspaceQueryPollingOptions<Requirements> {
 const resolveTargets = (targets: RefreshTargets | undefined): readonly WorkspaceQueryRefreshTarget[] =>
   typeof targets === 'function' ? targets() : (targets ?? [])
 
-/** Retained query data outlives views; only mounted consumers own fallback polling. */
+/** Query data outlives views, but only mounted consumers poll. */
 export function createWorkspaceQueryPolling<Requirements, Error>(
   runtime: Atom.AtomRuntime<Requirements, Error>,
   options: WorkspaceQueryPollingOptions<Requirements>,
@@ -52,8 +52,8 @@ export function createWorkspaceQueryPolling<Requirements, Error>(
       ),
     )
   })
-  // Focus and a hidden window becoming visible both mean the user is back, and edits made in a terminal or
-  // another app may be waiting; one debounced refresh covers both.
+  // Focus and becoming visible both mean the user is back, perhaps after edits elsewhere; one debounced refresh covers
+  // both.
   const returnAtom = Atom.readable(get => {
     const { document, window } = globalThis
     if (!document || !window || options.returnTargets === undefined) return null

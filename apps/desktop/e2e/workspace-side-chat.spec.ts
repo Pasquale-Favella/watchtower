@@ -46,7 +46,6 @@ test('side chats use the parent snapshot, share its checkout, and bring replies 
     const side = panel.getByRole('region', { name: 'Side chat', exact: true })
     await expect(side).toBeVisible()
     await expectPromptValue(parentPrompt, 'Keep the parent draft')
-    // A side chat shares the main chat's checkout, so its pane offers no checkout strip or branch control.
     await expect(side.getByRole('button', { name: /^Checkout:/ })).toHaveCount(0)
     await expect(side.getByRole('combobox', { name: 'Branch', exact: true })).toHaveCount(0)
     const sidePrompt = side.getByRole('textbox', { name: 'Prompt', exact: true })
@@ -55,7 +54,6 @@ test('side chats use the parent snapshot, share its checkout, and bring replies 
     await sidePrompt.press('Enter')
     const sideRequests = side.getByRole('region', { name: 'Approvals and questions', exact: true })
     await expect(sideRequests.getByRole('button', { name: 'Skip inspection', exact: true })).toBeEnabled()
-    // The tab reports the approval the side chat waits for, and the main chat announces it.
     await expect(
       panel.getByRole('tab', { name: 'Ask independently in the side chat, needs approval', exact: true }),
     ).toBeVisible()
@@ -71,7 +69,7 @@ test('side chats use the parent snapshot, share its checkout, and bring replies 
     const sideMessage = side.getByRole('article', { name: 'User message', exact: true })
     await expect(sideMessage).toContainText('Ask independently in the side chat')
     await expect(sideMessage).not.toContainText('Parent conversation snapshot')
-    // The main chat is still awaiting its approval, so the side chat's reply cannot be brought back yet.
+    // The main chat still awaits its approval, so a reply cannot be brought back yet.
     const bringBack = side.getByRole('button', { name: 'Bring back', exact: true })
     await expect(bringBack).toHaveAttribute('aria-disabled', 'true')
     await parentRequests.getByRole('button', { name: 'Inspect once', exact: true }).click()
@@ -88,11 +86,9 @@ test('side chats use the parent snapshot, share its checkout, and bring replies 
         .locator('[data-sonner-toast]')
         .filter({ hasText: 'The main chat gets this side chat with your next message.' }),
     ).toBeVisible()
-    // Bring back is a pending transfer, so the main draft is left as it was.
     await expectPromptValue(parentPrompt, 'Keep the parent draft')
     await side.getByRole('button', { name: 'Close side chat', exact: true }).click()
     await expect(side).toBeHidden()
-    // A side chat that already ran is kept, and reopens from the details panel.
     // Closing the last panel tab hides the panel, so the details open inline rather than as a dialog.
     await showConversationDetails(window, header)
     await window
@@ -101,13 +97,10 @@ test('side chats use the parent snapshot, share its checkout, and bring replies 
       .click()
     await expect(side).toBeVisible()
     await expectPromptValue(sidePrompt, '')
-    // Reopening a side chat opens the panel with its tab, so the panel is already open here.
     await expect(panel).toBeVisible()
     await panel.getByRole('button', { name: 'Add panel tab', exact: true }).click()
-    // The add menu lists only "Side chat"; earlier side chats are reopened from details.
     await expect(window.getByRole('menuitem', { name: 'Side chat', exact: true })).toHaveCount(1)
     await window.keyboard.press('Escape')
-    // The delivered reply reaches the next main Run with the original request.
     await parentPrompt.fill('Keep the parent draft')
     await parentPrompt.press('Enter')
     await parentRequests.getByRole('button', { name: 'Inspect once', exact: true }).click()

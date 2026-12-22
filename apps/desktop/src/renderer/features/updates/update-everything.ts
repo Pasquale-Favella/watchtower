@@ -6,7 +6,6 @@ import { HARNESS_DEFAULT_NAMES, type HarnessEntry } from '@/renderer/features/ha
 
 import { isUpdateInFlight } from './harness-updates'
 
-/** One Harness row in the "Update everything" confirmation. */
 export interface HarnessUpdateItem {
   readonly kind: HarnessKind
   readonly name: string
@@ -19,10 +18,8 @@ export interface HarnessUpdateItem {
 }
 
 export interface UpdateEverythingPlan {
-  /** The app update the run would download and install; null when the app has nothing to update. */
   readonly app: { readonly version: string | null; readonly phase: 'available' | 'downloading' | 'ready' } | null
   readonly harnesses: readonly HarnessUpdateItem[]
-  /** Behind-latest Harnesses Watchtower cannot update itself. */
   readonly manual: readonly HarnessUpdateItem[]
 }
 
@@ -74,7 +71,6 @@ function plural(count: number, one: string, other: string): string {
   return `${count} ${count === 1 ? one : other}`
 }
 
-/** Tooltip headline for the combined state, e.g. "Update Watchtower 0.3.0 and 2 harnesses". */
 export function everythingSummary(plan: UpdateEverythingPlan): string {
   const parts: string[] = []
   if (plan.app) parts.push(plan.app.version ? `Watchtower ${plan.app.version}` : 'Watchtower')
@@ -82,8 +78,6 @@ export function everythingSummary(plan: UpdateEverythingPlan): string {
   else if (plan.harnesses.length > 1) parts.push(plural(plan.harnesses.length, 'harness', 'harnesses'))
   return `Update ${parts.join(' and ')}`
 }
-
-// ── Selection ────────────────────────────────────────────────────────────────
 
 export interface UpdateSelection {
   readonly app: boolean
@@ -115,9 +109,7 @@ export function confirmLabel(selection: UpdateSelection): string {
   return count === 0 ? 'Update' : `Update ${count}`
 }
 
-// ── Run ──────────────────────────────────────────────────────────────────────
-
-/** How long the "restarting" countdown runs before the downloaded update installs. */
+/** The countdown before the downloaded update installs, in milliseconds. */
 export const RESTART_DELAY_MS = 5000
 
 export type EverythingPhase = 'harnesses' | 'downloading' | 'countdown' | 'postponed' | 'installing' | 'done'
@@ -149,7 +141,7 @@ export function isRunActive(run: UpdateEverythingRun | null): boolean {
   return run !== null && (run.phase === 'harnesses' || run.phase === 'downloading' || run.phase === 'installing')
 }
 
-/** A run that is waiting on the user (countdown, postponed) still owns the Update button's restart state. */
+/** A run waiting on the user still owns the Update button's restart state. */
 export function isRunPendingRestart(run: UpdateEverythingRun | null): boolean {
   return run !== null && (run.phase === 'countdown' || run.phase === 'postponed')
 }
@@ -163,10 +155,7 @@ export interface HarnessUpdateOutcome {
   readonly result: HarnessMaintenanceUpdateResult
 }
 
-/**
- * Splits finished Harness updates into the kinds that were updated and one failure line per kind that was not: a
- * rejected command and a row that reports `failed` both count. Shared by "Update everything" and Settings > Providers.
- */
+/** A rejected command and a row that reports `failed` both count as failures. */
 export function summarizeHarnessUpdates(
   outcomes: readonly HarnessUpdateOutcome[],
   names: Partial<Record<HarnessKind, string>>,

@@ -7,17 +7,17 @@ export class SecretCipherError extends Schema.TaggedError<SecretCipherError>()('
   code: Schema.Literals(['unavailable', 'encrypt-failed', 'decrypt-failed']),
 }) {}
 
-/** OS-backed encryption of small secrets (Electron safeStorage in main). Ciphertext is base64. */
+/** Ciphertext is base64. */
 export class SecretCipher extends Context.Service<
   SecretCipher,
   {
-    /** False when the OS offers no real encryption (including Linux `basic_text`). */
+    /** False when the OS offers no real encryption, including Linux `basic_text`. */
     readonly isAvailable: Effect.Effect<boolean>
     readonly encrypt: (plaintext: string) => Effect.Effect<string, SecretCipherError>
     readonly decrypt: (ciphertext: string) => Effect.Effect<string, SecretCipherError>
   }
 >()('watchtower/core/SecretCipher') {
-  /** A cipher that never encrypts: sensitive values are rejected. Default for tests and headless composition. */
+  /** Rejects sensitive values instead of storing them unencrypted. */
   static readonly unavailable: Layer.Layer<SecretCipher> = Layer.succeed(
     SecretCipher,
     SecretCipher.of({

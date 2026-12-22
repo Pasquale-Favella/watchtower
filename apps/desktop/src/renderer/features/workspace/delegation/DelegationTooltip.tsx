@@ -10,7 +10,6 @@ import { useElapsedMs } from '../timeline/use-elapsed.js'
 import { type DelegateView, delegationDetailsPreview } from './delegation-view.js'
 import { delegationDetailsElapsed } from './details-view.js'
 
-/** The hover and focus card for a delegate: status, model, access, isolation, elapsed time and result preview. */
 export function DelegationTooltip({
   view,
   children,

@@ -3,12 +3,9 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 
 /**
- * Store operations whose transaction can enqueue workspace effect outbox entries (ADR 0052). The RPC reply arrives only
- * after the worker committed, so signalling after it returns is the post-commit notification. A new producer in the
- * store must be added here; `tests/workspace-outbox-signal.test.ts` fails until it is.
- *
- * `acquireOwnerEpoch` also writes outbox rows, but only the supervisor calls it, and the execution owner built for the
- * new epoch drains the outbox once at startup.
+ * A new producer in the store must be added here. The reply arrives after the commit, so signalling
+ * on return is safe. `acquireOwnerEpoch` is left out: the owner of the new epoch drains the outbox
+ * at startup (ADR 0052).
  */
 export const OUTBOX_WRITES = [
   'settleDelegation',
@@ -18,7 +15,7 @@ export const OUTBOX_WRITES = [
 
 const outboxWrites: ReadonlySet<string> = new Set(OUTBOX_WRITES)
 
-/** Wakes the outbox dispatcher after every successful outbox-writing store call. Callers never signal themselves. */
+/** Callers never signal themselves. */
 export function withOutboxSignal(
   store: WorkspaceStore['Service'],
   signal: Effect.Effect<void>,

@@ -46,19 +46,7 @@ import { openProjectRequest } from './project-request.js'
 import type { ConversationDetailsItems } from './use-conversation-details-items.js'
 import { useDeferredFocus, useTransientAnnouncement } from './use-conversation-details-sync.js'
 
-/**
- * The action sections of the conversation details card. The root holds the target, the visible items and the shared
- * run state; each section reads them and renders nothing when it does not apply:
- *
- * ```tsx
- * <ConversationDetailsSections target={target} visible={visible} activeRun={activeRun}>
- *   <ConversationDetailsWorkspace />
- *   <ConversationDetailsVersionControl />
- *   <ConversationDetailsSideChats />
- *   <ConversationDetailsDelegations />
- * </ConversationDetailsSections>
- * ```
- */
+/** Sections read the root context and render nothing when they do not apply. */
 export function ConversationDetailsSections({
   target,
   visible,
@@ -93,7 +81,6 @@ export function ConversationDetailsSections({
   )
 }
 
-/** The workspace folder, and a Files row when the panel can open. */
 export function ConversationDetailsWorkspace(): React.JSX.Element | null {
   const { target, visible, scope } = useConversationDetails()
   const workspacePath = target.workspacePath
@@ -116,14 +103,13 @@ export function ConversationDetailsWorkspace(): React.JSX.Element | null {
   )
 }
 
-/** Branch, Diff and Pull requests rows, or Initialize Git for a folder without a repository. */
 export function ConversationDetailsVersionControl(): React.JSX.Element | null {
   const { target, visible, scope, activeRun, announce } = useConversationDetails()
   const project = useWorkspaceProject(openProjectRequest(target.projectId))
   const initializeGit = shouldShowInitializeGit(remoteData(project), target.checkoutId)
   const headingId = useId()
-  // The Initialize Git row unmounts once the project refreshes, so focus moves to the section heading, which stays.
-  // The heading can lag the refresh by a render, so the focus waits for it to mount, then gives up after a moment.
+  // The Initialize Git row unmounts once the project refreshes, so focus moves to the heading that stays. The heading
+  // can lag by a render, so the focus waits for it.
   const [heading, focusHeading] = useDeferredFocus(!initializeGit)
   if (
     !scope ||
@@ -178,13 +164,12 @@ export function ConversationDetailsVersionControl(): React.JSX.Element | null {
   )
 }
 
-/** The Task's side chats in this conversation, each with its live status. */
 export function ConversationDetailsSideChats(): React.JSX.Element | null {
   const { target, visible } = useConversationDetails()
   const { taskId, conversationId, onOpenSideChat } = target
   const sideChats = useSideChats(visible.sideChats ? (taskId ?? null) : null)
   const items = sideChats.items.filter(item => !conversationId || item.parentConversationId === conversationId)
-  // Each row reads its side chat Task's snapshot; the count reads the same per-Task snapshots.
+  // The count reads the same per-Task snapshots as the rows.
   const running = useSideChatRunningCount(items.map(item => item.taskId))
   if (!taskId)
     return remoteErrorMessage(sideChats.remote) ? (
@@ -216,7 +201,6 @@ export function ConversationDetailsSideChats(): React.JSX.Element | null {
   )
 }
 
-/** Tasks delegated from this conversation. */
 export function ConversationDetailsDelegations(): React.JSX.Element | null {
   const { target, visible } = useConversationDetails()
   if (!visible.delegations || !target.taskId) return null
@@ -339,7 +323,7 @@ function InitializeGitRow({
   )
 }
 
-/** The checkout's uncommitted totals; they follow window focus and refresh when the Task's Runs settle. */
+/** Follows window focus and refreshes when the Task's Runs settle. */
 function ConversationDiffRow({
   scope,
   onOpen,

@@ -25,11 +25,10 @@ const safe = rpcBoundary({
   expected: (error: unknown) => (isWorkspacePreviewRpcError(error) ? error : undefined),
   unexpected: () => new WorkspacePreviewRpcError({ code: 'failed', message: workspacePreviewMessages.failed }),
 }).effect
-/** Runs one preview manager call; a thrown error crosses the boundary like any other failure. */
 const attempt = <A>(run: () => A) => safe(Effect.try({ try: run, catch: identity }))
 const attemptPromise = <A>(run: () => Promise<A>) => safe(Effect.tryPromise({ try: run, catch: identity }))
 
-/** The Watchtower server knows the Tasks (ADR 0060): a preview tab binds only to one that exists. */
+/** A preview tab binds only to a Task that exists, and only the server knows them (ADR 0060). */
 export type TaskExists = (taskId: TaskId) => Effect.Effect<boolean, unknown>
 
 export function workspacePreviewHandlers(

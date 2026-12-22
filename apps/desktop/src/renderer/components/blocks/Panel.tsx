@@ -4,11 +4,7 @@ import type * as React from 'react'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/renderer/components/ui/card'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/**
- * A section card (`.phead` strip + `.pbody`) mapped onto the shadcn `Card` parts with theme tokens. Compose it
- * from `PanelHeader` (holding `PanelTitle` and an optional `PanelAction`) and `PanelContent`; leave the header out
- * for a body-only card.
- */
+/** Leave `PanelHeader` out for a body-only card. */
 function Panel({ className, ...props }: React.ComponentProps<typeof Card>) {
   return (
     <Card
@@ -45,16 +41,14 @@ function PanelTitle({ className, ...props }: React.ComponentProps<typeof CardTit
 const panelActionVariants = cva('text-meta self-center', {
   variants: {
     variant: {
-      /** A muted caption ("Sorted by cost"). */
       meta: '',
-      /** An accent action link ("See all ›"). */
       link: 'text-primary font-medium',
     },
   },
   defaultVariants: { variant: 'meta' },
 })
 
-/** The header's trailing slot: a caption, or a link-styled action with `variant="link"`. */
+/** A caption, or a link-styled action with `variant="link"`. */
 function PanelAction({
   className,
   variant = 'meta',
@@ -74,7 +68,6 @@ function PanelContent({ className, ...props }: React.ComponentProps<typeof CardC
   return <CardContent data-slot="panel-content" className={cn('px-3.5 py-3', className)} {...props} />
 }
 
-/** Stat — a KPI cell mapped onto a padded Card. */
 function Stat({
   label,
   value,

@@ -4,7 +4,7 @@ import type { KeyboardEvent, Ref } from 'react'
 import { Input } from '@/renderer/components/ui/input'
 import { cn } from '@/renderer/platform/lib/utils'
 
-/** The combobox that filters a model list. Its list is the listbox named by `listId`. */
+/** `listId` names the listbox it controls. */
 export function ModelSearchField({
   inputRef,
   listId,
@@ -44,7 +44,7 @@ export function ModelSearchField({
   )
 }
 
-/** The star on a model row. Place it inside a `group/row` wrapper that also holds the row's option button. */
+/** Place it inside a `group/row` wrapper that also holds the row's option button. */
 export function FavoriteStarButton({
   label,
   favorite,
@@ -61,8 +61,7 @@ export function FavoriteStarButton({
   return (
     <button
       type="button"
-      // Focus stays in the search box while arrows move the highlight. Tab from there reaches only the highlighted
-      // row's star, so the list is not one tab stop per model.
+      // Tab from the search box reaches only the highlighted row's star, so the list is not one tab stop per model.
       tabIndex={highlighted ? 0 : -1}
       disabled={disabled}
       aria-label={`Favorite ${label}`}

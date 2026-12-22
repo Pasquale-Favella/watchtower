@@ -27,7 +27,7 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
-/** Reversible fake: "ENC:" + plaintext, base64. */
+/** Reversible: "ENC:" + plaintext, base64. */
 const fakeCipher = Layer.succeed(
   SecretCipher,
   SecretCipher.of({
@@ -217,7 +217,7 @@ describe('harness settings store', () => {
         },
       },
     })
-    // The version 1 entry of an unknown kind is kept, lifted into the instance shape.
+    // An unknown version 1 kind is kept and lifted into the instance shape.
     expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({
       version: 2,
       instances: { 'future-harness': { driver: 'future-harness', config: { x: 1 } } },
@@ -331,7 +331,6 @@ describe('harness instances in the store', () => {
         const store = yield* HarnessSettingsStore
         yield* store.apply({ _tag: 'remove', instanceId: 'future_one' })
         const again = yield* Effect.result(store.apply({ _tag: 'remove', instanceId: 'future_one' }))
-        // The id is free again once removed.
         yield* store.apply({ _tag: 'create', instanceId: 'future_one', instance: { driver: 'codex' } })
         return { again }
       }),
@@ -433,7 +432,7 @@ describe('harness instances in the store', () => {
       persistence,
       Effect.gen(function* () {
         const store = yield* HarnessSettingsStore
-        // The marker keeps the stored key; changing other fields does not touch it.
+        // The marker keeps the stored key.
         yield* store.apply({
           _tag: 'upsert',
           instanceId: 'antigravity_key',

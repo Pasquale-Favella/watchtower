@@ -5,8 +5,7 @@ import { submitModifier } from '../platform-labels.js'
 import { ChatHeaderToggle, ChatHeaderToggleBadge } from './chat-header.js'
 
 /**
- * The chat header's panel toggles, composed inside `ChatHeaderToggles`. Each is disabled without `onToggle`; the
- * details toggle opens the surrounding `Popover` while the details panel is a popover.
+ * Disabled without `onToggle`. The details toggle opens the surrounding `Popover` while the details panel is a popover.
  */
 export function ChatHeaderDetailsToggle({
   open,

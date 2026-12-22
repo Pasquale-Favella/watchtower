@@ -13,21 +13,19 @@ import { useForkConversation } from '../hooks.js'
 import { useWorkspaceNavigation } from '../navigation/use-workspace-navigation.js'
 import { conversationForkLinksAtom, noConversationForkLinksAtom } from './conversation-fork-atoms.js'
 
-/** One finished assistant turn an action applies to: its Run and the text it answered with. */
 export interface TurnActionTarget {
   readonly runId: AgentRunId
   readonly text: string
 }
 
-/** What the timeline offers under assistant turns, and the fork links it shows (ADR 0056). */
 export interface ConversationTurnActions {
   /** The chat and turn this Conversation was forked from. */
   readonly origin: ConversationFork | null
-  /** The chats forked from each turn of this Conversation, newest first. */
+  /** Per turn, newest first. */
   readonly forksByRunId: ReadonlyMap<string, readonly ConversationFork[]>
   /** Absent where a turn cannot be forked, as in an archived chat. */
   readonly fork?: ((target: TurnActionTarget) => void) | undefined
-  /** The turn being forked; its button is busy and the others wait. */
+  /** Its button is busy and the others wait. */
   readonly forkingRunId: string | null
   /** Absent where the chat has no composer to reply from. */
   readonly reply?: ((target: TurnActionTarget, trigger: HTMLElement) => void) | undefined
@@ -35,7 +33,7 @@ export interface ConversationTurnActions {
 
 const FORK_ERROR_TOAST = 'conversation-fork-failed'
 
-/** The composer choices a forked chat starts with: the agent, model, mode, access and checkout of the source turn. */
+/** A forked chat starts with the choices of its source turn. */
 function forkComposerPreference({ agent }: ConversationFork) {
   return {
     checkoutId: agent.checkoutId,
@@ -55,8 +53,8 @@ function errorMessage(cause: unknown): string | null {
 const COMPOSER_INPUT = '[data-slot="composer-input"] [contenteditable="true"]'
 
 /**
- * Focuses the composer nearest the timeline the reply was asked from, with the caret after the reply chip. The editor
- * renders the new draft on its next frame, so the focus waits for it.
+ * The nearest composer, with the caret after the reply chip. The editor renders the new draft on its next frame, so the
+ * focus waits for it.
  */
 function focusComposerNear(trigger: HTMLElement): void {
   requestAnimationFrame(() => {
@@ -75,10 +73,7 @@ function focusComposerNear(trigger: HTMLElement): void {
   })
 }
 
-/**
- * Fork and reply for the assistant turns of one chat. A fork opens the new chat once it exists, with the source turn's
- * agent, model, mode and checkout chosen in its composer; a reply puts a chip naming the response in this chat's draft.
- */
+/** A fork opens the new chat once it exists; a reply puts a chip in this chat's draft. */
 export function useConversationTurnActions({
   taskId,
   conversationId,

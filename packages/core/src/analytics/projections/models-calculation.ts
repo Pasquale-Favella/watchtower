@@ -32,8 +32,6 @@ interface ModelBucket {
   savingsUSD: number
   savingsBaselineModel: string
   calls: number
-  /** Raw model ids folded into this bucket via an Alias (empty when no
-   * merge) — the per-row provenance the Models section manages. */
   sources: Set<string>
 }
 
@@ -43,11 +41,7 @@ interface AuditBucket {
   calls: number
   attributedCostUSD: number
   cacheReadDisplayed: number
-  /** The output count the provider's own contract says is billable, summed
-   * through `billableOutputTokens` per call at accumulation time. The audit
-   * lens's `displayed` block is derived from this rather than re-deciding the
-   * reasoning question from the bucket totals, so the displayed tokens and the
-   * `cost` block computed beneath them are the same numbers. */
+  /** Billable output, so the displayed tokens match the cost computed from them. */
   outputDisplayed: number
   raw: AuditRow['raw']
 }
@@ -60,7 +54,6 @@ function bucketKey(provider: string, model: string, category: string | null): st
   return `${modelKey(provider, model)}\u0000${category ?? ''}`
 }
 
-/** Get-or-create a (provider, model[, category]) bucket. */
 function modelBucketFor(
   map: Map<string, ModelBucket>,
   key: string,
@@ -89,7 +82,6 @@ function modelBucketFor(
   return bucket
 }
 
-/** Fold one call's resolved figures into a model bucket. */
 function accumulate(
   bucket: ModelBucket,
   inputTokens: number,
@@ -110,44 +102,26 @@ function accumulate(
   bucket.calls += 1
 }
 
-/** The output-token count this lens attributes to a call.
- *
- * `billableOutputTokens` is the single answer to "does this provider's reported
- * output already include its reasoning?" (`src/core/ingestion/normalization/billable-output.ts`).
- * It has to be that function rather than an inline sum, and this file is the
- * reason it needs saying twice: it answered the question itself at three sites
- * (the by-model bucket, the by-task bucket, the audit lens's `displayed`
- * block), unconditionally adding `reasoningTokens`. For `codex` and `copilot` —
- * whose `outputTokens` already contains the reasoning count — those rows showed
- * more output than the scan billed, and `displayed` disagreed with the `cost`
- * block printed directly beneath it. Displaying reasoning that was never billed
- * reads as a token-accounting bug to anyone reconciling the two, and a second
- * opinion on a billing question is how the two views drift apart in the first
- * place. The helper is the whole contract. */
+/**
+ * Codex and Copilot already include reasoning in `outputTokens`: adding `reasoningTokens` here
+ * would show and charge more than was billed.
+ */
 function displayOutputTokens(call: ParsedCall): number {
   return billableOutputTokens(call.provider || 'unknown', call.usage.outputTokens, call.usage.reasoningTokens)
 }
 
-/** The per-call cache-read count: the two cache-read vocabularies
- * (Anthropic `cacheReadInputTokens`, OpenAI `cachedInputTokens`) are the same
- * thing, providers fill one or both, so take the per-call max. */
+/**
+ * Anthropic `cacheReadInputTokens` and OpenAI `cachedInputTokens` are the same count; a provider
+ * may fill one or both.
+ */
 function callCacheReadTokens(call: ParsedCall): number {
   return Math.max(call.usage.cacheReadInputTokens, call.usage.cachedInputTokens)
 }
 
-/** The cost a call contributes to its model row. Order matters: a manual
- * price override wins over everything (it is what the user explicitly asked
- * to pay — its two stored rates price the row's input and output); otherwise a
- * store alias that rewrote the model re-prices the call through the normal
- * pipeline (the scan priced the raw name, typically at $0); otherwise the
- * scan's recorded cost stands. Identity and rates come from the shared
- * pricing-config lookup, so this lens resolves exactly like the seam.
- *
- * The re-price reads its output count through `displayOutputTokens` for the
- * same reason the buckets do. The scan bills a `codex` or `copilot` call at its
- * reported output alone, so pricing the same call here at output+reasoning made
- * an aliased or overridden row cost more than the identical call costs as
- * recorded by a scan — the lens disagreeing with the ledger it is explaining. */
+/**
+ * Same order as the aggregation: a price override wins, then the alias target rates (the scan
+ * priced the raw name, often at $0), then the recorded cost.
+ */
 function resolveCallCost(
   call: ParsedCall,
   effectiveModel: string,
@@ -167,30 +141,12 @@ function resolveCallCost(
   }).cost
 }
 
-/** The rates the audit lens attributes to a raw model, resolved through the
- * same chain as `resolveCallCost` so the recompute tracks the attributed
- * cost: an override on the EFFECTIVE model wins (zero cache/web — that is
- * all the stored override covers, and a user-typed price is also the one
- * thing a context-window tier must never reprice, so no tier applies here);
- * an aliased model inherits its target's full rate card; otherwise the
- * model's own pricing stands.
- *
- * The last case goes through `getTieredModelCosts`, the SAME resolver
- * `calculateCost` uses, rather than a bare `getModelCosts`. The audit lens
- * recomputes a row's cost as flat rates × displayed tokens and the renderer
- * turns any residual against the attributed cost into an "est" badge, so a
- * lens holding flat rates while the engine billed the tier made every
- * correctly-priced tiered row look like an estimate: before the fix, a
- * 250,000-token `grok-4.6` row showed `attributedCostUSD` 1.006 against
- * `recomputedTotalUSD` 0.3155 and badged, when the 1.006 was a published rate
- * card. Duplicating the threshold here instead would just re-open the same
- * gap on the next vendor.
- *
- * `promptTokens` is the BUCKET's context window, because the recompute is a
- * bucket-level figure. Billing prices per call, so a bucket whose calls
- * straddle the threshold still leaves a residual — one of the three causes
- * ADR 0033 now records for the badge, alongside fast mode and the 1-hour
- * cache rate. */
+/**
+ * Must resolve rates like `resolveCallCost`: any residual against the attributed cost shows as an
+ * "est" badge. An override has no cache or web rates and no context tier. Billing tiers per call
+ * but `promptTokens` is the bucket's, so a bucket straddling the threshold keeps a residual (ADR
+ * 0033).
+ */
 function auditRatesFor(
   effectiveModel: string,
   promptTokens: number,
@@ -211,14 +167,6 @@ function auditRatesFor(
   return getTieredModelCosts(catalogue, effectiveModel, promptTokens)
 }
 
-/** The Price override attached to a by-model/by-task row's effective model,
- * shaped for the row schema — present only when an override prices the row,
- * so plain rows stay byte-identical to the pre-state payload.
- *
- * Named `rowOverrideFor`, not `overrideFor`: `env.ts` exports an
- * `overrideFor(paths, envKey)` with the same shape of name and an unrelated
- * meaning, and two functions called `overrideFor` in one process invite a wrong
- * import. */
 function rowOverrideFor(
   effectiveModel: string,
   pricingConfig: PricingConfigLookup,
@@ -239,8 +187,6 @@ export function calculateModelsPayload(
   config: ModelsConfig,
   catalogue: PricingCatalogue,
 ): ModelsPayload {
-  // One shared lookup with the aggregation seam: identical alias/override
-  // resolution here and in every other Section.
   const pricingConfig = createPricingConfigLookup(config.aliases, config.overrides)
 
   const modelBuckets = new Map<string, ModelBucket>()
@@ -252,23 +198,13 @@ export function calculateModelsPayload(
     for (const turn of session.turns) {
       for (const call of turn.assistantCalls) {
         const provider = call.provider || 'unknown'
-        // The seam already merged identity (`model` is resolved) and repriced
-        // cost (`costUSD` is display); recover the raw id via `rawModel` so
-        // the audit lens keeps token-source identity while by-model/by-task
-        // stay merged. Hand-built summaries without `rawModel` degrade to the
-        // pre-seam behaviour (resolve here).
+        // Audit rows keep the raw model identity; the other lenses use the merged one.
         const rawModel = call.rawModel ?? call.model ?? 'unknown'
         const resolved = pricingConfig.resolveAlias(rawModel)
         const model = resolved !== rawModel ? resolved : (call.model ?? 'unknown')
         const category: TaskCategory = turn.category
 
         const input = call.usage.inputTokens
-        // The billed output count, from the shared helper — NOT
-        // `outputTokens + reasoningTokens`. `raw.reasoningTokens` still lands
-        // in the audit row below as its own field, because the audit lens is
-        // the one place that reports what the provider SAID rather than what
-        // gets billed; the bucketed rows are about money and tokens together,
-        // so they carry the billable count.
         const output = displayOutputTokens(call)
         const cacheWrite = call.usage.cacheCreationInputTokens
         const cacheRead = callCacheReadTokens(call)
@@ -276,19 +212,16 @@ export function calculateModelsPayload(
         const savings = call.savingsUSD ?? 0
         const baseline = call.savingsBaselineModel ?? ''
 
-        // --- by-model bucket (effective/aliased model) ---
         const mb = modelBucketFor(modelBuckets, bucketKey(provider, model, null), provider, model, null)
         accumulate(mb, input, output, cacheWrite, cacheRead, cost, savings, baseline)
         if (rawModel !== model) mb.sources.add(rawModel)
 
         perModelTotalCost.set(modelKey(provider, model), (perModelTotalCost.get(modelKey(provider, model)) ?? 0) + cost)
 
-        // --- by-task bucket (effective/aliased model + category) ---
         const tb = modelBucketFor(taskBuckets, bucketKey(provider, model, category), provider, model, category)
         accumulate(tb, input, output, cacheWrite, cacheRead, cost, savings, baseline)
         if (rawModel !== model) tb.sources.add(rawModel)
 
-        // --- audit bucket (RAW model identity, token-source breakdown) ---
         const ak = bucketKey(provider, rawModel, null)
         let ab = auditBuckets.get(ak)
         if (!ab) {
@@ -354,9 +287,7 @@ export function calculateModelsPayload(
   for (const bucket of taskBuckets.values()) {
     byTask.push(rowFrom(bucket))
   }
-  // Group order follows total cost across that (provider, model); within each
-  // group, rows go by cost descending — the renderer blanks repeated
-  // provider/model cells using this ordering.
+  // The renderer blanks repeated provider/model cells, so rows of one group must stay adjacent.
   byTask.sort((a, b) => {
     const aTotal = perModelTotalCost.get(modelKey(a.provider, a.model)) ?? 0
     const bTotal = perModelTotalCost.get(modelKey(b.provider, b.model)) ?? 0
@@ -368,13 +299,6 @@ export function calculateModelsPayload(
 
   const audit: AuditRow[] = []
   for (const bucket of auditBuckets.values()) {
-    // `outputTokens: bucket.raw.outputTokens + bucket.raw.reasoningTokens` was
-    // the fourth site deciding the reasoning question inline, and the most
-    // visible one: `displayed` is printed directly above `cost`, which is
-    // computed from `displayed`, so for a `codex` row the lens showed 246,098
-    // output tokens and then charged for 115,614 fewer of them. `raw` still
-    // carries both counters separately, which is the audit lens's actual job —
-    // showing what the provider reported.
     const displayed = {
       inputTokens: bucket.raw.inputTokens,
       outputTokens: bucket.outputDisplayed,
@@ -382,11 +306,7 @@ export function calculateModelsPayload(
       cacheReadTokens: bucket.cacheReadDisplayed,
     }
     const effectiveModel = pricingConfig.resolveAlias(bucket.model)
-    // The prompt the tier discriminator sees: every token that occupied the
-    // context window for this row, the same three components the engine sums
-    // in `calculateCost`. Per-bucket, not per-call — see the note on
-    // `auditRatesFor` for what that does to a row whose calls straddle the
-    // threshold.
+    // The same three components `calculateCost` sums to pick the context tier.
     const promptTokens = displayed.inputTokens + displayed.cacheReadTokens + displayed.cacheWriteTokens
     const rates = auditRatesFor(effectiveModel, promptTokens, pricingConfig, catalogue)
     const cost = {

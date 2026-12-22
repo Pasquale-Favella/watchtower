@@ -13,8 +13,6 @@ import type {
 import type { AppVersion } from '@watchtower/shared/schemas/updates'
 import * as Effect from 'effect/Effect'
 
-/** Explicit server capabilities. Implementations stay with the owners of the ledger, the local MCP endpoint and
- * the shell's dialogs (ADR 0060); the updater is the desktop shell's own. */
 export interface NativeRpcCapabilities<R = never> {
   readonly startScan: (options: { readonly provider?: string }) => Effect.Effect<ScanResult, unknown, R>
   readonly isScanActive: () => Effect.Effect<boolean, unknown, R>
@@ -33,20 +31,17 @@ export interface NativeRpcCapabilities<R = never> {
 
 const operationFailed = () => new NativeRpcError({ code: 'operation-failed', message: 'Native operation failed' })
 
-/** A db-worker request that failed with its own typed error. The worker logs its failures where they happen, so here
- *  they are an expected outcome of the call. */
+/** Expected here: the worker logs its own failures. */
 const isWorkerFailure = (error: unknown): boolean => hasTag(error, 'DbWorkerRequestError')
 
-/** `LedgerMcpUnavailableError` from the capability owner: the local endpoint did not start and logged why itself.
- *  Matched by tag so this boundary does not load the capability owner's dependencies. */
+/** Matched by tag so this boundary does not load the capability owner's dependencies. */
 const isLedgerMcpUnavailable = (error: unknown): boolean => hasTag(error, 'LedgerMcpUnavailableError')
 
 function hasTag(error: unknown, tag: string): boolean {
   return typeof error === 'object' && error !== null && '_tag' in error && error._tag === tag
 }
 
-/** The ledger refused the call because it is damaged or being rebuilt: directly (the ledger's readiness), or inside a
- *  db-worker request failure. */
+/** Fails directly, or inside a db-worker request failure. */
 function ledgerUnavailable(error: unknown): LedgerUnavailable | undefined {
   if (error instanceof LedgerUnavailable) return error
   if (isWorkerFailure(error) && typeof error === 'object' && error !== null && 'cause' in error)
@@ -54,10 +49,11 @@ function ledgerUnavailable(error: unknown): LedgerUnavailable | undefined {
   return undefined
 }
 
-/** Every failure crosses as the one fixed, secret-free wire error. Worker failures and an unavailable ledger MCP
- *  endpoint are expected and not logged; any other failure (a dialog, the updater) and every defect is logged with
- *  its cause.
- *  Interruption remains interruption so closing a caller can cancel its scoped operation. */
+/**
+ * Every failure crosses as one fixed, secret-free error. Worker failures and an unavailable MCP
+ * endpoint are already logged at their source. Interruption stays interruption, so closing a caller
+ * cancels its operation.
+ */
 const boundary = rpcBoundary({
   op: 'rpc.native',
   expected: (error: unknown) =>
@@ -65,8 +61,7 @@ const boundary = rpcBoundary({
   unexpected: operationFailed,
 })
 
-/** The boundary of ledger-backed operations: a call the ledger refused crosses as `LedgerUnavailable`, so the window
- *  shows the ledger's state; everything else crosses as in `boundary`. */
+/** An unavailable ledger crosses as `LedgerUnavailable`, so the window can show its state. */
 const ledgerBoundary = rpcBoundary<unknown, NativeCallError>({
   op: 'rpc.native',
   expected: (error: unknown) =>

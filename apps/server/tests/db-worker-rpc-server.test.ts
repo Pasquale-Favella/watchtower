@@ -45,7 +45,6 @@ function fakeContext(emit: DbWorkerEmit) {
   } satisfies Pick<DbWorkerContext, 'dispatchEffect' | 'close'>
 }
 
-/** Runs `effect` against the server layer in its own scope; a failure is a defect. */
 const runServer = <A, E, R>(layer: ReturnType<typeof dbWorkerRpcServerLayer>, effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.scoped, Effect.provide(layer), Effect.orDie) as Effect.Effect<A>
 
@@ -378,7 +377,7 @@ describe('db-worker RPC server', () => {
       const [projects, aliases, settings, currencies, shutdown] = yield* runServer(layer, program)
       expect(projects).toEqual({ value: [], eventSequence: 0 })
       expect(aliases).toEqual({ value: [], eventSequence: 0 })
-      // The fake answers `[]`, which the settings codec refuses as a command failure.
+      // The fake answers `[]`, which the settings codec refuses.
       expect(Exit.isFailure(settings as Exit.Exit<unknown, unknown>)).toBe(true)
       expect(currencies).toEqual({ value: [], eventSequence: 0 })
       expect(shutdown).toEqual({ value: null, eventSequence: 0 })

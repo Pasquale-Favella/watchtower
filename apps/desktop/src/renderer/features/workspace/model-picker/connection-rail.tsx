@@ -16,10 +16,7 @@ import { useHarnessSettingsView } from './harness-preferences-hooks.js'
 
 const LOCKED_CONNECTION_MESSAGE = 'Start a new chat to use another agent'
 
-/**
- * Harness rail: one icon per detected agent, each with its status. Browsing previews an
- * agent. Committing happens on a model pick. Every agent reads its inspection shared since startup.
- */
+/** Browsing only previews an agent; a model pick commits. */
 export function ConnectionRail({
   railRef,
   connections,
@@ -37,7 +34,7 @@ export function ConnectionRail({
   /** The Favorites view is open, so no agent is the previewed one. */
   readonly favoritesSelected: boolean
   readonly lockedId: string | undefined
-  /** A reading that wins over the agent's own, such as the active agent's merged with session facts. */
+  /** Wins over the agent's own reading, such as the active agent's merged with session facts. */
   readonly readingOf: (connectionId: string) => ConnectionReading | undefined
   readonly onPreview: (connectionId: string) => void
   readonly onShowFavorites: () => void
@@ -86,7 +83,6 @@ export function ConnectionRail({
   )
 }
 
-/** The Favorites entry above the agents: the starred models of every agent in one list. */
 function FavoritesRailItem({ selected, onShow }: { readonly selected: boolean; readonly onShow: () => void }) {
   return (
     <div className="h-9 w-full shrink-0">
