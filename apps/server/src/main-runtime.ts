@@ -288,22 +288,22 @@ export function makeMainLive(
   ).pipe(Layer.provide(lifecycleEvents))
 
   const settingsRefresh = HarnessSettingsRefresh.layer
+  // The Workspace host installs the full Harness Settings refresh; without it only the snapshot is re-read.
+  const refreshHarnesses = Effect.gen(function* () {
+    const harnessSnapshot = yield* HarnessSnapshot
+    const refresh = yield* HarnessSettingsRefresh
+    return Effect.flatMap(
+      refresh.current,
+      Option.getOrElse(() => harnessSnapshot.refresh({ afterInFlight: true }).pipe(Effect.asVoid)),
+    )
+  })
   const maintenance = Layer.unwrap(
     Effect.gen(function* () {
-      const harnessSnapshot = yield* HarnessSnapshot
-      const refresh = yield* HarnessSettingsRefresh
+      const refresh = yield* refreshHarnesses
       return harnessMaintenanceLayer({
         appRoot: options.appPath,
         resolveBundled: spec => resolveBundledEntry(spec, options.appPath),
-        // The Workspace host installs the full Harness Settings refresh; without it only the snapshot is re-read.
-        onUpdated: () =>
-          Effect.flatMap(
-            refresh.current,
-            Option.match({
-              onNone: () => harnessSnapshot.refresh({ afterInFlight: true }).pipe(Effect.asVoid),
-              onSome: installed => installed,
-            }),
-          ),
+        onUpdated: () => refresh,
       })
     }),
   ).pipe(
@@ -325,14 +325,16 @@ export function makeMainLive(
 
   const harnessUserData = options.harnessUserDataDir ?? join(tmpdir(), 'watchtower-harnesses')
   const harnessSetup = Layer.unwrap(
-    Effect.map(HarnessSnapshot, harnessSnapshot => {
-      const refresh = harnessSnapshot.refresh({ afterInFlight: true }).pipe(Effect.asVoid, Effect.ignore)
-      return Layer.mergeAll(
+    Effect.map(refreshHarnesses, refresh =>
+      Layer.mergeAll(
         antigravityProfileRemovalLayer(harnessUserData),
-        harnessAuthServiceLayer({ userData: harnessUserData, onChanged: () => refresh }),
-      )
-    }),
-  ).pipe(Layer.provideMerge(harnessSetupActivityLayer), Layer.provide(Layer.mergeAll(snapshot, setupEvents)))
+        harnessAuthServiceLayer({ userData: harnessUserData, onChanged: () => Effect.ignore(refresh) }),
+      ),
+    ),
+  ).pipe(
+    Layer.provideMerge(harnessSetupActivityLayer),
+    Layer.provide(Layer.mergeAll(snapshot, setupEvents, settingsRefresh)),
+  )
 
   return Layer.mergeAll(
     snapshot,

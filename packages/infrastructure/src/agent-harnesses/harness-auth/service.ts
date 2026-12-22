@@ -61,6 +61,7 @@ export interface HarnessAuthOptions {
     instanceId: string,
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E | HarnessAuthRpcError, R>
+  /** Runs in the background once the instance accepts sessions again, so it can inspect the new account. */
   readonly onChanged?: (instanceId: string) => Effect.Effect<void>
   readonly browserExecutable?: string
   readonly connect?: typeof setupPeer
@@ -160,6 +161,11 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
         yield* events.publishAuth(state)
         return state
       })
+      const notifyChanged = (id: string) =>
+        Effect.suspend(() => options.onChanged?.(id) ?? Effect.void).pipe(
+          Effect.interruptible,
+          Effect.forkIn(scope, { startImmediately: true }),
+        )
       const instance = Effect.fn('HarnessAuth.instance')(function* (instanceId: string) {
         const entries = yield* store.instances
         const entry = entries.find(item => item.instanceId === instanceId)
@@ -342,7 +348,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
                       message: 'Signed in.',
                       interaction: null,
                     })
-                    yield* options.onChanged?.(instanceId) ?? Effect.void
+                    yield* notifyChanged(instanceId)
                   } else if (Cause.hasInterruptsOnly(exit.cause)) {
                     yield* publish(instanceId, { phase: 'cancelled', message: 'Sign-in cancelled.', interaction: null })
                   } else {
@@ -458,9 +464,8 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
                   message: 'Signed out.',
                 }),
               ),
-              Effect.tap(() => options.onChanged?.(id) ?? Effect.void),
             ),
-          )
+          ).pipe(Effect.tap(() => notifyChanged(id)))
         }, Effect.uninterruptible),
       })
     }),
