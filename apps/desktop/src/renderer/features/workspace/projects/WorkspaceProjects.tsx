@@ -1,6 +1,6 @@
 import type { ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceProjectReadPage } from '@watchtower/shared/schemas/workspace-store'
-import { ChevronDown, ChevronRight, FolderPlus, MessageCircle, Search, SquarePen, X } from 'lucide-react'
+import { FolderPlus, MessageCircle, Search, SquarePen, X } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 
 import { ErrorPanel } from '@/renderer/components/blocks/ErrorPanel'
@@ -25,14 +25,24 @@ import {
 } from '../delegation/sidebar-delegation.js'
 import { useWorkspaceProjects, type WorkspaceRequest, type WorkspaceResult } from '../hooks.js'
 import { useSelectedWorkspaceProject } from '../navigation/use-workspace-navigation.js'
-import { nextTaskCursorToRequest, SIDEBAR_TASK_PAGE_SIZE, type SidebarTask } from '../sidebar/sidebar-task-pages.js'
+import { nextSidebarPages, nextTaskCursorToRequest, SIDEBAR_TASK_PAGE_SIZE } from '../sidebar/sidebar-task-pages.js'
+import {
+  READY_SECTION_ID,
+  sectionFetchesMore,
+  sidebarRowLimit,
+  sidebarRowsWithin,
+  sidebarTaskSections,
+} from '../sidebar/sidebar-task-sections.js'
+import { SidebarTaskGroup } from '../sidebar/SidebarTaskGroup.js'
+import { SidebarTaskListControls } from '../sidebar/SidebarTaskListControls.js'
 import { SidebarTaskPageRefresh } from '../sidebar/SidebarTaskPageRefresh.js'
 import { SidebarTaskRow } from '../sidebar/SidebarTaskRow.js'
-import { useSidebarDelegatedParent } from '../sidebar/use-sidebar-delegated-parent.js'
+import { useExpandedTaskSections } from '../sidebar/use-expanded-task-sections.js'
 import { useSidebarModels } from '../sidebar/use-sidebar-models.js'
+import { useSidebarSelectedRow } from '../sidebar/use-sidebar-selected-row.js'
 import { useSidebarTaskPages } from '../sidebar/use-sidebar-task-pages.js'
 import { hasNoUserProjects } from './project-list-state.js'
-import { appendUniquePage, compareTaskActivity } from './project-ui.js'
+import { appendUniquePage } from './project-ui.js'
 import { useWorkspaceProjectDialog } from './use-project-dialog.js'
 
 const NO_PROJECT_LABEL = 'No project'
@@ -45,21 +55,6 @@ export interface WorkspaceProjectsProps {
   onSelectProject: (projectId: ProjectId | null) => void
   onSelectTask: (taskId: TaskId | null) => void
   onNewChat?: (projectId: ProjectId | null) => void
-}
-
-const TASK_SECTIONS: ReadonlyArray<{ readonly id: TaskSectionId; readonly label: string }> = [
-  { id: 'attention', label: 'Needs attention' },
-  { id: 'working', label: 'Working' },
-  { id: 'open', label: 'Ready' },
-  { id: 'inProgress', label: 'In progress' },
-  { id: 'blocked', label: 'Blocked' },
-  { id: 'inReview', label: 'In review' },
-  { id: 'completed', label: 'Completed' },
-  { id: 'archived', label: 'Archived' },
-]
-
-function taskSectionIsCollapsedByDefault(sectionId: TaskSectionId): boolean {
-  return sectionId === 'completed' || sectionId === 'archived'
 }
 
 function withRequestedTaskCursor(
@@ -93,27 +88,22 @@ export function WorkspaceProjects({
   >(null)
   const [taskCursors, setTaskCursors] = useState<Readonly<Record<string, ReadonlyArray<string | null>>>>({})
   const cursorsFor = useCallback((projectId: ProjectId) => taskCursors[projectId] ?? FIRST_TASK_CURSORS, [taskCursors])
-  const requestTaskCursor = (projectId: ProjectId, cursor: TaskId) => {
-    setTaskCursors(current => withRequestedTaskCursor(current, projectId, cursor))
-  }
   const taskPages = useMemo(
     () => projects.flatMap(project => cursorsFor(project.id).map(afterId => ({ projectId: project.id, afterId }))),
     [cursorsFor, projects],
   )
   const { loadedTasks, taskErrors } = useSidebarTaskPages(taskPages)
-  const [collapsedSections, setCollapsedSections] = useState<ReadonlySet<TaskSectionId>>(
-    () =>
-      new Set(TASK_SECTIONS.filter(section => taskSectionIsCollapsedByDefault(section.id)).map(section => section.id)),
-  )
-  const [revealedFor, setRevealedFor] = useState<{
-    readonly section: TaskSectionId | undefined
-    readonly taskId: TaskId | null
-  }>(() => ({ section: undefined, taskId: selectedTaskId }))
+  const [moreSteps, setMoreSteps] = useState<Readonly<Partial<Record<TaskSectionId, number>>>>({})
+  /** The list waiting for unloaded chats, and its length when it asked. A null section takes any chat. */
+  const [fetchingFor, setFetchingFor] = useState<{
+    readonly section: TaskSectionId | null
+    readonly loaded: number
+  } | null>(null)
   const nowMs = useTick(60_000)
   const [search, setSearch] = useState('')
   const projectDialog = useWorkspaceProjectDialog()
   const addProjectShortcut = displayShortcutForAction('addProject')
-  const delegatedParentId = useSidebarDelegatedParent(activeProjectId, selectedTaskId)
+  const { delegatedParentId, rowTaskId } = useSidebarSelectedRow(activeProjectId, selectedTaskId)
   const connectionsQuery = useWorkspaceConnections()
   const connectionsData = remoteData(connectionsQuery)
   const connectionsById = useMemo(
@@ -169,27 +159,17 @@ export function WorkspaceProjects({
   const activeTask = selectedProjectTasks.find(task => task.id === activeTaskId)
   const revealSection = delegatedParentId && activeTask ? sidebarTaskPresentation(activeTask).section : undefined
   const selectedProjectGroup = activeProjectId ? loadedTasks[activeProjectId] : undefined
-  const delegatedParentCursor =
-    delegatedParentId && activeProjectId && !activeTask
+  const selectedRowCursor =
+    rowTaskId && activeProjectId && !activeTask
       ? nextTaskCursorToRequest(selectedProjectGroup, cursorsFor(activeProjectId))
       : null
 
-  // A Delegated Task's parent may sit on a later page, so keep paging until it is listed. Requesting the cursor makes
-  // nextTaskCursorToRequest return null, which ends the render-time update.
-  if (activeProjectId && delegatedParentCursor)
-    setTaskCursors(current => withRequestedTaskCursor(current, activeProjectId, delegatedParentCursor))
+  // The selected chat, or a Delegated Task's parent, may sit on a later page, so keep paging until it is listed.
+  // Requesting the cursor makes nextTaskCursorToRequest return null, which ends the render-time update.
+  if (activeProjectId && selectedRowCursor)
+    setTaskCursors(current => withRequestedTaskCursor(current, activeProjectId, selectedRowCursor))
 
-  // Expands the section that holds a Delegated Task's parent, once per selection.
-  if (revealedFor.section !== revealSection || revealedFor.taskId !== selectedTaskId) {
-    setRevealedFor({ section: revealSection, taskId: selectedTaskId })
-    if (revealSection)
-      setCollapsedSections(current => {
-        if (!current.has(revealSection)) return current
-        const next = new Set(current)
-        next.delete(revealSection)
-        return next
-      })
-  }
+  const { isExpanded, toggle: toggleSection } = useExpandedTaskSections(revealSection, selectedTaskId)
 
   const newChat = () => {
     onSelectProject(null)
@@ -202,22 +182,6 @@ export function WorkspaceProjects({
     onSelectTask(taskId)
   }
 
-  const toggleSection = (sectionId: TaskSectionId) => {
-    setCollapsedSections(current => {
-      const next = new Set(current)
-      if (next.has(sectionId)) next.delete(sectionId)
-      else next.add(sectionId)
-      return next
-    })
-  }
-
-  const loadMoreChats = () => {
-    for (const project of projects) {
-      const cursor = nextTaskCursorToRequest(loadedTasks[project.id], cursorsFor(project.id))
-      if (cursor) requestTaskCursor(project.id, cursor)
-    }
-  }
-
   const visibleTasks = searching
     ? allTasks.filter(
         task =>
@@ -226,28 +190,53 @@ export function WorkspaceProjects({
           projectLabel(projectsById.get(task.projectId)).toLocaleLowerCase().includes(searchTerm),
       )
     : allTasks
-  const tasksBySection = new Map<
-    TaskSectionId,
-    { task: SidebarTask; presentation: ReturnType<typeof sidebarTaskPresentation> }[]
-  >()
-  for (const task of visibleTasks) {
-    const presentation = sidebarTaskPresentation(task)
-    const bucket = tasksBySection.get(presentation.section)
-    if (bucket) bucket.push({ task, presentation })
-    else tasksBySection.set(presentation.section, [{ task, presentation }])
-  }
-  const visibleSections = TASK_SECTIONS.map(section => ({
-    ...section,
-    tasks: tasksBySection.get(section.id)?.sort((left, right) => compareTaskActivity(left.task, right.task)) ?? [],
-  })).filter(section => section.tasks.length > 0)
+  const sections = sidebarTaskSections(visibleTasks)
 
   const failedProjectIds = new Set(taskErrors.map(failure => failure.projectId))
   const tasksStillLoading = projects.some(
     project => loadedTasks[project.id] === undefined && !failedProjectIds.has(project.id),
   )
   const taskError = taskErrors[0]?.error ?? null
-  const canLoadMoreChats = projects.some(project => loadedTasks[project.id]?.nextAfterId)
-  const projectCanLoadMore = Boolean(projectPage?.nextAfterId)
+  const nextPages = nextSidebarPages({
+    projectIds: projects.map(project => project.id),
+    loadedTasks,
+    requestedCursors: cursorsFor,
+    failedProjectIds,
+    projectsLoading: projectsQuery._tag === 'Loading' || readyProjectPage !== mergedProjectPage,
+    projectsAfterId: projectPage?.nextAfterId ?? null,
+  })
+  const canFetchMore = nextPages._tag === 'Available' || fetchingFor !== null
+
+  const loadedCount = (sectionId: TaskSectionId | null) =>
+    sectionId === null ? visibleTasks.length : (sections.find(section => section.id === sectionId)?.tasks.length ?? 0)
+
+  // A page may hold no chat of the list that asked for more: keep paging until that list grows or nothing is left.
+  // Requesting a page turns nextPages to Loading, which ends the render-time update.
+  if (fetchingFor) {
+    if (nextPages._tag === 'Exhausted' || loadedCount(fetchingFor.section) > fetchingFor.loaded) setFetchingFor(null)
+    else if (nextPages._tag === 'Available') {
+      const { tasks, projectsAfterId } = nextPages
+      setTaskCursors(current =>
+        tasks.reduce((cursors, page) => withRequestedTaskCursor(cursors, page.projectId, page.afterId), current),
+      )
+      if (projectsAfterId) setProjectRequest({ options: { afterId: projectsAfterId, limit: SIDEBAR_TASK_PAGE_SIZE } })
+    }
+  }
+
+  const fetchMore = (section: TaskSectionId | null) => setFetchingFor({ section, loaded: loadedCount(section) })
+  const showMore = (sectionId: TaskSectionId, hiddenCount: number) => {
+    setMoreSteps(current => ({ ...current, [sectionId]: (current[sectionId] ?? 0) + 1 }))
+    if (hiddenCount === 0) fetchMore(sectionId)
+  }
+  const showLess = (sectionId: TaskSectionId) => {
+    setMoreSteps(current => ({ ...current, [sectionId]: 0 }))
+    setFetchingFor(null)
+  }
+  const changeSearch = (value: string) => {
+    setSearch(value)
+    setFetchingFor(null)
+  }
+
   const initialLoading =
     (projectsQuery._tag === 'Loading' && projects.length === 0) || (allTasks.length === 0 && tasksStillLoading)
 
@@ -264,11 +253,11 @@ export function WorkspaceProjects({
             aria-label="Search loaded chats"
             placeholder="Search"
             value={search}
-            onChange={event => setSearch(event.target.value)}
+            onChange={event => changeSearch(event.target.value)}
             onKeyDown={event => {
               if (event.key === 'Escape' && search) {
                 event.preventDefault()
-                setSearch('')
+                changeSearch('')
               }
             }}
             className="bg-sidebar-accent/50 focus-visible:border-sidebar-border focus-visible:bg-sidebar h-8 rounded-md border-transparent pr-8 pl-8 text-xs shadow-none"
@@ -283,7 +272,7 @@ export function WorkspaceProjects({
                   variant="ghost"
                   aria-label="Clear search"
                   className="absolute top-1/2 right-1 -translate-y-1/2"
-                  onClick={() => setSearch('')}
+                  onClick={() => changeSearch('')}
                 >
                   <X className="size-3.5" />
                 </Button>
@@ -329,7 +318,7 @@ export function WorkspaceProjects({
 
       {searching && (
         <p role="status" className="text-sidebar-muted-foreground px-3 pb-2 text-[10px]">
-          Search covers loaded chats and Project names only. Load more to search additional results.
+          Search covers loaded chats and Project names only. Show more to search older chats.
         </p>
       )}
       <RemoteNotice remote={projectsQuery} stale={projects.length > 0} />
@@ -350,29 +339,21 @@ export function WorkspaceProjects({
             <ChatRowsSkeleton rows={4} />
           </LoadingRegion>
         ) : (
-          visibleSections.length > 0 && (
+          sections.length > 0 && (
             <div aria-label="Chats by status" className="space-y-1">
-              {visibleSections.map(section => {
-                const collapsed = !searching && collapsedSections.has(section.id)
-                const selectedTask = section.tasks.find(({ task }) => task.id === activeTaskId)
-                const displayedTasks = collapsed ? (selectedTask ? [selectedTask] : []) : section.tasks
-                return (
-                  <section key={section.id} aria-label={`${section.label}, ${section.tasks.length} loaded`}>
-                    <button
-                      type="button"
-                      aria-expanded={!collapsed}
-                      aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${section.label}, ${section.tasks.length} loaded`}
-                      onClick={() => toggleSection(section.id)}
-                      disabled={searching}
-                      className="text-sidebar-muted-foreground hover:text-sidebar-foreground focus-visible:ring-ring flex h-7 w-full items-center gap-1.5 rounded px-1 text-left text-[10px] font-semibold tracking-wide uppercase outline-none focus-visible:ring-2"
-                    >
-                      {collapsed ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
-                      <span className="min-w-0 flex-1 truncate">{section.label}</span>
-                      <span className="tabular-nums">{section.tasks.length}</span>
-                    </button>
-                    {displayedTasks.length > 0 && (
+              {sections.map(section => {
+                const isReady = section.id === READY_SECTION_ID
+                const fetchesMore = canFetchMore && sectionFetchesMore(section.id)
+                const expanded = isReady || searching || isExpanded(section.id)
+                const steps = moreSteps[section.id] ?? 0
+                const limit = expanded ? sidebarRowLimit(steps, searching) : 0
+                const rows = sidebarRowsWithin(section.tasks, limit, activeTaskId)
+                const hiddenCount = section.tasks.length - rows.length
+                const list = (
+                  <>
+                    {rows.length > 0 && (
                       <ul className="space-y-0.5">
-                        {displayedTasks.map(({ task, presentation }) => (
+                        {rows.map(task => (
                           <SidebarTaskRow
                             key={task.id}
                             task={task}
@@ -380,9 +361,8 @@ export function WorkspaceProjects({
                             scratch={projectLabel(projectsById.get(task.projectId)) === NO_PROJECT_LABEL}
                             selected={task.id === activeTaskId}
                             revealForTaskId={
-                              !collapsed && delegatedParentId && task.id === activeTaskId ? selectedTaskId : null
+                              expanded && delegatedParentId && task.id === activeTaskId ? selectedTaskId : null
                             }
-                            presentation={presentation}
                             sectionLabel={section.label}
                             nowMs={nowMs}
                             connectionsById={connectionsById}
@@ -392,7 +372,35 @@ export function WorkspaceProjects({
                         ))}
                       </ul>
                     )}
+                    {expanded && (
+                      <SidebarTaskListControls
+                        label={section.label}
+                        canShowMore={hiddenCount > 0 || fetchesMore}
+                        canShowLess={steps > 0 && section.tasks.length > sidebarRowLimit(0, searching)}
+                        loading={fetchingFor?.section === section.id}
+                        onShowMore={() => showMore(section.id, hiddenCount)}
+                        onShowLess={() => showLess(section.id)}
+                      />
+                    )}
+                  </>
+                )
+                return isReady ? (
+                  <section key={section.id} aria-label={`${section.label}, ${section.tasks.length} loaded`}>
+                    {list}
                   </section>
+                ) : (
+                  <SidebarTaskGroup
+                    key={section.id}
+                    label={section.label}
+                    count={section.tasks.length}
+                    countIsPartial={fetchesMore}
+                    urgent={section.id === 'attention'}
+                    expanded={expanded}
+                    locked={searching}
+                    onToggle={() => toggleSection(section.id)}
+                  >
+                    {list}
+                  </SidebarTaskGroup>
                 )
               })}
             </div>
@@ -419,32 +427,17 @@ export function WorkspaceProjects({
           </p>
         )}
 
-        {canLoadMoreChats && (
+        {canFetchMore && loadedCount(READY_SECTION_ID) === 0 && (
           <Button
             type="button"
             variant="ghost"
             size="sm"
             className="my-1 h-7 w-full justify-start text-xs"
-            onClick={loadMoreChats}
+            disabled={fetchingFor !== null}
+            onClick={() => fetchMore(null)}
           >
             <MessageCircle className="size-3.5" />
-            Load more chats
-          </Button>
-        )}
-
-        {projectCanLoadMore && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="my-1 h-7 w-full justify-start text-xs"
-            onClick={() => {
-              const afterId = projectPage?.nextAfterId
-              if (afterId) setProjectRequest({ options: { afterId, limit: SIDEBAR_TASK_PAGE_SIZE } })
-            }}
-          >
-            <FolderPlus className="size-3.5" />
-            Load chats from more Projects
+            {fetchingFor ? 'Loading…' : 'Load more chats'}
           </Button>
         )}
       </div>

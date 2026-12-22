@@ -41,11 +41,6 @@ test('a Delegated Task opens from its parent and reveals the parent in the sideb
     await expect(sidebar.getByRole('button', { name: new RegExp(`^${LIVE}, `) })).toHaveCount(0)
     await expect(sidebar.getByRole('button', { name: new RegExp(`^${SETTLED}, `) })).toHaveCount(0)
     const parentRow = sidebar.getByRole('button', { name: new RegExp(`^${PARENT}, Delegation fixture, `) })
-    // `has` resolves inside each candidate section, so its locator cannot start from the sidebar.
-    const parentSection = sidebar
-      .getByRole('region')
-      .filter({ has: window.getByRole('button', { name: new RegExp(`^${PARENT}, Delegation fixture, `) }) })
-    const parentSectionToggle = parentSection.getByRole('button', { name: /^(Expand|Collapse) / })
     await parentRow.click()
     const selected = window.getByRole('region', { name: 'Selected task', exact: true })
     await expect(selected.getByRole('heading', { name: PARENT, exact: true })).toBeVisible()
@@ -96,13 +91,10 @@ test('a Delegated Task opens from its parent and reveals the parent in the sideb
     await setDetails(false)
     await expect(details).toBeHidden()
 
-    await parentSectionToggle.click()
-    await expect(parentSectionToggle).toHaveAttribute('aria-expanded', 'false')
     const stripToggle = strip.getByRole('button', { name: /Details$/ })
     if ((await stripToggle.getAttribute('aria-expanded')) === 'false') await stripToggle.click()
     await strip.getByRole('button', { name: `Open delegated task ${LIVE}`, exact: true }).click()
     await expect(selected.getByRole('heading', { name: LIVE, exact: true })).toBeVisible()
-    await expect(parentSectionToggle).toHaveAttribute('aria-expanded', 'true')
     await expect(parentRow).toHaveAttribute('aria-current', 'page')
     await expect(sidebar.getByRole('button', { name: new RegExp(`^${LIVE}, `) })).toHaveCount(0)
     await expect(selected.getByRole('button', { name: `Open parent task: ${PARENT}`, exact: true })).toBeVisible()

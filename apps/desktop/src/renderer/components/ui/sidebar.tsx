@@ -13,6 +13,9 @@ import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer
 import { useIsMobile } from '@/renderer/platform/hooks/use-mobile'
 import { cn } from '@/renderer/platform/lib/utils'
 
+import { type SidebarResize, sidebarWidthCss } from './sidebar-width'
+import { useSidebarRail } from './use-sidebar-rail'
+
 const SIDEBAR_COOKIE_NAME = 'sidebar_state'
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
 const SIDEBAR_WIDTH = '16rem'
@@ -30,6 +33,8 @@ type SidebarContextProps = {
 }
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null)
+/** Separate from SidebarContext, so a new width renders the rail and not every useSidebar reader. */
+const SidebarResizeContext = React.createContext<SidebarResize | null>(null)
 
 function useSidebar() {
   const context = React.useContext(SidebarContext)
@@ -44,6 +49,7 @@ function SidebarProvider({
   defaultOpen = true,
   open: openProp,
   onOpenChange: setOpenProp,
+  resize = null,
   className,
   style,
   children,
@@ -52,6 +58,7 @@ function SidebarProvider({
   defaultOpen?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  resize?: SidebarResize | null
 }) {
   const isMobile = useIsMobile()
   const [openMobile, setOpenMobile] = React.useState(false)
@@ -99,7 +106,7 @@ function SidebarProvider({
         data-slot="sidebar-wrapper"
         style={
           {
-            '--sidebar-width': SIDEBAR_WIDTH,
+            '--sidebar-width': resize ? sidebarWidthCss(resize) : SIDEBAR_WIDTH,
             '--sidebar-width-icon': SIDEBAR_WIDTH_ICON,
             ...style,
           } as React.CSSProperties
@@ -107,7 +114,7 @@ function SidebarProvider({
         className={cn('group/sidebar-wrapper has-data-[variant=inset]:bg-sidebar flex min-h-svh w-full', className)}
         {...props}
       >
-        {children}
+        <SidebarResizeContext.Provider value={resize}>{children}</SidebarResizeContext.Provider>
       </div>
     </SidebarContext.Provider>
   )
@@ -178,7 +185,7 @@ function Sidebar({
       <div
         data-slot="sidebar-gap"
         className={cn(
-          'relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear',
+          'relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear group-data-resizing:transition-none',
           'group-data-[collapsible=offcanvas]:w-0',
           'group-data-[side=right]:rotate-180',
           variant === 'floating' || variant === 'inset'
@@ -190,7 +197,7 @@ function Sidebar({
         data-slot="sidebar-container"
         data-side={side}
         className={cn(
-          'fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex',
+          'fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear group-data-resizing:transition-none data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex',
           variant === 'floating' || variant === 'inset'
             ? 'p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]'
             : 'group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l',
@@ -233,11 +240,23 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
 }
 
 function SidebarRail({ className, ...props }: React.ComponentProps<'button'>) {
-  const { toggleSidebar } = useSidebar()
+  const { isMobile, open, toggleSidebar } = useSidebar()
+  const configured = React.useContext(SidebarResizeContext)
+  const resize = open && !isMobile ? configured : null
+  const rail = useSidebarRail(resize, toggleSidebar)
+  const separator = resize && {
+    role: 'separator',
+    tabIndex: 0,
+    'aria-label': 'Resize Sidebar',
+    'aria-orientation': 'vertical' as const,
+    'aria-valuemin': resize.minWidth,
+    'aria-valuemax': resize.maxWidth,
+    'aria-valuenow': resize.width,
+  }
 
   return (
     <TextTooltip
-      label="Toggle Sidebar"
+      label={resize ? 'Drag to resize, click to collapse, double-click to reset' : 'Toggle Sidebar'}
       side="right"
       trigger={
         <button
@@ -246,14 +265,16 @@ function SidebarRail({ className, ...props }: React.ComponentProps<'button'>) {
           data-slot="sidebar-rail"
           aria-label="Toggle Sidebar"
           tabIndex={-1}
-          onClick={toggleSidebar}
+          {...separator}
+          {...rail}
           className={cn(
-            'hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:start-1/2 after:w-[2px] sm:flex ltr:-translate-x-1/2 rtl:-translate-x-1/2',
+            'focus-visible:after:bg-sidebar-ring hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 touch-none transition-all ease-linear outline-none group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:start-1/2 after:w-[2px] sm:flex ltr:-translate-x-1/2 rtl:-translate-x-1/2',
             'in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize',
             '[[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize',
             'hover:group-data-[collapsible=offcanvas]:bg-sidebar group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full',
             '[[data-side=left][data-collapsible=offcanvas]_&]:-right-2',
             '[[data-side=right][data-collapsible=offcanvas]_&]:-left-2',
+            resize && 'cursor-col-resize! transition-none',
             className,
           )}
           {...props}

@@ -56,3 +56,35 @@ export function nextTaskCursorToRequest(
   const next = group?.nextAfterId ?? null
   return next && !requested.includes(next) ? next : null
 }
+
+export type SidebarNextPages =
+  | { readonly _tag: 'Loading' }
+  | {
+      readonly _tag: 'Available'
+      readonly tasks: ReadonlyArray<{ readonly projectId: ProjectId; readonly afterId: TaskId }>
+      readonly projectsAfterId: ProjectId | null
+    }
+  | { readonly _tag: 'Exhausted' }
+
+/** A page whose read failed is neither loading nor available: waiting for it would never end. */
+export function nextSidebarPages(source: {
+  readonly projectIds: ReadonlyArray<ProjectId>
+  readonly loadedTasks: LoadedTasksByProject
+  readonly requestedCursors: (projectId: ProjectId) => ReadonlyArray<string | null>
+  readonly failedProjectIds: ReadonlySet<ProjectId>
+  readonly projectsLoading: boolean
+  readonly projectsAfterId: ProjectId | null
+}): SidebarNextPages {
+  if (source.projectsLoading) return { _tag: 'Loading' }
+  const tasks: Array<{ projectId: ProjectId; afterId: TaskId }> = []
+  for (const projectId of source.projectIds) {
+    const group = source.loadedTasks[projectId]
+    const afterId = nextTaskCursorToRequest(group, source.requestedCursors(projectId))
+    if (afterId) tasks.push({ projectId, afterId })
+    else if ((!group || group.nextAfterId) && !source.failedProjectIds.has(projectId)) return { _tag: 'Loading' }
+  }
+  if (tasks.length > 0) return { _tag: 'Available', tasks, projectsAfterId: null }
+  return source.projectsAfterId
+    ? { _tag: 'Available', tasks, projectsAfterId: source.projectsAfterId }
+    : { _tag: 'Exhausted' }
+}
