@@ -10,9 +10,11 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
+import type { PlatformError } from 'effect/PlatformError'
 import * as ChildProcess from 'effect/process/ChildProcess'
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner'
 import * as Ref from 'effect/Ref'
+import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import type * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
@@ -46,8 +48,19 @@ export class ServerProcessError extends Schema.TaggedError<ServerProcessError>()
 export interface ServerExit {
   /** Undefined when a signal ended it. */
   readonly code: number | undefined
+  readonly signal: string | undefined
   readonly fatal: ServerFatalCode | undefined
 }
+
+/** A log code for how a server was lost; without an exit, its connection closed while the process lived on. */
+export function serverLostCode(exit: ServerExit | undefined): string {
+  if (!exit) return 'connection-closed'
+  return exit.fatal ?? exit.signal ?? `exit-${exit.code ?? 'unknown'}`
+}
+
+/** The spawner names the signal only in the message of its error. */
+const signalOf = (error: PlatformError): string | undefined =>
+  /signal: '(SIG[A-Z0-9]+)'/.exec(String(error.reason.cause))?.[1]
 
 export interface ServerProcess {
   readonly port: number
@@ -117,10 +130,11 @@ export const launchServer: (
 
     // A Fatal line precedes the exit, so read the exit once stdout ended.
     const exited: Effect.Effect<ServerExit> = Effect.gen(function* () {
-      const code = yield* handle.exitCode.pipe(Effect.option)
+      const code = yield* Effect.result(handle.exitCode)
       yield* Fiber.await(reader)
       return {
-        code: Option.isSome(code) ? Number(code.value) : undefined,
+        code: Result.isSuccess(code) ? Number(code.success) : undefined,
+        signal: Result.isFailure(code) ? signalOf(code.failure) : undefined,
         fatal: Option.getOrUndefined(yield* Ref.get(fatal)),
       }
     })

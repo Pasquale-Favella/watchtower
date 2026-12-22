@@ -29,9 +29,14 @@ export interface RegisterElectronRpcOptions {
   readonly createChannel?: () => { readonly port1: MessagePortMain; readonly port2: MessagePortMain }
 }
 
+/** `port` is the window's side closing it: a reconnect, a failed server socket or a reload. */
+export type RpcCloseReason =
+  'port' | 'replaced' | 'destroyed' | 'render-process-gone' | 'navigation' | 'disposed' | 'failed'
+
 export interface ElectronRpcHandlers {
   /** Returns the scoped teardown. */
   readonly onConnection: (port: RpcMessagePort, role: RpcWindowRole, webContents: WebContents) => () => void
+  readonly onClosed?: (role: RpcWindowRole, reason: RpcCloseReason) => void
   /** Undefined while the server is not listening. */
   readonly serverEndpoint?: (role: RpcWindowRole) => { readonly url: string; readonly token: string } | undefined
 }
@@ -44,6 +49,7 @@ export interface ElectronRpcRegistration {
 
 interface NativeConnection {
   readonly sender: WebContents
+  readonly role: RpcWindowRole
   readonly generation: number
   readonly port: MessagePortMain
   readonly rpcPort: RpcMessagePort
@@ -137,9 +143,10 @@ export const registerElectronRpc = (options: RegisterElectronRpcOptions): Electr
     for (const remove of connection.teardownListeners.splice(0)) remove()
   }
 
-  const closeConnection = (connection: NativeConnection): void => {
+  const closeConnection = (connection: NativeConnection, reason: RpcCloseReason): void => {
     if (connection.closed) return
     connection.closed = true
+    handlers?.onClosed?.(connection.role, reason)
     if (channels.get(connection.sender.id) === connection) channels.delete(connection.sender.id)
     removeLifecycleListeners(connection)
     try {
@@ -205,7 +212,7 @@ export const registerElectronRpc = (options: RegisterElectronRpcOptions): Electr
     }
 
     const previous = channels.get(sender.id)
-    if (previous) closeConnection(previous)
+    if (previous) closeConnection(previous, 'replaced')
     const generation = (generations.get(sender) ?? 0) + 1
     generations.set(sender, generation)
     let channel: { readonly port1: MessagePortMain; readonly port2: MessagePortMain }
@@ -218,6 +225,7 @@ export const registerElectronRpc = (options: RegisterElectronRpcOptions): Electr
     const rpcPort = createRpcMessagePort(channel.port1)
     const connection: NativeConnection = {
       sender,
+      role,
       generation,
       port: channel.port1,
       rpcPort,
@@ -226,13 +234,13 @@ export const registerElectronRpc = (options: RegisterElectronRpcOptions): Electr
     }
     channels.set(sender.id, connection)
 
-    const onPortClose = (): void => closeConnection(connection)
+    const onPortClose = (): void => closeConnection(connection, 'port')
     channel.port1.on('close', onPortClose)
     connection.teardownListeners.push(() => channel.port1.removeListener('close', onPortClose))
-    const onDestroyed = (): void => closeConnection(connection)
+    const onDestroyed = (): void => closeConnection(connection, 'destroyed')
     sender.once('destroyed', onDestroyed)
     connection.teardownListeners.push(() => sender.removeListener('destroyed', onDestroyed))
-    const onGone = (): void => closeConnection(connection)
+    const onGone = (): void => closeConnection(connection, 'render-process-gone')
     sender.once('render-process-gone', onGone)
     connection.teardownListeners.push(() => sender.removeListener('render-process-gone', onGone))
     const onNavigation = (
@@ -241,7 +249,7 @@ export const registerElectronRpc = (options: RegisterElectronRpcOptions): Electr
       _sameDocument: boolean,
       isMainFrame: boolean,
     ) => {
-      if (isMainFrame) closeConnection(connection)
+      if (isMainFrame) closeConnection(connection, 'navigation')
     }
     sender.on('did-start-navigation', onNavigation)
     connection.teardownListeners.push(() => sender.removeListener('did-start-navigation', onNavigation))
@@ -264,7 +272,7 @@ export const registerElectronRpc = (options: RegisterElectronRpcOptions): Electr
         [channel.port2],
       )
     } catch {
-      closeConnection(connection)
+      closeConnection(connection, 'failed')
       refuse(sender, request.requestId)
     }
   }
@@ -282,7 +290,7 @@ export const registerElectronRpc = (options: RegisterElectronRpcOptions): Electr
       disposed = true
       held.clear()
       options.ipcMain.removeListener(CONNECT_CHANNEL, onConnect)
-      for (const connection of [...channels.values()]) closeConnection(connection)
+      for (const connection of [...channels.values()]) closeConnection(connection, 'disposed')
     },
   }
 }

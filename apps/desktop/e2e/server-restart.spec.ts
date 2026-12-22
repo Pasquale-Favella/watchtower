@@ -40,7 +40,8 @@ test('a crashed server is restarted and the window reconnects', async () => {
       window.getByText('No sessions in this range yet.'),
     ])
     const log = readFileSync(join(dataDir, 'logs', 'operational-shell.log'), 'utf8')
-    expect(log).toContain('server.lost')
+    // Windows ends a killed process with an exit code of its own.
+    expect(log).toMatch(/"event":"server.lost".*"code":"(SIGKILL|exit-[1-9]\d*)"/)
     expect(log).toContain('server.restarted')
   })
 })

@@ -394,6 +394,29 @@ function reportOperationalLog(profile) {
   }
 }
 
+/** macOS writes a crash report a moment after the process dies. */
+function reportMacCrashes(since) {
+  const directory = path.join(os.homedir(), 'Library', 'Logs', 'DiagnosticReports')
+  if (!fs.existsSync(directory)) return
+  for (const name of fs.readdirSync(directory)) {
+    const file = path.join(directory, name)
+    if (!name.startsWith('Watchtower') || fs.statSync(file).mtimeMs < since) continue
+    console.error(`${name}:\n${fs.readFileSync(file, 'utf8').slice(0, 20_000)}`)
+  }
+}
+
+/** Waits until the log tells a lost server from a connection that closed under a live one. */
+async function connectionEndRecorded(profile) {
+  await expect
+    .poll(() =>
+      readOperationalRecords(profile).some(
+        ({ event, label }) => event === 'server.lost' || (event === 'server.connection.closed' && label === 'app'),
+      ),
+    )
+    .toBe(true)
+    .catch(() => console.error('Neither the shell nor the server recorded the end of the connection.'))
+}
+
 function readOperationalRecords(profile) {
   const logDirectory = path.join(profile, 'logs')
   return fs
@@ -743,6 +766,7 @@ async function main() {
     const args = [`--user-data-dir=${profile}`]
     if (process.platform === 'linux') args.unshift('--no-sandbox')
     const bootStarted = performance.now()
+    const launchedAt = Date.now()
     const stallReport =
       process.platform === 'darwin'
         ? setTimeout(() => reportStalledMacLaunch(executablePath, profile), 45_000)
@@ -770,6 +794,10 @@ async function main() {
         page.on('pageerror', error =>
           pageErrors.push({ basename: basenameFromUrl(page.url()), message: error.message }),
         )
+        // A window that drops its own connection can only say so in its console.
+        page.on('console', message => {
+          if (message.text().includes('rpc.connection.refused')) console.error(message.text())
+        })
       }
       app.on('window', capturePageErrors)
       for (const page of app.windows()) capturePageErrors(page)
@@ -1182,8 +1210,10 @@ async function main() {
         `Packaged ${process.platform} boot, RPC/SQL/MCP/export/FX/clear flows, and one reused app/beacon/panel with sandboxed renderers passed.`,
       )
     } catch (error) {
+      if (String(error).includes('RPC connection closed')) await connectionEndRecorded(profile)
       // Only the operational log tells what the app was doing when a check failed.
       reportOperationalLog(profile)
+      if (process.platform === 'darwin') reportMacCrashes(launchedAt)
       throw error
     } finally {
       for (const page of app.windows()) {

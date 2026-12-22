@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
+import { logCodeFor, safeLogOperationalEvent } from '@watchtower/infrastructure/logging/operational-log'
 import {
   type ServerBootstrap,
   serverBootstrapSchema,
@@ -118,6 +119,10 @@ async function main(): Promise<void> {
   // The shell sets this to start us; a child must not inherit it, or an Electron app opened from a
   // terminal would run as Node.
   delete process.env.ELECTRON_RUN_AS_NODE
+  // A packaged shell discards stderr, so a crash must leave its code in the log before the process dies.
+  process.on('uncaughtExceptionMonitor', error =>
+    safeLogOperationalEvent('error', 'server.crash', { code: logCodeFor(error, 'uncaught') }),
+  )
   const { bootstrap, fromShell } = await loadBootstrap()
   await mkdir(bootstrap.dataDir, { recursive: true })
   const unlock = await lockDataDirectory(bootstrap.dataDir)
@@ -129,7 +134,11 @@ async function main(): Promise<void> {
       emit(fromShell ? { _tag: 'Listening', port } : { _tag: 'Listening', port, tokens: bootstrap.tokens }),
     onFatal: code => emit({ _tag: 'Fatal', code }),
   })
-  const stop = (): void => {
+  let stopping = false
+  const stop = (code: string): void => {
+    if (stopping) return
+    stopping = true
+    safeLogOperationalEvent('info', 'server.stop', { code })
     setTimeout(() => process.exit(1), FORCED_EXIT_MS).unref()
     void server.shutdown()
   }
@@ -137,8 +146,8 @@ async function main(): Promise<void> {
   process.once('SIGINT', stop)
   // The shell closes stdin to ask for a shutdown, and an exiting shell closes it too.
   if (fromShell) {
-    process.stdin.once('end', stop)
-    process.stdin.once('close', stop)
+    process.stdin.once('end', () => stop('stdin-closed'))
+    process.stdin.once('close', () => stop('stdin-closed'))
     process.stdin.resume()
   }
   let code = 0
