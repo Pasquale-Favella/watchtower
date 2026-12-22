@@ -8,7 +8,11 @@ import * as TestClock from 'effect/testing/TestClock'
 import { app, BrowserWindow, globalShortcut, ipcMain, screen, Tray } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BackgroundShell, backgroundShellLayer } from '../src/platform/electron/main/background-shell.js'
+import {
+  BackgroundShell,
+  backgroundShellLayer,
+  SURFACE_LINGER_MS,
+} from '../src/platform/electron/main/background-shell.js'
 
 const surfaces = vi.hoisted(() => ({ windows: [] as BrowserWindow[], loading: false }))
 
@@ -283,6 +287,59 @@ describe('main-scoped background shell', () => {
     await advance(200)
     await advance(6000)
     expect(panel.isVisible()).toBe(false)
+  })
+
+  it('releases the hidden orb windows once the main window has been back for a while', async () => {
+    const { shell, main, advance } = await startShell()
+    main.close()
+    await advance(150)
+    const [orb, panel] = surfaces.windows.slice(1)
+    shell.showMainWindow()
+    await advance(150)
+    await advance(SURFACE_LINGER_MS - 1)
+    expect(orb.isDestroyed()).toBe(false)
+    await advance(1)
+    expect(orb.isDestroyed()).toBe(true)
+    expect(panel.isDestroyed()).toBe(true)
+
+    main.close()
+    await advance(150)
+    const [nextOrb] = surfaces.windows.slice(3)
+    expect(surfaces.windows).toHaveLength(5)
+    expect(nextOrb.isVisible()).toBe(true)
+  })
+
+  it('keeps the orb windows when the app goes away again before the release', async () => {
+    const { shell, main, advance } = await startShell()
+    main.close()
+    await advance(150)
+    const orb = surfaces.windows[1]
+    shell.showMainWindow()
+    await advance(150)
+    await advance(SURFACE_LINGER_MS / 2)
+    main.close()
+    await advance(150)
+    await advance(SURFACE_LINGER_MS)
+    expect(orb.isDestroyed()).toBe(false)
+    expect(orb.isVisible()).toBe(true)
+    expect(surfaces.windows).toHaveLength(3)
+  })
+
+  it('waits for a recreated panel to load before it shows the first-close explanation', async () => {
+    const { shell, main, advance } = await startShell()
+    main.close()
+    await advance(150)
+    const panel = surfaces.windows[2]
+    shell.showMainWindow()
+    await advance(150)
+    shell.command(panel.webContents, { _tag: 'PanelDataReady' })
+    await advance(SURFACE_LINGER_MS)
+    main.close()
+    await advance(150)
+    const nextPanel = surfaces.windows[4]
+    expect(nextPanel.isVisible()).toBe(false)
+    shell.command(nextPanel.webContents, { _tag: 'PanelDataReady' })
+    expect(nextPanel.isVisible()).toBe(true)
   })
 
   it('destroys an acquired tray exactly once when the owner closes', async () => {
