@@ -5,6 +5,7 @@ import { type ReactNode, useState } from 'react'
 import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
 import { LoadingRegion, SkeletonRows } from '@/renderer/components/blocks/skeletons'
 import { useDeliveryOutcomesStore } from '@/renderer/features/optimize/use-delivery-outcomes-store'
+import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
 import { withOccurrenceKeys } from '@/renderer/platform/lib/occurrence-keys'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter'
 import { cn } from '@/renderer/platform/lib/utils'
@@ -59,8 +60,13 @@ function OutcomeFilter({ selected, onSelect, children }: OutcomeFilterProps): Re
   )
 }
 
+function pullRequestCount(count: number): string {
+  return ` · ${count} merged pull ${count === 1 ? 'request' : 'requests'}`
+}
+
 function EvidenceRow({ row }: EvidenceRowProps): React.JSX.Element {
   const { formatUsd } = useCurrencyFormatter()
+  const { openExternal } = useNativeStore()
   return (
     <details className="border-border border-b py-2.5 last:border-b-0">
       <summary className="hover:bg-accent flex cursor-pointer items-center gap-3 rounded px-2 py-1">
@@ -68,6 +74,7 @@ function EvidenceRow({ row }: EvidenceRowProps): React.JSX.Element {
           <span className="text-foreground text-[12px] font-medium">{row.project}</span>
           <span className="text-muted-foreground text-[10.5px]">
             {outcomeLabel(row.category)} · {row.commitCount} matched commits
+            {row.pullRequests.length > 0 && pullRequestCount(row.pullRequests.length)}
           </span>
         </span>
         <span className="text-muted-foreground shrink-0 text-right text-[10px]">
@@ -101,6 +108,35 @@ function EvidenceRow({ row }: EvidenceRowProps): React.JSX.Element {
                 <li key={key}>{issue.message}</li>
               ),
             )}
+          </ul>
+        )}
+        {row.pullRequests.length > 0 && (
+          <ul
+            className="border-border flex flex-col gap-1 rounded border p-2"
+            aria-label="Merged pull request evidence"
+          >
+            {row.pullRequests.map(pullRequest => (
+              <li key={pullRequest.sha} className="flex flex-wrap gap-x-2 gap-y-0.5">
+                <a
+                  className="text-primary underline underline-offset-2"
+                  href={pullRequest.url}
+                  title={pullRequest.url}
+                  onClick={event => {
+                    event.preventDefault()
+                    openExternal(pullRequest.url)
+                  }}
+                >
+                  Pull request #{pullRequest.number}
+                </a>
+                <span>
+                  Merged as{' '}
+                  <code className="text-foreground" title={pullRequest.sha}>
+                    {pullRequest.sha.slice(0, 12)}
+                  </code>
+                </span>
+                <span>{revertStatusLabel(pullRequest.wasReverted)}</span>
+              </li>
+            ))}
           </ul>
         )}
         {row.commits.length > 0 && (

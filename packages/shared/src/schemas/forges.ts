@@ -355,6 +355,45 @@ export function forgePullRequestUrl(remote: Pick<ForgeRemote, 'kind' | 'webUrl'>
   }
 }
 
+const numberIn = (pattern: RegExp, text: string): number | null => {
+  const number = Number(pattern.exec(text)?.[1])
+  return Number.isSafeInteger(number) && number > 0 ? number : null
+}
+
+/** Reads the message the forge writes on main, because a squash merge leaves no other trace of the pull request. */
+export function mergedPullRequestNumber(
+  remote: Pick<ForgeRemote, 'kind' | 'repository'>,
+  message: string,
+): number | null {
+  const subject = message.trimStart().split(/\r?\n/, 1)[0]?.trimEnd() ?? ''
+  switch (remote.kind) {
+    case 'github':
+      return numberIn(/^Merge pull request #(\d+) from /, subject) ?? numberIn(/ \(#(\d+)\)$/, subject)
+    case 'forgejo':
+      return numberIn(/^Merge pull request '.*' \(#(\d+)\) from /, subject) ?? numberIn(/ \(#(\d+)\)$/, subject)
+    case 'gitlab': {
+      const [, repository, number] = /^See merge request (\S*)!(\d+)\s*$/m.exec(message) ?? []
+      return repository?.toLowerCase() === remote.repository.toLowerCase() ? Number(number) : null
+    }
+    case 'bitbucket':
+      return numberIn(/\(pull request #(\d+)\)$/, subject)
+    case 'azure-devops':
+      return numberIn(/^Merged PR (\d+): /, subject)
+  }
+}
+
+export function revertedPullRequestNumber(
+  remote: Pick<ForgeRemote, 'kind' | 'repository'>,
+  message: string,
+): number | null {
+  const original = /^\s*Revert "(.*)"/.exec(message)?.[1]
+  return (
+    numberIn(/^Reverts (?:[\w.-]+\/[\w.-]+)?#(\d+)\b/m, message) ??
+    numberIn(/^This reverts merge request \S*!(\d+)/m, message) ??
+    (original ? mergedPullRequestNumber(remote, original) : null)
+  )
+}
+
 export function parseForgePullRequestUrl(remote: Pick<ForgeRemote, 'kind' | 'webUrl'>, value: string): number | null {
   let link: URL
   let base: URL

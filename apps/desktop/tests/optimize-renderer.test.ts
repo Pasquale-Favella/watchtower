@@ -59,6 +59,35 @@ describe('Optimize evidence presentation', () => {
     expect(markup).not.toContain('No sessions match')
   })
 
+  it('credits a session through its merged pull request and links to it', () => {
+    const payload = calculateYieldPayload(
+      [
+        {
+          sessions: [base],
+          commits: [],
+          projectNames: ['squashed-project'],
+          mainRef: 'refs/heads/main',
+          linkedPullRequests: [
+            [
+              {
+                number: 12,
+                url: 'https://github.com/acme/app/pull/12',
+                sha: 'abcdef012345',
+                timestamp: new Date('2026-07-02T10:00:00Z'),
+                wasReverted: false,
+              },
+            ],
+          ],
+        },
+      ],
+      range,
+    )
+    const markup = renderToStaticMarkup(createElement(DeliveryEvidence, { payload }))
+    expect(markup).toContain('1 merged pull request')
+    expect(markup).toContain('href="https://github.com/acme/app/pull/12"')
+    expect(markup).toContain('abcdef012345')
+  })
+
   it('shows modeled quantities and copyable suggestions without invented savings', () => {
     const finding: OptimizeFinding = {
       id: 'context-heavy-sessions',

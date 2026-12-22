@@ -104,6 +104,7 @@ const yieldPayload = {
       window: { start: '2026-01-01T09:00:00.000Z', end: '2026-01-01T11:00:00.000Z' },
       inspectionIssues: [],
       commits: [{ sha: 'abcdef0', timestamp: '2026-01-01T10:00:00.000Z', inMain: true, wasReverted: false }],
+      pullRequests: [{ number: 1, url: 'https://github.com/o/r/pull/1', sha: 'abcdef0', wasReverted: false }],
     },
   ],
 }

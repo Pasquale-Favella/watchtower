@@ -1,10 +1,12 @@
 import {
   builtInForgeForHost,
   forgePullRequestUrl,
+  mergedPullRequestNumber,
   normalizeForgeHost,
   parseForgePullRequestUrl,
   parseGitRemote,
   recognizeForgeRemote,
+  revertedPullRequestNumber,
 } from '@watchtower/shared/schemas/forges'
 import { describe, expect, it } from 'vitest'
 
@@ -105,6 +107,40 @@ describe('forge remotes', () => {
     const github = { kind: 'github' as const, webUrl: 'https://github.com/owner/repo' }
     expect(parseForgePullRequestUrl(github, 'https://github.com/OWNER/repo/pull/7')).toBe(7)
     expect(parseForgePullRequestUrl(github, 'https://evil.example/owner/repo/pull/7')).toBeNull()
+  })
+})
+
+describe('pull requests named by main commits', () => {
+  const remotes = {
+    github: { kind: 'github', repository: 'owner/repo' },
+    gitlab: { kind: 'gitlab', repository: 'group/app' },
+    bitbucket: { kind: 'bitbucket', repository: 'ws/repo' },
+    azure: { kind: 'azure-devops', repository: 'org/project/_git/repo' },
+    forgejo: { kind: 'forgejo', repository: 'owner/repo' },
+  } as const
+
+  it.each([
+    ['github', 'feat: add export (#12)\n\n* wip', 12],
+    ['github', 'Merge pull request #12 from owner/feature\n\nfeat: add export', 12],
+    ['github', 'fix: follow up on (#12) again', null],
+    ['github', 'feat: add export\n\nCloses (#12)', null],
+    ['gitlab', "Merge branch 'feature' into 'main'\n\nAdd export\n\nSee merge request group/app!12", 12],
+    ['gitlab', "Merge branch 'feature' into 'main'\n\nSee merge request group/other!12", null],
+    ['bitbucket', 'Merged in feature (pull request #12)\n\nAdd export', 12],
+    ['azure', 'Merged PR 12: Add export', 12],
+    ['forgejo', "Merge pull request 'Add export' (#12) from feature into main", 12],
+  ] as const)('reads a %s merge from %j', (forge, message, number) => {
+    expect(mergedPullRequestNumber(remotes[forge], message)).toBe(number)
+  })
+
+  it.each([
+    ['github', 'Revert "feat: add export" (#15)\n\nReverts owner/repo#12', 12],
+    ['github', 'Revert "feat: add export (#12)" (#15)', 12],
+    ['github', 'Revert "Revert "feat: add export (#12)" (#15)" (#20)', 15],
+    ['gitlab', 'Revert "Merge branch"\n\nThis reverts merge request !12', 12],
+    ['github', 'feat: add export (#12)', null],
+  ] as const)('reads a %s revert from %j', (forge, message, number) => {
+    expect(revertedPullRequestNumber(remotes[forge], message)).toBe(number)
   })
 })
 

@@ -210,6 +210,13 @@ unmatched sessions, ambiguous attribution, or unknown inspection. Expand a row
 for the matched SHAs, attribution window, and inspection details. Reverts
 includes mixed sessions so surviving work remains visible.
 
+When commit timing leaves a session unmatched, unmerged or ambiguous, the pull
+requests it referenced can settle the outcome: a squash merge counts once a
+main commit made after the session started names that pull request, in the
+message format of GitHub, GitLab, Bitbucket, Azure DevOps or Forgejo. This also
+reads only local history, and only for pull requests on the repository's
+`origin`.
+
 Commit attribution uses the tightest containing session window, with a
 one-hour allowance after the last recorded call. It is a heuristic. Research,
 reviews, work in progress, delayed commits, and rewritten history can have

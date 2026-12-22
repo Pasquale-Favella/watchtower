@@ -1,3 +1,9 @@
+import {
+  type ForgeRemote,
+  forgePullRequestUrl,
+  parseForgePullRequestUrl,
+  recognizeForgeRemote,
+} from '@watchtower/shared/schemas/forges'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -19,6 +25,16 @@ export type CommitInfo = {
   readonly inspectionIssues?: readonly InspectionIssue[]
 }
 
+/** A pull request that a commit on the main reference says it merged. */
+export type MergedPullRequest = {
+  readonly number: number
+  readonly sha: string
+  readonly timestamp: Date
+  readonly wasReverted: boolean
+}
+
+export type LinkedPullRequest = MergedPullRequest & { readonly url: string }
+
 export type InspectionIssue = { readonly operation: string; readonly message: string }
 
 export type InspectionRange = { readonly start: Date; readonly end: Date; readonly observedAt?: Date }
@@ -38,8 +54,33 @@ export class RepositoryInspection extends Context.Service<
       range: InspectionRange,
       mainBranch: string | null,
     ) => Effect.Effect<readonly CommitInfo[], RepositoryInspectionError>
+    readonly getMergedPullRequests: (
+      directory: string,
+      range: InspectionRange,
+      mainBranch: string,
+      remote: ForgeRemote,
+    ) => Effect.Effect<readonly MergedPullRequest[], RepositoryInspectionError>
   }
 >()('watchtower/application/RepositoryInspection') {}
+
+function linkedForgeRemote(sessions: readonly SessionSummary[]): ForgeRemote | null {
+  for (const session of sessions) {
+    const remote = session.repoUrl && session.prLinks?.length ? recognizeForgeRemote(session.repoUrl) : null
+    if (remote && session.prLinks?.some(url => parseForgePullRequestUrl(remote, url) !== null)) return remote
+  }
+  return null
+}
+
+function linkedPullRequests(
+  session: SessionSummary,
+  remote: ForgeRemote,
+  merged: readonly MergedPullRequest[],
+): readonly LinkedPullRequest[] {
+  const linked = new Set(session.prLinks?.map(url => parseForgePullRequestUrl(remote, url)))
+  return merged
+    .filter(merge => linked.has(merge.number))
+    .map(merge => ({ ...merge, url: forgePullRequestUrl(remote, merge.number) }))
+}
 
 /** A failed inspection must not read as "nothing delivered". */
 export const inspectYieldProjects = Effect.fn('inspectYieldProjects')(function* (
@@ -57,6 +98,7 @@ export const inspectYieldProjects = Effect.fn('inspectYieldProjects')(function* 
       mainRef: string | null
       inspectionIssues: InspectionIssue[]
       inspected: boolean
+      directory: string | null
     }
   >()
 
@@ -112,12 +154,38 @@ export const inspectYieldProjects = Effect.fn('inspectYieldProjects')(function* 
             : 'The session has no recorded working directory.',
         })
       }
-      group = { commits, sessions: [], projectNames: [], mainRef, inspectionIssues, inspected }
+      group = {
+        commits,
+        sessions: [],
+        projectNames: [],
+        mainRef,
+        inspectionIssues,
+        inspected,
+        directory: identity?.gitDir ?? null,
+      }
       groups.set(key, group)
     }
     group.sessions.push(...project.sessions)
     group.projectNames.push(...project.sessions.map(() => project.project))
   }
 
-  return [...groups.values()]
+  return yield* Effect.forEach([...groups.values()], group =>
+    Effect.gen(function* () {
+      const forgeRemote = linkedForgeRemote(group.sessions)
+      if (!forgeRemote || !group.directory || group.mainRef === null || !group.inspected) return group
+      const merged = yield* inspection.getMergedPullRequests(group.directory, range, group.mainRef, forgeRemote).pipe(
+        Effect.catchTag('RepositoryInspectionError', () => {
+          group.inspectionIssues.push({
+            operation: 'merged-pull-requests',
+            message: 'Merged pull requests could not be read from the main history.',
+          })
+          return Effect.succeed([])
+        }),
+      )
+      return {
+        ...group,
+        linkedPullRequests: group.sessions.map(session => linkedPullRequests(session, forgeRemote, merged)),
+      }
+    }),
+  )
 })
