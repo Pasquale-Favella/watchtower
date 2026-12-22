@@ -11,8 +11,9 @@ export interface ResolvedAgentChoice {
 }
 
 export interface AgentChoiceInput {
-  /** A blank pair means no choice was made. */
   readonly conversation: AgentChoice
+  readonly choiceMade?: boolean | undefined
+  readonly ranModelId?: string | undefined
   readonly remembered: AgentChoice | undefined
   /** Null while its catalog is unknown. */
   readonly models: readonly ModelChoice[] | null
@@ -25,11 +26,12 @@ function hasChoice(choice: AgentChoice): boolean {
 }
 
 /**
- * The Conversation's choice, then the remembered one, then the agent default. A model missing from a known catalog
- * falls back to the default and an effort it does not offer is dropped; unknown catalogs change nothing.
+ * The Conversation's choice, then the remembered one, then the agent default. A blank pair means the agent default once
+ * `choiceMade` is set, and no choice before. A model missing from a known catalog falls back to the default unless the
+ * Conversation ran with it, and an effort it does not offer is dropped; unknown catalogs change nothing.
  */
 export function resolveAgentChoice(input: AgentChoiceInput): ResolvedAgentChoice {
-  if (hasChoice(input.conversation)) return validated(input, 'conversation', input.conversation)
+  if (input.choiceMade || hasChoice(input.conversation)) return validated(input, 'conversation', input.conversation)
   if (input.remembered && hasChoice(input.remembered)) return validated(input, 'remembered', input.remembered)
   return { choice: AGENT_DEFAULT, source: 'default' }
 }
@@ -56,7 +58,12 @@ function validated(
   source: 'conversation' | 'remembered',
   candidate: AgentChoice,
 ): ResolvedAgentChoice {
-  if (input.models && candidate.modelId !== '' && !input.models.some(model => model.id === candidate.modelId)) {
+  const accepted =
+    candidate.modelId === '' ||
+    candidate.modelId === input.ranModelId ||
+    !input.models ||
+    input.models.some(model => model.id === candidate.modelId)
+  if (!accepted) {
     return { choice: AGENT_DEFAULT, source: 'default' }
   }
   const offered = effortFor({

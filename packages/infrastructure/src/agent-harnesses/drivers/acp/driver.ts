@@ -83,17 +83,17 @@ import {
   type AcpSessionModeState,
   browserMcpUnavailable,
   connectionCapabilities,
-  type DeclaredEffort,
-  declaredEfforts,
   HIDDEN_CONFIG_CATEGORIES,
   initializeCatalog,
-  MODEL_EFFORT_CONFIG_ID,
+  isEffortOption,
+  modelOptionOf,
   optionValues,
   orchestratorCapability,
   promptCommands,
-  SELECTABLE_MODE_CATEGORIES,
+  selectsMode,
   sessionCapabilities,
   sessionMcpServers,
+  withModelEfforts,
 } from './catalog.js'
 import {
   automaticPermission,
@@ -237,6 +237,7 @@ interface AcpSessionState {
   eventSequence: number
   liveCapabilities: AgentCapabilities
   configOptions: ReadonlyArray<SessionConfigOption>
+  appliedConfigValues: Readonly<Record<string, string>>
   modeState?: AcpSessionModeState | undefined
   modelState?: AcpSessionModelState | undefined
   acceptRequests: boolean
@@ -369,75 +370,64 @@ async function requestToolConsent(
     state.permissions.delete(id)
   })
 }
-/**
- * OpenCode publishes reasoning effort only for the model its session is on, so the catalog probe asks every model
- * in turn on disposable sessions. The first few answers decide whether the agent has per-model efforts at all.
- */
-const MODEL_EFFORT_SESSION_LIMIT = 8
-const MODEL_EFFORT_DISCOVERY_SAMPLE = 4
-const MODEL_EFFORT_PROBE_DEADLINE = '3 seconds'
-const MODEL_EFFORT_REQUEST_DEADLINE = '1 second'
+/** Agents publish effort levels only for a session's current model, so the catalog probe selects each model in turn. */
+const MODEL_WALK_DEADLINE = '6 seconds'
+const MODEL_REQUEST_DEADLINE = '2 seconds'
 
-/** `found` keeps whatever answered before the caller's deadline. */
-function probeModelEfforts(
+const isDeletingAgent = Schema.is(
+  Schema.Struct({ sessionCapabilities: Schema.Struct({ delete: Schema.Record(Schema.String, Schema.Unknown) }) }),
+)
+
+/**
+ * An agent may use the last session's model as the default of new ones, so the walk ends on the model it started from,
+ * also when interrupted, and only after every earlier selection has settled.
+ */
+function walkModels(
   client: ClientSideConnection,
-  modelOptionId: string,
-  modelIds: ReadonlyArray<string>,
-  onSession: (sessionId: string) => void,
-  found: Map<string, ReadonlyArray<DeclaredEffort>>,
-): Effect.Effect<void> {
-  const ask = (sessionId: string, modelId: string) =>
-    Effect.tryPromise({
-      try: () =>
-        client.setSessionConfigOption({
+  sessionId: string,
+  modelOption: SessionConfigOption,
+): Effect.Effect<ReadonlyMap<string, ReadonlyArray<SessionConfigOption>>> {
+  return Effect.suspend(() => {
+    const answers = new Map<string, ReadonlyArray<SessionConfigOption>>()
+    const original = modelOption.currentValue
+    const others = new Set(optionValues(modelOption).map(choice => choice.value))
+    others.delete(original)
+    if (others.size === 0) return Effect.succeed(answers)
+    let settled: Promise<unknown> = Promise.resolve()
+    const select = (modelId: string) =>
+      Effect.tryPromise(() => {
+        const request = client.setSessionConfigOption({
           sessionId: sessionId as never,
-          configId: modelOptionId as never,
+          configId: modelOption.id,
           value: modelId as never,
+        })
+        settled = Promise.allSettled([settled, request])
+        return request
+      })
+    const ask = (modelId: string) =>
+      select(modelId).pipe(
+        Effect.timeoutOption(MODEL_REQUEST_DEADLINE),
+        Effect.map(answer => {
+          const options = Option.getOrUndefined(answer)?.configOptions ?? []
+          // A late answer to an earlier request can describe another model.
+          if (modelOptionOf(options)?.currentValue === modelId) answers.set(modelId, options)
         }),
-      catch: () => undefined,
-    }).pipe(
-      Effect.timeoutOption(MODEL_EFFORT_REQUEST_DEADLINE),
-      Effect.map(Option.getOrUndefined),
-      Effect.flatMap(updated =>
-        Effect.sync(() => {
-          const efforts = declaredEfforts(updated?.configOptions ?? [])
-          if (efforts.length > 0) found.set(modelId, efforts)
-        }),
-      ),
-      Effect.ignore,
+        Effect.ignore,
+      )
+    const restore = withinRequestDeadline(Effect.promise(() => settled)).pipe(
+      Effect.andThen(withinRequestDeadline(select(original))),
     )
-  const open = () =>
-    Effect.tryPromise({ try: () => client.newSession({ cwd: tmpdir(), mcpServers: [] }), catch: () => undefined }).pipe(
-      Effect.catchCause(() => Effect.succeed(undefined)),
-    )
-  return Effect.gen(function* () {
-    const sample = yield* open()
-    if (!sample) return
-    onSession(sample.sessionId)
-    yield* Effect.forEach(modelIds.slice(0, MODEL_EFFORT_DISCOVERY_SAMPLE), modelId => ask(sample.sessionId, modelId), {
-      discard: true,
-    })
-    const remaining = modelIds.slice(MODEL_EFFORT_DISCOVERY_SAMPLE)
-    if (found.size === 0 || remaining.length === 0) return
-    const extra = yield* Effect.forEach(
-      Array.from({ length: Math.min(MODEL_EFFORT_SESSION_LIMIT - 1, remaining.length) }),
-      open,
-      { concurrency: 'unbounded' },
-    )
-    for (const session of extra) if (session) onSession(session.sessionId)
-    const sessions = [sample.sessionId, ...extra.flatMap(session => (session ? [session.sessionId] : []))]
-    yield* Effect.forEach(
-      sessions,
-      (sessionId, index) =>
-        Effect.forEach(
-          remaining.filter((_, position) => position % sessions.length === index),
-          modelId => ask(sessionId, modelId),
-          { discard: true },
-        ),
-      { concurrency: 'unbounded', discard: true },
+    return Effect.forEach(others, ask, { discard: true }).pipe(
+      Effect.timeoutOption(MODEL_WALK_DEADLINE),
+      Effect.ensuring(restore),
+      Effect.as(answers),
     )
   })
 }
+
+/** For finalizers: interruptible, so the deadline also holds in an uninterruptible region. */
+const withinRequestDeadline = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<void> =>
+  effect.pipe(Effect.interruptible, Effect.timeoutOption(MODEL_REQUEST_DEADLINE), Effect.ignore)
 
 function emptyEventChannel(runId: AgentRunId): Effect.Effect<AcpRunChannel, never> {
   return Effect.map(makeRunChannel(ACP_RUN_CHANNEL_LIMITS), (events): AcpRunChannel => ({
@@ -552,8 +542,15 @@ function selectSessionOptions(
     readonly models?: AcpSessionModelState | null
   },
   customModelIds: readonly string[] = [],
-): Effect.Effect<ReadonlyArray<SessionConfigOption>, AgentDriverFailure | UnsupportedAgentOperation> {
+): Effect.Effect<
+  {
+    readonly configOptions: ReadonlyArray<SessionConfigOption>
+    readonly applied: Readonly<Record<string, string>>
+  },
+  AgentDriverFailure | UnsupportedAgentOperation
+> {
   return Effect.gen(function* () {
+    const applied: Record<string, string> = {}
     let configOptions = optionsForSession(response)
     const sessionDefaults = configOptions
     // The model goes first: OpenCode offers different effort levels per model.
@@ -562,9 +559,8 @@ function selectSessionOptions(
       const nativeModel = response.models?.availableModels.find(model => model.modelId === context.modelId)
       const modelOptions = configOptions.filter(option => option.category === 'model')
       const configModel =
-        configOptions.find(
-          option => option.category === 'model' && optionValues(option).some(item => item.value === context.modelId),
-        ) ?? (custom && modelOptions.length === 1 ? modelOptions[0] : undefined)
+        modelOptions.find(option => optionValues(option).some(item => item.value === context.modelId)) ??
+        (custom && modelOptions.length === 1 ? modelOptions[0] : undefined)
       if (configModel) {
         const updated = yield* Effect.tryPromise({
           try: () =>
@@ -588,9 +584,7 @@ function selectSessionOptions(
     }
     if (context.modeId) {
       const configuredMode = configOptions.find(
-        option =>
-          SELECTABLE_MODE_CATEGORIES.includes(option.category ?? '') &&
-          optionValues(option).some(item => item.value === context.modeId),
+        option => selectsMode(option) && optionValues(option).some(item => item.value === context.modeId),
       )
       const nativeMode = response.modes?.availableModes.find(mode => mode.id === context.modeId)
       const modeOverridden =
@@ -629,14 +623,14 @@ function selectSessionOptions(
           try: () => client.setSessionMode({ sessionId: sessionId as never, modeId: value as never }),
           catch: error => toDriverFailure('openSession', error),
         })
+        applied[configId] = value
         continue
       }
       const option = configOptions.find(candidate => candidate.id === configId)
       if (!option || !optionValues(option).some(choice => choice.value === value)) {
         // An effort the selected model does not offer leaves the model default in place.
         const known = option ?? sessionDefaults.find(candidate => candidate.id === configId)
-        const modelBound = known ? known.category === 'thought_level' : MODEL_EFFORT_CONFIG_ID.test(configId)
-        if (context.modelId && modelBound) continue
+        if (context.modelId && isEffortOption(known ?? { id: configId })) continue
         return yield* unsupported('openSession', 'option-not-in-catalog')
       }
       const updated = yield* Effect.tryPromise({
@@ -644,8 +638,9 @@ function selectSessionOptions(
         catch: error => toDriverFailure('openSession', error),
       })
       if (updated.configOptions?.length) configOptions = updated.configOptions
+      applied[configId] = value
     }
-    return configOptions
+    return { configOptions, applied }
   })
 }
 
@@ -857,6 +852,7 @@ function makeSessionState(
     eventSequence: 0,
     liveCapabilities: connectionCapabilities(loadSessionSupported),
     configOptions: [],
+    appliedConfigValues: {},
     acceptRequests: true,
     closed: false,
     poison: () => Effect.void,
@@ -924,6 +920,7 @@ function sessionInterface(
     get capabilities() {
       return state.liveCapabilities
     },
+    appliedConfigValues: state.appliedConfigValues,
     events: (runId, afterCursor) => {
       if (afterCursor !== undefined) {
         // ACP cannot resume a live turn from an event cursor; the application event store replays it.
@@ -1378,7 +1375,7 @@ function createConnection(
         stateRef.current = state
         connectionState.session = state
         const attachedState = state
-        const selectedConfigOptions = yield* selectSessionOptions(
+        const selected = yield* selectSessionOptions(
           client,
           response.sessionId,
           context,
@@ -1395,11 +1392,12 @@ function createConnection(
             }),
           ),
         )
-        state.configOptions = selectedConfigOptions
+        state.configOptions = selected.configOptions
+        state.appliedConfigValues = selected.applied
         if (context.modeId && state.modeState?.availableModes.some(mode => mode.id === context.modeId)) {
           state.modeState = { ...state.modeState, currentModeId: context.modeId }
         }
-        for (const [configId, value] of Object.entries(context.configValues ?? {})) {
+        for (const [configId, value] of Object.entries(selected.applied)) {
           if (configId === 'acp-session-mode' && state.modeState) {
             state.modeState = { ...state.modeState, currentModeId: value }
           }
@@ -1485,29 +1483,18 @@ function createConnection(
             models: response.models ?? connectionState.initializeModels,
             modes: response.modes ?? connectionState.initializeModes,
           })
-          const configOptions = response.configOptions ?? []
-          // Gate on the id: `category` is an optional protocol hint, while OpenCode publishes its model option as
-          // `model`.
-          const modelOptionId = configOptions.find(option => option.id === 'model')?.id
-          const modelEffortsArePerModel =
-            declaredEfforts(configOptions).length === 0 && modelOptionId !== undefined && capabilities.models.length > 0
-          if (!modelEffortsArePerModel) return capabilities
-          const found = new Map<string, ReadonlyArray<DeclaredEffort>>()
-          yield* probeModelEfforts(
-            client,
-            modelOptionId,
-            capabilities.models.map(model => model.id),
-            sessionId => (stateRef.probes ??= new Set()).add(sessionId),
-            found,
-          ).pipe(Effect.timeoutOption(MODEL_EFFORT_PROBE_DEADLINE), Effect.ignore)
-          if (found.size === 0) return capabilities
-          return {
-            ...capabilities,
-            models: capabilities.models.map(model => {
-              const efforts = found.get(model.id)
-              return efforts === undefined ? model : { ...model, modes: efforts }
-            }),
-          }
+          const modelOption = modelOptionOf(response.configOptions ?? [])
+          const walked = modelOption
+            ? Effect.map(walkModels(client, response.sessionId, modelOption), answers =>
+                withModelEfforts(capabilities, answers),
+              )
+            : Effect.succeed(capabilities)
+          const discard = isDeletingAgent(initialized.agentCapabilities)
+            ? withinRequestDeadline(
+                Effect.tryPromise(() => client.extMethod('session/delete', { sessionId: response.sessionId })),
+              )
+            : Effect.void
+          return yield* walked.pipe(Effect.ensuring(discard))
         }),
       loadSession: (context, native) => open(context, native),
       close: deadlineMs => closeAcpConnection(connectionState, deadlineMs),

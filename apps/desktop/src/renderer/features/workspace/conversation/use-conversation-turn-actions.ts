@@ -38,8 +38,9 @@ function forkComposerPreference({ agent }: ConversationFork) {
   return {
     checkoutId: agent.checkoutId,
     connectionId: agent.connectionId,
-    ...(agent.modelId ? { modelId: agent.modelId } : {}),
-    ...(agent.modeId ? { modeId: agent.modeId } : {}),
+    modelId: agent.modelId ?? '',
+    modeId: agent.modeId ?? '',
+    configValues: agent.configValues ?? {},
     ...(agent.accessMode ? { accessMode: agent.accessMode } : {}),
   }
 }

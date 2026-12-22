@@ -524,8 +524,8 @@ describe('Claude Agent SDK native driver', () => {
           yield* second.openSession({ ...context, modeId: 'default' })
           expect(fakeCall(fake, 1).options).not.toHaveProperty('effort')
           const third = yield* driver.connect({ connectionId: 'connection' })
-          const rejected = yield* third.openSession({ ...context, modeId: 'plan' }).pipe(Effect.flip)
-          expect(rejected).toMatchObject({ _tag: 'InvalidDriverStateError', operation: 'openSession' })
+          yield* third.openSession({ ...context, modeId: 'a-later-level' })
+          expect(fakeCall(fake, 2).options.effort).toBe('a-later-level')
         }).pipe(Effect.provide(layer)),
       ),
     )

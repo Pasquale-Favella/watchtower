@@ -1,14 +1,7 @@
+import { effortLevelsOf } from '@watchtower/shared/agent-efforts'
 import type { AgentConfigOption } from '@watchtower/shared/schemas/execution'
 
-import type { ModelChoice } from './catalog.js'
-
-export function isModelSpecificConfigOption(optionId: string, options: readonly AgentConfigOption[]): boolean {
-  const option = options.find(candidate => candidate.id === optionId)
-  const name = `${optionId} ${option?.label ?? ''}`.toLowerCase()
-  return (
-    option?.category === 'thought_level' || /thought[-_ ]?level|reasoning[-_ ]?effort|(?:^|\W)effort(?:$|\W)/.test(name)
-  )
-}
+import { isEffortConfigOption, isModeConfigOption, type ModelChoice } from './catalog.js'
 
 /** Keeps only explicit selections still offered by the current connection metadata. */
 export function configValuesForOptions(
@@ -29,25 +22,45 @@ export function configValueForOption(option: AgentConfigOption, values: Readonly
   return value !== undefined && option.options.some(choice => choice.id === value) ? value : option.currentValue
 }
 
-/** Uses model-reported effort levels when known and keeps independent agent and mode options. */
-export function configOptionsForModel(
+/** Mirrors how the ACP driver applies a Run's `modeId`: to the first option offering it, unless that has a value. */
+export function configValuesWithMode(
   options: readonly AgentConfigOption[],
-  model: Pick<ModelChoice, 'modes'> | undefined,
-): AgentConfigOption[] {
-  const modes = model?.modes
-  if (modes === undefined) return [...options]
+  values: Readonly<Record<string, string>>,
+  modeId: string,
+): Readonly<Record<string, string>> {
+  const option = options.find(
+    candidate =>
+      (isModeConfigOption(candidate) || isEffortConfigOption(candidate)) &&
+      candidate.options.some(choice => choice.id === modeId),
+  )
+  if (!option || option.options.some(choice => choice.id === values[option.id])) return values
+  return { ...values, [option.id]: modeId }
+}
 
-  return options.flatMap(option => {
-    if (!isModelSpecificConfigOption(option.id, [option])) return [option]
-    if (modes.length === 0) return []
-
-    const modelModes = modes.map(mode => ({
-      id: mode.id,
-      label: mode.label,
-      ...(mode.description ? { description: mode.description } : {}),
-    }))
-    const currentValue = modelModes.some(mode => mode.id === option.currentValue) ? option.currentValue : ''
-    return [{ ...option, currentValue, options: modelModes }]
+/**
+ * The options to offer for `modelId`. An agent reports the effort of one model (its default without
+ * `reportedModelId`), so another model gets its own levels, and no effort at all while they are unknown.
+ */
+export function configOptionsForModel(input: {
+  readonly options: readonly AgentConfigOption[]
+  readonly models: readonly ModelChoice[] | null
+  readonly modelId: string
+  readonly reportedModelId?: string | undefined
+}): AgentConfigOption[] {
+  const isReported = input.modelId === (input.reportedModelId ?? '')
+  const own = effortLevelsOf(input.models?.find(model => model.id === input.modelId))
+  return input.options.flatMap(option => {
+    if (!isEffortConfigOption(option)) return [option]
+    const levels = own ?? (isReported ? option.options : [])
+    if (levels.length === 0) return []
+    const reportsCurrent = isReported && levels.some(level => level.id === option.currentValue)
+    return [
+      {
+        ...option,
+        currentValue: reportsCurrent ? option.currentValue : '',
+        options: levels.map(({ id, label, description }) => ({ id, label, ...(description ? { description } : {}) })),
+      },
+    ]
   })
 }
 
@@ -58,16 +71,12 @@ export function orderedConfigOptions(options: readonly AgentConfigOption[]): rea
 
 /** False when config metadata already represents the same choice. */
 export function needsNativeChoiceControl(title: 'Effort' | 'Mode', options: readonly AgentConfigOption[]): boolean {
-  if (title === 'Effort') return !options.some(option => isModelSpecificConfigOption(option.id, options))
+  if (title === 'Effort') return !options.some(isEffortConfigOption)
   return !options.some(isModeConfigOption)
 }
 
-function isModeConfigOption(option: AgentConfigOption): boolean {
-  return option.category === 'mode' || option.id === 'acp-session-mode' || /^mode$/i.test(option.label)
-}
-
 function configOptionOrder(option: AgentConfigOption): number {
-  if (isModelSpecificConfigOption(option.id, [option])) return 0
+  if (isEffortConfigOption(option)) return 0
   if (isModeConfigOption(option)) return 2
   return 1
 }
@@ -77,5 +86,6 @@ export function withoutModelSpecificConfigValues(
   values: Readonly<Record<string, string>>,
   options: readonly AgentConfigOption[] = [],
 ): Record<string, string> {
-  return Object.fromEntries(Object.entries(values).filter(([id]) => !isModelSpecificConfigOption(id, options)))
+  const effortIds = new Set(options.filter(isEffortConfigOption).map(option => option.id))
+  return Object.fromEntries(Object.entries(values).filter(([id]) => !effortIds.has(id)))
 }

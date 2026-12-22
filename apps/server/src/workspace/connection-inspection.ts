@@ -99,19 +99,12 @@ export const inspectWorkspaceConnection = Effect.fn('inspectWorkspaceConnection'
       const discovered = yield* Effect.exit(
         timed(connection.discover(), initializeDeadlineMs, 'Connection inspection timed out.'),
       )
-      // The picker lists choices before the first message, so probe catalogs the passive discover
-      // left empty. A failed or slow probe keeps the passive result and says so.
-      const probing =
-        discovered._tag === 'Success' &&
-        connection.probeCatalog !== undefined &&
-        (discovered.value.models.length === 0 ||
-          discovered.value.modes.length === 0 ||
-          discovered.value.configOptions === undefined ||
-          discovered.value.configOptions.length === 0)
+      // Only the probe sees each model's own choices. A failed or slow one keeps the passive result and says so.
+      const probing = discovered._tag === 'Success' && connection.probeCatalog !== undefined
       const probed =
         probing && connection.probeCatalog
           ? yield* connection.probeCatalog().pipe(
-              Effect.timeoutOption(`${Math.min(initializeDeadlineMs, 12_000)} millis`),
+              Effect.timeoutOption(`${initializeDeadlineMs} millis`),
               Effect.map(Option.getOrUndefined),
               Effect.catch(() => Effect.succeed(undefined)),
             )
@@ -122,14 +115,8 @@ export const inspectWorkspaceConnection = Effect.fn('inspectWorkspaceConnection'
       const capabilities = {
         ...discovered.value,
         configOptions: probed?.configOptions ?? discovered.value.configOptions,
-        models: (discovered.value.models.length ? discovered.value.models : (probed?.models ?? [])).slice(
-          0,
-          MAX_AGENT_CATALOG_CHOICES,
-        ),
-        modes: (discovered.value.modes.length ? discovered.value.modes : (probed?.modes ?? [])).slice(
-          0,
-          MAX_AGENT_CATALOG_CHOICES,
-        ),
+        models: (probed?.models.length ? probed.models : discovered.value.models).slice(0, MAX_AGENT_CATALOG_CHOICES),
+        modes: (probed?.modes.length ? probed.modes : discovered.value.modes).slice(0, MAX_AGENT_CATALOG_CHOICES),
       }
       // The Claude SDK starts its CLI only in a probe, so an answered probe is the protocol
       // evidence.

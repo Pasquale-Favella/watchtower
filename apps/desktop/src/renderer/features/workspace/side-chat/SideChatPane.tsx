@@ -59,7 +59,6 @@ export interface SideChatPaneProps {
 }
 export function SideChatPane(props: SideChatPaneProps): React.JSX.Element {
   const binding = useSideChatBinding(props.id)
-  const scope = useSideChatQueryScope()
   if (binding.deleted)
     return (
       <p role="status" className="text-muted-foreground p-4 text-sm">
@@ -83,9 +82,18 @@ export function SideChatPane(props: SideChatPaneProps): React.JSX.Element {
         </LoadingRegion>
       </div>
     )
+  return <BoundSideChat {...props} binding={bindingData} />
+}
+
+type BoundSideChatProps = SideChatPaneProps & { readonly binding: SideChatBinding }
+
+/** Reads the main chat's agent outside the side chat's query scope, so it shares the main composer's snapshot read. */
+function BoundSideChat(props: BoundSideChatProps): React.JSX.Element {
+  const scope = useSideChatQueryScope()
+  useSideChatPreferences(props.binding)
   return (
     <WorkspaceQueryScopeContext value={scope}>
-      <SideChatContent {...props} binding={bindingData} />
+      <SideChatContent {...props} />
     </WorkspaceQueryScopeContext>
   )
 }
@@ -99,7 +107,7 @@ function SideChatContent({
   onRunShellCommand,
   parentTitle,
   parentBusy = false,
-}: SideChatPaneProps & { readonly binding: SideChatBinding }): React.JSX.Element {
+}: BoundSideChatProps): React.JSX.Element {
   const detail = useWorkspaceTask({ taskId: binding.taskId, options: { limit: 30 } })
   const detailData = remoteData(detail)
   const snapshot = useWorkspaceTaskSnapshot({ taskId: binding.taskId, runLimit: 100 })
@@ -141,7 +149,6 @@ function SideChatContent({
   // Published so the tab strip and the main chat read them without a query of their own.
   usePublishSideChatTab(binding.id, title, tabState)
   useSideChatTitleRefresh(binding.parentTaskId, title)
-  useSideChatPreferences(binding.parentConversationId, binding.conversationId, binding.checkoutId)
   return (
     <section
       aria-label="Side chat"

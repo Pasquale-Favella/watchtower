@@ -18,7 +18,8 @@ import { visibleQueuedFollowUps } from '../delegation/delegation-status.js'
 import type { WorkspaceComposerPreference } from '../drafts/draft-machine.js'
 import type { WorkspaceCommandInput, WorkspaceRequest, WorkspaceResult } from '../lib.js'
 import { resolveAccessMode } from '../model-picker/access-mode.js'
-import { configOptionsForModel, configValuesForOptions } from '../model-picker/config-values.js'
+import { isEffortConfigOption } from '../model-picker/catalog.js'
+import { configOptionsForModel, configValuesForOptions, configValuesWithMode } from '../model-picker/config-values.js'
 import type { PendingStartRecord } from '../pending-start/pending-start-machine.js'
 import { activeGoalControl, parseWorkspacePromptCommand } from '../prompt/prompt-command.js'
 import { promptWithAttachments } from '../prompt/prompt-editor.js'
@@ -37,8 +38,10 @@ import {
   isRunActive,
   isStopPrimary,
   latestConversationCheckoutId,
+  latestConversationRun,
   latestUnresolvedRun,
   pausedFollowUpHead,
+  pickedOrLastChoice,
   targetSelectionError,
   validateResumeSelection,
 } from './composer-state.js'
@@ -101,8 +104,7 @@ export function composerTarget(input: ComposerTargetInput) {
     checkoutChoices.find(checkout => checkout.id === (createdCheckout?.id ?? preferences?.checkoutId)) ??
     checkoutChoices[0]
   const detectedConnectionIds = new Set(input.connections?.map(item => item.connectionId) ?? [])
-  const requestedConnectionId = input.picked.connectionId || preferences?.connectionId || ''
-  const preferredConnectionId = detectedConnectionIds.has(requestedConnectionId) ? requestedConnectionId : ''
+  const chosenConnectionId = input.picked.connectionId || preferences?.connectionId || ''
   const continuation = boundConversationSession(
     allRuns,
     sessionChoices,
@@ -110,6 +112,11 @@ export function composerTarget(input: ComposerTargetInput) {
     boundScratchCheckoutId ?? preferredCheckout?.id ?? '',
     detectedConnectionIds,
   )
+  // A chat an agent started has no saved choice, and no session to continue until its first Run has opened one.
+  const requestedConnectionId =
+    chosenConnectionId ||
+    (continuation ? '' : (latestConversationRun(allRuns, runContexts, conversationId)?.context.connectionId ?? ''))
+  const preferredConnectionId = detectedConnectionIds.has(requestedConnectionId) ? requestedConnectionId : ''
   const handoffTarget = connectionHandoffTarget(continuation, preferredConnectionId)
   // The request is spent once a newer session runs in this Conversation. Until the snapshot arrives that is unknown, so
   // do not announce it yet.
@@ -139,6 +146,15 @@ export function composerTarget(input: ComposerTargetInput) {
   const connectionId = (resumeMode && selectedSession?.connectionId) || preferredConnectionId
   const selectedConnection = input.connections?.find(item => item.connectionId === connectionId) ?? null
   const lastChoice = conversationAgentChoice({ runs: allRuns, contexts: runContexts, conversationId, connectionId })
+  const pickedModelId = input.picked.modelId ?? preferences?.modelId
+  const chosen = pickedOrLastChoice(
+    {
+      modelId: pickedModelId,
+      modeId: input.picked.modeId ?? preferences?.modeId,
+      configValues: preferences?.configValues,
+    },
+    lastChoice,
+  )
   const byId = new Map(sessionChoices.map(session => [session.id, session]))
   const observedSession: WorkspaceNativeAgentSession | undefined =
     resumeMode && selectedSession
@@ -175,8 +191,12 @@ export function composerTarget(input: ComposerTargetInput) {
     /** Before falling back to the session's own connection. */
     requestedConnectionId: resumeMode && selectedSession ? selectedSession.connectionId : requestedConnectionId,
     selectedConnection,
-    chosenModelId: input.picked.modelId ?? preferences?.modelId ?? lastChoice.modelId,
-    chosenModeId: input.picked.modeId ?? preferences?.modeId ?? lastChoice.modeId,
+    chosenModelId: chosen.modelId,
+    chosenModeId: chosen.modeId,
+    chosenConfigValues: chosen.configValues,
+    choiceMade: pickedModelId !== undefined || lastChoice !== null,
+    ranModelId: lastChoice?.launched ? lastChoice.modelId : '',
+    reportedModelId: observedSession?.capabilities?.configOptions ? (lastChoice?.modelId ?? '') : '',
     observedSession,
     projectIsScratch: project ? project.project.isScratch : null,
     runContexts,
@@ -198,17 +218,28 @@ export function composerInspection(
   const current = inspection?.connectionId === target.connectionId ? inspection : null
   const observed = target.observedSession?.capabilities
   if (!current || !observed) return current
+  const catalogModels = current.capabilities.models.items
+  // A session reports the effort of the model it ran only; the catalog has the levels and the option of the others.
+  const models = observed.models.map(model => {
+    const modes = model.modes ?? catalogModels.find(candidate => candidate.id === model.id)?.modes
+    return modes ? { ...model, modes } : model
+  })
+  const catalogOptions = current.capabilities.configOptions ?? []
+  const configOptions = observed.configOptions?.some(isEffortConfigOption)
+    ? observed.configOptions
+    : [
+        ...(observed.configOptions ?? []),
+        ...catalogOptions.filter(isEffortConfigOption).map(option => ({ ...option, currentValue: '', options: [] })),
+      ]
   return {
     ...current,
     capabilities: {
       ...current.capabilities,
-      models: observed.models.length
-        ? { state: 'session-scoped' as const, items: observed.models }
-        : current.capabilities.models,
+      models: models.length ? { state: 'session-scoped' as const, items: models } : current.capabilities.models,
       modes: observed.modes.length
         ? { state: 'session-scoped' as const, items: observed.modes }
         : current.capabilities.modes,
-      configOptions: observed.configOptions ?? current.capabilities.configOptions,
+      configOptions: observed.configOptions ? configOptions : current.capabilities.configOptions,
     },
   }
 }
@@ -277,12 +308,16 @@ export function composerControls(input: ComposerControlsInput) {
   const capabilities = inspected?.capabilities
   const { modelId } = input.agentChoice
   const declaredConfigOptions = capabilities?.configOptions ?? []
-  const configOptions = configOptionsForModel(
-    declaredConfigOptions,
-    capabilities?.models.items.find(model => model.id === modelId),
-  )
-  const configValues = preferences?.configValues ?? {}
-  const submittedConfigValues = configValuesForOptions(configOptions, configValues)
+  const configOptions = configOptionsForModel({
+    options: declaredConfigOptions,
+    models: capabilities?.models.items ?? null,
+    modelId,
+    reportedModelId: target.reportedModelId,
+  })
+  // An agent that keeps effort as a config option lists no efforts, so the resolved choice has none for it.
+  const modeId = input.agentChoice.modeId || (modelId === target.chosenModelId ? target.chosenModeId : '')
+  const configValues = configValuesWithMode(configOptions, target.chosenConfigValues, modeId)
+  const submittedConfigValues = inspected ? configValuesForOptions(configOptions, configValues) : configValues
   const validatedSession =
     selectedSession && sessions && !sessions.truncated && sessions.nextAfterId === null
       ? validateResumeSelection(
@@ -671,10 +706,24 @@ export function queuedDispatchTarget(item: QueuedFollowUp, { scope, target }: Qu
 /** Runs in the session it was queued for, or the one the chat continues. */
 export function promoteQueuedCommand(
   item: QueuedFollowUp,
-  context: QueuedDispatchContext & { readonly commandId: string; readonly controls: ComposerControls },
+  context: QueuedDispatchContext & {
+    readonly commandId: string
+    readonly controls: ComposerControls
+    readonly agentChoice: { readonly modelId: string; readonly modeId: string }
+  },
 ): WorkspaceRequest<'workspace:promoteQueuedFollowUp'> | null {
   const dispatch = queuedDispatchTarget(item, context)
   if (!dispatch) return null
+  const { accessMode: _shownAccess, ...shownChoice } = agentFields(context.controls, context.agentChoice)
+  const namesNoChoice = item.modelId === undefined && item.modeId === undefined && item.configValues === undefined
+  const choice =
+    namesNoChoice && dispatch.connectionId === context.target.connectionId
+      ? shownChoice
+      : {
+          modelId: item.modelId ?? null,
+          modeId: item.modeId ?? null,
+          ...(item.configValues ? { configValues: item.configValues } : {}),
+        }
   const validated = context.controls.validatedSession
   const session =
     dispatch.session ??
@@ -695,9 +744,7 @@ export function promoteQueuedCommand(
     connectionId: dispatch.connectionId,
     prompt: item.prompt,
     attachments: item.attachments ?? [],
-    modelId: item.modelId ?? null,
-    modeId: item.modeId ?? null,
-    ...(item.configValues ? { configValues: item.configValues } : {}),
+    ...choice,
     ...(item.accessMode ? { accessMode: item.accessMode } : {}),
     nativeSessionId: item.nativeSessionId ?? session?.nativeSessionId ?? null,
     retryOfRunId: null,

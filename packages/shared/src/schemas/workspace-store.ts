@@ -392,6 +392,8 @@ export const nativeSessionBindingSchema = Schema.Struct({
   generation: beginRunCommandSchema.fields.generation,
   recordedAt: timestamp,
   capabilities: Schema.optional(agentCapabilitiesSchema),
+  /** The values the agent applied, which replace the requested ones on the Run. */
+  configValues: Schema.optional(agentConfigValuesSchema),
 })
 export type NativeSessionBinding = Schema.Schema.Type<typeof nativeSessionBindingSchema>
 
@@ -519,6 +521,9 @@ export const queuedFollowUpHeadSchema = Schema.Struct({
       checkoutId: workspaceCheckoutIdSchema,
       driverId: text,
       connectionId: text,
+      modelId: Schema.optional(Schema.NullOr(Schema.String)),
+      modeId: Schema.optional(Schema.NullOr(Schema.String)),
+      configValues: Schema.optional(agentConfigValuesSchema),
       generation: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
       nativeSessionId: Schema.NullOr(text),
       sessionStatus: Schema.NullOr(agentSessionSchema.fields.status),
@@ -913,6 +918,7 @@ export const workspaceRunContextSchema = Schema.Struct({
   connectionId: text,
   modelId: Schema.optional(Schema.NullOr(Schema.String)),
   modeId: Schema.optional(Schema.NullOr(Schema.String)),
+  configValues: Schema.optional(agentConfigValuesSchema),
   workspacePath: Schema.optional(text),
   accessMode: Schema.optional(agentAccessModeSchema),
 })

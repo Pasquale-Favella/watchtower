@@ -1,6 +1,7 @@
+import type { QueuedFollowUpHead } from '@watchtower/shared/schemas/workspace-store'
 import { describe, expect, it } from 'vitest'
 
-import { queuedHeadDisposition } from '../src/application/execution/queued-follow-up.js'
+import { commandForQueuedHead, queuedHeadDisposition } from '../src/application/execution/queued-follow-up.js'
 import {
   listValues,
   OPEN_TARGET_LISTED_MAX,
@@ -31,7 +32,8 @@ const connections: ReadonlyArray<OpenTargetConnection> = [
           { id: 'high', label: 'High' },
         ],
       },
-      { id: 'model-b', label: 'Model B' },
+      { id: 'model-b', label: 'Model B', modes: [] },
+      { id: 'model-c', label: 'Model C' },
     ],
   },
   { id: 'connection-2', label: 'Claude', driverId: 'claude-agent-sdk' },
@@ -102,6 +104,15 @@ describe('the connection, model and effort of an opened chat', () => {
     })
   })
 
+  it("inherits the opener's config values, where some agents keep the effort, only with its whole choice", () => {
+    const acpOpener = { ...opener, modeId: null, configValues: { effort: 'high' } }
+    expect(resolveOpenTargetRun({ connections, opener: acpOpener })).toMatchObject({ configValues: { effort: 'high' } })
+    for (const requested of [{ effort: 'low' }, { model: 'model-b' }, { connection: 'claude' }])
+      expect(resolveOpenTargetRun({ connections, opener: acpOpener, requested })).not.toMatchObject({
+        configValues: expect.anything(),
+      })
+  })
+
   it('overrides each choice by id or label, and drops the effort when the model changes', () => {
     expect(resolveOpenTargetRun({ connections, opener, requested: { effort: 'LOW' } })).toMatchObject({
       modelId: 'model-a',
@@ -122,6 +133,12 @@ describe('the connection, model and effort of an opened chat', () => {
     ).toMatchObject({ connectionId: 'connection-2', modelId: 'x', modeId: 'y' })
   })
 
+  it('passes on an effort for a model whose levels the agent did not report', () => {
+    expect(
+      resolveOpenTargetRun({ connections, opener, requested: { model: 'model-c', effort: 'ultra' } }),
+    ).toMatchObject({ outcome: 'resolved', modelId: 'model-c', modeId: 'ultra' })
+  })
+
   it('refuses an unknown connection, model or effort and lists the valid values', () => {
     expect(resolveOpenTargetRun({ connections, opener, requested: { connection: 'gpt' } })).toEqual({
       outcome: 'refused',
@@ -131,7 +148,7 @@ describe('the connection, model and effort of an opened chat', () => {
     expect(resolveOpenTargetRun({ connections, opener, requested: { model: 'model-z' } })).toMatchObject({
       outcome: 'refused',
       code: 'model-unavailable',
-      message: expect.stringContaining('Valid models: model-a, model-b.'),
+      message: expect.stringContaining('Valid models: model-a, model-b, model-c.'),
     })
     expect(resolveOpenTargetRun({ connections, opener, requested: { effort: 'max' } })).toEqual({
       outcome: 'refused',
@@ -160,6 +177,49 @@ describe('the connection, model and effort of an opened chat', () => {
 })
 
 describe('the queued head of a conversation', () => {
+  const head = (overrides: Partial<QueuedFollowUpHead> = {}): QueuedFollowUpHead => ({
+    commandId: 'chat-message:1',
+    issuedAt: '2026-12-01T10:00:00Z',
+    taskId: 'task-1' as never,
+    conversationId: 'conversation-1' as never,
+    prompt: 'Any news?',
+    position: 1,
+    context: {
+      projectId: 'p-1' as never,
+      checkoutId: 'checkout-1' as never,
+      driverId: 'codex-app-server',
+      connectionId: 'connection-1',
+      modelId: 'model-a',
+      modeId: 'high',
+      configValues: { agent: 'reviewer' },
+      generation: 1,
+      nativeSessionId: null,
+      sessionStatus: null,
+      runStatus: 'completed',
+    },
+    ...overrides,
+  })
+
+  it('keeps the model and effort the conversation last ran with when the message names none', () => {
+    expect(commandForQueuedHead(head())).toMatchObject({
+      modelId: 'model-a',
+      modeId: 'high',
+      configValues: { agent: 'reviewer' },
+    })
+  })
+
+  it('takes the choice of a message that names one, the agent default included', () => {
+    expect(commandForQueuedHead(head({ modelId: null, modeId: null }))).toMatchObject({ modelId: null, modeId: null })
+    expect(commandForQueuedHead(head({ modelId: null, modeId: null }))?.configValues).toBeUndefined()
+  })
+
+  it('does not carry the model and effort to another connection', () => {
+    const command = commandForQueuedHead(head({ connectionId: 'connection-2' }))
+    expect(command?.modelId).toBeUndefined()
+    expect(command?.modeId).toBeUndefined()
+    expect(command?.configValues).toBeUndefined()
+  })
+
   it('waits for a first run, waits behind an active run, promotes after a completed one and holds otherwise', () => {
     expect(queuedHeadDisposition(null)).toBe('awaitFirstRun')
     expect(queuedHeadDisposition('running')).toBe('wait')

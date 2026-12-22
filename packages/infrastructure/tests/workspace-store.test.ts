@@ -237,6 +237,7 @@ describe('WorkspaceStore', () => {
         attachments,
         configValues,
       })
+      expect((await run(store.readTaskSnapshot(task.id, 10))).runContexts?.[0]).toMatchObject({ configValues })
       const page = await run(store.readConversationPage(conversation.id, 0, 20))
       expect(page.items.find(item => item.userMessage)?.userMessage).toMatchObject({ attachments })
       await run(
@@ -258,6 +259,7 @@ describe('WorkspaceStore', () => {
           configValues,
         }),
       )
+      expect((await run(store.listQueuedFollowUpHeads())).items[0]?.context).toMatchObject({ configValues })
       const promoted = await run(
         store.promoteNextFollowUp(conversation.id, {
           ...command,
@@ -959,9 +961,10 @@ describe('WorkspaceStore', () => {
         generation: 1,
         recordedAt: command.issuedAt,
       }
-      await run(store.bindNativeSession(command.runId, binding))
+      await run(store.bindNativeSession(command.runId, { ...binding, configValues: { agent: 'reviewer' } }))
       await expect(run(store.readTaskSnapshot(task.id, 10))).resolves.toMatchObject({
         runs: [{ id: command.runId, status: 'starting', nativeTurnId: null, sessionId: 'session-1' }],
+        runContexts: [{ runId: command.runId, configValues: { agent: 'reviewer' } }],
       })
       await expect(run(store.pageEvents(0, 10))).resolves.toMatchObject({
         events: [{ kind: 'runQueued' }, { kind: 'dispatchClaimed' }],

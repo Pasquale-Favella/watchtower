@@ -256,8 +256,12 @@ describe('ACP catalog translation', () => {
         ],
       },
     })
-    expect(capabilities.modes).toEqual([{ id: 'high', label: 'High' }])
-    expect(capabilities.models).toEqual([{ id: 'm1', label: 'Model one' }])
+    const levels = [
+      { id: 'default', label: 'Default' },
+      { id: 'high', label: 'High' },
+    ]
+    expect(capabilities.modes).toEqual(levels)
+    expect(capabilities.models).toEqual([{ id: 'm1', label: 'Model one', modes: levels }])
     expect(capabilities.configOptions?.map(option => option.id)).toEqual(['effort', 'acp-session-mode'])
   })
 })

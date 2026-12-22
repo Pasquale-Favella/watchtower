@@ -23,9 +23,9 @@ export function useWorkspaceDraft(conversationId: ConversationId) {
     (preference: {
       readonly checkoutId?: string
       readonly connectionId?: string
-      readonly modelId?: string
-      readonly modeId?: string
-      readonly configValues?: Readonly<Record<string, string>>
+      readonly modelId?: string | undefined
+      readonly modeId?: string | undefined
+      readonly configValues?: Readonly<Record<string, string>> | undefined
       readonly accessMode?: AgentAccessMode
       readonly resumeNativeContext?: boolean
       readonly resumeSessionId?: string
@@ -95,6 +95,7 @@ export function useComposerPreferenceSeed() {
         readonly connectionId?: string
         readonly modelId?: string
         readonly modeId?: string
+        readonly configValues?: Readonly<Record<string, string>>
         readonly accessMode?: AgentAccessMode
       },
     ) => updatePreference({ conversationId, preference }),

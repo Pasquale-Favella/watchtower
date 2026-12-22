@@ -86,6 +86,7 @@ describe('WorkspaceConversationForks', () => {
           connectionId: 'connection-codex',
           modelId: 'gpt-fork',
           modeId: 'plan',
+          configValues: { thought_level: 'high' },
           accessMode: 'auto',
         },
       })

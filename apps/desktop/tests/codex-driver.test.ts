@@ -598,15 +598,31 @@ describe('Codex native App Server driver', () => {
                   model: 'native-model',
                   displayName: 'Native model',
                   isDefault: true,
-                  supportedReasoningEfforts: [{ reasoningEffort: 'high', description: 'More reasoning' }],
+                  supportedReasoningEfforts: [
+                    { reasoningEffort: 'high', description: 'More reasoning' },
+                    { reasoningEffort: 'max' },
+                    { reasoningEffort: 'ultra' },
+                  ],
                 },
+                { id: 'none', model: 'none', displayName: 'None', supportedReasoningEfforts: [] },
+                { id: 'silent', model: 'silent', displayName: 'Silent' },
               ],
               nextCursor: null,
             },
           })
           const capabilities = yield* Fiber.join(inspecting)
           expect(capabilities.models).toEqual([
-            { id: 'native-model', label: 'Native model', modes: [{ id: 'high', label: 'High' }] },
+            {
+              id: 'native-model',
+              label: 'Native model',
+              modes: [
+                { id: 'high', label: 'High' },
+                { id: 'max', label: 'Max' },
+                { id: 'ultra', label: 'Ultra' },
+              ],
+            },
+            { id: 'none', label: 'None', modes: [] },
+            { id: 'silent', label: 'Silent' },
           ])
           expect(capabilities.promptContent).toEqual({ images: true, files: true })
           expect(yield* Queue.size(server.output)).toBe(0)

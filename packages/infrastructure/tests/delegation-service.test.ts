@@ -211,14 +211,14 @@ function buildHarness(options: HarnessOptions = {}) {
 
 type Built = ReturnType<typeof buildHarness>
 
-async function openParent(built: Built, isCoach = false) {
+async function openParent(built: Built, isCoach = false, parent: Partial<BeginRunCommand> = {}) {
   const store = await built.runtime.runPromise(WorkspaceStore)
   const service = await built.runtime.runPromise(DelegationService)
   built.lifecycle.coordinator = await built.runtime.runPromise(DelegationCoordinator)
   built.lifecycle.service = service
   await built.runtime.runPromise(store.registerProject({ project: { ...project, isCoach }, mainCheckout: checkout }))
   await built.runtime.runPromise(store.createTask({ task: parentTask, conversation: parentConversation }))
-  await built.runtime.runPromise(acceptRun(store, parentCommand))
+  await built.runtime.runPromise(acceptRun(store, { ...parentCommand, ...parent }))
   return { store, service }
 }
 
@@ -415,7 +415,7 @@ describe('DelegationService', () => {
   it('resumes a settled delegated task with a follow-up Run in its own Conversation', async () => {
     const built = buildHarness({ settleChildOnLaunch: true })
     try {
-      const { store, service } = await openParent(built)
+      const { store, service } = await openParent(built, false, { configValues: { thought_level: 'high' } })
       const start = vi.spyOn(await built.runtime.runPromise(ExecutionService), 'start')
       const settled = await built.runtime.runPromise(
         service.start(parentCaller, request({ wait: true, waitTimeoutMs: 5_000 })),
@@ -431,6 +431,8 @@ describe('DelegationService', () => {
         taskId: first.taskId,
         conversationId: first.conversationId,
         prompt: 'Now fix them',
+        modelId: first.modelId,
+        configValues: { thought_level: 'high' },
         origin: 'delegation',
         delegationId: settled.delegationId,
       })
@@ -757,6 +759,32 @@ describe('DelegationService', () => {
           .pipe(Effect.flip),
       )
       expect(refused.code).toBe('invalid-request')
+    } finally {
+      await built.runtime.dispose()
+    }
+  })
+
+  it("runs a delegate without a target on the parent's model and effort, and one with a target on its own", async () => {
+    const built = buildHarness()
+    try {
+      const { store, service } = await openParent(built, false, {
+        modeId: 'high',
+        configValues: { thought_level: 'high' },
+      })
+      const summary = await built.runtime.runPromise(service.start(parentCaller, request({ clientRequestId: 'same' })))
+      expect(built.starts[0]).toMatchObject({
+        modelId: 'gpt-5',
+        modeId: 'high',
+        configValues: { thought_level: 'high' },
+      })
+      const record = await built.runtime.runPromise(store.getDelegation(summary.delegationId))
+      expect(record).toMatchObject({ modelId: 'gpt-5', modeId: 'high' })
+
+      await built.runtime.runPromise(
+        service.start(parentCaller, request({ clientRequestId: 'other', target: { connectionId: 'acp-1' } })),
+      )
+      expect(built.starts[1]).toMatchObject({ modelId: null, modeId: null })
+      expect(built.starts[1]?.configValues).toBeUndefined()
     } finally {
       await built.runtime.dispose()
     }

@@ -1,3 +1,4 @@
+import { refusesEffort } from '@watchtower/shared/agent-efforts'
 import { taskTitleFromPrompt } from '@watchtower/shared/lib/task-title'
 import {
   DELEGATION_MAX_DEPTH,
@@ -385,13 +386,8 @@ export class DelegationService extends Context.Service<
               code: 'connection-unavailable',
               message: 'That connection is not available.',
             })
-          // An unlisted model is passed through without checking its effort.
           const listedModel = choice.models?.find(model => model.id === request.target?.modelId)
-          if (
-            listedModel &&
-            request.target?.modeId !== undefined &&
-            !(listedModel.modes ?? []).some(mode => mode.id === request.target?.modeId)
-          )
+          if (request.target?.modeId !== undefined && refusesEffort(listedModel, request.target.modeId))
             return yield* new DelegationError({
               code: 'invalid-request',
               message: 'That model does not offer the requested effort.',
@@ -467,7 +463,7 @@ export class DelegationService extends Context.Service<
             driverId: choice.driverId,
             connectionId: choice.id,
             modelId: request.target ? (request.target.modelId ?? null) : (parentContext.modelId ?? null),
-            modeId: request.target?.modeId ?? null,
+            modeId: request.target ? (request.target.modeId ?? null) : (parentContext.modeId ?? null),
             accessMode: narrowing.mode,
             accessModeRequested: request.accessMode ?? null,
             accessModeSteppedDownFrom: narrowing.steppedDownFrom,
@@ -524,6 +520,7 @@ export class DelegationService extends Context.Service<
               attachments: [],
               modelId: record.modelId,
               modeId: record.modeId,
+              configValues: request.target ? undefined : parentContext.configValues,
               accessMode: narrowing.mode,
               nativeSessionId: null,
               retryOfRunId: null,
@@ -786,8 +783,9 @@ export class DelegationService extends Context.Service<
                 connectionId,
                 prompt: request.message,
                 attachments: [],
-                modelId: record.modelId,
-                modeId: record.modeId,
+                modelId: context ? (context.modelId ?? null) : record.modelId,
+                modeId: context ? (context.modeId ?? null) : record.modeId,
+                configValues: context?.configValues,
                 accessMode: narrowing.mode,
                 nativeSessionId: session?.nativeSessionId ?? null,
                 retryOfRunId: null,

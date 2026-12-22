@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 import { dismissOnboarding, launchApp } from './app'
+import { openSideChatFromPanel } from './side-chat-fixture'
 
 test('scratch chat keeps native model, effort, mode, and permission choices exact', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'watchtower-model-options-'))
@@ -168,6 +169,28 @@ test('scratch chat keeps native model, effort, mode, and permission choices exac
         }),
       ]),
     )
+    // Without a saved pick, as in a chat another agent started, the composer shows what the chat last ran with.
+    const main = window.getByRole('region', { name: 'Main conversation', exact: true })
+    const mainTrigger = main
+      .getByRole('region', { name: 'Conversation composer', exact: true })
+      .getByRole('button', { name: 'Agent and model', exact: true })
+    await expect(mainTrigger).toHaveText('Fixture modelHigh')
+    await window.evaluate(() => {
+      localStorage.removeItem('watchtower.workspace.composer-preferences.v1')
+      localStorage.removeItem('watchtower.workspace.agent-preferences.v1')
+    })
+    await window.reload()
+    await expect(mainTrigger).toHaveText('Fixture modelHigh')
+
+    // A side chat and a fork start with the model and effort their source shows.
+    const { side } = await openSideChatFromPanel(window)
+    await expect(side.getByRole('button', { name: 'Agent and model', exact: true })).toHaveText('Fixture modelHigh')
+    const turn = main.getByRole('article', { name: 'Assistant turn', exact: true }).first()
+    await turn.hover()
+    await turn.getByRole('button', { name: 'Fork from this response', exact: true }).click()
+    await expect(window.locator('header[aria-label="Chat header"]')).toContainText('(fork)')
+    await expect(mainTrigger).toHaveText('Fixture modelHigh')
+
     expect(launched.pageErrors).toEqual([])
     await launched.close()
     launched = undefined

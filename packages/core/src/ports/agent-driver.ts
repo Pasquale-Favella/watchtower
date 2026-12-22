@@ -272,6 +272,8 @@ export interface NativeSessionSnapshot {
 export interface AgentDriverSession {
   readonly identity: AgentSessionIdentity
   readonly capabilities: AgentCapabilities
+  /** The requested config values the agent took; absent when the driver cannot tell. */
+  readonly appliedConfigValues?: Readonly<Record<string, string>> | undefined
   /** Absent means unconfirmed. */
   readonly accessReport?: AgentAccessReport | undefined
   /** Each active Run stream has one consumer. */

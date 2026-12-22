@@ -1,5 +1,6 @@
 import { transitionAgentRun } from '@watchtower/core/domain/execution/lifecycle'
 import {
+  agentConfigValuesSchema,
   agentDriverEventSchema,
   type AgentRun,
   agentRunSchema,
@@ -19,6 +20,13 @@ import * as SqlSchema from 'effect/sql/SqlSchema'
 import { decodeInput, decodeJson, encode, safeError } from './store-support.js'
 
 export const decodeRun = decodeJson(agentRunSchema)
+
+const decodeConfigValues = decodeJson(agentConfigValuesSchema)
+
+export const storedConfigValues = Effect.fnUntraced(function* (json: string | null) {
+  const configValues = json === null ? {} : yield* decodeConfigValues(json)
+  return Object.keys(configValues).length > 0 ? { configValues } : {}
+})
 
 export const decodeWorkerEpoch = decodeInput(workerEpochSchema, 'Worker epoch must be a positive integer')
 

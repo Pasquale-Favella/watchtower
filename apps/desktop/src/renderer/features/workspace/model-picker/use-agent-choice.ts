@@ -16,9 +16,10 @@ import { resolveAgentChoice } from './selection.js'
 export interface AgentChoiceInput {
   readonly connections: readonly WorkspaceConnection[]
   readonly connectionId: string
-  /** A blank pair means no choice was made. */
   readonly modelId: string
   readonly modeId: string
+  readonly choiceMade?: boolean | undefined
+  readonly ranModelId?: string | undefined
   /** Wins while it describes the selected connection, since it can carry session facts. */
   readonly inspection?: WorkspaceConnectionInspection | null | undefined
   /** Used when the agent's catalog is session-scoped. */
@@ -47,6 +48,8 @@ export function useAgentChoice(input: AgentChoiceInput) {
   const models = knownModels(view)
   const resolved = resolveAgentChoice({
     conversation: { modelId: input.modelId, modeId: input.modeId },
+    choiceMade: input.choiceMade,
+    ranModelId: input.ranModelId,
     remembered: remembered.choiceFor(connectionId),
     models,
     connectionEffort: connectionEffort(inspection),

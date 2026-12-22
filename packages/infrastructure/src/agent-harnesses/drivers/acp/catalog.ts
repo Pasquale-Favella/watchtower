@@ -95,9 +95,23 @@ export function connectionCapabilities(loadSessionSupported: boolean, images = f
 /** Copilot's default persona uses "", which cannot be a catalog choice. */
 const isRepresentableChoice = (value: string): boolean => value.trim().length > 0
 
-function configCatalog(options: ReadonlyArray<SessionConfigOption>, category: string) {
+/** Some agents omit the optional `category`; the id is then the only sign that an option holds the effort. */
+const EFFORT_OPTION_ID = /(?:^|[-_ ])(?:effort|thought[-_ ]?level|reasoning)(?:$|[-_ ])/i
+
+export const isEffortOption = (option: Pick<SessionConfigOption, 'id' | 'category'>): boolean =>
+  option.category ? option.category === 'thought_level' : EFFORT_OPTION_ID.test(option.id)
+
+const isModelOption = (option: SessionConfigOption): boolean => option.category === 'model'
+const isModeOption = (option: SessionConfigOption): boolean => option.category === 'mode'
+
+export const selectsMode = (option: SessionConfigOption): boolean => isModeOption(option) || isEffortOption(option)
+
+export const modelOptionOf = (options: ReadonlyArray<SessionConfigOption>): SessionConfigOption | undefined =>
+  options.find(isModelOption)
+
+function configCatalog(options: ReadonlyArray<SessionConfigOption>, matches: (option: SessionConfigOption) => boolean) {
   const choices = options
-    .filter(option => option.category === category)
+    .filter(matches)
     .flatMap(option => optionValues(option).flatMap(item => (isRepresentableChoice(item.value) ? [item] : [])))
   // One row per value: agents may list an alias such as Copilot's repeated "auto".
   const seen = new Set<string>()
@@ -118,6 +132,7 @@ function configOptionCatalog(options: ReadonlyArray<SessionConfigOption>) {
     .slice(0, MAX_CATALOG_CHOICES)
     .flatMap(option => {
       if (!isRepresentableChoice(option.id)) return []
+      const category = isEffortOption(option) ? 'thought_level' : option.category
       const seen = new Set<string>()
       const choices = optionValues(option)
         .flatMap(item => {
@@ -140,7 +155,7 @@ function configOptionCatalog(options: ReadonlyArray<SessionConfigOption>) {
           id: option.id,
           label: option.name,
           ...(option.description ? { description: option.description } : {}),
-          ...(option.category ? { category: option.category } : {}),
+          ...(category ? { category } : {}),
           currentValue: option.currentValue,
           options: choices,
         },
@@ -254,29 +269,31 @@ export function sessionCapabilities(
   response: SessionCatalog,
 ): Pick<AgentCapabilities, 'models' | 'modes' | 'configOptions'> {
   const configOptions = response.configOptions ?? []
-  const effort = configCatalog(configOptions, 'thought_level').filter(choice => choice.id !== 'default')
-  const executableEfforts = new Map(effort.map(choice => [choice.id, choice.label]))
+  const effort = declaredEfforts(configOptions)
+  const effortLabels = new Map(effort.map(choice => [choice.id, choice.label]))
+  const modelOption = modelOptionOf(configOptions)
+  const currentModelId = modelOption?.currentValue ?? response.models?.currentModelId
   const seenModels = new Set<string>()
   const modelState = response.models?.availableModels.flatMap(model => {
     if (!isRepresentableChoice(model.modelId) || seenModels.has(model.modelId)) return []
     seenModels.add(model.modelId)
     const advertisedEfforts = modelEfforts(model._meta)
-    const modes = advertisedEfforts?.flatMap(choice => {
-      const label = executableEfforts.get(choice.id)
-      return label ? [{ id: choice.id, label }] : []
-    })
+    // Without an effort option there is no way to set an advertised level.
+    const modes = effort.length > 0 ? advertisedEfforts : []
     return [
       {
         id: model.modelId,
         label: model.name,
         ...(model.description ? { description: model.description.slice(0, 256) } : {}),
-        ...(advertisedEfforts !== undefined ? { modes: modes ?? [] } : {}),
+        ...(advertisedEfforts !== undefined
+          ? { modes: (modes ?? []).map(({ id, label }) => ({ id, label: effortLabels.get(id) ?? label })) }
+          : {}),
       },
     ]
   })
-  const configuredModels = configCatalog(configOptions, 'model')
+  const configuredModels = configCatalog(configOptions, isModelOption)
   const modelMetadata = new Map((modelState ?? []).map(model => [model.id, model]))
-  const models =
+  const listedModels =
     configuredModels.length > 0
       ? configuredModels.map(model => {
           const advertised = modelMetadata.get(model.id)
@@ -287,15 +304,17 @@ export function sessionCapabilities(
           }
         })
       : (modelState ?? [])
-  // OpenCode reports reasoning effort as a thought level and lists its own "default" level, which the picker's blank
-  // choice already covers. Agents without efforts keep their session modes.
-  const configModes = configCatalog(configOptions, 'mode')
+  // The effort option describes the session's current model only; without one, that model has no effort.
+  const models = listedModels.map(model =>
+    model.id === currentModelId && (effort.length > 0 || modelOption) ? { ...model, modes: effort } : model,
+  )
+  const configModes = configCatalog(configOptions, isModeOption)
   let modes = response.modes?.availableModes.map(mode => ({ id: mode.id, label: mode.name })) ?? []
   if (configModes.length > 0) modes = configModes
   if (effort.length > 0) modes = effort
   const configurableOptions = configOptionCatalog(configOptions)
   const nativeModes = response.modes?.availableModes ?? []
-  if (nativeModes.length > 0 && !configOptions.some(option => option.category === 'mode')) {
+  if (nativeModes.length > 0 && !configOptions.some(isModeOption)) {
     configurableOptions.push({
       id: 'acp-session-mode',
       label: 'Mode',
@@ -324,8 +343,30 @@ export type DeclaredEffort = Readonly<{ id: string; label: string }>
 
 export const declaredEfforts = (
   configOptions: ReadonlyArray<SessionConfigOption> | null | undefined,
-): DeclaredEffort[] => configCatalog(configOptions ?? [], 'thought_level').filter(choice => choice.id !== 'default')
+): DeclaredEffort[] => configCatalog(configOptions ?? [], isEffortOption)
 
-export const SELECTABLE_MODE_CATEGORIES: ReadonlyArray<string> = ['mode', 'thought_level']
+type ModelCatalog = Pick<AgentCapabilities, 'models' | 'modes' | 'configOptions'>
 
-export const MODEL_EFFORT_CONFIG_ID = /(?:^|[-_ ])(?:effort|thought[-_ ]?level|reasoning)(?:$|[-_ ])/i
+/**
+ * `answers` holds the config options the agent returned for each model it was asked about; a model without an answer
+ * keeps what the session said. When only other models have an effort, its option is listed without levels.
+ */
+export function withModelEfforts(
+  catalog: ModelCatalog,
+  answers: ReadonlyMap<string, ReadonlyArray<SessionConfigOption>>,
+): ModelCatalog {
+  const configOptions = catalog.configOptions ?? []
+  const effortOption = configOptions.some(option => option.category === 'thought_level')
+    ? undefined
+    : [...answers.values()].flatMap(configOptionCatalog).find(option => option.category === 'thought_level')
+  return {
+    ...catalog,
+    models: catalog.models.map(model => {
+      const answer = answers.get(model.id)
+      return answer ? { ...model, modes: declaredEfforts(answer) } : model
+    }),
+    configOptions: effortOption
+      ? [...configOptions, { ...effortOption, currentValue: '', options: [] }]
+      : configOptions,
+  }
+}

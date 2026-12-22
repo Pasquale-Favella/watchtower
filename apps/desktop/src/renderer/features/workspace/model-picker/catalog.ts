@@ -1,7 +1,12 @@
+import { effortLevelsOf } from '@watchtower/shared/agent-efforts'
 import type { CoachHarnessRow } from '@watchtower/shared/schemas/agents'
+import type { AgentConfigOption } from '@watchtower/shared/schemas/execution'
 import type { WorkspaceConnectionInspection } from '@watchtower/shared/schemas/workspace-connections'
 
 import { type Remote, remoteData } from '@/renderer/platform/lib/remote.js'
+
+export const isEffortConfigOption = (option: AgentConfigOption): boolean => option.category === 'thought_level'
+export const isModeConfigOption = (option: AgentConfigOption): boolean => option.category === 'mode'
 
 export interface EffortChoice {
   readonly id: string
@@ -14,7 +19,7 @@ export interface ModelChoice {
   readonly label: string
   /** Shown under the model name. */
   readonly description?: string | undefined
-  /** Absent when the agent declares none for this model. */
+  /** The model's effort levels: empty when it has none, absent when the agent did not say. */
   readonly modes?: readonly EffortChoice[] | undefined
   /** Added by the user in Settings > Providers. Carries no capabilities of its own. */
   readonly isCustom?: boolean | undefined
@@ -91,26 +96,20 @@ export function connectionEffort(inspection: WorkspaceConnectionInspection | nul
   return modes.state === 'session-scoped' && modes.items.length > 0 ? modes.items : null
 }
 
-/**
- * Without a picked model, the connection-level choices. Null when unknown; a known model with no declared choices
- * offers none.
- */
+/** Without a picked model, the connection-level choices. Null when unknown. */
 export function effortFor(input: {
   readonly models: readonly ModelChoice[] | null
   readonly connectionEffort: readonly EffortChoice[] | null
   readonly modelId: string
 }): readonly EffortChoice[] | null {
   if (!input.modelId) return input.connectionEffort
-  const model = input.models?.find(candidate => candidate.id === input.modelId)
-  if (!model) return null
-  return model.modes ?? input.connectionEffort ?? []
+  return effortLevelsOf(input.models?.find(candidate => candidate.id === input.modelId))
 }
 
-const REASONING_LEVELS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'thinking'])
-
-/** "Effort" for reasoning levels (Claude, Codex, OpenCode); "Mode" for agent-defined session modes. */
-export function effortTitleFor(options: readonly EffortChoice[] | null): 'Effort' | 'Mode' {
-  return !options?.length || options.every(option => REASONING_LEVELS.has(option.id.toLowerCase())) ? 'Effort' : 'Mode'
+/** An agent without an effort of its own reports its session modes as the connection-level choices. */
+export function effortTitleFor(modelId: string, options: readonly AgentConfigOption[]): 'Effort' | 'Mode' {
+  const sessionModes = options.some(isModeConfigOption) && !options.some(isEffortConfigOption)
+  return !modelId && sessionModes ? 'Mode' : 'Effort'
 }
 
 /** Detection alone reports the agent as ready. An unverified sign-in or a failed refresh needs attention. */

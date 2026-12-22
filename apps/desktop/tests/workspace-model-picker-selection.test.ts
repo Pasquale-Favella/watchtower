@@ -23,7 +23,7 @@ const models: readonly ModelChoice[] = [
       { id: 'high', label: 'High' },
     ],
   },
-  { id: 'plain', label: 'Plain' },
+  { id: 'plain', label: 'Plain', modes: [] },
 ]
 
 it('uses the catalog label for a selected model and falls back to its ID', () => {
@@ -101,6 +101,31 @@ describe('resolveAgentChoice precedence', () => {
       connectionEffort: [{ id: 'high', label: 'High' }],
     })
     expect(resolved).toEqual({ choice: { modelId: '', modeId: 'high' }, source: 'conversation' })
+  })
+})
+
+describe('resolveAgentChoice for a Conversation that made its choice', () => {
+  it('keeps an agent default the Conversation runs on over the remembered choice', () => {
+    const resolved = resolveAgentChoice({
+      conversation: blank,
+      choiceMade: true,
+      remembered: { modelId: 'fast', modeId: 'high' },
+      models,
+      connectionEffort: null,
+    })
+    expect(resolved).toEqual({ choice: blank, source: 'conversation' })
+  })
+
+  it('keeps a model the Conversation ran with even when the catalog does not list it', () => {
+    const input = {
+      conversation: { modelId: 'fast-2026-11', modeId: 'high' },
+      choiceMade: true,
+      remembered: undefined,
+      models,
+      connectionEffort: null,
+    }
+    expect(resolveAgentChoice({ ...input, ranModelId: 'fast-2026-11' }).choice).toEqual(input.conversation)
+    expect(resolveAgentChoice(input).choice).toEqual(blank)
   })
 })
 
@@ -196,6 +221,8 @@ describe('effortFor', () => {
   it('is unknown for an unknown model or an unknown catalog', () => {
     expect(effortFor({ models, connectionEffort: null, modelId: 'retired' })).toBeNull()
     expect(effortFor({ models: null, connectionEffort: null, modelId: 'fast' })).toBeNull()
+    const connectionEffort = [{ id: 'max', label: 'Max' }]
+    expect(effortFor({ models: [{ id: 'silent', label: 'Silent' }], connectionEffort, modelId: 'silent' })).toBeNull()
   })
 })
 
