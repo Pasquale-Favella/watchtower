@@ -398,7 +398,7 @@ async function checkWorkspace(app, window, profile, repository) {
     const fs = process.getBuiltinModule('fs')
     const path = process.getBuiltinModule('path')
     const archive = electronApp.getAppPath()
-    return { archive, workerExists: fs.statSync(path.join(archive, 'out', 'main', 'workspace-worker.js')).isFile() }
+    return { archive, workerExists: fs.statSync(path.join(archive, 'out', 'server', 'workspace-worker.js')).isFile() }
   })
   assert.equal(path.basename(packagedLayout.archive), 'app.asar')
   assert.equal(packagedLayout.workerExists, true)
