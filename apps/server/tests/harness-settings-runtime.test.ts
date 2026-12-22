@@ -152,6 +152,9 @@ describe('main-owned Harness Settings at runtime', () => {
             })
             const instance = yield* snapshot.get('localAgent')
             if (!instance) throw new Error('ACP instance was missing')
+            expect(yield* snapshot.list()).toContainEqual(
+              expect.objectContaining({ instanceId: 'localAgent', binaryPath: process.execPath }),
+            )
             const spawn = createHarnessSpawn(instance.info, process.cwd())
             expect(spawn.env.PATH).toBeUndefined()
             expect(spawn.env.TEST_PROFILE).toBe('private-profile')
