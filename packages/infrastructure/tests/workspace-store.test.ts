@@ -237,6 +237,7 @@ describe('WorkspaceStore', () => {
         attachments,
         configValues,
       })
+      expect((await run(store.readTaskSnapshot(task.id, 10))).runContexts?.[0]).toMatchObject({ configValues })
       const page = await run(store.readConversationPage(conversation.id, 0, 20))
       expect(page.items.find(item => item.userMessage)?.userMessage).toMatchObject({ attachments })
       await run(
@@ -258,6 +259,7 @@ describe('WorkspaceStore', () => {
           configValues,
         }),
       )
+      expect((await run(store.listQueuedFollowUpHeads())).items[0]?.context).toMatchObject({ configValues })
       const promoted = await run(
         store.promoteNextFollowUp(conversation.id, {
           ...command,

@@ -101,10 +101,10 @@ export function useNewChatDraft(ephemeral = false) {
         connectionId,
         modelId,
         modeId,
-        ...(ephemeral && configValues ? { configValues } : {}),
+        ...(configValues ? { configValues } : {}),
         ...(accessMode ? { accessMode } : {}),
       }),
-    [ephemeral, saveComposerPreference],
+    [saveComposerPreference],
   )
   return {
     draft: text,

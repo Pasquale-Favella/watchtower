@@ -203,6 +203,8 @@ function WorkspaceComposerContent({
     connectionId,
     modelId: target.chosenModelId,
     modeId: target.chosenModeId,
+    choiceMade: target.choiceMade,
+    ranModelId: target.ranModelId,
     inspection: inspected,
   })
   const controls = composerControls({
@@ -421,6 +423,7 @@ function WorkspaceComposerContent({
       scope,
       target,
       controls,
+      agentChoice,
       commandId: commandIdFor(`promote:${item.commandId}`),
     })
     if (!command) return
@@ -607,6 +610,9 @@ function WorkspaceComposerContent({
               connectionId={connectionId}
               modelId={target.chosenModelId}
               modeId={target.chosenModeId}
+              choiceMade={target.choiceMade}
+              ranModelId={target.ranModelId}
+              reportedModelId={target.reportedModelId}
               configValues={controls.configValues}
               disabled={controls.agentPickerDisabled}
               inspection={inspected}

@@ -39,6 +39,7 @@ export const begin = (runId: typeof firstRun, prompt: string, second: number): B
   connectionId: 'connection-codex',
   modelId: 'gpt-fork',
   modeId: 'plan',
+  configValues: { thought_level: 'high' },
   accessMode: 'auto',
   prompt,
 })

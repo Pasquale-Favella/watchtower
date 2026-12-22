@@ -14,7 +14,7 @@ import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import type { Delegations } from './delegations.js'
 import type { Dispatch } from './dispatch.js'
-import { decodeWorkerEpoch } from './execution-records.js'
+import { decodeWorkerEpoch, storedConfigValues } from './execution-records.js'
 import { type FollowUpRows, queuedFollowUpRow } from './follow-up-rows.js'
 import { decodeReadOptions, readPage } from './read-paging.js'
 import { matchesReceipt, receiptFingerprint, type Receipts, validateCommandBytes } from './receipts.js'
@@ -35,6 +35,9 @@ const followUpHeadRow = Schema.Struct({
   checkoutId: Schema.NullOr(Schema.String),
   driverId: Schema.NullOr(Schema.String),
   connectionId: Schema.NullOr(Schema.String),
+  modelId: Schema.NullOr(Schema.String),
+  modeId: Schema.NullOr(Schema.String),
+  configValues: Schema.NullOr(Schema.String),
   generation: Schema.NullOr(Schema.Number),
   runStatus: Schema.NullOr(Schema.String),
   nativeSessionId: Schema.NullOr(Schema.String),
@@ -105,7 +108,8 @@ export function makeFollowUps(
     execute: ({ afterPosition, limit }) => sql`
       SELECT head.position, head.payload, head.held,
         task.project_id AS "projectId", intent.checkout_id AS "checkoutId", intent.driver_id AS "driverId",
-        intent.connection_id AS "connectionId", run.generation, run.status AS "runStatus",
+        intent.connection_id AS "connectionId", intent.model_id AS "modelId", intent.mode_id AS "modeId",
+        intent.config_values AS "configValues", run.generation, run.status AS "runStatus",
         session.native_session_id AS "nativeSessionId", session.status AS "sessionStatus"
       FROM workspace_follow_up_queue head
       JOIN workspace_conversation conversation ON conversation.id = head.conversation_id
@@ -213,6 +217,9 @@ export function makeFollowUps(
                       checkoutId: String(row.checkoutId),
                       driverId: String(row.driverId),
                       connectionId: String(row.connectionId),
+                      modelId: row.modelId,
+                      modeId: row.modeId,
+                      ...(yield* storedConfigValues(row.configValues)),
                       generation: Number(row.generation),
                       nativeSessionId: row.nativeSessionId,
                       sessionStatus: row.sessionStatus,

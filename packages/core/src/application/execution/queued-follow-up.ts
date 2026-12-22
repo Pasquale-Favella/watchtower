@@ -21,8 +21,8 @@ export const queuedHeadDisposition = (runStatus: string | null | undefined): Que
   !runStatus ? 'awaitFirstRun' : isActiveQueueRun(runStatus) ? 'wait' : runStatus === 'completed' ? 'promote' : 'hold'
 
 /**
- * Null when the head must be held. It resumes the native session only on the same checkout, driver
- * and connection.
+ * Null when the head must be held. It resumes the native session only on the same checkout, driver and connection. A
+ * chat message or a delegation wake names no agent choice, so it keeps the one the Conversation last ran with.
  */
 export const commandForQueuedHead = (head: QueuedFollowUpHead): BeginRunCommand | null => {
   const context = head.context
@@ -41,6 +41,13 @@ export const commandForQueuedHead = (head: QueuedFollowUpHead): BeginRunCommand 
       head.nativeSessionId === context.nativeSessionId)
       ? context.nativeSessionId
       : null
+  const inheritsChoice =
+    head.modelId === undefined &&
+    head.modeId === undefined &&
+    head.configValues === undefined &&
+    driverId === context.driverId &&
+    connectionId === context.connectionId
+  const { modelId, modeId, configValues } = inheritsChoice ? context : head
   return {
     commandId: `promote:${head.commandId}`,
     issuedAt: head.issuedAt,
@@ -54,9 +61,9 @@ export const commandForQueuedHead = (head: QueuedFollowUpHead): BeginRunCommand 
     connectionId,
     prompt: head.prompt,
     attachments: head.attachments ?? [],
-    modelId: head.modelId,
-    modeId: head.modeId,
-    configValues: head.configValues,
+    modelId,
+    modeId,
+    configValues,
     accessMode: head.accessMode ?? DEFAULT_AGENT_ACCESS_MODE,
     nativeSessionId,
     retryOfRunId: null,

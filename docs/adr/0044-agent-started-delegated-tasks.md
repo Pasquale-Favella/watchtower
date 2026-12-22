@@ -41,3 +41,5 @@ An Agent Run needs to hand work to another agent, possibly on a different Harnes
 - Use only native subagents: cannot cross harnesses.
 
 Amendment (ADR 0054): a Delegated Task now receives `chat_send`, `chat_wait` and `chat_read`, limited to its parent chat, to report or ask while it works; `delegation_send` queues for a delegate that cannot steer, and the next child Run carries the message.
+
+Amendment: a child started without a target runs on its parent Run's connection, model and effort, including the config values where some agents keep the effort; a target replaces all of them. A wake or a chat message names no agent choice, so the Run it starts keeps the connection, model and effort of the Conversation's newest Run, which is also what the Conversation's composer shows until the user picks another.

@@ -53,7 +53,7 @@ export const delegationToolStartInputSchema = Schema.Struct({
   ),
   target: Schema.optionalKey(
     Schema.Union([delegationToolTargetSchema, Schema.fromJsonString(delegationToolTargetSchema)]).annotate({
-      description: 'Where the task runs. Omit to use this run connection and model.',
+      description: 'Where the task runs. Omit to use this run connection, model and effort.',
     }),
   ),
   role: Schema.optionalKey(delegationRoleSchema.annotate({ description: 'Frames the task. Default general.' })),

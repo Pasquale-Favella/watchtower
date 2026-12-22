@@ -14,6 +14,7 @@ import {
   composerActionHintRows,
   connectionHandoffTarget,
   conversationAgentChoice,
+  sideChatAgentPreference,
   currentConversationRuns,
   isRunActive,
   latestConversationCheckoutId,
@@ -313,20 +314,33 @@ describe('conversation agent choice', () => {
     expect(conversationAgentChoice({ runs: [first], contexts, conversationId, connectionId: 'codex' })).toEqual({
       modelId: 'gpt-5.5',
       modeId: 'high',
+      configValues: {},
+      launched: true,
     })
-    expect(conversationAgentChoice({ runs: [first, second], contexts, conversationId, connectionId: 'codex' })).toEqual(
-      { modelId: 'gpt-5.5-mini', modeId: '' },
-    )
+    expect(
+      conversationAgentChoice({ runs: [first, second], contexts, conversationId, connectionId: 'codex' }),
+    ).toMatchObject({ modelId: 'gpt-5.5-mini', modeId: '' })
   })
 
   it('offers nothing for another connection or a chat that never ran', () => {
-    expect(conversationAgentChoice({ runs: [first], contexts, conversationId, connectionId: 'claude' })).toEqual({
-      modelId: '',
-      modeId: '',
+    expect(conversationAgentChoice({ runs: [first], contexts, conversationId, connectionId: 'claude' })).toBeNull()
+    expect(conversationAgentChoice({ runs: [], contexts: [], conversationId, connectionId: 'codex' })).toBeNull()
+  })
+
+  it('gives a side chat the agent its parent chat shows, whether picked or taken from its newest Run', () => {
+    const parent = { runs: [first], contexts, conversationId }
+    expect(sideChatAgentPreference({ ...parent, preferences: null })).toEqual({
+      connectionId: 'codex',
+      modelId: 'gpt-5.5',
+      modeId: 'high',
+      configValues: {},
     })
-    expect(conversationAgentChoice({ runs: [], contexts: [], conversationId, connectionId: 'codex' })).toEqual({
-      modelId: '',
-      modeId: '',
+    const picked = { connectionId: 'codex', modelId: 'gpt-5.5-mini', modeId: 'low', updatedAt: 1 }
+    expect(sideChatAgentPreference({ ...parent, preferences: picked })).toMatchObject({
+      connectionId: 'codex',
+      modelId: 'gpt-5.5-mini',
+      modeId: 'low',
     })
+    expect(sideChatAgentPreference({ runs: [], contexts: [], conversationId, preferences: null })).toEqual({})
   })
 })

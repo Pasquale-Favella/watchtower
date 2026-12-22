@@ -659,6 +659,7 @@ export class ChatMessageService extends Context.Service<
               attachments: [],
               modelId: context.modelId ?? null,
               modeId: context.modeId ?? null,
+              configValues: context.configValues,
               accessMode: input.accessMode,
               nativeSessionId: null,
               retryOfRunId: null,
@@ -1163,6 +1164,7 @@ export class ChatMessageService extends Context.Service<
               driverId: context.driverId,
               modelId: context.modelId ?? null,
               modeId: context.modeId ?? null,
+              configValues: context.configValues,
             },
             requested: { connection: request.connection, model: request.model, effort: request.effort },
           })
@@ -1244,6 +1246,7 @@ export class ChatMessageService extends Context.Service<
               attachments: [],
               modelId: runChoice.modelId,
               modeId: runChoice.modeId,
+              configValues: runChoice.configValues,
               accessMode: narrowing.mode,
               nativeSessionId: null,
               retryOfRunId: null,

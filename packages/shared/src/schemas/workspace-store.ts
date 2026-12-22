@@ -519,6 +519,9 @@ export const queuedFollowUpHeadSchema = Schema.Struct({
       checkoutId: workspaceCheckoutIdSchema,
       driverId: text,
       connectionId: text,
+      modelId: Schema.optional(Schema.NullOr(Schema.String)),
+      modeId: Schema.optional(Schema.NullOr(Schema.String)),
+      configValues: Schema.optional(agentConfigValuesSchema),
       generation: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
       nativeSessionId: Schema.NullOr(text),
       sessionStatus: Schema.NullOr(agentSessionSchema.fields.status),
@@ -913,6 +916,7 @@ export const workspaceRunContextSchema = Schema.Struct({
   connectionId: text,
   modelId: Schema.optional(Schema.NullOr(Schema.String)),
   modeId: Schema.optional(Schema.NullOr(Schema.String)),
+  configValues: Schema.optional(agentConfigValuesSchema),
   workspacePath: Schema.optional(text),
   accessMode: Schema.optional(agentAccessModeSchema),
 })

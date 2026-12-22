@@ -7,6 +7,8 @@ import type { WorkspaceNativeAgentSession, WorkspaceRunContext } from '@watchtow
 
 import { displayShortcutText } from '@/renderer/platform/shortcuts.js'
 
+import type { WorkspaceComposerPreference } from '../drafts/draft-machine.js'
+
 export function pausedFollowUpHead<T extends { readonly held?: boolean | undefined }>(
   items: readonly T[],
 ): T | undefined {
@@ -157,35 +159,78 @@ export function latestConversationCheckoutId(
   contexts: readonly WorkspaceRunContext[],
   conversationId: ConversationId | null | undefined,
 ): WorkspaceCheckoutId | undefined {
-  if (!conversationId) return undefined
-  const checkoutByRun = new Map(
+  return conversationId ? latestConversationRun(runs, contexts, conversationId)?.context.checkoutId : undefined
+}
+
+export function latestConversationRun(
+  runs: readonly AgentRun[],
+  contexts: readonly WorkspaceRunContext[],
+  conversationId: ConversationId,
+): { readonly run: AgentRun; readonly context: WorkspaceRunContext } | null {
+  const contextByRun = new Map(
     contexts.filter(context => context.conversationId === conversationId).map(context => [context.runId, context]),
   )
-  const latest = runs
-    .filter(run => checkoutByRun.has(run.id))
+  const run = runs
+    .filter(candidate => contextByRun.has(candidate.id))
     .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt) || right.id.localeCompare(left.id))[0]
-  return latest ? checkoutByRun.get(latest.id)?.checkoutId : undefined
+  const context = run && contextByRun.get(run.id)
+  return context ? { run, context } : null
+}
+
+export interface ConversationAgentChoice {
+  readonly modelId: string
+  readonly modeId: string
+  readonly configValues: Readonly<Record<string, string>>
 }
 
 /**
- * A Delegated Task's chat saves no picker choice, so its last Run shows the model the parent agent chose. It does not
- * carry over to another connection.
+ * The choice of the newest Run, or null when that Run used another connection. A chat an agent started saves no picker
+ * choice, so this is how its composer shows what that agent chose.
  */
 export function conversationAgentChoice(input: {
   readonly runs: readonly AgentRun[]
   readonly contexts: readonly WorkspaceRunContext[]
   readonly conversationId: ConversationId
   readonly connectionId: string
-}): { readonly modelId: string; readonly modeId: string } {
-  const contextByRun = new Map(
-    input.contexts.filter(context => context.conversationId === input.conversationId).map(c => [c.runId, c]),
-  )
-  const latest = input.runs
-    .filter(run => contextByRun.has(run.id))
-    .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt) || right.id.localeCompare(left.id))[0]
-  const context = latest ? contextByRun.get(latest.id) : undefined
-  if (context?.connectionId !== input.connectionId) return { modelId: '', modeId: '' }
-  return { modelId: context.modelId ?? '', modeId: context.modeId ?? '' }
+}): (ConversationAgentChoice & { readonly launched: boolean }) | null {
+  const latest = latestConversationRun(input.runs, input.contexts, input.conversationId)
+  if (latest?.context.connectionId !== input.connectionId) return null
+  const { modelId, modeId, configValues } = latest.context
+  return {
+    modelId: modelId ?? '',
+    modeId: modeId ?? '',
+    configValues: configValues ?? {},
+    launched: latest.run.status !== 'failed',
+  }
+}
+
+/** A picked model comes with its own effort; until one is picked, a chat keeps what it last ran with. */
+export function pickedOrLastChoice(
+  picked: { readonly [Key in keyof ConversationAgentChoice]?: ConversationAgentChoice[Key] | undefined },
+  last: ConversationAgentChoice | null,
+): ConversationAgentChoice {
+  const base = picked.modelId === undefined ? last : null
+  return {
+    modelId: picked.modelId ?? base?.modelId ?? '',
+    modeId: picked.modeId ?? base?.modeId ?? '',
+    configValues: picked.configValues ?? base?.configValues ?? {},
+  }
+}
+
+export function sideChatAgentPreference(input: {
+  readonly runs: readonly AgentRun[]
+  readonly contexts: readonly WorkspaceRunContext[]
+  readonly conversationId: ConversationId
+  readonly preferences: WorkspaceComposerPreference | null
+}): Partial<ConversationAgentChoice & { readonly connectionId: string }> {
+  const { preferences } = input
+  const connectionId =
+    preferences?.connectionId ||
+    latestConversationRun(input.runs, input.contexts, input.conversationId)?.context.connectionId
+  if (!connectionId) return {}
+  const last = conversationAgentChoice({ ...input, connectionId })
+  if (preferences?.modelId === undefined && !last) return { connectionId }
+  return { connectionId, ...pickedOrLastChoice(preferences ?? {}, last) }
 }
 
 /** Only the newest attempt counts: older uncertainty must not shadow a newer completed attempt. */

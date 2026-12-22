@@ -32,7 +32,7 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as SqlSchema from 'effect/sql/SqlSchema'
 
-import { decodeRun } from './execution-records.js'
+import { decodeRun, storedConfigValues } from './execution-records.js'
 import { type FollowUpRows, queuedFollowUpRow } from './follow-up-rows.js'
 import { appendEntityPageItem, boundedItems, decodeEntityPageOptions, summarize } from './read-paging.js'
 import {
@@ -134,6 +134,7 @@ const snapshotRunRow = Schema.Struct({
   connectionId: Schema.NullOr(Schema.String),
   modelId: Schema.NullOr(Schema.String),
   modeId: Schema.NullOr(Schema.String),
+  configValues: Schema.NullOr(Schema.String),
   accessMode: Schema.NullOr(Schema.String),
   workspacePath: Schema.NullOr(Schema.Union([Schema.String, Schema.Number])),
 })
@@ -478,7 +479,7 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
     execute: ({ taskId, runLimit }) => sql`
       SELECT r.payload, i.run_id AS "intentRunId", i.conversation_id AS "conversationId", i.checkout_id AS "checkoutId",
         i.driver_id AS "driverId", i.connection_id AS "connectionId", i.model_id AS "modelId", i.mode_id AS "modeId",
-        i.access_mode AS "accessMode", json_extract(c.payload, '$.path') AS "workspacePath"
+        i.config_values AS "configValues", i.access_mode AS "accessMode", json_extract(c.payload, '$.path') AS "workspacePath"
       FROM workspace_agent_run r
       LEFT JOIN workspace_dispatch_intent i ON i.run_id = r.id
       LEFT JOIN workspace_checkout c ON c.id = i.checkout_id
@@ -861,6 +862,7 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
                       connectionId: row.connectionId,
                       ...(row.modelId != null ? { modelId: row.modelId } : {}),
                       ...(row.modeId != null ? { modeId: row.modeId } : {}),
+                      ...(yield* storedConfigValues(row.configValues)),
                       ...(row.workspacePath != null ? { workspacePath: row.workspacePath } : {}),
                       ...(row.accessMode != null ? { accessMode: row.accessMode } : {}),
                     })

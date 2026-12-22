@@ -39,6 +39,7 @@ export function ModelPickerPanel({
   lockedConnectionId,
   rememberedFor,
   onCommit,
+  reportedModelId,
   configValues,
   onModeChange,
   onConfigValueChange,
@@ -57,6 +58,7 @@ export function ModelPickerPanel({
   readonly lockedConnectionId: string | undefined
   readonly rememberedFor: (connectionId: string) => AgentChoice | undefined
   readonly onCommit: (connectionId: string, modelId: string, modeId: string) => void
+  readonly reportedModelId: string | undefined
   readonly configValues: Readonly<Record<string, string>>
   readonly onModeChange: (connectionId: string, modeId: string) => void
   readonly onConfigValueChange: (connectionId: string, id: string, value: string) => void
@@ -238,6 +240,7 @@ export function ModelPickerPanel({
             inspection={previewInspection}
             modelId={previewChoice.modelId}
             modeId={previewChoice.modeId}
+            reportedModelId={previewIsActive ? reportedModelId : undefined}
             configValues={previewConfigValues}
             onModeChange={changeMode}
             onConfigValueChange={changeConfigValue}

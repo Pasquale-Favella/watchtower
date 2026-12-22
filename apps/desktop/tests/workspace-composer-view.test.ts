@@ -93,13 +93,14 @@ const run = (id: string, status: AgentRun['status'], extra: Partial<AgentRun> = 
   failure: null,
   ...extra,
 })
-const runContext = (runId: string, connectionId: string) =>
+const runContext = (runId: string, connectionId: string, choice: Partial<WorkspaceRunContext> = {}) =>
   fixture<WorkspaceRunContext>({
     runId: agentRunIdSchema.make(runId),
     conversationId,
     checkoutId: mainCheckoutId,
     connectionId,
     driverId: 'acp',
+    ...choice,
   })
 const snapshot = (runs: readonly AgentRun[], contexts: readonly WorkspaceRunContext[]) =>
   fixture<ComposerTargetInput['snapshot']>({
@@ -246,6 +247,89 @@ describe('composerTarget', () => {
     expect(target.freshSessionRequested).toBe(true)
     expect(target.resumeMode).toBe(false)
     expect(target.connectionId).toBe('agent-a')
+  })
+})
+
+describe('the agent choice of a chat', () => {
+  const nothingPicked = { connectionId: '', modelId: null, modeId: null }
+  const ranWith = (choice: Partial<WorkspaceRunContext>, preferences: ComposerTargetInput['preferences'] = null) =>
+    composerTarget(
+      targetInput({
+        picked: nothingPicked,
+        preferences,
+        snapshot: snapshot([run('run-1', 'completed')], [runContext('run-1', 'agent-a', choice)]),
+      }),
+    )
+
+  it('takes the agent, model and effort of the newest Run when the user picked nothing', () => {
+    expect(ranWith({ modelId: 'model-a', modeId: 'high', configValues: { agent: 'reviewer' } })).toMatchObject({
+      connectionId: 'agent-a',
+      chosenModelId: 'model-a',
+      chosenModeId: 'high',
+      chosenConfigValues: { agent: 'reviewer' },
+      choiceMade: true,
+      ranModelId: 'model-a',
+    })
+  })
+
+  it('counts a Run on the agent default as a choice', () => {
+    expect(ranWith({ modelId: null, modeId: null })).toMatchObject({
+      chosenModelId: '',
+      chosenModeId: '',
+      choiceMade: true,
+    })
+    expect(composerTarget(targetInput()).choiceMade).toBe(false)
+  })
+
+  it("prefers the user's pick and does not mix in the effort of another model", () => {
+    const picked = { modelId: 'model-b', updatedAt: 1 }
+    expect(ranWith({ modelId: 'model-a', modeId: 'high', configValues: { effort: 'high' } }, picked)).toMatchObject({
+      chosenModelId: 'model-b',
+      chosenModeId: '',
+      chosenConfigValues: {},
+    })
+  })
+
+  it('does not vouch for the model of a Run that failed', () => {
+    const target = composerTarget(
+      targetInput({
+        snapshot: snapshot([run('run-1', 'failed')], [runContext('run-1', 'agent-a', { modelId: 'typo' })]),
+      }),
+    )
+    expect(target.ranModelId).toBe('')
+  })
+
+  it('shows and sends an effort an agent chose as the mode of a Run', () => {
+    const target = ranWith({ modelId: 'model-a', modeId: 'high' })
+    const inspected = inspection('agent-a')
+    const controls = controlsFor(target, {
+      inspected: {
+        ...inspected,
+        capabilities: {
+          ...inspected.capabilities,
+          configOptions: [
+            {
+              id: 'effort',
+              label: 'Effort',
+              category: 'thought_level',
+              currentValue: 'medium',
+              options: [
+                { id: 'medium', label: 'Medium' },
+                { id: 'high', label: 'High' },
+              ],
+            },
+          ],
+        },
+      },
+      agentChoice: { modelId: 'model-a', modeId: 'high' },
+    })
+    expect(controls.configValues).toEqual({ effort: 'high' })
+    expect(controls.submittedConfigValues).toEqual({ effort: 'high' })
+  })
+
+  it('keeps config values it cannot check yet when a follow-up is queued before the inspection', () => {
+    const target = ranWith({ modelId: 'model-a', configValues: { effort: 'high' } })
+    expect(controlsFor(target, { inspected: null }).submittedConfigValues).toEqual({ effort: 'high' })
   })
 })
 
@@ -417,16 +501,34 @@ describe('composer commands', () => {
       held: true,
     })
     expect(
-      promoteQueuedCommand(item, { scope, target, controls: controlsFor(target), commandId: 'promote-1' }),
+      promoteQueuedCommand(item, {
+        scope,
+        target,
+        controls: controlsFor(target),
+        agentChoice: { modelId: '', modeId: '' },
+        commandId: 'promote-1',
+      }),
     ).toBeNull()
-    const plain = fixture<QueuedFollowUp>({ commandId: 'queued-2', prompt: 'Later', held: true })
-    expect(
-      promoteQueuedCommand(plain, { scope, target, controls: controlsFor(target), commandId: 'promote-2' }),
-    ).toMatchObject({
+  })
+
+  it('resumes a held message with its own choice, or with the one the composer shows when it names none', () => {
+    const target = composerTarget(targetInput())
+    const promote = (item: Partial<QueuedFollowUp>) =>
+      promoteQueuedCommand(fixture<QueuedFollowUp>({ commandId: 'queued-2', prompt: 'Later', held: true, ...item }), {
+        scope,
+        target,
+        controls: controlsFor(target),
+        agentChoice: { modelId: 'model-a', modeId: 'high' },
+        commandId: 'promote-2',
+      })
+    expect(promote({})).toMatchObject({
       commandId: 'promote-2',
       checkoutId: mainCheckoutId,
       connectionId: 'agent-a',
       prompt: 'Later',
+      modelId: 'model-a',
+      modeId: 'high',
     })
+    expect(promote({ modelId: null, modeId: null })).toMatchObject({ modelId: null, modeId: null })
   })
 })

@@ -184,6 +184,7 @@ export const WorkspaceConversationForksLive = Layer.effect(
           connectionId: runContext.connectionId,
           ...(runContext.modelId !== undefined ? { modelId: runContext.modelId } : {}),
           ...(runContext.modeId !== undefined ? { modeId: runContext.modeId } : {}),
+          ...(runContext.configValues !== undefined ? { configValues: runContext.configValues } : {}),
           ...(runContext.accessMode !== undefined ? { accessMode: runContext.accessMode } : {}),
         },
         contextTruncated: captured.truncated,

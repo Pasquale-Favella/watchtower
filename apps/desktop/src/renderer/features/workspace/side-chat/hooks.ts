@@ -1,14 +1,20 @@
 import { RegistryContext, useAtomValue } from '@effect/atom-react'
-import type { ConversationId, TaskId } from '@watchtower/shared/schemas/workspace'
-import type { CreateSideChatRequest, SideChatBringBackReceipt } from '@watchtower/shared/schemas/workspace-side-chats'
+import type { TaskId } from '@watchtower/shared/schemas/workspace'
+import type {
+  CreateSideChatRequest,
+  SideChatBinding,
+  SideChatBringBackReceipt,
+} from '@watchtower/shared/schemas/workspace-side-chats'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { useContext, useEffect, useRef, useState } from 'react'
 
 import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
-import { remoteData } from '@/renderer/platform/lib/remote.js'
+import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 
+import { sideChatAgentPreference } from '../composer/composer-state.js'
 import { useWorkspaceDraft } from '../drafts/use-workspace-draft.js'
+import { useWorkspaceTaskSnapshot } from '../hooks.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import {
   bringBackSideChatAtom,
@@ -159,21 +165,36 @@ export function useSideChatTitleRefresh(parentTaskId: TaskId, title: string): vo
   }, [parentTaskId, registry, renamed])
 }
 
-/** Starts from the main chat's composer preferences, on the side chat's shared checkout. */
-export function useSideChatPreferences(
-  parentConversationId: ConversationId,
-  conversationId: ConversationId,
-  checkoutId: string,
-) {
+/** Waits for the main chat's Runs, which name its agent when nobody picked one in the main composer. */
+export function useSideChatPreferences({
+  parentTaskId,
+  parentConversationId,
+  conversationId,
+  checkoutId,
+}: SideChatBinding): void {
+  const parentSnapshot = useWorkspaceTaskSnapshot({ taskId: parentTaskId, runLimit: 100 })
+  const parentLoaded = remoteData(parentSnapshot) !== null || remoteErrorMessage(parentSnapshot) !== null
   const parent = useWorkspaceDraft(parentConversationId)
   const side = useWorkspaceDraft(conversationId)
   const initialized = useRef(false)
   useEffect(() => {
-    if (initialized.current || side.preferences) return
+    if (initialized.current || side.preferences || !parentLoaded) return
     initialized.current = true
+    const parentTask = remoteData(parentSnapshot)
     // A fresh-session request is about the parent's own agent session, so the side chat does not inherit it.
-    side.setPreferences({ ...parent.preferences, checkoutId, resumeNativeContext: true, resumeSessionId: '' })
-  }, [checkoutId, parent.preferences, side])
+    side.setPreferences({
+      ...parent.preferences,
+      ...sideChatAgentPreference({
+        runs: parentTask?.runs ?? [],
+        contexts: parentTask?.runContexts ?? [],
+        conversationId: parentConversationId,
+        preferences: parent.preferences,
+      }),
+      checkoutId,
+      resumeNativeContext: true,
+      resumeSessionId: '',
+    })
+  }, [checkoutId, parent.preferences, parentConversationId, parentLoaded, parentSnapshot, side])
 }
 
 export function useSideChatTabs(): Readonly<Record<string, SideChatTabInfo>> {

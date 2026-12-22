@@ -104,6 +104,31 @@ describe('resolveAgentChoice precedence', () => {
   })
 })
 
+describe('resolveAgentChoice for a Conversation that made its choice', () => {
+  it('keeps an agent default the Conversation runs on over the remembered choice', () => {
+    const resolved = resolveAgentChoice({
+      conversation: blank,
+      choiceMade: true,
+      remembered: { modelId: 'fast', modeId: 'high' },
+      models,
+      connectionEffort: null,
+    })
+    expect(resolved).toEqual({ choice: blank, source: 'conversation' })
+  })
+
+  it('keeps a model the Conversation ran with even when the catalog does not list it', () => {
+    const input = {
+      conversation: { modelId: 'fast-2026-11', modeId: 'high' },
+      choiceMade: true,
+      remembered: undefined,
+      models,
+      connectionEffort: null,
+    }
+    expect(resolveAgentChoice({ ...input, ranModelId: 'fast-2026-11' }).choice).toEqual(input.conversation)
+    expect(resolveAgentChoice(input).choice).toEqual(blank)
+  })
+})
+
 describe('resolveAgentChoice fallback and effort validity', () => {
   it('falls back silently to the agent default when the model is missing from a known catalog', () => {
     const resolved = resolveAgentChoice({

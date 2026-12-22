@@ -22,10 +22,10 @@ import {
 } from '../model-picker/catalog.js'
 import { composerControlClass } from '../model-picker/composer-control.js'
 import {
-  configOptionsForModel,
   configValueForOption,
   configValuesForOptions,
   isModelSpecificConfigOption,
+  shownConfigOptions,
 } from '../model-picker/config-values.js'
 import { connectionIdentity } from '../model-picker/connection-identity.js'
 import { useHarnessSettingsView } from '../model-picker/harness-preferences-hooks.js'
@@ -45,6 +45,9 @@ export type AgentPickerProps = {
   readonly connectionId: string
   readonly modelId: string
   readonly modeId: string
+  readonly choiceMade?: boolean
+  readonly ranModelId?: string
+  readonly reportedModelId?: string
   readonly configValues?: Readonly<Record<string, string>>
   /** Wins while it describes the selected connection, since it can carry session facts. */
   readonly inspection?: WorkspaceConnectionInspection | null
@@ -62,7 +65,7 @@ export type AgentPickerProps = {
   }
   readonly onConnectionChange: (id: string) => void
   readonly onModelChange: (id: string) => void
-  readonly onModeChange: (id: string) => void
+  readonly onModeChange: (id: string, modelId: string) => void
   readonly onConfigValueChange?: (id: string, value: string) => void
   /** Commits a connection and model pick together. Without it the two callbacks above are used in turn. */
   readonly onAgentChange?: (choice: {
@@ -115,6 +118,8 @@ export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
     connectionId,
     modelId: props.modelId,
     modeId: props.modeId,
+    choiceMade: props.choiceMade,
+    ranModelId: props.ranModelId,
     inspection: props.inspection,
     sessionModels: props.sessionModels,
   })
@@ -126,9 +131,12 @@ export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
 
   const harnessSettings = useHarnessSettingsView()
   const effortOptions = effortFor({ models, connectionEffort: connectionEffort(inspection), modelId: resolved.modelId })
-  const baseConfigOptions = inspection?.capabilities.configOptions ?? []
-  const selectedModel = models?.find(model => model.id === resolved.modelId)
-  const configOptions = configOptionsForModel(baseConfigOptions, selectedModel)
+  const configOptions = shownConfigOptions({
+    options: inspection?.capabilities.configOptions ?? [],
+    models,
+    modelId: resolved.modelId,
+    reportedModelId: props.reportedModelId,
+  })
   const configValues = configValuesForOptions(configOptions, props.configValues ?? {})
 
   function commit(targetConnectionId: string, modelId: string, modeId: string) {
@@ -139,7 +147,7 @@ export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
     } else {
       if (targetConnectionId !== connectionId) props.onConnectionChange(targetConnectionId)
       onModelChange(modelId)
-      if (modeId !== '') onModeChange(modeId)
+      if (modeId !== '') onModeChange(modeId, modelId)
     }
     // A model pick leaves the picker open on the new model's effort levels.
     requestAnimationFrame(() => {
@@ -149,7 +157,7 @@ export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
 
   function chooseEffort(modeId: string) {
     remembered.remember(connectionId, { modelId: resolved.modelId, modeId })
-    onModeChange(modeId)
+    onModeChange(modeId, resolved.modelId)
   }
 
   function chooseConfigValue(id: string, value: string): void {
@@ -264,6 +272,7 @@ export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
           lockedConnectionId={props.lockedConnectionId}
           rememberedFor={remembered.choiceFor}
           onCommit={commit}
+          reportedModelId={props.reportedModelId}
           configValues={props.configValues ?? {}}
           onModeChange={changePreviewMode}
           onConfigValueChange={changePreviewConfigValue}

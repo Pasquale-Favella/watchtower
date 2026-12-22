@@ -6,6 +6,9 @@ import { withoutModelSpecificConfigValues } from '../model-picker/config-values.
 type DraftPreferences = ReturnType<typeof useWorkspaceDraft>
 type ConfigOptions = Parameters<typeof withoutModelSpecificConfigValues>[1]
 
+/** Leaves the model and effort to what the Conversation last ran with on the agent, or to the remembered choice. */
+const NO_CHOICE = { modelId: undefined, modeId: undefined, configValues: undefined }
+
 /** A pick is saved at once; the local copy shows it until the saved preference catches up. */
 export function useComposerAgentSelection(setPreferences: DraftPreferences['setPreferences']) {
   const [connectionId, setConnectionId] = useState('')
@@ -21,14 +24,12 @@ export function useComposerAgentSelection(setPreferences: DraftPreferences['setP
     continuation: { readonly connectionId: string; readonly nativeSessionId: string } | null,
   ): void {
     setConnectionId(id)
-    setModelId('')
-    setModeId('')
+    setModelId(null)
+    setModeId(null)
     setPreferences({
       checkoutId,
       connectionId: id,
-      modelId: '',
-      modeId: '',
-      configValues: {},
+      ...NO_CHOICE,
       ...(continuation && id !== continuation.connectionId
         ? { resumeNativeContext: false, resumeSessionId: continuation.nativeSessionId }
         : { resumeNativeContext: true, resumeSessionId: '' }),
@@ -37,14 +38,12 @@ export function useComposerAgentSelection(setPreferences: DraftPreferences['setP
 
   function keepConnection(id: string, checkoutId: string): void {
     setConnectionId(id)
-    setModelId('')
-    setModeId('')
+    setModelId(null)
+    setModeId(null)
     setPreferences({
       checkoutId,
       connectionId: id,
-      modelId: '',
-      modeId: '',
-      configValues: {},
+      ...NO_CHOICE,
       resumeNativeContext: true,
       resumeSessionId: '',
     })
@@ -64,9 +63,11 @@ export function useComposerAgentSelection(setPreferences: DraftPreferences['setP
     })
   }
 
-  function chooseMode(id: string): void {
+  /** An effort belongs to the model it was picked for, which may be one nobody saved for this Conversation yet. */
+  function chooseMode(id: string, forModelId: string): void {
+    setModelId(forModelId)
     setModeId(id)
-    setPreferences({ modeId: id })
+    setPreferences({ modelId: forModelId, modeId: id })
   }
 
   return { connectionId, modelId, modeId, chooseConnection, keepConnection, chooseModel, chooseMode }

@@ -49,6 +49,7 @@ const openerCommand: BeginRunCommand = {
   connectionId: 'connection-1',
   modelId: 'model-a',
   modeId: 'high',
+  configValues: { agent: 'reviewer' },
   accessMode: 'auto',
   prompt: 'Review the release notes',
 }
@@ -267,6 +268,7 @@ describe('chat_open over the real execution service', () => {
             connectionId: 'connection-1',
             modelId: 'model-a',
             modeId: 'high',
+            configValues: { agent: 'reviewer' },
             accessMode: 'auto',
           })
           const page = yield* store.readConversationPage(opened.conversation, 0, 50)
@@ -369,6 +371,13 @@ describe('chat_open over the real execution service', () => {
               .filter(item => item.userMessage?.origin === 'chat')
               .map(item => item.userMessage?.chatSender),
           ).toEqual([expect.objectContaining({ taskId: opened.chat, hop: 2 })])
+          // The turn the report starts keeps the opener's own model and effort.
+          const openerRuns = (yield* store.readTaskSnapshot(opener.taskId, 10)).runContexts ?? []
+          expect(openerRuns.find(run => run.runId !== opener.runId)).toMatchObject({
+            modelId: 'model-a',
+            modeId: 'high',
+            configValues: { agent: 'reviewer' },
+          })
           yield* Deferred.succeed(releaseOpened, undefined)
           yield* executionService.stopAll()
         }),

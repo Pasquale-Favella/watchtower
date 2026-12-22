@@ -1,6 +1,6 @@
 import * as Schema from 'effect/Schema'
 
-import { agentAccessModeSchema } from './execution.js'
+import { agentAccessModeSchema, agentConfigValuesSchema } from './execution.js'
 import {
   agentRunIdSchema,
   conversationIdSchema,
@@ -33,6 +33,7 @@ export const conversationForkAgentSchema = Schema.Struct({
   connectionId: text,
   modelId: Schema.optional(Schema.NullOr(Schema.String)),
   modeId: Schema.optional(Schema.NullOr(Schema.String)),
+  configValues: Schema.optional(agentConfigValuesSchema),
   accessMode: Schema.optional(agentAccessModeSchema),
 })
 export type ConversationForkAgent = Schema.Schema.Type<typeof conversationForkAgentSchema>

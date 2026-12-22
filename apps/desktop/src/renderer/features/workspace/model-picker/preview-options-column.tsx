@@ -2,7 +2,7 @@ import type { WorkspaceConnectionInspection } from '@watchtower/shared/schemas/w
 
 import { type CatalogView, connectionEffort, effortFor, effortTitleFor, knownModels } from './catalog.js'
 import { ConfigOptionsColumn } from './config-options-column.js'
-import { configOptionsForModel, configValuesForOptions, needsNativeChoiceControl } from './config-values.js'
+import { configValuesForOptions, needsNativeChoiceControl, shownConfigOptions } from './config-values.js'
 import { EffortColumn } from './effort-column.js'
 
 export function PreviewOptionsColumn({
@@ -10,6 +10,7 @@ export function PreviewOptionsColumn({
   inspection,
   modelId,
   modeId,
+  reportedModelId,
   configValues,
   onModeChange,
   onConfigValueChange,
@@ -19,6 +20,7 @@ export function PreviewOptionsColumn({
   readonly inspection: WorkspaceConnectionInspection | null
   readonly modelId: string
   readonly modeId: string
+  readonly reportedModelId: string | undefined
   readonly configValues: Readonly<Record<string, string>>
   readonly onModeChange: (modeId: string) => void
   readonly onConfigValueChange: (id: string, value: string) => void
@@ -30,7 +32,12 @@ export function PreviewOptionsColumn({
   const model = models?.find(candidate => candidate.id === modelId)
   const modelLabel = model?.label ?? (modelId || 'Default model')
   const effortTitle = effortTitleFor(effortOptions)
-  const configOptions = configOptionsForModel(inspection?.capabilities.configOptions ?? [], model)
+  const configOptions = shownConfigOptions({
+    options: inspection?.capabilities.configOptions ?? [],
+    models,
+    modelId,
+    reportedModelId,
+  })
   const validConfigValues = configValuesForOptions(configOptions, configValues)
 
   if (configOptions.length > 0) {

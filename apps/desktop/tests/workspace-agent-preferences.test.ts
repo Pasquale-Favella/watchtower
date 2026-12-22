@@ -9,8 +9,10 @@ import {
 import {
   configValueForOption,
   configValuesForOptions,
+  configValuesWithMode,
   needsNativeChoiceControl,
   orderedConfigOptions,
+  shownConfigOptions,
   withoutModelSpecificConfigValues,
 } from '@/renderer/features/workspace/model-picker/config-values.js'
 
@@ -106,6 +108,26 @@ describe('config values', () => {
     expect(configValueForOption(options[0], {})).toBe('medium')
     expect(configValueForOption(options[0], { thought_level: 'retired' })).toBe('medium')
     expect(configValueForOption(options[0], { thought_level: 'high' })).toBe('high')
+  })
+
+  it('reads an effort saved as the Run mode as the config option it selects', () => {
+    expect(configValuesWithMode(options, { agent: 'reviewer' }, 'high')).toEqual({
+      agent: 'reviewer',
+      thought_level: 'high',
+    })
+    expect(configValuesWithMode(options, { thought_level: 'low' }, 'high')).toEqual({ thought_level: 'low' })
+    expect(configValuesWithMode(options, { thought_level: 'retired' }, 'high')).toEqual({ thought_level: 'high' })
+    expect(configValuesWithMode(options, {}, 'turbo')).toEqual({})
+    expect(configValuesWithMode(options, {}, '')).toEqual({})
+  })
+
+  it('shows the reported effort only for the model it was reported for', () => {
+    const effortShown = (modelId: string, reportedModelId?: string) =>
+      shownConfigOptions({ options, models: [], modelId, reportedModelId })[0]?.currentValue
+    expect(effortShown('')).toBe('medium')
+    expect(effortShown('model-a', 'model-a')).toBe('medium')
+    expect(effortShown('model-b', 'model-a')).toBe('')
+    expect(shownConfigOptions({ options, models: [], modelId: 'model-b' })[1]?.currentValue).toBe('build')
   })
 
   it('orders effort before agent options and mode last', () => {

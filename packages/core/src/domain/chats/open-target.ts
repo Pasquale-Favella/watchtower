@@ -32,6 +32,8 @@ export interface OpenerRunTarget {
   readonly driverId: string
   readonly modelId: string | null
   readonly modeId: string | null
+  /** Config values of its harness. An agent that keeps effort as a config option has it here, not in `modeId`. */
+  readonly configValues?: Readonly<Record<string, string>> | undefined
 }
 
 export interface OpenTargetRequest {
@@ -60,6 +62,7 @@ export type RunTargetResolution =
       readonly driverId: string
       readonly modelId: string | null
       readonly modeId: string | null
+      readonly configValues?: Readonly<Record<string, string>> | undefined
     }
   | OpenTargetRefusal
 
@@ -135,8 +138,8 @@ const findById = <T extends { readonly id: string; readonly label: string }>(
   items.find(item => fold(item.label) === fold(requested))
 
 /**
- * An omitted model is the opener's only on the opener's connection, and an omitted effort only with
- * the opener's model. A connection with an unknown catalog accepts any named model and effort.
+ * An omitted model is the opener's only on the opener's connection, and an omitted effort (with the config values) only
+ * with the opener's model. A connection with an unknown catalog accepts any named model and effort.
  */
 export function resolveOpenTargetRun(input: {
   readonly connections: ReadonlyArray<OpenTargetConnection>
@@ -188,6 +191,7 @@ export function resolveOpenTargetRun(input: {
   }
 
   let modeId: string | null
+  let configValues: OpenerRunTarget['configValues']
   if (requested.effort !== undefined) {
     const modes = listed?.modes ?? []
     if (listed && modes.length === 0)
@@ -200,7 +204,16 @@ export function resolveOpenTargetRun(input: {
       )
     modeId = mode?.id ?? requested.effort
   } else {
-    modeId = sameConnection && modelId === input.opener.modelId ? input.opener.modeId : null
+    const sameModel = sameConnection && modelId === input.opener.modelId
+    modeId = sameModel ? input.opener.modeId : null
+    configValues = sameModel ? input.opener.configValues : undefined
   }
-  return { outcome: 'resolved', connectionId: connection.id, driverId: connection.driverId, modelId, modeId }
+  return {
+    outcome: 'resolved',
+    connectionId: connection.id,
+    driverId: connection.driverId,
+    modelId,
+    modeId,
+    ...(configValues ? { configValues } : {}),
+  }
 }

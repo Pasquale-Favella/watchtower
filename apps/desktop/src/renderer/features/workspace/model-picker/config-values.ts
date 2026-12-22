@@ -29,6 +29,38 @@ export function configValueForOption(option: AgentConfigOption, values: Readonly
   return value !== undefined && option.options.some(choice => choice.id === value) ? value : option.currentValue
 }
 
+/** Mirrors how the ACP driver applies a Run's `modeId`: to the first option offering it, unless that has a value. */
+export function configValuesWithMode(
+  options: readonly AgentConfigOption[],
+  values: Readonly<Record<string, string>>,
+  modeId: string,
+): Readonly<Record<string, string>> {
+  const option = options.find(
+    candidate =>
+      (candidate.category === 'mode' || candidate.category === 'thought_level') &&
+      candidate.options.some(choice => choice.id === modeId),
+  )
+  if (!option || option.options.some(choice => choice.id === values[option.id])) return values
+  return { ...values, [option.id]: modeId }
+}
+
+/** An agent reports the effort of one model (its default without `reportedModelId`); for any other it is unknown. */
+export function shownConfigOptions(input: {
+  readonly options: readonly AgentConfigOption[]
+  readonly models: readonly ModelChoice[] | null
+  readonly modelId: string
+  readonly reportedModelId?: string | undefined
+}): readonly AgentConfigOption[] {
+  const options = configOptionsForModel(
+    input.options,
+    input.models?.find(model => model.id === input.modelId),
+  )
+  if (input.modelId === (input.reportedModelId ?? '')) return options
+  return options.map(option =>
+    isModelSpecificConfigOption(option.id, options) ? { ...option, currentValue: '' } : option,
+  )
+}
+
 /** Uses model-reported effort levels when known and keeps independent agent and mode options. */
 export function configOptionsForModel(
   options: readonly AgentConfigOption[],
