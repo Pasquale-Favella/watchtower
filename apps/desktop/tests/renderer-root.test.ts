@@ -29,6 +29,7 @@ class BrowserFacade {
       documentElement: {
         classList: { toggle: (_name: string, dark: boolean) => this.darkClasses.push(dark) },
         dataset: this.dataset,
+        ownerDocument: { querySelector: () => null },
         toggleAttribute: (name: string, force: boolean) => {
           if (force) this.attributes.add(name)
           else this.attributes.delete(name)

@@ -50,7 +50,14 @@ function orbWindow() {
   }
   vi.stubGlobal('window', {
     api,
-    document: { documentElement: { classList: { toggle: vi.fn() }, dataset: {}, toggleAttribute: vi.fn() } },
+    document: {
+      documentElement: {
+        classList: { toggle: vi.fn() },
+        dataset: {},
+        toggleAttribute: vi.fn(),
+        ownerDocument: { querySelector: () => null },
+      },
+    },
     matchMedia: () => ({ matches: false }),
     localStorage: {
       getItem: (key: string) => storage.get(key) ?? null,

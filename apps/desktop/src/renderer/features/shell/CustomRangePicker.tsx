@@ -51,9 +51,10 @@ export function CustomRangePicker({
             size="sm"
             className={cn('border-border h-[25px] gap-1 rounded-md px-2 text-[11px]', value && 'text-foreground')}
             aria-expanded={open}
+            aria-label={value ? `${value.since} → ${value.until}` : 'Custom range'}
           >
             <CalendarIcon className="size-3" />
-            {value ? `${value.since} → ${value.until}` : 'Custom range'}
+            <span className="hidden @2xl:inline">{value ? `${value.since} → ${value.until}` : 'Custom range'}</span>
           </Button>
         }
       />

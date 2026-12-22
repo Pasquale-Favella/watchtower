@@ -36,37 +36,40 @@ export function TopBarShell({
   children?: ReactNode
 }) {
   return (
-    <div className="border-border flex items-center gap-2.5 border-b px-4 pt-[13px] pb-[11px]">
-      <SidebarTrigger className="-ml-1" />
-      <Separator orientation="vertical" className="mr-1 h-4" />
-      <div className="text-sm font-semibold tracking-tight">{title}</div>
-      {scope !== undefined && <span className="text-muted-foreground text-[11px]">{scope}</span>}
-      <div className="flex-1" />
-      <SegTabs aria-label="Period" options={DEFAULT_PERIOD_OPTIONS} value={period} onChange={onPeriodChange} />
-      <Select
-        value={provider}
-        onValueChange={value => {
-          if (value) onProviderSelect(value)
-        }}
-      >
-        <SelectTrigger
-          size="sm"
-          className={cn(
-            'border-border text-muted-foreground h-[25px] rounded-md px-2 text-[11px]',
-            provider !== 'all' && 'text-foreground',
-          )}
+    <div data-slot="top-bar" className="titlebar-row border-border @container flex items-center gap-2.5 border-b">
+      <SidebarTrigger />
+      <Separator orientation="vertical" className="mr-1 hidden h-4 self-center! @lg:block" />
+      <div className="hidden shrink-0 text-sm font-semibold tracking-tight whitespace-nowrap @lg:block">{title}</div>
+      {scope !== undefined && (
+        <span className="text-muted-foreground hidden min-w-0 truncate text-[11px] @3xl:block">{scope}</span>
+      )}
+      <div className="no-scrollbar -my-1 ml-auto flex min-w-0 items-center gap-2.5 overflow-x-auto p-1">
+        <SegTabs aria-label="Period" options={DEFAULT_PERIOD_OPTIONS} value={period} onChange={onPeriodChange} />
+        <Select
+          value={provider}
+          onValueChange={value => {
+            if (value) onProviderSelect(value)
+          }}
         >
-          <SelectValue>{providerLabel}</SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          {providerOptions.map(option => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {children}
+          <SelectTrigger
+            size="sm"
+            className={cn(
+              'border-border text-muted-foreground h-[25px] min-w-0 rounded-md px-2 text-[11px]',
+              provider !== 'all' && 'text-foreground',
+            )}
+          >
+            <SelectValue className="min-w-0">{providerLabel}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {providerOptions.map(option => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {children}
+      </div>
     </div>
   )
 }

@@ -43,6 +43,13 @@ React 19.2 with the React Compiler, Effect atoms as the data layer (ADR 0036), s
 - Multi-step UI state is a pure `*-machine.ts` (`transition(state, event) → {state, effects}`) with a thin atom driver.
 - Use the primitives in `components/ui` (base-ui) before writing a new one; no raw `createPortal`.
 
+## Window title bar
+
+- The main window has no native frame: the system's window controls float over the top row (`main.css`, "window title
+  bar"). A header at the top edge uses `titlebar-row`, which sets its height, drags the window and stays clear of the
+  controls; an interactive element in it that the utility does not know needs `[-webkit-app-region:no-drag]`.
+- A new popup primitive goes in the no-drag list there and passes `usePopupCollisionPadding()` to its positioner.
+
 ## Verification
 
 - React Compiler coverage baseline (`tests/react-compiler-coverage.test.ts`): no new skipped functions.

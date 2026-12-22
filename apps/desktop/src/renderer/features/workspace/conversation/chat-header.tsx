@@ -13,7 +13,7 @@ function ChatHeader({ className, children, ...props }: React.ComponentProps<'hea
     <header
       data-slot="chat-header"
       aria-label="Chat header"
-      className={cn('flex h-12 shrink-0 items-center gap-2 border-b px-3', className)}
+      className={cn('titlebar-row flex items-center gap-2 border-b', className)}
       {...props}
     >
       <SidebarTrigger aria-label="Toggle workspace navigation" />
@@ -76,7 +76,7 @@ function ChatHeaderTitle({ children }: { readonly children: string }) {
     <TextTooltip
       label={children}
       trigger={
-        <h1 data-slot="chat-header-title" className="min-w-0 truncate font-medium">
+        <h1 data-slot="chat-header-title" className="min-w-0 truncate font-medium [-webkit-app-region:no-drag]">
           {children}
         </h1>
       }

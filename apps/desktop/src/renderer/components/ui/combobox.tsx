@@ -5,6 +5,7 @@ import { CheckIcon, ChevronDownIcon, XIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
+import { usePopupCollisionPadding } from '@/renderer/platform/hooks/use-popup-collision-padding'
 import { cn } from '@/renderer/platform/lib/utils'
 
 const Combobox = ComboboxPrimitive.Root
@@ -85,9 +86,11 @@ function ComboboxContent({
   ...props
 }: ComboboxPrimitive.Popup.Props &
   Pick<ComboboxPrimitive.Positioner.Props, 'side' | 'align' | 'sideOffset' | 'alignOffset' | 'anchor'>) {
+  const collisionPadding = usePopupCollisionPadding()
   return (
     <ComboboxPrimitive.Portal>
       <ComboboxPrimitive.Positioner
+        collisionPadding={collisionPadding}
         side={side}
         sideOffset={sideOffset}
         align={align}

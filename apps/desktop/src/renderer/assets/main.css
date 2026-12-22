@@ -251,6 +251,63 @@
   background: var(--app-scrollbar-thumb-hover);
 }
 
+/* ---- window title bar ----
+ * The native window controls sit over the page's top row. env() has no value with a native frame and in full screen. */
+:root {
+  --titlebar-overlay-height: env(titlebar-area-height, 0px);
+  --titlebar-inset-start: env(titlebar-area-x, 0px);
+  --titlebar-inset-end: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  /* The native controls keep their size when the page zooms, and so does the row until its buttons need more. */
+  --titlebar-height: max(2.5rem, calc(env(titlebar-area-height, 47px) + 1px));
+}
+
+/* A top row drags the window and keeps its content clear of the native controls. A row that does not span the window
+ * sets --titlebar-row-start and --titlebar-row-end, the distances from its edges to the window's. */
+@utility titlebar-row {
+  height: var(--titlebar-height);
+  flex-shrink: 0;
+  padding-inline-start: max(
+    var(--titlebar-gutter, 0.75rem),
+    calc(var(--titlebar-inset-start) - var(--titlebar-row-start, 0px))
+  );
+  padding-inline-end: max(
+    var(--titlebar-gutter, 0.75rem),
+    calc(var(--titlebar-inset-end) - var(--titlebar-row-end, 0px) + 0.5rem)
+  );
+  -webkit-app-region: drag;
+
+  & :is(a, button, input, select, textarea, [role='tablist'], [data-slot='tooltip-trigger']) {
+    -webkit-app-region: no-drag;
+  }
+}
+
+/* For a row narrower than the controls at its start: the content moves below them, and stays in the row without them. */
+@utility titlebar-row-stacked {
+  --titlebar-stack: min(var(--titlebar-inset-start) * 100, var(--titlebar-height));
+  height: calc(var(--titlebar-height) + var(--titlebar-stack));
+  padding-block-start: var(--titlebar-stack);
+  padding-inline: var(--titlebar-gutter, 0.75rem);
+}
+
+/* These can cover a top row, which would otherwise drag the window through them. */
+:is(
+  [data-slot='alert-dialog-content'],
+  [data-slot='combobox-content'],
+  [data-slot='context-menu-content'],
+  [data-slot='context-menu-sub-content'],
+  [data-slot='dialog-content'],
+  [data-slot='dropdown-menu-content'],
+  [data-slot='dropdown-menu-sub-content'],
+  [data-slot='popover-content'],
+  [data-slot='select-content'],
+  [data-slot='sheet-content'],
+  [data-slot='sidebar'][data-mobile='true'],
+  [data-slot='sidebar-rail'],
+  [data-sonner-toast]
+) {
+  -webkit-app-region: no-drag;
+}
+
 @utility scrollbar-gutter-stable {
   scrollbar-gutter: stable;
 }

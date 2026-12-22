@@ -1,6 +1,7 @@
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover'
 import * as React from 'react'
 
+import { usePopupCollisionPadding } from '@/renderer/platform/hooks/use-popup-collision-padding'
 import { cn } from '@/renderer/platform/lib/utils'
 
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
@@ -21,9 +22,11 @@ function PopoverContent({
   ...props
 }: PopoverPrimitive.Popup.Props &
   Pick<PopoverPrimitive.Positioner.Props, 'align' | 'alignOffset' | 'anchor' | 'side' | 'sideOffset'>) {
+  const collisionPadding = usePopupCollisionPadding()
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Positioner
+        collisionPadding={collisionPadding}
         align={align}
         alignOffset={alignOffset}
         side={side}

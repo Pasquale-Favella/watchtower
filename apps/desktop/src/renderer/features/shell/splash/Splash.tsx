@@ -55,6 +55,8 @@ export function Splash() {
         className="pointer-events-none absolute inset-0 [background:radial-gradient(circle_at_50%_34%,color-mix(in_oklab,var(--primary)_9%,transparent),transparent_60%)]"
       />
 
+      <div aria-hidden className="titlebar-row absolute inset-x-0 top-0" />
+
       <div className="relative flex w-80 flex-col items-center">
         <Beacon providers={providers} error={Boolean(error)} />
 

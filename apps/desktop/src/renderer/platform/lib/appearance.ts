@@ -33,10 +33,13 @@ export interface Appearance {
   readonly reduceMotion: boolean
 }
 
-/** Sets the `dark` class, `data-accent` and `data-reduce-motion`. */
+/** Also reports the page background as the theme color, which the desktop shell matches the window to. */
 export function applyAppearance(root: HTMLElement, appearance: Appearance, prefersDark: boolean): void {
   root.classList.toggle('dark', themeIsDark(appearance.theme, prefersDark))
   if (appearance.accent === DEFAULT_ACCENT.id) delete root.dataset.accent
   else root.dataset.accent = appearance.accent
   root.toggleAttribute('data-reduce-motion', appearance.reduceMotion)
+  root.ownerDocument
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', getComputedStyle(root).getPropertyValue('--background').trim())
 }
