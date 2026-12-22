@@ -26,6 +26,7 @@ function service(overrides: Partial<WorkspacePullRequests['Service']> = {}) {
     WorkspacePullRequests.of({
       list: failure,
       detail: failure,
+      byUrl: failure,
       checks: failure,
       diff: failure,
       threads: failure,
@@ -120,6 +121,29 @@ describe('pull request RPC boundaries', () => {
     )
     expect(result).toMatchObject({ code: 'not-found' })
     expect(list).not.toHaveBeenCalled()
+  })
+
+  it('answers a URL read without resolving a checkout', async () => {
+    const summary = {
+      number: 7,
+      title: 'Change',
+      url: 'https://github.com/owner/repository/pull/7',
+      state: 'merged' as const,
+      isDraft: false,
+      author: null,
+      headRefName: 'feature',
+      baseRefName: 'main',
+      updatedAt: '2026-12-01T00:00:00Z',
+      additions: 1,
+      deletions: 0,
+      reviewDecision: '',
+    }
+    const result = await run(
+      service({ byUrl: () => Effect.succeed(summary) }),
+      client => client['pull-requests:byUrl']({ url: summary.url }),
+      true,
+    )
+    expect(result).toEqual(summary)
   })
 
   it('passes only the server-resolved root to the native service', async () => {

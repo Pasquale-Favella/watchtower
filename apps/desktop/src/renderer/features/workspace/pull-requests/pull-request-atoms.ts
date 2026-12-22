@@ -42,6 +42,11 @@ export const pullRequestThreadsQueryAtom = pullRequestReads((request: PullReques
   Effect.flatMap(ApplicationClient, client => client('pull-requests:threads', request)),
 )
 
+/** Not polled, unlike the reads above: the forge is contacted only when the user asks. */
+export const pullRequestByUrlQueryAtom = Atom.family((url: string) =>
+  runtime.atom(Effect.flatMap(ApplicationClient, client => client('pull-requests:byUrl', { url }))),
+)
+
 export const pullRequestCreateAtom = () =>
   runtime.fn<PullRequestInput<'pull-requests:create'>>()(
     request => Effect.flatMap(ApplicationClient, client => client('pull-requests:create', request)),

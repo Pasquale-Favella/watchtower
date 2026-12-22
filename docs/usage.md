@@ -177,7 +177,10 @@ tools, skills, subagents, and token/cost detail.
 Sessions are correlated with the project's git history so spend lands on the
 PR that shipped it, turn by turn, with the branch context each turn recorded.
 Rows show per-PR cost, calls, sessions, and time span, and a PR opens in your
-browser with one click.
+browser with one click. **Check status** in an expanded row asks the PR's forge
+for its title, state and size, with the credentials in Settings > Workspace >
+Source control. No forge is contacted until you press it, and only a forge's
+public host or a host you added there.
 
 ### Spend
 

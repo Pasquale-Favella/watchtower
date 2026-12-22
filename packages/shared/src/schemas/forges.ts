@@ -355,6 +355,22 @@ export function forgePullRequestUrl(remote: Pick<ForgeRemote, 'kind' | 'webUrl'>
   }
 }
 
+/** The URL can come from any text: a host recognized only by its name is refused, so it never receives credentials. */
+export function recognizePullRequestUrl(
+  value: string,
+  configuredHosts: Readonly<Record<string, ForgeKind>> = {},
+): { readonly remote: ForgeRemote; readonly number: number } | null {
+  const repositoryUrl = value.replace(
+    /\/(?:-\/merge_requests|pull-requests|pullrequest|pulls?)\/[1-9]\d*(?:[/?#].*)?$/i,
+    '',
+  )
+  const remote = /^https:\/\//i.test(value) ? recognizeForgeRemote(repositoryUrl, configuredHosts) : null
+  if (!remote) return null
+  if (forgeDefinition(remote.kind).publicHost !== remote.host && !configuredHosts[remote.host]) return null
+  const number = parseForgePullRequestUrl(remote, value)
+  return number === null ? null : { remote, number }
+}
+
 const numberIn = (pattern: RegExp, text: string): number | null => {
   const number = Number(pattern.exec(text)?.[1])
   return Number.isSafeInteger(number) && number > 0 ? number : null

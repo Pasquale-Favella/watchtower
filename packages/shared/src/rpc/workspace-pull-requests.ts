@@ -46,6 +46,11 @@ export const WorkspacePullRequestRpcGroup = RpcGroup.make(
     success: Requests.pullRequestDetailSchema,
     error,
   }),
+  Rpc.make('pull-requests:byUrl', {
+    payload: Requests.pullRequestUrlRequestSchema,
+    success: Requests.pullRequestSummarySchema,
+    error,
+  }),
   Rpc.make('pull-requests:checks', {
     payload: Requests.pullRequestRefSchema,
     success: Requests.pullRequestChecksSchema,

@@ -2,6 +2,11 @@
 
 Status: accepted
 
+> **Amended (2026-12-22):** the Analytics Pull Requests view reads one pull request by its URL, through the same
+> router, adapters and credentials, when the user presses **Check status** on it. The URL comes from session text
+> rather than from a checkout, so it is accepted only over HTTPS and only on a forge's public host or a host
+> configured in Settings; a host recognized by its name alone never receives a request or a credential.
+
 ## Context
 
 The Workspace pull request panel spoke only to GitHub through `gh`, and Settings › Source control held two
@@ -50,6 +55,7 @@ them.
 
 ## Consequences
 
-- Watchtower makes HTTPS requests to the forges a user's checkouts point at, only when the pull request panel asks.
+- Watchtower makes HTTPS requests to the forges a user's checkouts point at, only when the pull request panel asks
+  or the user checks one pull request's status in Analytics.
 - Losing the OS keychain makes saved tokens undecryptable; the user saves them again.
 - Bitbucket Data Center and Azure DevOps Server are not supported; their APIs differ from the cloud services.

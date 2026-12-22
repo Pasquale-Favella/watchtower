@@ -1,4 +1,4 @@
-import { RegistryContext, useAtomMount, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomMount, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import type { CheckoutScope } from '@watchtower/shared/schemas/checkout-inspection'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
@@ -14,8 +14,9 @@ import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { openExternalAtom } from '@/renderer/platform/lib/native-capabilities.js'
 import type { Remote } from '@/renderer/platform/lib/remote.js'
 
-import type { PullRequestCommand, PullRequestInput } from './lib.js'
+import type { PullRequestCommand, PullRequestInput, PullRequestResult } from './lib.js'
 import {
+  pullRequestByUrlQueryAtom,
   pullRequestChecksQueryAtom,
   pullRequestCommandAtom,
   pullRequestCreateAtom,
@@ -65,6 +66,14 @@ export const usePullRequestDiff = (request: PullRequestInput<'pull-requests:diff
   usePullRequestRead(pullRequestDiffQueryAtom, request)
 export const usePullRequestThreads = (request: PullRequestInput<'pull-requests:threads'> | null) =>
   usePullRequestRead(pullRequestThreadsQueryAtom, request)
+
+/** `null` contacts no forge. */
+export function usePullRequestByUrl(url: string | null) {
+  const atom: PullRequestReadAtom<PullRequestResult<'pull-requests:byUrl'>> =
+    url === null ? idleReadAtom : pullRequestByUrlQueryAtom(url)
+  const result = useAtomValue(atom)
+  return { remote: url === null ? null : remoteOf(result), refresh: useAtomRefresh(atom) }
+}
 
 /** One toast slot, so a repeated failure updates the visible toast. */
 const PULL_REQUEST_COMMAND_TOAST_ID = 'workspace:pull-request:command'
