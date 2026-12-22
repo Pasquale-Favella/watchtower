@@ -6,9 +6,8 @@ import type { HarnessUpdateNoticeTone } from '@/renderer/features/updates/harnes
 import { restartNoticeText } from '@/renderer/features/updates/update-everything'
 import { useHarnessUpdateNoticeStore, useUpdateRestartStore } from '@/renderer/features/updates/use-updates-store'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
+import { UPDATE_RESTART_TOASTER_ID } from '@/renderer/platform/lib/toasters'
 
-/** Its own toaster, so other notices never stack over it. */
-export const UPDATE_RESTART_TOASTER_ID = 'update-restart'
 export const UPDATE_RESTART_TOAST_ID = 'update-restart-countdown'
 
 /**

@@ -24,10 +24,17 @@ body,
     var(--orb-beam) 330deg,
     transparent 360deg
   );
-  animation: orb-sweep 6s linear infinite;
+  /* One slow turn every half minute: a sweep that never stops redraws the desktop for as long as the orb is shown. */
+  animation: orb-glance 30s linear infinite;
 }
 .orb-beacon[data-scanning='true'] {
-  animation-duration: 1.2s;
+  animation: orb-sweep 1.2s linear infinite;
+}
+@keyframes orb-glance {
+  20%,
+  to {
+    transform: rotate(360deg);
+  }
 }
 @keyframes orb-sweep {
   to {

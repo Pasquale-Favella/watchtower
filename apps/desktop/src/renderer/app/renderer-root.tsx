@@ -2,7 +2,6 @@ import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import type { ReactNode } from 'react'
 
 import { Toaster } from '@/renderer/components/ui/sonner'
-import { UPDATE_RESTART_TOASTER_ID } from '@/renderer/features/updates/public'
 import { hydrateWorkspaceDrafts } from '@/renderer/features/workspace/drafts/draft-atoms.js'
 import { hydrateNewChatDraft } from '@/renderer/features/workspace/new-chat/new-chat-atoms.js'
 import { hydrateAppVertical } from '@/renderer/platform/atoms/app-vertical-atoms.js'
@@ -12,6 +11,7 @@ import { useAppearanceEffect } from '@/renderer/platform/hooks/use-appearance-ef
 import { releaseWindowQueries } from '@/renderer/platform/hooks/use-remote-query.js'
 import { applyAppearance } from '@/renderer/platform/lib/appearance'
 import { browserPreferenceStorage } from '@/renderer/platform/lib/preferences-browser'
+import { UPDATE_RESTART_TOASTER_ID } from '@/renderer/platform/lib/toasters'
 import { type RendererRuntimeOwner, rendererRuntimeOwner } from '@/renderer/platform/renderer-runtime.js'
 
 if (import.meta.hot) import.meta.hot.dispose(() => window.location.reload())

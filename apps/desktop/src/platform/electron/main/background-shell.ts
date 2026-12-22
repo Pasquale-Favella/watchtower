@@ -57,6 +57,8 @@ const HELD_OPEN_TTL_MS = 3_000
  * panel, in which case it re-checks every `PEEK_RECHECK_MS`. */
 const PEEK_MS = 6_000
 const PEEK_RECHECK_MS = 1_000
+/** Hidden orb windows cost two renderers, but a quick return to the desktop should find them ready. */
+export const SURFACE_LINGER_MS = 60_000
 
 const SUMMON_ACCELERATOR = (() => {
   const def = SHORTCUTS.find(entry => entry.action === 'summonOrb' && entry.scope === 'global')
@@ -391,6 +393,24 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     return orb
   }
 
+  function scheduleSurfaceRelease(): void {
+    if (!live(orbWindow) && !live(panelWindow)) return
+    runTask(
+      'release',
+      Effect.sleep(SURFACE_LINGER_MS).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (quitting || orbWanted()) return
+            dragOrigin = null
+            peekGate.dataReleased()
+            live(panelWindow)?.destroy()
+            live(orbWindow)?.destroy()
+          }),
+        ),
+      ),
+    )
+  }
+
   /**
    * Window events arrive in bursts (show then restore, minimize then hide) and `isVisible()` can be wrong
    * mid-transition, so settle before deciding.
@@ -402,6 +422,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
 
   function updateOrbVisibility(): void {
     if (orbWanted()) {
+      cancel('release')
       const orb = ensureSurfaces()
       if (orb.isVisible()) {
         if (peekGate.pending() && !expanded) openPanel('peek')
@@ -419,6 +440,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     } else {
       heldOpen.clear()
       cancel('orb-ready')
+      scheduleSurfaceRelease()
       if (!live(orbWindow)?.isVisible()) return
       if (expanded) applyPanel(false)
       live(orbWindow)?.hide()
@@ -635,7 +657,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     if (quitting) return
     quitting = true
     heldOpen.clear()
-    for (const key of ['peek', 'visibility', 'reveal', 'orb-ready', 'panel-ready', 'tray']) cancel(key)
+    for (const key of ['peek', 'visibility', 'reveal', 'orb-ready', 'panel-ready', 'release', 'tray']) cancel(key)
     if (SUMMON_ACCELERATOR) globalShortcut.unregister(SUMMON_ACCELERATOR)
     live(panelWindow)?.hide()
     live(orbWindow)?.hide()

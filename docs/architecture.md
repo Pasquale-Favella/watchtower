@@ -383,7 +383,9 @@ and delayed visibility, readiness, reveal and peek work. Native callbacks enter
 scoped fibers through Effect's `FiberMap` bridge; delays and held-request age
 use the captured Clock. Quit blocks new shell activity, interrupts pending tray
 acquisition and delayed work, then runtime disposal releases subscriptions and
-windows. The first-close explanation is consumed only when its panel appears.
+windows. The orb and its panel are released a minute after the main window
+returns, and created again the next time the app goes away. The first-close
+explanation is consumed only when its panel appears.
 Shell preferences retain their existing `shell-preferences.json` representation,
 with a Schema-derived contract and typed read, decode and write failures.
 

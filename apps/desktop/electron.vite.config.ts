@@ -60,12 +60,15 @@ export default defineConfig({
     },
     plugins: [react({ babel: { plugins: [reactCompilerBabelPlugin] } }), tailwindcss()],
     worker: { format: 'es' },
+    // The engine keeps loaded script source in memory, at two bytes per character if any one is outside Latin-1.
+    esbuild: { charset: 'ascii' },
     optimizeDeps: {
       // The dev dependency scan does not reach workers from the pages. A package first imported inside a worker would
       // be optimized when that worker starts, and Vite would then reload the whole window.
       entries: ['index.html', 'orb.html', 'orb-panel.html', '**/*.worker.ts'],
     },
     build: {
+      minify: 'esbuild',
       assetsInlineLimit: 0,
       rollupOptions: {
         output: {

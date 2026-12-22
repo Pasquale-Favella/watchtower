@@ -51,6 +51,8 @@ export function createHeldRequest<T>(ttlMs: number, now: () => number = Date.now
 export interface PeekGate {
   closed: () => boolean
   dataReady: () => boolean
+  /** The panel is gone: the next one has to report its own data. */
+  dataReleased: () => void
   pending: () => boolean
   shown: () => void
 }
@@ -71,6 +73,9 @@ export function createPeekGate(): PeekGate {
     dataReady: () => {
       ready = true
       return due()
+    },
+    dataReleased: () => {
+      ready = false
     },
     pending: due,
     shown: () => {
