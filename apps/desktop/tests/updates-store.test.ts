@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { type UpdateRpcCapabilities } from '../src/platform/electron/main/rpc/updates-handlers.js'
 import {
+  canRequestUpdate,
   createUpdatesAtoms,
   selectUpdateActivity,
   selectUpdateCommandVisible,
@@ -216,8 +217,13 @@ describe('native updater atoms', () => {
     expect(selectUpdateCommandVisible(registry.get(atoms.machineAtom), 'download')).toBe(false)
     registry.set(atoms.statusChangedAtom, status('downloading', 1))
     expect(selectUpdateActivity(registry.get(atoms.machineAtom))).toBe('download')
-    registry.set(atoms.statusChangedAtom, { ...status('error', 3), updateAvailable: true })
+    registry.set(atoms.statusChangedAtom, status('error', 3))
+    expect(selectUpdateCommandVisible(registry.get(atoms.machineAtom), 'download')).toBe(false)
+    registry.set(atoms.statusChangedAtom, { ...status('available', 4), message: 'The download failed.' })
     expect(selectUpdateCommandVisible(registry.get(atoms.machineAtom), 'download')).toBe(true)
+    registry.set(atoms.statusChangedAtom, { ...status('available', 5), installSupported: false })
+    expect(selectUpdateCommandVisible(registry.get(atoms.machineAtom), 'download')).toBe(false)
+    expect(canRequestUpdate(registry.get(atoms.machineAtom), 'check')).toBe(true)
     registry.dispose()
   })
 })

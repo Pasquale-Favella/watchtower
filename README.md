@@ -146,7 +146,7 @@ Download the installer for your platform. Each link fetches the file from the [l
 > [!IMPORTANT]
 > **macOS only:** Analytics needs **Full Disk Access** (System Settings → Privacy & Security) to read session files in protected locations. If a scan finds nothing, Settings links you to that pane. Windows and Linux need no such permission.
 
-Updates are checked, downloaded and installed only when you ask, from Settings. To build from source, see [Development](#development).
+Watchtower checks for updates and downloads them in the background; it installs one only when you ask. On macOS it only checks and links to the release page. You can turn automatic updates off in Settings. To build from source, see [Development](#development).
 
 ## Supported tools
 
@@ -176,7 +176,7 @@ Usage is read from the SQLite, JSONL and JSON files these tools write, so no API
 
 - **Analytics only reads.** It reads files your tools already wrote and never modifies, intercepts or proxies them. The ledger (`ledger.db`) and Workspace records live in Electron's `userData` directory.
 - **Agents talk to their own providers.** A chat in Workspace or Coach & Skills uses the agent's own sign-in, and that agent sends your prompts and context (in a coaching chat, ledger results too) to its model provider, as it would in a terminal.
-- **Other network traffic is small and visible.** It is limited to LiteLLM pricing and Frankfurter exchange-rate refreshes, the optional Vercel AI Gateway source, pages you open in the Task browser, and the `git`, `gh` and update actions you start.
+- **Other network traffic is small and visible.** It is limited to LiteLLM pricing and Frankfurter exchange-rate refreshes, the optional Vercel AI Gateway source, automatic update checks and downloads (which you can turn off), pages you open in the Task browser, and the `git`, `gh` and update actions you start.
 - **No account, no telemetry.** The operational log stays on your machine and holds no prompts or ledger data.
 - **Local MCP is opt-in.** Settings → Local MCP lets other MCP clients on this computer read the ledger through a token-protected loopback endpoint.
 

@@ -144,7 +144,7 @@ export function resolveUpdateButton(input: UpdateButtonInput): UpdateButtonView 
     })
   }
 
-  if (!status.installSupported || phase === 'unsupported') {
+  if (phase === 'unsupported' || (status.updateAvailable && !status.installSupported)) {
     return make({
       icon: status.updateAvailable ? 'available' : 'idle',
       action: 'check',
@@ -152,6 +152,7 @@ export function resolveUpdateButton(input: UpdateButtonInput): UpdateButtonView 
         ? `Update available${status.latestVersion ? `: ${status.latestVersion}` : ''}`
         : 'Check for updates',
       detail: requestError ?? status.message ?? UNSUPPORTED_MESSAGE,
+      appUpdate,
       offerReleasePage: true,
     })
   }
@@ -161,8 +162,10 @@ export function resolveUpdateButton(input: UpdateButtonInput): UpdateButtonView 
       icon: 'available',
       action: 'download',
       title: `Update available${status.latestVersion ? `: ${status.latestVersion}` : ''}`,
-      detail: requestError ?? 'Click to download it.',
+      // The message says what went wrong with an earlier download or install; the click tries again.
+      detail: requestError ?? status.message ?? 'Click to download it.',
       appUpdate,
+      offerReleasePage: status.message !== null,
     })
   }
 

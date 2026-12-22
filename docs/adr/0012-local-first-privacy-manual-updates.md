@@ -2,6 +2,9 @@
 
 Status: accepted
 
+> **Amended by [ADR 0061](0061-background-update-downloads.md):** automatic checks every hour, and an update they find
+> is downloaded in the background (same toggle; never on a metered connection). Installing stays an explicit action.
+
 > **Amended by [ADR 0048](0048-harness-settings-and-maintenance.md):** automatic update _checks_ at launch and every
 > 4 hours (toggle, default on; download and install stay explicit), Harness CLI version checks and explicit
 > Harness updates through the user's own package managers, and user-set Harness environment variables with

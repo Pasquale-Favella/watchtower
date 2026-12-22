@@ -19,7 +19,7 @@ const phasePolicy: Record<
   downloading: { commands: [], activity: 'download' },
   ready: { commands: ['install'], activity: null },
   installing: { commands: [], activity: 'install' },
-  error: { commands: ['check', 'download'], activity: null },
+  error: { commands: ['check'], activity: null },
 }
 
 export type UpdatesMachine =
@@ -54,8 +54,9 @@ export function selectUpdateActivity(machine: UpdatesMachine): UpdateCommand | n
 }
 
 function isCommandAvailable(status: UpdateStatus | null, command: UpdateCommand): boolean {
-  if (!status?.installSupported) return false
-  return phasePolicy[status.phase].commands.includes(command) && (command !== 'download' || status.updateAvailable)
+  if (!status) return false
+  // A build that cannot install in the app may still check.
+  return phasePolicy[status.phase].commands.includes(command) && (command === 'check' || status.installSupported)
 }
 
 export function selectUpdateCommandVisible(machine: UpdatesMachine, command: 'download' | 'install'): boolean {

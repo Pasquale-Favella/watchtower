@@ -1,10 +1,17 @@
 # App updates and release verification
 
 Watchtower uses electron-builder 26 and electron-updater 6.8.9 with public
-GitHub Releases. Settings > About checks only after a click. Download update
-fetches and verifies an artifact; Restart to install closes the worker,
-database, harnesses, main runtime, and operational log before starting it.
-Closing Watchtower normally does not authorize installation.
+GitHub Releases. The app checks 15 seconds after launch, every hour, and after
+the machine resumes, and downloads an update it finds in the background unless
+the connection is metered. The automatic update setting turns this off; the
+buttons in Settings > About keep working. A download is verified before it is
+offered. Restart to install closes the server, windows and the operational log
+before starting the installer. Closing Watchtower normally does not authorize
+installation. See [ADR 0061](adr/0061-background-update-downloads.md).
+
+Before installing, the app writes `update-install.json` in its data directory.
+If the next start still runs the old version, the update offer says it was not
+applied and is not downloaded again without a click.
 
 On Windows, Restart to install requests a silent NSIS update and relaunch,
 including for assisted initial installations. Windows may still request
@@ -19,7 +26,8 @@ state. The main process still owns installation.
 Windows NSIS installations and Linux AppImage support in-app updates. Linux
 deb installations use a package manager or manual replacement. Development
 builds and Windows application directories use the release-page fallback.
-macOS builds with ad-hoc signing also use that fallback. The first move from
+macOS builds with ad-hoc signing check for updates and link to the release page,
+but do not download or install them. The first move from
 an old release to an updater-enabled release requires a manual upgrade.
 Install the first Developer ID macOS release manually over any ad-hoc build.
 
@@ -111,8 +119,12 @@ service tests do not substitute for installed upgrade acceptance.
 
 - Install version N and create a ledger and settings changes. Leave an active
   scan or harness operation running before requesting the upgrade.
-- Publish N+1 and check from N. Confirm no download occurs until requested,
-  progress appears, and the ready state does not install on normal quit.
+- Publish N+1 and start N with automatic updates on. Confirm it downloads in the
+  background, progress appears, and the ready state does not install on normal quit.
+- Repeat with automatic updates off, and on a metered connection. Confirm no
+  download occurs until requested.
+- Cancel an installer, wait 5 minutes and start N again. Confirm the offer says
+  the update was not applied.
 - Relaunch, check and download again, then choose Restart to install. Confirm
   child processes close, N+1 launches, and the ledger and settings remain.
 - Exercise offline checks, a failed or interrupted download, retry, and a

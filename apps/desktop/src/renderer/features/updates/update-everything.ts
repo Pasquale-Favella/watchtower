@@ -20,7 +20,7 @@ export interface HarnessUpdateItem {
 
 export interface UpdateEverythingPlan {
   /** The app update the run would download and install; null when the app has nothing to update. */
-  readonly app: { readonly version: string | null; readonly phase: 'available' | 'ready' } | null
+  readonly app: { readonly version: string | null; readonly phase: 'available' | 'downloading' | 'ready' } | null
   readonly harnesses: readonly HarnessUpdateItem[]
   /** Behind-latest Harnesses Watchtower cannot update itself. */
   readonly manual: readonly HarnessUpdateItem[]
@@ -40,10 +40,10 @@ function toItem(entry: HarnessEntry): HarnessUpdateItem {
   }
 }
 
-/** The app update is only part of a run while it can still be downloaded or installed. */
+/** The app update is part of a run until it installs: a download already running is waited for. */
 export function appUpdateStep(status: UpdateStatus | null): UpdateEverythingPlan['app'] {
   if (status === null || !status.installSupported || !status.updateAvailable) return null
-  if (status.phase === 'available' || status.phase === 'ready') {
+  if (status.phase === 'available' || status.phase === 'downloading' || status.phase === 'ready') {
     return { version: status.latestVersion, phase: status.phase }
   }
   return null

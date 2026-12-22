@@ -123,8 +123,10 @@ export function UpdateEverythingDialog({
               title={plan.app.version ? `Watchtower ${plan.app.version}` : 'Watchtower'}
               subtitle={
                 plan.app.phase === 'ready'
-                  ? 'Already downloaded. Watchtower restarts to install it.'
-                  : 'Downloads, then restarts Watchtower to install.'
+                  ? 'Already downloaded. Watchtower restarts to install it. Running agents and terminals stop.'
+                  : plan.app.phase === 'downloading'
+                    ? 'Downloading now. Watchtower restarts to install it. Running agents and terminals stop.'
+                    : 'Downloads, then restarts Watchtower to install. Running agents and terminals stop.'
               }
               command={null}
             />

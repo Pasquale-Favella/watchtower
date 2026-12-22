@@ -17,8 +17,6 @@
     "apps/desktop/tests/settings-capabilities.test.ts": 2,
     "apps/desktop/tests/shell-preferences.test.ts": 7,
     "apps/desktop/tests/shell-rpc-handlers.test.ts": 6,
-    "apps/desktop/tests/updates-effect.test.ts": 12,
-    "apps/desktop/tests/updates-schedule.test.ts": 1,
     "apps/desktop/tests/updates.test.ts": 6,
     "apps/desktop/tests/workspace-browser-mcp.test.ts": 4,
     "apps/desktop/tests/workspace-prompt-references.test.ts": 4,

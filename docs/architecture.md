@@ -493,7 +493,8 @@ them through the `harnessSettings:*` RPC group. Harness maintenance (version
 advisories and the gated update runner) and app update status follow the same
 pattern through `harnessMaintenance:*` and `updates:*`, with lifecycle events
 keeping each window current. See
-[ADR 0048](./adr/0048-harness-settings-and-maintenance.md).
+[ADR 0048](./adr/0048-harness-settings-and-maintenance.md) and, for the app's own
+updates, [ADR 0061](./adr/0061-background-update-downloads.md).
 
 ## Architecture decisions
 

@@ -2,6 +2,7 @@ import type { HarnessKind } from '@watchtower/shared/schemas/harness-settings'
 import * as Effect from 'effect/Effect'
 import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
+import * as Stream from 'effect/Stream'
 
 import { updateHarnessEffect } from '@/renderer/features/harnesses/public'
 import {
@@ -71,6 +72,11 @@ export const startUpdateEverythingAtom = ApplicationClient.runtime.fn<UpdateEver
       return { ok: true, run: finished ?? started } satisfies UpdateEverythingResult
     }
 
+    // A download already running in the background is waited for; one that fails is tried again below.
+    yield* get.stream(updatesMachineAtom).pipe(
+      Stream.filter(() => appPhase(registry) !== 'downloading'),
+      Stream.runHead,
+    )
     if (appPhase(registry) === 'available') yield* get.setResult(downloadUpdateAtom, undefined)
     if (appPhase(registry) !== 'ready') {
       failures.push('Watchtower: the update did not finish downloading.')

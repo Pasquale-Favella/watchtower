@@ -13,6 +13,7 @@ import {
   safeLogOperationalEvent,
 } from '@watchtower/infrastructure/logging/operational-log'
 import { NodePlatformLive } from '@watchtower/infrastructure/platform/platform-live'
+import { CommandRunnerLive } from '@watchtower/infrastructure/process/command-runner'
 import { RendererRpcFibers } from '@watchtower/infrastructure/rpc/rpc-fibers'
 import { RpcInstrumentationLive } from '@watchtower/infrastructure/rpc/rpc-instrumentation'
 import { createQuitCoordinator, settleWithin } from '@watchtower/infrastructure/runtime/quit-coordinator'
@@ -28,7 +29,6 @@ import {
   type ServerFatalCode,
 } from '@watchtower/shared/rpc/host'
 import { serverProtocolLayer } from '@watchtower/shared/rpc/port-protocol'
-import type { UpdateStatus } from '@watchtower/shared/schemas/updates'
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
@@ -36,11 +36,11 @@ import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as ManagedRuntime from 'effect/ManagedRuntime'
 import * as Option from 'effect/Option'
-import * as Ref from 'effect/Ref'
+import * as Queue from 'effect/Queue'
 import * as RpcServer from 'effect/rpc/RpcServer'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor } from 'electron'
 
 import {
   BackgroundShell,
@@ -53,6 +53,7 @@ import { electronSecretCipherLayer } from '@/platform/electron/main/electron-sec
 import { acquireElectronUpdates } from '@/platform/electron/main/electron-updates.js'
 import { armExitWatchdog } from '@/platform/electron/main/exit-probe.js'
 import { trackLiveWorkers } from '@/platform/electron/main/exit-watchdog.js'
+import { NetworkCostLive } from '@/platform/electron/main/network-cost.js'
 import { acquireBrowserMcp, BrowserToolError } from '@/platform/electron/main/preview/browser-mcp.js'
 import { WorkspacePreviews, workspacePreviewWindow } from '@/platform/electron/main/preview/electron-preview.js'
 import { registerElectronRpc, type RpcWindowRole } from '@/platform/electron/main/rpc/electron.js'
@@ -67,7 +68,7 @@ import {
   ServerSupervisorLive,
   type ServerSupervisorService,
 } from '@/platform/electron/main/server/server-supervisor.js'
-import { AutomaticUpdateChecks, updatesLayer } from '@/platform/electron/main/updates.js'
+import { AppUpdates, AutomaticUpdateChecks, updatesLayer } from '@/platform/electron/main/updates.js'
 
 /**
  * The desktop shell (ADR 0060): windows, the tray and orb, native dialogs, the OS secret store, the Workspace browser
@@ -144,6 +145,18 @@ function userDirectory(name: 'documents' | 'downloads'): string {
   }
 }
 
+/** Emits each time the machine wakes from sleep. */
+const machineResumed = Stream.callback<undefined>(queue =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const resumed = (): void => void Queue.offerUnsafe(queue, undefined)
+      powerMonitor.on('resume', resumed)
+      return resumed
+    }),
+    resumed => Effect.sync(() => powerMonitor.off('resume', resumed)),
+  ),
+)
+
 /** The shell's services: the supervised server, its windows' RPC fibers, the previews and their browser, the tray and
  *  the updater. */
 function makeDesktopRuntime(bootstrap: ServerBootstrap) {
@@ -203,46 +216,44 @@ function makeDesktopRuntime(bootstrap: ServerBootstrap) {
     ),
   )
 
-  const appUpdatesLayer = Layer.unwrap(
+  const appUpdatesLayer = updatesLayer({
+    currentVersion: app.getVersion(),
+    source: acquireElectronUpdates({
+      isPackaged: app.isPackaged,
+      platform: process.platform,
+      appPath: app.getAppPath(),
+      executablePath: process.execPath,
+      appImage: desktop.appImage,
+      onInstallError: showUpdateInstallError,
+    }),
+    installRecordPath: join(dataDir, 'update-install.json'),
+    resumed: machineResumed,
+    requestInstall: install => quitCoordinator.requestInstall(install),
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        automaticChecksLayer,
+        NodeFileSystem.layer,
+        NetworkCostLive(process.platform).pipe(Layer.provide(CommandRunnerLive), Layer.provide(NodePlatformLive)),
+      ),
+    ),
+  )
+
+  /** The server carries the update status to every window. A restarted one starts from an idle status, so each
+   *  generation is told the current status, then its changes. */
+  const publishUpdatesLayer = Layer.effectDiscard(
     Effect.gen(function* () {
       const server = yield* ServerSupervisor
-      const latest = yield* Ref.make(Option.none<UpdateStatus>())
-      // A restarted server starts from an idle status: each generation is told the shell's latest one.
+      const updates = yield* AppUpdates
       yield* server.generations.pipe(
-        Stream.runForEach(generation =>
-          Effect.flatMap(Ref.get(latest), status =>
-            Option.isSome(status)
-              ? Effect.ignore(generation.host['host:updates:publish']({ status: status.value }))
-              : Effect.void,
-          ),
+        Stream.switchMap(({ host }) =>
+          Stream.mapEffect(updates.changes, status => Effect.ignoreCause(host['host:updates:publish']({ status }))),
         ),
+        Stream.runDrain,
         Effect.forkScoped,
       )
-      const context = yield* Effect.context<never>()
-      const runFork = Effect.runForkWith(context)
-      return updatesLayer({
-        currentVersion: app.getVersion(),
-        source: acquireElectronUpdates({
-          isPackaged: app.isPackaged,
-          platform: process.platform,
-          appPath: app.getAppPath(),
-          executablePath: process.execPath,
-          appImage: desktop.appImage,
-          onInstallError: showUpdateInstallError,
-        }),
-        // The server carries the status to every window on its lifecycle stream.
-        onChange: status => {
-          runFork(
-            Ref.set(latest, Option.some(status)).pipe(
-              Effect.andThen(server.use(host => host['host:updates:publish']({ status }))),
-              Effect.ignore,
-            ),
-          )
-        },
-        requestInstall: install => quitCoordinator.requestInstall(install),
-      })
     }),
-  ).pipe(Layer.provide(Layer.merge(automaticChecksLayer, NodeFileSystem.layer)))
+  )
 
   const backgroundLayer = Layer.unwrap(
     Effect.map(ServerSupervisor, server => {
@@ -262,7 +273,8 @@ function makeDesktopRuntime(bootstrap: ServerBootstrap) {
   )
 
   return ManagedRuntime.make(
-    Layer.mergeAll(appUpdatesLayer, backgroundLayer, RendererRpcFibers.layer).pipe(
+    Layer.mergeAll(publishUpdatesLayer, backgroundLayer, RendererRpcFibers.layer).pipe(
+      Layer.provideMerge(appUpdatesLayer),
       Layer.provideMerge(serverLayer),
       Layer.provideMerge(WorkspacePreviews.layer),
       // Effect logs (RPC boundaries, the server's restarts) land in the shell's operational log.

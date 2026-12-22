@@ -47,13 +47,15 @@ export const acquireElectronUpdates = Effect.fn('acquireElectronUpdates')(functi
       'In-app updates are available in installed releases. Open the release page to download Watchtower.',
     )
   const fs = yield* FileSystem.FileSystem
+  let unavailableReason: string | null = null
   if (options.platform === 'darwin') {
     const metadata = yield* fs.readFileString(join(options.appPath, 'package.json')).pipe(
       Effect.flatMap(decodeMetadata),
       Effect.orElseSucceed(() => ({ watchtowerSignedUpdates: false })),
     )
     if (!metadata.watchtowerSignedUpdates)
-      return unavailable('This macOS build uses ad-hoc signing. Download updates from the release page.')
+      // macOS only replaces an app signed with a Developer ID, but checking needs no signature.
+      unavailableReason = 'This macOS build uses ad-hoc signing. Download updates from the release page.'
   } else if (options.platform === 'linux') {
     if (!options.appImage)
       return unavailable(
@@ -71,11 +73,11 @@ export const acquireElectronUpdates = Effect.fn('acquireElectronUpdates')(functi
       const updater = electronUpdater.autoUpdater
       configureElectronUpdater(updater)
       return {
-        unavailableReason: null,
+        unavailableReason,
         driver: {
           check: Effect.tryPromise({
             try: () => updater.checkForUpdates(),
-            catch: () => new UpdateError({ code: 'check-failed' }),
+            catch: cause => new UpdateError({ code: 'check-failed', cause }),
           }).pipe(
             Effect.flatMap(result => {
               if (!result) return Effect.fail(new UpdateError({ code: 'check-failed' }))
@@ -85,7 +87,7 @@ export const acquireElectronUpdates = Effect.fn('acquireElectronUpdates')(functi
                   available: result.isUpdateAvailable,
                   ...extractReleaseInfo(result.updateInfo),
                 })),
-                Effect.mapError(() => new UpdateError({ code: 'invalid-update' })),
+                Effect.mapError(cause => new UpdateError({ code: 'invalid-update', cause })),
               )
             }),
           ),
@@ -96,8 +98,12 @@ export const acquireElectronUpdates = Effect.fn('acquireElectronUpdates')(functi
               signal.addEventListener('abort', cancel, { once: true })
               return updater.downloadUpdate(token).finally(() => signal.removeEventListener('abort', cancel))
             },
-            catch: () => new UpdateError({ code: 'download-failed' }),
-          }).pipe(Effect.asVoid),
+            catch: cause => new UpdateError({ code: 'download-failed', cause }),
+          }).pipe(
+            Effect.flatMap(([file]) =>
+              file === undefined ? Effect.fail(new UpdateError({ code: 'download-failed' })) : Effect.succeed(file),
+            ),
+          ),
           subscribeProgress: notify => {
             const onProgress = (info: ProgressInfo): void => notify(info.percent)
             updater.on('download-progress', onProgress)
@@ -110,7 +116,7 @@ export const acquireElectronUpdates = Effect.fn('acquireElectronUpdates')(functi
         },
       }
     },
-    catch: () => new UpdateError({ code: 'check-failed' }),
+    catch: cause => new UpdateError({ code: 'check-failed', cause }),
   }).pipe(
     Effect.orElseSucceed(() => unavailable('The updater could not start. Download updates from the release page.')),
   )

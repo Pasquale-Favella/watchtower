@@ -2,6 +2,9 @@
 
 Status: accepted
 
+> **Amended by [ADR 0061](0061-background-update-downloads.md):** the app checks for its own updates every hour and
+> downloads them in the background. Harness CLI checks stay on the 4-hour schedule below.
+
 > **Amended by [ADR 0049](0049-harness-instances-registry-and-managed-runtimes.md):** settings are kept per
 > Harness Instance (several per driver, a synthesized default instance per kind), with external ACP agents,
 > Antigravity and Managed Runtime installs.
