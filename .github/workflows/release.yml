@@ -23,9 +23,9 @@ jobs:
     with:
       skip-packaging: true
 
+  # Runs beside the tests; the release job needs both, so nothing is published unless every check passes.
   build:
     name: Package ${{ matrix.target }}
-    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +71,7 @@ jobs:
 
   release:
     name: Publish release
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

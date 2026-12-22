@@ -62,8 +62,9 @@ Do not disable the updater's signature or checksum checks to bypass failures.
 
 ## Publishing
 
-The tag must equal `v` followed by the version in `apps/desktop/package.json`. All three packaging
-jobs must succeed before publication. They run with `--publish never` and
+The tag must equal `v` followed by the version in `apps/desktop/package.json`. The checks on
+the tagged commit and all three packaging jobs run side by side, and all must
+succeed before publication. The packaging jobs run with `--publish never` and
 upload artifacts, `latest*.yml`, and blockmaps to the final release job.
 Each packaging job verifies the actual installer artifacts before uploading
 them. The final job validates manifest versions, referenced artifacts and
@@ -90,23 +91,37 @@ in parallel with those checks rather than after them.
 Packaged-app checks scale with what changed:
 
 - Runtime changes build and verify the Linux application directory.
-- Dependency changes (any workspace `package.json`, `pnpm-lock.yaml`,
-  `pnpm-workspace.yaml`, `.npmrc`) also build and
-  verify the macOS universal application directory, where native modules break.
-- Packaging inputs (electron-builder config, `apps/desktop/build/`, packaging scripts) and
-  CI files build and verify every installer format instead. Installer
-  acceptance launches the packaged app, so no directory build runs then.
+  So do changes to `test.yml`, `scripts/ci-changes.cjs` and the `package.json`
+  of an app or package.
+- Dependency changes (`pnpm-lock.yaml`, `pnpm-workspace.yaml`, the root
+  `package.json`, `.npmrc`, `ensure-electron.cjs`) also build and verify the
+  macOS universal application directory, where native modules break. A dependency
+  edited in another `package.json` always changes the lockfile too.
+- Packaging inputs (electron-builder config, `apps/desktop/build/`, the
+  `verify-*` scripts), `e2e.yml` and `.github/actions/` build and verify every
+  installer format instead. Installer acceptance launches the packaged app, so no
+  directory build runs then. These installers use the release formats at the
+  lowest compression level, because nobody downloads them; the release compresses
+  fully and verifies the result before publishing.
+- `release.yml`, `prepare-release-artifacts.cjs` and `generate-icons.cjs` run in
+  no PR job, so a change to them runs the core checks only. Icons themselves live
+  in `apps/desktop/build/`, a packaging input.
 
 The Linux/Windows Electron suite fails its job when a test fails every attempt.
 It is not a required check. All jobs share `.github/actions/setup`, which installs
-the pnpm version `package.json` pins, caches the pnpm store, the lockfile's
-supply-chain verification and the Electron downloads, and runs a frozen install.
+the pnpm version `package.json` pins, caches the lockfile's supply-chain
+verification and the Electron downloads, and runs a frozen install. Only Linux
+caches the pnpm store: on Windows and macOS restoring it saves no time.
+
+The Windows suite runs in three shards and the Linux suite in two. Playwright
+splits by number of tests, so `e2e.yml` passes shard weights that even out the
+measured durations. Adjust them when one shard is clearly slower than the others.
 
 Protected `main` requires the PR checks, so merging does not start a second
 copy of CI. Use `workflow_dispatch` on `test.yml` to run full checks manually,
 including after an exceptional direct push. Superseded PR runs are cancelled.
 Tags still run core checks and the Electron suite on the exact release commit,
-then build and verify the artifacts that will be published. The release
+and build and verify the artifacts that will be published at the same time. The release
 skips PR installer acceptance, because its build job verifies the same installers. Release builds are never replaced with
 artifacts from an earlier PR or an unsigned build.
 

@@ -68,17 +68,18 @@ describe('CI change selection', () => {
     'apps/server/src/server.ts',
     'apps/server/scripts/build.mjs',
     'packages/infrastructure/src/pricing/data/pricing-fallback.json',
+    'apps/desktop/package.json',
+    'packages/infrastructure/package.json',
   ])('verifies the Linux application directory for runtime change %s without building installers', file => {
     expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, terminal: false, packaging: 'linux' })
   })
 
   it.each([
     'package.json',
-    'apps/desktop/package.json',
-    'packages/infrastructure/package.json',
     'pnpm-lock.yaml',
     'pnpm-workspace.yaml',
     '.npmrc',
+    'apps/desktop/scripts/ensure-electron.cjs',
   ])('adds the macOS application directory when %s changes', file => {
     expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, terminal: true, packaging: 'dirs' })
   })
@@ -87,12 +88,25 @@ describe('CI change selection', () => {
     'apps/desktop/electron-builder.config.cjs',
     'apps/desktop/build/icon.png',
     'apps/desktop/scripts/verify-packaged.cjs',
-    '.github/workflows/release.yml',
+    '.github/workflows/e2e.yml',
     '.github/actions/setup/action.yml',
-    'scripts/ci-changes.cjs',
-    'apps/desktop/scripts/ensure-electron.cjs',
   ])('builds installers when packaging input %s changes', file => {
     expect(classifyChanges([file])).toMatchObject({ checks: true, runtime: true, packaging: 'installers' })
+  })
+
+  it.each(['.github/workflows/test.yml', 'scripts/ci-changes.cjs'])(
+    'runs the application checks without installers when %s changes',
+    file => {
+      expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, terminal: true, packaging: 'linux' })
+    },
+  )
+
+  it.each([
+    '.github/workflows/release.yml',
+    'apps/desktop/scripts/prepare-release-artifacts.cjs',
+    'apps/desktop/scripts/generate-icons.cjs',
+  ])('keeps %s, which no PR job runs, in the core checks', file => {
+    expect(classifyChanges([file])).toEqual({ checks: true, runtime: false, terminal: false, packaging: 'none' })
   })
 
   it.each([

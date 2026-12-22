@@ -160,7 +160,7 @@ Notes:
 test:e2e`); Windows and macOS run headed as-is. There is no headless mode:
   Electron always opens a real window (Linux fakes the display via xvfb).
 - PR CI runs the suite through `.github/workflows/e2e.yml` on Windows and Linux
-  (`xvfb-run`), split into two shards per platform. CI retries a failed test
+  (`xvfb-run`), split into shards of similar duration. CI retries a failed test
   up to twice and reports it as flaky; a test that fails every attempt fails
   the job. `test.only` fails CI.
 - `test.yml` selects application checks from changed paths and calls `e2e.yml`

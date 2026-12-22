@@ -1,5 +1,5 @@
 name: Setup
-description: pnpm (the version package.json pins), Node with the pnpm store cached, Electron downloads, then a frozen install.
+description: pnpm (the version package.json pins), Node, cached downloads, then a frozen install.
 
 runs:
   using: composite
@@ -9,7 +9,8 @@ runs:
     - uses: actions/setup-node@v7
       with:
         node-version: 22
-        cache: pnpm
+        # On Windows and macOS, restoring the store takes as long as downloading it, and saving it costs 20 to 90 s.
+        cache: ${{ runner.os == 'Linux' && 'pnpm' || '' }}
     # pnpm checks the lockfile against its supply-chain policy (minimumReleaseAge) on every install, which
     # fetches registry metadata for each package. It accepts an earlier pass for the same lockfile and policy, so
     # the record of that pass is cached under the files that decide it.

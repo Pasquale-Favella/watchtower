@@ -52,11 +52,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+        id: setup
+      # Each check reports on its own: a formatting failure must not hide the lint result until the next push.
       - run: pnpm format:check
       - run: pnpm lint
-        if: needs.changes.outputs.checks == 'true'
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && needs.changes.outputs.checks == 'true' }}
       - run: pnpm lint:effect
-        if: needs.changes.outputs.checks == 'true'
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && needs.changes.outputs.checks == 'true' }}
 
   test:
     name: Typecheck + tests
@@ -67,8 +69,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+        id: setup
       - run: pnpm typecheck
       - run: pnpm test --run
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
 
   windows-process-regression:
     name: Windows process and provider regressions

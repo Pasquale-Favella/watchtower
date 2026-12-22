@@ -7,24 +7,29 @@ const installerInputs = new Set([
   'apps/desktop/electron-builder.config.cjs',
   'apps/desktop/scripts/verify-packaged.cjs',
   'apps/desktop/scripts/verify-installer-artifacts.cjs',
-  'apps/desktop/scripts/prepare-release-artifacts.cjs',
-  'apps/desktop/scripts/ensure-electron.cjs',
-  'apps/desktop/scripts/generate-icons.cjs',
-  'scripts/ci-changes.cjs',
+  '.github/workflows/e2e.yml',
 ])
-// Dependency inputs can bring native modules: package the macOS universal app too. Every workspace manifest counts,
-// and pnpm-workspace.yaml holds the catalog versions, the node_modules layout and the allowed install scripts.
-const dependencyInputs = new Set(['pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.node-version', '.nvmrc'])
-const isDependencyInput = file =>
-  dependencyInputs.has(file) || /^(?:(?:apps|packages)\/[^/]+\/)?package\.json$/.test(file)
+// Inputs that change the installed modules: package the macOS universal app too, where native modules break.
+// The root package.json pins pnpm. A dependency edit in any other manifest also changes the lockfile, because CI
+// installs are frozen.
+const dependencyInputs = new Set([
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+  'package.json',
+  '.npmrc',
+  '.node-version',
+  '.nvmrc',
+  'apps/desktop/scripts/ensure-electron.cjs',
+])
+// The workflow and the selection behind these checks: run the application checks, not the installers they leave alone.
+const pipelineInputs = new Set(['.github/workflows/test.yml', 'scripts/ci-changes.cjs'])
 
 // The Workspace terminal's native side: its code and tests, and every input that can change the installed node-pty.
 const isTerminalInput = file =>
   /^packages\/infrastructure\/(?:src\/terminal\/|tests\/terminal-)/.test(file) ||
-  isDependencyInput(file) ||
-  file === '.github/workflows/test.yml' ||
-  file.startsWith('.github/actions/') ||
-  file === 'scripts/ci-changes.cjs'
+  dependencyInputs.has(file) ||
+  pipelineInputs.has(file) ||
+  file.startsWith('.github/actions/')
 
 /**
  * `terminal` selects the macOS terminal check. `packaging` names the packaged-app check: `linux` for any app change,
@@ -33,21 +38,20 @@ const isTerminalInput = file =>
  */
 function classifyChanges(files) {
   const installers = files.some(
-    file =>
-      installerInputs.has(file) ||
-      file.startsWith('apps/desktop/build/') ||
-      file.startsWith('.github/workflows/') ||
-      file.startsWith('.github/actions/'),
+    file => installerInputs.has(file) || file.startsWith('apps/desktop/build/') || file.startsWith('.github/actions/'),
   )
-  const dependencies = files.some(isDependencyInput)
+  const dependencies = files.some(file => dependencyInputs.has(file))
   const runtime =
     installers ||
     dependencies ||
-    files.some(file =>
-      // The server and the engine packages ship inside the app; test-support and the packages' tests do not.
-      /^(?:packages\/(?:shared|core|infrastructure)\/src\/|apps\/server\/(?:src|scripts)\/|apps\/desktop\/(?:src|e2e)\/|apps\/desktop\/(?:electron\.vite|playwright)\.config\.ts$)/.test(
-        file,
-      ),
+    files.some(
+      file =>
+        pipelineInputs.has(file) ||
+        /^(?:apps|packages)\/[^/]+\/package\.json$/.test(file) ||
+        // The server and the engine packages ship inside the app; test-support and the packages' tests do not.
+        /^(?:packages\/(?:shared|core|infrastructure)\/src\/|apps\/server\/(?:src|scripts)\/|apps\/desktop\/(?:src|e2e)\/|apps\/desktop\/(?:electron\.vite|playwright)\.config\.ts$)/.test(
+          file,
+        ),
     )
   const checks = files.some(file => !/^(?:README\.md|CONTEXT\.md|AGENTS\.md|docs\/.*\.md|\.agents\/.*\.md)$/.test(file))
   let packaging = 'none'
