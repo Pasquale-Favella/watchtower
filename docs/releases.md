@@ -107,6 +107,9 @@ Packaged-app checks scale with what changed:
   no PR job, so a change to them runs the core checks only. Icons themselves live
   in `apps/desktop/build/`, a packaging input.
 
+The macOS terminal check starts a real shell from a fresh install. It runs when a
+dependency input, `pty.ts` or `spawn-helper.ts` changes, and before every release.
+
 The Linux/Windows Electron suite fails its job when a test fails every attempt.
 It is not a required check. All jobs share `.github/actions/setup`, which installs
 the pnpm version `package.json` pins, caches the lockfile's supply-chain

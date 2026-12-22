@@ -97,7 +97,7 @@ describe('CI change selection', () => {
   it.each(['.github/workflows/test.yml', 'scripts/ci-changes.cjs'])(
     'runs the application checks without installers when %s changes',
     file => {
-      expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, terminal: true, packaging: 'linux' })
+      expect(classifyChanges([file])).toEqual({ checks: true, runtime: true, terminal: false, packaging: 'linux' })
     },
   )
 
@@ -111,12 +111,19 @@ describe('CI change selection', () => {
 
   it.each([
     'packages/infrastructure/src/terminal/pty.ts',
-    'packages/infrastructure/tests/terminal-pty.test.ts',
+    'packages/infrastructure/src/terminal/spawn-helper.ts',
     'pnpm-lock.yaml',
     'pnpm-workspace.yaml',
-    '.github/workflows/test.yml',
   ])('checks the terminal on macOS when %s changes', file => {
     expect(classifyChanges([file]).terminal).toBe(true)
+  })
+
+  it.each([
+    'packages/infrastructure/src/terminal/shell.ts',
+    'packages/infrastructure/tests/terminal-pty.test.ts',
+    '.github/actions/setup/action.yml',
+  ])('does not wait for a macOS runner to check the terminal when %s changes', file => {
+    expect(classifyChanges([file]).terminal).toBe(false)
   })
 
   it('keeps tests and unfamiliar files in the core checks', () => {
