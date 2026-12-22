@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, useRef } from 'react'
 
 import { dragResizeTarget, keyboardResizeTarget, type ResizableEdge } from './resizable-math'
-import { clampSidebarWidth, type SidebarResize } from './sidebar-width'
+import { clampSidebarWidth, type SidebarResize, withContentClaim } from './sidebar-width'
 
 const DRAG_THRESHOLD_PX = 4
 const DOUBLE_CLICK_MS = 250
@@ -32,7 +32,8 @@ export function useSidebarRail(resize: SidebarResize | null, toggleSidebar: () =
     )
     const edge = railEdge(sidebar)
     const startX = event.clientX
-    const startWidth = clampSidebarWidth(resize, resize.width, window.innerWidth)
+    const bounds = withContentClaim(resize, sidebar)
+    const startWidth = clampSidebarWidth(bounds, resize.width, window.innerWidth)
     let width = startWidth
     rail.setPointerCapture(event.pointerId)
 
@@ -41,7 +42,7 @@ export function useSidebarRail(resize: SidebarResize | null, toggleSidebar: () =
       dragged.current = true
       sidebar.dataset.resizing = 'true'
       width = clampSidebarWidth(
-        resize,
+        bounds,
         dragResizeTarget(startWidth, startX, moveEvent.clientX, edge),
         window.innerWidth,
       )
@@ -81,16 +82,18 @@ export function useSidebarRail(resize: SidebarResize | null, toggleSidebar: () =
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!resize) return
-    const target = keyboardResizeTarget(event.key, clampSidebarWidth(resize, resize.width, window.innerWidth), {
+    const sidebar = sidebarOf(event.currentTarget)
+    const bounds = withContentClaim(resize, sidebar)
+    const target = keyboardResizeTarget(event.key, clampSidebarWidth(bounds, resize.width, window.innerWidth), {
       orientation: 'horizontal',
-      edge: railEdge(sidebarOf(event.currentTarget)),
+      edge: railEdge(sidebar),
       step: KEYBOARD_STEP_PX,
       minSize: resize.minWidth,
       maxSize: resize.maxWidth,
     })
     if (target === null) return
     event.preventDefault()
-    resize.onWidthChange(clampSidebarWidth(resize, target, window.innerWidth))
+    resize.onWidthChange(clampSidebarWidth(bounds, target, window.innerWidth))
   }
 
   return { onPointerDown, onClick, onDoubleClick, onKeyDown }

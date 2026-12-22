@@ -4,6 +4,7 @@ import { Fragment, useId, useMemo, useRef, useState } from 'react'
 import { Button } from '@/renderer/components/ui/button'
 import { ResizableHandle, ResizablePanel } from '@/renderer/components/ui/resizable'
 import { Sheet, SheetContent, SheetTitle } from '@/renderer/components/ui/sheet'
+import { claimContentWidth } from '@/renderer/components/ui/sidebar-width'
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { cn } from '@/renderer/platform/lib/utils'
@@ -20,6 +21,8 @@ import {
   browserStorage,
   clampRightPanelWidth,
   readRightPanelWidth,
+  RIGHT_PANEL_CHAT_RESERVE,
+  RIGHT_PANEL_DEFAULT_WIDTH,
   RIGHT_PANEL_MIN_WIDTH,
   type RightPanelSurface,
   writeRightPanelWidth,
@@ -96,11 +99,18 @@ export function Root({
   )
 }
 
+/** The sidebar gives up width before the panel shrinks below its default beside the chat. */
+const claimPanelWidth = claimContentWidth(RIGHT_PANEL_CHAT_RESERVE + RIGHT_PANEL_DEFAULT_WIDTH)
+
 export function Frame({ children }: { readonly children: React.ReactNode }): React.JSX.Element {
   const { controls } = useRightPanelContext()
   const wide = useWideViewport()
   const content = (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-slot="workspace-panel-content">
+    <div
+      ref={wide && controls.open && !controls.maximized ? claimPanelWidth : undefined}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      data-slot="workspace-panel-content"
+    >
       {children}
     </div>
   )

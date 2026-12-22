@@ -148,7 +148,7 @@ export function PreviewContent({ document, path, onSelect, pending }: Props): Re
   if (document.kind === 'archive')
     return (
       <div className="flex min-h-0 min-w-0 flex-1">
-        <div className="border-border w-56 shrink-0 overflow-auto border-r p-1" aria-label="Archive entries">
+        <div className="border-border w-56 max-w-2/5 shrink-0 overflow-auto border-r p-1" aria-label="Archive entries">
           {document.entries.map(entry => (
             <TextTooltip
               key={entry.name}

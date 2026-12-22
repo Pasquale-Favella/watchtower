@@ -2,7 +2,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { clampSidebarWidth, sidebarWidthCss } from '../src/renderer/components/ui/sidebar-width.js'
+import {
+  claimContentWidth,
+  clampSidebarWidth,
+  sidebarWidthCss,
+  withContentClaim,
+} from '../src/renderer/components/ui/sidebar-width.js'
 import { SidebarTaskRowContent } from '../src/renderer/features/workspace/sidebar/SidebarTaskRowContent.js'
 
 const bounds = { minWidth: 240, maxWidth: 480, minContentWidth: 480 }
@@ -15,8 +20,27 @@ describe('sidebar width', () => {
     expect(clampSidebarWidth(bounds, 400, 600)).toBe(240)
   })
 
+  it('yields to the width the content claims, until the claim ends', () => {
+    const properties = new Map<string, string>()
+    const wrapper = {
+      style: {
+        setProperty: (name: string, value: string) => properties.set(name, value),
+        removeProperty: (name: string) => properties.delete(name),
+        getPropertyValue: (name: string) => properties.get(name) ?? '',
+      },
+    }
+    const node = { closest: () => wrapper } as unknown as HTMLElement
+    const release = claimContentWidth(900)(node)
+    expect(clampSidebarWidth(withContentClaim(bounds, node), 400, 1200)).toBe(300)
+    expect(clampSidebarWidth(withContentClaim(bounds, node), 400, 1000)).toBe(240)
+    release?.()
+    expect(withContentClaim(bounds, node)).toBe(bounds)
+  })
+
   it('states the same window limit in CSS around the chosen width', () => {
-    expect(sidebarWidthCss({ ...bounds, width: 400 })).toBe('max(240px, min(400px, 100vw - 480px))')
+    expect(sidebarWidthCss({ ...bounds, width: 400 })).toBe(
+      'max(240px, min(400px, 100vw - var(--sidebar-content-claim, 480px)))',
+    )
   })
 })
 

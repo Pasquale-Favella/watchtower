@@ -33,6 +33,7 @@ test('the chat list leads with ready chats, pages through many and resizes', asy
     launched = await launchApp(directory, profile => seed.seedSidebarChats(profile, directory))
     await dismissOnboarding(launched.window)
     const { window } = launched
+    await window.setViewportSize({ width: 1280, height: 800 })
     await switchVertical(window, 'Workspace')
 
     const sidebar = window.getByRole('region', { name: 'Chats', exact: true })
@@ -106,6 +107,14 @@ test('the chat list leads with ready chats, pages through many and resizes', asy
     await expect(provider).toHaveAttribute('data-state', 'expanded')
     await edge.focus()
     await window.keyboard.press('End')
+    await expect.poll(() => sidebarWidth(window)).toBe(480)
+    await window.setViewportSize({ width: 1100, height: 700 })
+    const panelToggle = window
+      .locator('header[aria-label="Chat header"]')
+      .getByRole('button', { name: 'Right panel', exact: true })
+    await panelToggle.click()
+    await expect.poll(() => sidebarWidth(window)).toBe(240)
+    await panelToggle.click()
     await expect.poll(() => sidebarWidth(window)).toBe(480)
     await window.setViewportSize({ width: 800, height: 700 })
     await expect.poll(() => sidebarWidth(window)).toBe(320)
