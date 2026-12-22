@@ -541,15 +541,16 @@ export const makeHarnessMaintenance = Effect.fn('makeHarnessMaintenance')(functi
     enabled
       ? FiberHandle.run(automatic, automaticLoop, { onlyIfMissing: true }).pipe(Effect.asVoid)
       : FiberHandle.clear(automatic)
-  let observed = yield* settingsStore.view
+  // `view` asks the shell about encryption, and the shell attaches only after every layer is built.
+  let observed: Readonly<Record<string, RuntimeSettings>> = (yield* settingsStore.get).instances
   yield* settingsStore.changes.pipe(
     Stream.runForEach(view =>
       Effect.gen(function* () {
-        const ids = new Set([...Object.keys(observed.instances), ...Object.keys(view.instances)])
+        const ids = new Set([...Object.keys(observed), ...Object.keys(view.instances)])
         const changed = [...ids].filter(
-          id => !sameRuntime(findHarnessInstance(observed.instances, id), findHarnessInstance(view.instances, id)),
+          id => !sameRuntime(findHarnessInstance(observed, id), findHarnessInstance(view.instances, id)),
         )
-        observed = view
+        observed = view.instances
         if (changed.length > 0) yield* invalidateInstances(changed, true)
         yield* applyToggle(view.automaticUpdateChecks)
       }),

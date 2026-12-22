@@ -52,6 +52,10 @@ backend), ADR 0034 (Schema contracts), ADR 0037 (RPC boundaries) and ADR 0038
   `Effect.forkIn(scope)`). Cancellation is fiber interruption; new code does not
   thread an `AbortSignal` through Effects. Adapt a signal only where a
   Promise/Node API needs one, at the edge.
+- A server layer never waits for a host capability (`HostCapabilities.client`, or a
+  port built on it such as `SecretCipher`) while it is being built. The shell attaches
+  only after the server listens, so the wait can end only by timing out. Ask when an
+  operation runs, or from a forked fiber.
 - Recurring and retrying work uses `Schedule`/`Effect.sleep` on the Clock, so
   TestClock controls it. Never `setTimeout` or `Date.now()` in Effect code.
 - Files that hold state (settings, caches, manifests) are written with

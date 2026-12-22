@@ -64,7 +64,10 @@ const chunks = (text: FakeRun['stdout']) =>
     typeof text === 'string' ? [encoder.encode(text)] : (text ?? []).map(value => encoder.encode(value)),
   )
 
-function world(host: NonNullable<Parameters<typeof harnessMaintenanceLayer>[0]>['host'] = {}) {
+function world(
+  host: NonNullable<Parameters<typeof harnessMaintenanceLayer>[0]>['host'] = {},
+  cipher: Layer.Layer<SecretCipher> = SecretCipher.unavailable,
+) {
   const state = {
     which: { codex: '/usr/local/bin/codex', gemini: '/usr/local/bin/gemini' } as Record<string, string>,
     versions: { '/usr/local/bin/codex': 'codex-cli 1.0.0', '/usr/local/bin/gemini': '0.5.0' } as Record<string, string>,
@@ -112,7 +115,7 @@ function world(host: NonNullable<Parameters<typeof harnessMaintenanceLayer>[0]>[
       }),
   )
   const settings = harnessSettingsStoreLayer({ persistence: harnessSettingsMemoryPersistence() }).pipe(
-    Layer.provide(SecretCipher.unavailable),
+    Layer.provide(cipher),
   )
   const deps = Layer.mergeAll(
     settings,
@@ -202,6 +205,18 @@ describe('harness maintenance service', () => {
     expect(result.checked[0]?.checkedAt).toEqual(expect.any(String))
     expect(w.state.published.at(-1)).toEqual(result.checked)
     expect(w.runner.calls.some(call => call.command === 'npm' && call.args.includes('outdated'))).toBe(true)
+  })
+
+  it('starts before the shell can answer whether encryption is available', async () => {
+    const waitingForShell = Layer.effect(
+      SecretCipher,
+      Effect.map(SecretCipher, cipher => SecretCipher.of({ ...cipher, isAvailable: Effect.never })),
+    ).pipe(Layer.provide(SecretCipher.unavailable))
+    const rows = await run(
+      world({}, waitingForShell),
+      Effect.flatMap(HarnessMaintenance, service => service.list),
+    )
+    expect(rows).toEqual([])
   })
 
   it('skips disabled kinds and respects the binary path override', async () => {
