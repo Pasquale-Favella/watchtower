@@ -12,8 +12,7 @@ Status: accepted
 > sensitive values encrypted by safeStorage and never shown back.
 
 > **Amended by [ADR 0049](0049-harness-instances-registry-and-managed-runtimes.md):** user-initiated ACP Registry
-> fetches and agent downloads, the Antigravity runtime download (its manifest check follows the automatic update
-> check toggle), and an Antigravity API key stored encrypted when the user picks that sign-in method.
+> fetches and agent downloads, and an Antigravity API key stored encrypted when the user picks that sign-in method.
 
 Watchtower reads only local files that the user's tools already wrote; the ledger lives in Electron's `userData` directory. **Nothing leaves the machine except, when enabled, the daily LiteLLM pricing fetch and the Frankfurter FX fetch.** There is no telemetry, no analytics, no account — and because there is no telemetry, the first-launch onboarding has no consent step (there is nothing to consent to).
 

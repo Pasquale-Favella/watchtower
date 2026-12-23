@@ -26,7 +26,12 @@ export class JsonRpcFailure extends Schema.TaggedError<JsonRpcFailure>()('JsonRp
     'too-many-pending',
     'cleanup-unconfirmed',
   ]),
+  /** The peer's own error code, when it answered with an error. */
+  code: Schema.optional(Schema.Number),
 }) {}
+
+/** ACP answers it when a request needs an account. */
+export const ACP_AUTHENTICATION_REQUIRED = -32000
 
 export type JsonRpcId = number | string
 export type JsonRpcMessage =
@@ -358,7 +363,11 @@ export class JsonRpcClient {
         this.pending.delete(message.id)
         pending.incomingSequence = this.nextIncomingSequence - 1
         if ('result' in message) yield* Deferred.succeed(pending.reply, message.result)
-        else yield* Deferred.fail(pending.reply, new JsonRpcFailure({ reason: 'request-failed' }))
+        else
+          yield* Deferred.fail(
+            pending.reply,
+            new JsonRpcFailure({ reason: 'request-failed', code: message.error.code }),
+          )
       } else if ('id' in message) {
         const size = yield* Queue.size(this.events)
         if (size >= MAX_INCOMING_MESSAGES || this.incomingAcks.size >= MAX_INCOMING_MESSAGES)

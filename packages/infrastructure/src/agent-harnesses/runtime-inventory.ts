@@ -127,9 +127,11 @@ export const prepareHarnessInventory = Effect.fn('prepareHarnessInventory')(func
         }
         return {
           ...info,
+          bin: command,
           resolvedLaunch: { ...launch, command: spawn.executable, args: spawn.args },
           customModelIds,
           isRuntimeCurrent,
+          ...(launch.warning ? { launchWarning: launch.warning } : {}),
         }
       }
       if (

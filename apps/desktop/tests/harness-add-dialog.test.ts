@@ -1,8 +1,8 @@
 import type { AcpRegistryAgent } from '@watchtower/shared/schemas/acp-registry'
 import type { HarnessAuthMethod, HarnessAuthState } from '@watchtower/shared/schemas/harness-auth'
 import type { HarnessDriver } from '@watchtower/shared/schemas/harness-drivers'
-import { type HarnessInstallState, idleHarnessInstallState } from '@watchtower/shared/schemas/harness-install'
 import type { HarnessInstanceEntry, HarnessInstanceView } from '@watchtower/shared/schemas/harness-settings'
+import type { WorkspaceConnectionInspection } from '@watchtower/shared/schemas/workspace-connections'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -34,15 +34,14 @@ import {
 import { emptyEnvironmentDraft } from '@/renderer/features/settings/harness-environment-drafts.js'
 import {
   authAccountDescription,
+  authenticationLabel,
   authStartLabel,
-  installActionLabel,
-  installProgress,
-  installStatusText,
+  harnessAccount,
   interactionUrl,
   isAuthActive,
-  isInstallActive,
   selectedAuthMethod,
 } from '@/renderer/features/settings/harness-setup-logic.js'
+import type { Remote } from '@/renderer/platform/lib/remote.js'
 
 const agent = (id: string, patch: Partial<AcpRegistryAgent> = {}): AcpRegistryAgent => ({
   id,
@@ -498,73 +497,6 @@ describe('buildHarnessInstance', () => {
   })
 })
 
-describe('Managed Runtime install', () => {
-  const state = (patch: Partial<HarnessInstallState> = {}): HarnessInstallState => ({
-    ...idleHarnessInstallState('antigravity'),
-    canInstall: true,
-    ...patch,
-  })
-  const context = { usesCustomBinary: false, enabled: true }
-
-  it('treats downloading, extracting and verifying as active', () => {
-    expect(isInstallActive(null)).toBe(false)
-    expect(isInstallActive(state())).toBe(false)
-    for (const phase of ['downloading', 'extracting', 'verifying'] as const)
-      expect(isInstallActive(state({ phase }))).toBe(true)
-    expect(isInstallActive(state({ phase: 'failed' }))).toBe(false)
-  })
-
-  it('describes the status in one line', () => {
-    expect(installStatusText(null, context)).toBe('Checking the runtime.')
-    expect(
-      installStatusText(state({ phase: 'downloading', downloadedBytes: 1_500_000, totalBytes: null }), context),
-    ).toBe('Downloading 1.5 MB.')
-    expect(
-      installStatusText(state({ phase: 'downloading', downloadedBytes: 2_000_000, totalBytes: 10_000_000 }), context),
-    ).toBe('Downloading 2.0 MB of 10.0 MB.')
-    expect(installStatusText(state({ phase: 'extracting' }), context)).toBe('Extracting the runtime.')
-    expect(installStatusText(state({ phase: 'verifying' }), context)).toBe('Checking the downloaded runtime.')
-    expect(installStatusText(state({ installedVersion: '1.2.0', version: '1.2.0' }), context)).toBe(
-      'Installed, version 1.2.0.',
-    )
-    expect(installStatusText(state({ installedVersion: '1.2.0', version: '1.3.0' }), context)).toBe(
-      'Installed, version 1.2.0. Version 1.3.0 is available.',
-    )
-    expect(installStatusText(state({ totalBytes: 12_300_000 }), context)).toBe('13 MB download.')
-    expect(installStatusText(state(), context)).toBe('Not installed.')
-    expect(installStatusText(state(), { usesCustomBinary: true, enabled: true })).toBe('Uses the custom binary path.')
-    expect(installStatusText(state(), { usesCustomBinary: true, enabled: false })).toBe(
-      'The custom binary path has not been checked.',
-    )
-  })
-
-  it('picks the install button text from what is installed and what failed', () => {
-    expect(installActionLabel(null)).toBeNull()
-    expect(installActionLabel(state({ canInstall: false }))).toBeNull()
-    expect(installActionLabel(state({ phase: 'downloading' }))).toBeNull()
-    expect(installActionLabel(state())).toBe('Install')
-    expect(installActionLabel(state({ phase: 'failed' }))).toBe('Retry installation')
-    expect(installActionLabel(state({ phase: 'cancelled' }))).toBe('Retry installation')
-    expect(installActionLabel(state({ installedVersion: '1.0.0', version: '1.1.0' }))).toBe('Update')
-    expect(installActionLabel(state({ installedVersion: '1.0.0', version: '1.0.0' }))).toBe('Reinstall')
-    expect(installActionLabel(state({ installedVersion: '1.0.0' }))).toBe('Reinstall')
-  })
-
-  it('reports download progress only while the size is known', () => {
-    expect(installProgress(state({ phase: 'downloading', downloadedBytes: 5, totalBytes: 10 }))).toEqual({
-      value: 5,
-      max: 10,
-    })
-    expect(installProgress(state({ phase: 'downloading', downloadedBytes: 20, totalBytes: 10 }))).toEqual({
-      value: 10,
-      max: 10,
-    })
-    expect(installProgress(state({ phase: 'downloading', downloadedBytes: 5, totalBytes: null }))).toBeNull()
-    expect(installProgress(state({ phase: 'extracting', totalBytes: 10 }))).toBeNull()
-    expect(installProgress(null)).toBeNull()
-  })
-})
-
 describe('sign-in', () => {
   const browser: HarnessAuthMethod = {
     id: 'google',
@@ -580,8 +512,7 @@ describe('sign-in', () => {
     methods: [browser, key],
     methodId: null,
     interaction: null,
-    signedIn: false,
-    account: null,
+    accountPending: false,
     message: null,
     ...patch,
   })
@@ -600,30 +531,89 @@ describe('sign-in', () => {
     expect(selectedAuthMethod(auth(), 'gone')).toBeNull()
   })
 
+  const inspected = (
+    authentication: WorkspaceConnectionInspection['authentication'],
+    email?: string,
+  ): Remote<WorkspaceConnectionInspection> => ({
+    _tag: 'Ready',
+    data: {
+      authentication,
+      ...(email ? { account: { email } } : {}),
+    } as WorkspaceConnectionInspection,
+    refreshing: false,
+    staleError: null,
+  })
+  const signedIn = { status: 'signed-in', label: null } as const
+  const signedOut = { status: 'signed-out', label: null } as const
+  const unknown = { status: 'unknown', label: null } as const
+
+  it('reads the account from the inspection, with no sign-in in this app session', () => {
+    expect(harnessAccount(auth(), inspected('authenticated'))).toEqual(signedIn)
+    expect(harnessAccount(auth(), inspected('authenticated', 'me@example.com')).label).toBe('me@example.com')
+    expect(harnessAccount(auth(), inspected('unauthenticated'))).toEqual(signedOut)
+    expect(harnessAccount(auth(), inspected('unknown'))).toEqual(unknown)
+  })
+
+  it('does not claim an answer the agent has not given', () => {
+    const inspection = inspected('authenticated')
+    expect(harnessAccount(auth(), null)).toEqual(unknown)
+    expect(harnessAccount(auth(), { _tag: 'Loading' }).status).toBe('checking')
+    expect(harnessAccount(auth(), { _tag: 'Failed', error: { kind: 'failed', message: '' } })).toEqual(unknown)
+    expect(
+      harnessAccount(auth(), { ...inspection, staleError: { kind: 'failed', message: '' } } as typeof inspection),
+    ).toEqual(unknown)
+  })
+
+  it('follows a sign-in and then a sign-out', () => {
+    const accepted = auth({ phase: 'succeeded', methodId: 'google' })
+    expect(harnessAccount({ ...accepted, accountPending: true }, inspected('unauthenticated')).status).toBe('checking')
+    expect(harnessAccount(accepted, inspected('authenticated'))).toEqual(signedIn)
+    // An agent that never reports its account did accept this sign-in.
+    expect(harnessAccount(accepted, inspected('unknown'))).toEqual(signedIn)
+    expect(harnessAccount({ ...accepted, methods: [key] }, inspected('unknown'))).toEqual(unknown)
+    expect(harnessAccount(accepted, inspected('unauthenticated'))).toEqual(signedOut)
+    expect(harnessAccount(auth({ accountPending: true }), inspected('authenticated')).status).toBe('checking')
+    expect(harnessAccount(auth(), inspected('unknown'))).toEqual(unknown)
+  })
+
+  it('fills the detected label only when detection did not ask', () => {
+    const detected = { label: 'Sign-in not reported', signedIn: null, loginCommand: null }
+    expect(authenticationLabel(detected, signedIn)).toBe('Signed in')
+    expect(authenticationLabel(detected, signedOut)).toBe('Not signed in')
+    expect(authenticationLabel(detected, unknown)).toBe('Sign-in not reported')
+    expect(authenticationLabel({ ...detected, label: 'Max', signedIn: true }, signedOut)).toBe('Max')
+  })
+
   it('names the sign-in button for the state and the method', () => {
-    expect(authStartLabel(auth(), browser)).toBe('Sign in')
-    expect(authStartLabel(auth(), key)).toBe('Connect')
-    expect(authStartLabel(auth({ signedIn: true }), browser)).toBe('Change account')
-    expect(authStartLabel(auth({ phase: 'failed' }), browser)).toBe('Retry sign-in')
-    expect(authStartLabel(auth({ phase: 'cancelled' }), key)).toBe('Retry connection')
-    expect(authStartLabel(auth({ phase: 'waiting' }), browser)).toBeNull()
+    expect(authStartLabel(auth(), browser, signedOut)).toBe('Sign in')
+    expect(authStartLabel(auth(), browser, unknown)).toBe('Sign in')
+    expect(authStartLabel(auth(), key, signedOut)).toBe('Connect')
+    expect(authStartLabel(auth(), browser, signedIn)).toBe('Change account')
+    expect(authStartLabel(auth({ phase: 'failed' }), browser, signedOut)).toBe('Retry sign-in')
+    expect(authStartLabel(auth({ phase: 'cancelled' }), key, signedOut)).toBe('Retry connection')
+    expect(authStartLabel(auth({ phase: 'waiting' }), browser, signedOut)).toBeNull()
   })
 
   it('describes the account row', () => {
-    expect(authAccountDescription(auth(), browser)).toBe('Sign in to use this instance.')
-    expect(authAccountDescription(auth(), key)).toBe('Connect to load models.')
-    expect(authAccountDescription(auth({ signedIn: true }), browser)).toBe('Signed in.')
-    expect(authAccountDescription(auth({ signedIn: true, account: 'me@example.com' }), browser)).toBe(
+    expect(authAccountDescription(auth(), browser, signedOut)).toBe('Sign in to use this instance.')
+    expect(authAccountDescription(auth(), key, signedOut)).toBe('Connect to load models.')
+    expect(authAccountDescription(auth(), browser, signedIn)).toBe('Signed in.')
+    expect(authAccountDescription(auth(), browser, { status: 'signed-in', label: 'me@example.com' })).toBe(
       'Signed in as me@example.com.',
     )
-    expect(authAccountDescription(auth({ methods: [] }), null)).toContain('no in-app sign-in')
-    expect(authAccountDescription(auth({ phase: 'starting', message: 'Opening.' }), browser)).toBe('Opening.')
-    expect(authAccountDescription(auth({ phase: 'verifying' }), key)).toBe('Checking credentials and loading models…')
-    expect(authAccountDescription(auth({ phase: 'waiting' }), browser)).toBe('Finish signing in in your browser.')
+    expect(authAccountDescription(auth(), browser, unknown)).toContain('not known')
+    expect(authAccountDescription(auth({ phase: 'starting', message: 'Opening.' }), browser, unknown)).toBe('Opening.')
+    expect(authAccountDescription(auth({ phase: 'verifying' }), key, unknown)).toBe(
+      'Checking credentials and loading models…',
+    )
+    expect(authAccountDescription(auth({ phase: 'waiting' }), browser, unknown)).toBe(
+      'Finish signing in in your browser.',
+    )
     expect(
       authAccountDescription(
         auth({ phase: 'waiting', interaction: { type: 'credentials', id: 'i', fields: [] } }),
         key,
+        unknown,
       ),
     ).toBe('Enter your credentials below.')
   })

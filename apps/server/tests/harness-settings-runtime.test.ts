@@ -11,6 +11,8 @@ import {
   type HarnessConnectionCatalog,
   loadHarnessConnectionCatalog,
 } from '@watchtower/infrastructure/agent-harnesses/connection-catalog'
+import { HarnessSetupActivity } from '@watchtower/infrastructure/agent-harnesses/harness-auth/activity'
+import { HarnessAuthService } from '@watchtower/infrastructure/agent-harnesses/harness-auth/service'
 import { createHarnessSpawn, type ProbeResult } from '@watchtower/infrastructure/agent-harnesses/probe'
 import { HarnessSnapshot } from '@watchtower/infrastructure/agent-harnesses/snapshot'
 import { NodePlatformLive } from '@watchtower/infrastructure/platform/platform-live'
@@ -18,6 +20,7 @@ import { HarnessSettingsRpcGroup } from '@watchtower/shared/rpc/harness-settings
 import { lifecycleEventSchema } from '@watchtower/shared/rpc/lifecycle'
 import type { CoachHarnessRow } from '@watchtower/shared/schemas/agents'
 import * as Context from 'effect/Context'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as ChildProcessSpawner from 'effect/process/ChildProcessSpawner'
@@ -27,6 +30,7 @@ import * as Sink from 'effect/Sink'
 import * as Stream from 'effect/Stream'
 import { describe, expect, it, vi } from 'vitest'
 
+import { HarnessSettingsRefresh } from '../src/harness-settings-refresh.js'
 import {
   harnessSettingsMemoryLayer,
   harnessSettingsMemoryPersistence,
@@ -148,6 +152,9 @@ describe('main-owned Harness Settings at runtime', () => {
             })
             const instance = yield* snapshot.get('localAgent')
             if (!instance) throw new Error('ACP instance was missing')
+            expect(yield* snapshot.list()).toContainEqual(
+              expect.objectContaining({ instanceId: 'localAgent', binaryPath: process.execPath }),
+            )
             const spawn = createHarnessSpawn(instance.info, process.cwd())
             expect(spawn.env.PATH).toBeUndefined()
             expect(spawn.env.TEST_PROFILE).toBe('private-profile')
@@ -484,6 +491,50 @@ describe('main-owned Harness Settings at runtime', () => {
           }),
         ),
       )
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('runs the full refresh after an account change, once the instance accepts sessions again', async () => {
+    const agent = `require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+      const { id, method } = JSON.parse(line)
+      const result = method === 'initialize' ? { protocolVersion: 1, agentCapabilities: { auth: { logout: {} } } } : {}
+      if (id !== undefined) console.log(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    })`
+    const { runtime } = fixture(
+      harnessSettingsMemoryLayer(
+        JSON.stringify({
+          version: 2,
+          instances: { localAgent: { driver: 'acp-registry', displayName: 'Local agent' } },
+        }),
+      ),
+      {
+        harnessLaunchers: Layer.succeed(HarnessLaunchers, {
+          acpRegistry: () => Effect.succeed({ command: process.execPath, args: ['-e', agent], env: {} }),
+          antigravity: () => Effect.die('Antigravity should stay disabled'),
+        }),
+      },
+    )
+    try {
+      const accepted = await runtime.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const activity = yield* HarnessSetupActivity
+            const refreshed = yield* Deferred.make<boolean>()
+            yield* (yield* HarnessSettingsRefresh).install(
+              Effect.suspend(() => {
+                const release = activity.acquireAuth('localAgent')
+                release?.()
+                return Deferred.succeed(refreshed, release !== undefined)
+              }).pipe(Effect.asVoid),
+            )
+            yield* (yield* HarnessAuthService).logout('localAgent')
+            return yield* Deferred.await(refreshed)
+          }),
+        ),
+      )
+      expect(accepted).toBe(true)
     } finally {
       await runtime.dispose()
     }

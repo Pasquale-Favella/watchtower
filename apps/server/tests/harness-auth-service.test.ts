@@ -85,7 +85,6 @@ function fixture<A, E>(
           }),
         ),
         HarnessSetupEvents.fromCallbacks({
-          onInstallChange: () => undefined,
           onAuthChange: state => {
             events.push(state)
             const waiter = waiters.get(state.phase)
@@ -116,7 +115,6 @@ describe('Harness sign-in service', () => {
             const service = yield* HarnessAuthService
             const activity = yield* HarnessSetupActivity
             yield* activity.trackSession(
-              'antigravity',
               'antigravity',
               Effect.sync(() => {
                 observed.push('stop')
@@ -159,7 +157,7 @@ describe('Harness sign-in service', () => {
     )
     expect(observed).toEqual(['stop', 'login', 'one-time-secret'])
     expect(events.map(state => state.phase)).toEqual(['starting', 'waiting', 'waiting', 'verifying', 'succeeded'])
-    expect(result).toMatchObject({ signedIn: true, interaction: null })
+    expect(result).toMatchObject({ phase: 'succeeded', interaction: null })
     expect(JSON.stringify(events)).not.toContain('one-time-secret')
   })
 
@@ -231,7 +229,39 @@ describe('Harness sign-in service', () => {
       'oauth-business',
     )
     expect(forwarded).toEqual([redirectUri + '?state=current-login&code=secret'])
-    expect(result.signedIn).toBe(true)
+    expect(result.phase).toBe('succeeded')
+  })
+
+  it('signs Gemini Enterprise in with a method the CLI advertises', async () => {
+    const signInWith = async (phase: HarnessAuthState['phase'], ...offered: string[]) => {
+      const used: unknown[] = []
+      await fixture(
+        waitFor =>
+          Effect.gen(function* () {
+            yield* (yield* HarnessAuthService).start({ instanceId: 'antigravity' })
+            return yield* waitFor(phase)
+          }),
+        {
+          connect: () =>
+            Effect.succeed({
+              initialized: { protocolVersion: 1, authMethods: offered.map(id => ({ id })) },
+              rpc: {
+                request: (_, params) =>
+                  Effect.sync(() => {
+                    used.push(params)
+                    return {}
+                  }),
+              },
+            }),
+        },
+        'oauth-business',
+      )
+      return used
+    }
+    expect(await signInWith('succeeded', 'oauth-personal', 'oauth-business')).toEqual([{ methodId: 'oauth-business' }])
+    expect(await signInWith('succeeded', 'oauth-personal', 'gemini-api-key')).toEqual([{ methodId: 'oauth-personal' }])
+    expect(await signInWith('succeeded')).toEqual([{ methodId: 'oauth-business' }])
+    expect(await signInWith('failed', 'gemini-api-key')).toEqual([])
   })
 
   it('verifies Connect via initialization and stops the instance again before ACP logout', async () => {
@@ -267,7 +297,39 @@ describe('Harness sign-in service', () => {
       'gemini-api-key',
     )
     expect(actions).toEqual(['stop', 'initialize', 'stop', 'initialize', 'logout'])
-    expect(result).toMatchObject({ phase: 'idle', signedIn: false })
+    expect(result).toMatchObject({ phase: 'idle', accountPending: false })
+  })
+
+  it('marks the account pending until the agent was asked again, also when a sign-out follows a sign-in', async () => {
+    const asked: Deferred.Deferred<boolean>[] = []
+    const { events } = await fixture(
+      waitFor =>
+        Effect.gen(function* () {
+          const service = yield* HarnessAuthService
+          const pending = Effect.map(service.state('antigravity'), state => state.accountPending)
+          yield* service.start({ instanceId: 'antigravity' })
+          expect((yield* waitFor('succeeded')).accountPending).toBe(true)
+          expect((yield* service.logout('antigravity')).accountPending).toBe(true)
+          yield* Effect.yieldNow
+          expect(asked).toHaveLength(2)
+          yield* Deferred.succeed(asked[0]!, true)
+          yield* Effect.yieldNow
+          expect(yield* pending).toBe(true)
+          yield* Deferred.succeed(asked[1]!, true)
+          yield* Effect.yieldNow
+          expect(yield* pending).toBe(false)
+        }),
+      {
+        onChanged: () =>
+          Effect.gen(function* () {
+            const answer = yield* Deferred.make<boolean>()
+            asked.push(answer)
+            yield* Deferred.await(answer)
+          }),
+      },
+      'gemini-api-key',
+    )
+    expect(events.at(-1)).toMatchObject({ phase: 'idle', accountPending: false })
   })
 
   it('cancels an active sign-in and rejects stale responses', async () => {
@@ -287,7 +349,7 @@ describe('Harness sign-in service', () => {
         }),
       { loginWithCode: (_, onAuthorization) => onAuthorization(codeAuthorization).pipe(Effect.andThen(Effect.never)) },
     )
-    expect(result).toMatchObject({ phase: 'cancelled', interaction: null, signedIn: false })
+    expect(result).toMatchObject({ phase: 'cancelled', interaction: null })
   })
 
   it('discovers ACP methods on start, never on a state read, and keeps them across unrelated edits', async () => {
@@ -345,6 +407,6 @@ describe('Harness sign-in service', () => {
       },
     )
     expect(rpc).toHaveBeenCalledExactlyOnceWith('authenticate', { methodId: 'agent' })
-    expect(result).toMatchObject({ signedIn: true, methodId: 'agent' })
+    expect(result).toMatchObject({ phase: 'succeeded', methodId: 'agent' })
   })
 })

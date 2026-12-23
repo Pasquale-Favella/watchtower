@@ -274,8 +274,8 @@ export const antigravityConfigSchema = Schema.Struct({
   binaryPath: field(harnessBinaryPathSchema, {
     control: 'text',
     label: 'Binary path',
-    description: 'A custom ACP executable. Leave empty to use the managed runtime.',
-    placeholder: 'Automatic',
+    description: 'Absolute path to the executable. Leave empty to find it on PATH.',
+    placeholder: 'agy',
     order: 50,
     clearWhenEmpty: 'omit',
   }),

@@ -455,7 +455,13 @@ describe('detected Harness connection catalog', () => {
           {
             instanceId: 'antigravity',
             kind: 'antigravity',
-            resolvedLaunch: { command: 'C:/tools/agy.exe', args: ['acp'], env: {}, prepareSession },
+            resolvedLaunch: {
+              command: 'C:/tools/agy.exe',
+              args: ['acp'],
+              env: {},
+              prepareSession,
+              sessionNeedsAccount: true,
+            },
           },
           'antigravity',
         ),
@@ -466,6 +472,7 @@ describe('detected Harness connection catalog', () => {
     const runtime = await Effect.runPromise(result.launchSettings!.get(connection!.id)!)
     expect(prepared).toBe(0)
     expect(runtime.prepareEnvironment).toBe(prepareSession)
+    expect(runtime.sessionNeedsAccount).toBe(true)
   })
 
   it('freezes catalog collections and arguments', () => {

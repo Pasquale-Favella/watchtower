@@ -10,7 +10,6 @@ import { ConfigRpcGroup } from './config.js'
 import { ConversationForkRpcGroup } from './conversation-forks.js'
 import { ExternalEditorsRpcGroup } from './external-editors.js'
 import { HarnessAuthRpcGroup } from './harness-auth.js'
-import { HarnessInstallRpcGroup } from './harness-install.js'
 import { HarnessMaintenanceRpcGroup } from './harness-maintenance.js'
 import { HarnessSettingsRpcGroup } from './harness-settings.js'
 import { named, RpcInstrumentation } from './instrumentation.js'
@@ -50,7 +49,6 @@ export const ApplicationRpcGroup = named('analytics', AnalyticsRpcGroup)
   .merge(named('harness-settings', HarnessSettingsRpcGroup))
   .merge(named('harness-maintenance', HarnessMaintenanceRpcGroup))
   .merge(named('acp-registry', AcpRegistryRpcGroup))
-  .merge(named('harness-install', HarnessInstallRpcGroup))
   .merge(named('harness-auth', HarnessAuthRpcGroup))
   .merge(named('lifecycle', LifecycleRpcGroup.omit('panel:events', 'beacon:events')))
   .middleware(RpcInstrumentation)

@@ -156,10 +156,8 @@ describe('component config pieces', () => {
  * Config.
  */
 const PROCESS_ENV_READS: Readonly<Record<string, string>> = {
-  'packages/infrastructure/src/agent-harnesses/antigravity/install-service.ts':
-    'resolves a binary override against the spawn env',
-  'packages/infrastructure/src/agent-harnesses/antigravity/launcher.ts':
-    'base environment of the spawned Antigravity CLI',
+  'packages/infrastructure/src/agent-harnesses/harness-auth/setup-peer.ts':
+    'base environment of the agent processes started for setup',
   'packages/infrastructure/src/agent-harnesses/drivers/claude/driver.ts':
     'passes the execution keys on to the Claude process',
   'packages/infrastructure/src/agent-harnesses/maintenance/host.ts': 'host environment for maintenance commands',

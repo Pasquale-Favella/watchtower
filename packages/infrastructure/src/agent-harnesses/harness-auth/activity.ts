@@ -1,5 +1,4 @@
 import { HarnessAuthRpcError, harnessAuthRpcMessages } from '@watchtower/shared/rpc/harness-auth'
-import type { HarnessDriver } from '@watchtower/shared/schemas/harness-drivers'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -7,7 +6,6 @@ import type * as Scope from 'effect/Scope'
 
 interface Session {
   readonly instanceId: string
-  readonly driver: HarnessDriver
   readonly stop: Effect.Effect<void, unknown>
 }
 
@@ -16,24 +14,21 @@ export class HarnessSetupActivity extends Context.Service<
   {
     readonly trackSession: (
       instanceId: string,
-      driver: HarnessDriver,
       stop: Effect.Effect<void, unknown>,
     ) => Effect.Effect<void, HarnessAuthRpcError, Scope.Scope>
     readonly stopSessions: (instanceId: string) => Effect.Effect<void, HarnessAuthRpcError>
-    readonly acquireAuth: (instanceId: string, driver: HarnessDriver) => (() => void) | undefined
-    readonly acquireMaintenance: () => (() => void) | undefined
+    readonly acquireAuth: (instanceId: string) => (() => void) | undefined
   }
 >()('watchtower/infrastructure/HarnessSetupActivity') {}
 
 export const harnessSetupActivityLayer = Layer.sync(HarnessSetupActivity, () => {
   const sessions = new Set<Session>()
-  const auth = new Map<string, HarnessDriver>()
-  let maintenance = false
+  const auth = new Set<string>()
   return HarnessSetupActivity.of({
-    trackSession: (instanceId, driver, stop) =>
+    trackSession: (instanceId, stop) =>
       Effect.acquireRelease(
         Effect.suspend(() => {
-          if (auth.has(instanceId) || (maintenance && driver === 'antigravity')) {
+          if (auth.has(instanceId)) {
             return Effect.fail(
               new HarnessAuthRpcError({
                 code: 'busy',
@@ -41,7 +36,7 @@ export const harnessSetupActivityLayer = Layer.sync(HarnessSetupActivity, () => 
               }),
             )
           }
-          const session = { instanceId, driver, stop }
+          const session = { instanceId, stop }
           sessions.add(session)
           return Effect.succeed(session)
         }),
@@ -67,23 +62,11 @@ export const harnessSetupActivityLayer = Layer.sync(HarnessSetupActivity, () => 
           { concurrency: 'unbounded', discard: true },
         ),
       ),
-    acquireAuth: (instanceId, driver) => {
-      if ((maintenance && driver === 'antigravity') || auth.has(instanceId)) return undefined
-      auth.set(instanceId, driver)
+    acquireAuth: instanceId => {
+      if (auth.has(instanceId)) return undefined
+      auth.add(instanceId)
       return () => {
         auth.delete(instanceId)
-      }
-    },
-    acquireMaintenance: () => {
-      if (
-        maintenance ||
-        [...auth.values()].includes('antigravity') ||
-        [...sessions].some(session => session.driver === 'antigravity')
-      )
-        return undefined
-      maintenance = true
-      return () => {
-        maintenance = false
       }
     },
   })

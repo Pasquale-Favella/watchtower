@@ -114,7 +114,6 @@ export function dispatchAppLifecycleEvent<R = never>(
     case 'HarnessesChanged':
     case 'HarnessSettingsChanged':
     case 'HarnessMaintenanceChanged':
-    case 'HarnessInstallChanged':
     case 'HarnessAuthChanged':
       // Applied by the registered feature handlers.
       return Effect.void

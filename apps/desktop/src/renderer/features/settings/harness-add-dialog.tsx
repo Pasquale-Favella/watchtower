@@ -57,7 +57,7 @@ import { AcpRegistrySearchStep } from './harness-registry-search'
 import { WizardConfigFields, WizardEnvironmentEditor, WizardField } from './harness-wizard-fields'
 import { focusAfterWizardSwap } from './harness-wizard-focus'
 import { useReleaseUnusedAcpAgent } from './use-add-harness-wizard-effects'
-import { useAcpRegistryUninstallStore, useHarnessAuthStore, useHarnessInstancesStore } from './use-settings-store'
+import { useAcpRegistryUninstallStore, useHarnessAccountStore, useHarnessInstancesStore } from './use-settings-store'
 
 const LOCAL_ARGS_INPUT_ID = 'add-harness-command-args'
 const FEATURED_DRIVERS = wizardFeaturedDrivers()
@@ -648,11 +648,11 @@ function AddHarnessWizard({
 
 /** Done once the agent is signed in, Skip for now before that. */
 function SignInFooter({ instanceId, onFinish }: { readonly instanceId: string; readonly onFinish: () => void }) {
-  const auth = remoteData(useHarnessAuthStore(instanceId).state)
+  const { account } = useHarnessAccountStore(instanceId)
   return (
     <WizardFooter>
       <Button type="button" onClick={onFinish}>
-        {auth?.signedIn === true ? 'Done' : 'Skip for now'}
+        {account.status === 'signed-in' ? 'Done' : 'Skip for now'}
       </Button>
     </WizardFooter>
   )

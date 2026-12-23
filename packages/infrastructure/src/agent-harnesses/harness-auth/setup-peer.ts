@@ -9,7 +9,6 @@ import type * as Scope from 'effect/Scope'
 import * as Stream from 'effect/Stream'
 
 import { platformSpawnCommand } from '../../process/executable.js'
-import { setupProcessEnvironment } from '../antigravity/launcher.js'
 import { type AntigravityAuthorization, authorizationFromLine, browserMarker } from '../antigravity/oauth.js'
 import { childExited, closeChildProcess, JsonRpcClient, spawnJsonRpcStdio } from '../drivers/json-rpc.js'
 import { killProcessTree, terminateProcessGroup } from '../process-tree.js'
@@ -153,6 +152,18 @@ function setupLines<E>(stream: Stream.Stream<Uint8Array, E>) {
     Stream.flatMap(Stream.fromIterable),
     Stream.concat(Stream.suspend(() => Stream.fromIterable(flush()))),
   )
+}
+
+/** Names match case-insensitively in both the instance overrides and the inherited environment. */
+export function setupProcessEnvironment(
+  launch: HarnessLaunch,
+  base: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const scrub = new Set(launch.scrubEnv?.map(key => key.toUpperCase()))
+  const safe = Object.entries(base).filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string' && !scrub.has(entry[0].toUpperCase()),
+  )
+  return { ...Object.fromEntries(safe), ...launch.env }
 }
 
 export type OnAuthorization = (authorization: AntigravityAuthorization) => Effect.Effect<void, HarnessAuthRpcError>

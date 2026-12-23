@@ -24,7 +24,6 @@ import { IdGeneratorLive } from '@watchtower/infrastructure/platform/id-generato
 import type { DamagedDatabaseInfo } from '@watchtower/shared/schemas/damaged-database'
 import { type AgentPromptCatalog, DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
 import type { HarnessConnection } from '@watchtower/shared/schemas/harness-connections'
-import type { HarnessDriver } from '@watchtower/shared/schemas/harness-drivers'
 import { harnessKindSchema } from '@watchtower/shared/schemas/harness-settings'
 import type { WorkspaceConnection } from '@watchtower/shared/schemas/workspace-connections'
 import type { WorkspaceConnectionInspection } from '@watchtower/shared/schemas/workspace-connections'
@@ -76,7 +75,6 @@ export interface WorkspaceHostOptions extends WorkspaceWorkerSupervisorOptions {
   /** Called for Antigravity and ACP registry instances only. */
   readonly trackInstanceSession?: (
     instanceId: string,
-    driver: HarnessDriver,
     stop: Effect.Effect<void, unknown>,
   ) => Effect.Effect<void, AgentDriverFailure, Scope.Scope>
   readonly resolveAttachments?: import('@watchtower/core/application/commands/execution-service').ExecutionServiceOptions['resolveAttachments']
@@ -675,7 +673,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
                         candidate => candidate.connectionId === connectionId && candidate.driverId === driverId,
                       )
                       if (row?.instanceId && (row.driver === 'antigravity' || row.driver === 'acp-registry'))
-                        yield* options.trackInstanceSession?.(row.instanceId, row.driver, stop) ?? Effect.void
+                        yield* options.trackInstanceSession?.(row.instanceId, stop) ?? Effect.void
                     }),
                 }
               : {}),

@@ -14,10 +14,7 @@ import {
   acpRegistryLauncherLayer,
   acpRegistryLayer,
 } from '@watchtower/infrastructure/agent-harnesses/acp-registry/index'
-import {
-  HarnessInstallService,
-  harnessInstallServiceLayer,
-} from '@watchtower/infrastructure/agent-harnesses/antigravity/install-service'
+import { antigravityProfileRemovalLayer } from '@watchtower/infrastructure/agent-harnesses/antigravity/profiles'
 import {
   detectHarnesses,
   executablePathEnv,
@@ -58,7 +55,6 @@ import { CommandRunnerLive } from '@watchtower/infrastructure/process/command-ru
 import { OperationalLogErrorReporterLayer } from '@watchtower/infrastructure/rpc/error-reporter'
 import type { CoachHarnessRow } from '@watchtower/shared/schemas/agents'
 import type { HarnessAuthState } from '@watchtower/shared/schemas/harness-auth'
-import type { HarnessInstallState } from '@watchtower/shared/schemas/harness-install'
 import type { HarnessMaintenanceRows } from '@watchtower/shared/schemas/harness-maintenance'
 import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Context from 'effect/Context'
@@ -92,7 +88,6 @@ export type MainServices =
   | LocalLedgerMcp
   | HarnessLaunchers
   | AcpRegistry
-  | HarnessInstallService
   | HarnessAuthService
   | HarnessSetupActivity
   | HarnessSettingsStore
@@ -115,8 +110,8 @@ export interface MainRuntimeOptions {
   /** Defaults to an in-memory store without encryption. */
   readonly harnessSettings?: Layer.Layer<HarnessSettingsStore, never, LifecycleEvents>
   /** Launch resolvers for `acp-registry` and `antigravity` instances. Defaults to the ACP Registry launcher with
-   *  Antigravity unavailable; it may use the `AcpRegistryLauncher` composed below. */
-  readonly harnessLaunchers?: Layer.Layer<HarnessLaunchers, never, AcpRegistryLauncher>
+   *  Antigravity unavailable; it may use the `AcpRegistryLauncher` and `ChildProcessSpawner` composed below. */
+  readonly harnessLaunchers?: Layer.Layer<HarnessLaunchers, never, AcpRegistryLauncher | ChildProcessSpawner>
   /** Defaults to a folder under the OS temp directory, for composition tests. */
   readonly acpRegistryUserDataDir?: string
   /** Defaults to a folder under the OS temp directory, for composition tests. */
@@ -125,8 +120,6 @@ export interface MainRuntimeOptions {
   readonly firstHarnessProbeDelay?: Duration.Input
   /** Rows are published as `HarnessMaintenanceChanged` on {@link LifecycleEvents} either way. */
   readonly onHarnessMaintenanceChange?: (rows: HarnessMaintenanceRows) => void
-  /** States are published as `HarnessInstallChanged` either way. */
-  readonly onHarnessInstallChange?: (state: HarnessInstallState) => void
   /** States are published as `HarnessAuthChanged` either way. */
   readonly onHarnessAuthChange?: (state: HarnessAuthState) => void
 }
@@ -233,7 +226,7 @@ export function makeMainLive(
     userDataDir: options.acpRegistryUserDataDir ?? join(tmpdir(), 'watchtower-acp-registry'),
   }).pipe(Layer.provide(Layer.mergeAll(mainServices, probeAndRunner, harnessSettings, httpClient)))
   const harnessLaunchers = (options.harnessLaunchers ?? harnessLaunchersLayer()).pipe(
-    Layer.provide(acpRegistryLauncherLayer.pipe(Layer.provide(acpRegistry))),
+    Layer.provide(Layer.merge(acpRegistryLauncherLayer.pipe(Layer.provide(acpRegistry)), mainServices)),
   )
   const snapshot = Layer.unwrap(
     Effect.gen(function* () {
@@ -295,22 +288,22 @@ export function makeMainLive(
   ).pipe(Layer.provide(lifecycleEvents))
 
   const settingsRefresh = HarnessSettingsRefresh.layer
+  // The Workspace host installs the full Harness Settings refresh; without it only the snapshot is re-read.
+  const refreshHarnesses = Effect.gen(function* () {
+    const harnessSnapshot = yield* HarnessSnapshot
+    const refresh = yield* HarnessSettingsRefresh
+    return Effect.flatMap(
+      refresh.current,
+      Option.getOrElse(() => harnessSnapshot.refresh({ afterInFlight: true }).pipe(Effect.asVoid)),
+    )
+  })
   const maintenance = Layer.unwrap(
     Effect.gen(function* () {
-      const harnessSnapshot = yield* HarnessSnapshot
-      const refresh = yield* HarnessSettingsRefresh
+      const refresh = yield* refreshHarnesses
       return harnessMaintenanceLayer({
         appRoot: options.appPath,
         resolveBundled: spec => resolveBundledEntry(spec, options.appPath),
-        // The Workspace host installs the full Harness Settings refresh; without it only the snapshot is re-read.
-        onUpdated: () =>
-          Effect.flatMap(
-            refresh.current,
-            Option.match({
-              onNone: () => harnessSnapshot.refresh({ afterInFlight: true }).pipe(Effect.asVoid),
-              onSome: installed => installed,
-            }),
-          ),
+        onUpdated: () => refresh,
       })
     }),
   ).pipe(
@@ -322,10 +315,6 @@ export function makeMainLive(
     HarnessSetupEvents,
     Effect.map(LifecycleEvents, lifecycle =>
       HarnessSetupEvents.of({
-        publishInstall: state =>
-          lifecycle
-            .publish({ _tag: 'HarnessInstallChanged', state })
-            .pipe(Effect.andThen(observe(() => options.onHarnessInstallChange?.(state)))),
         publishAuth: state =>
           lifecycle
             .publish({ _tag: 'HarnessAuthChanged', state })
@@ -334,17 +323,18 @@ export function makeMainLive(
     ),
   ).pipe(Layer.provide(lifecycleEvents))
 
-  // Both refresh the snapshot once their state changes the inventory.
   const harnessUserData = options.harnessUserDataDir ?? join(tmpdir(), 'watchtower-harnesses')
   const harnessSetup = Layer.unwrap(
-    Effect.map(HarnessSnapshot, harnessSnapshot => {
-      const refresh = harnessSnapshot.refresh({ afterInFlight: true }).pipe(Effect.asVoid, Effect.ignore)
-      return Layer.mergeAll(
-        harnessInstallServiceLayer({ userData: harnessUserData, onChanged: refresh }),
-        harnessAuthServiceLayer({ userData: harnessUserData, onChanged: () => refresh }),
-      )
-    }),
-  ).pipe(Layer.provideMerge(harnessSetupActivityLayer), Layer.provide(Layer.mergeAll(snapshot, setupEvents)))
+    Effect.map(refreshHarnesses, refresh =>
+      Layer.mergeAll(
+        antigravityProfileRemovalLayer(harnessUserData),
+        harnessAuthServiceLayer({ userData: harnessUserData, onChanged: () => Effect.ignore(refresh) }),
+      ),
+    ),
+  ).pipe(
+    Layer.provideMerge(harnessSetupActivityLayer),
+    Layer.provide(Layer.mergeAll(snapshot, setupEvents, settingsRefresh)),
+  )
 
   return Layer.mergeAll(
     snapshot,

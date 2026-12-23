@@ -67,6 +67,11 @@ export interface HarnessDriverInfo {
   /** Model-name prefixes the driver glyph already conveys, such as "Claude ". */
   readonly modelFamilies?: ReadonlyArray<string>
   readonly docsUrl?: string
+  /** The vendor's own commands, for a CLI the user installs and Harness Maintenance does not cover. */
+  readonly cliCommands?: {
+    readonly install: { readonly windows: string; readonly posix: string }
+    readonly update: string
+  }
   /** Registry agents that are this same agent, left out of the wizard's registry list. */
   readonly acpRegistryAgentIds?: ReadonlyArray<string>
 }
@@ -109,6 +114,14 @@ export const HARNESS_DRIVER_CATALOG: { readonly [D in HarnessDriver]: HarnessDri
     defaultEnabled: false,
     modelFamilies: ['Gemini '],
     acpRegistryAgentIds: ['antigravity-acp'],
+    docsUrl: 'https://antigravity.google/docs/cli/overview',
+    cliCommands: {
+      install: {
+        windows: 'irm https://antigravity.google/cli/install.ps1 | iex',
+        posix: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+      },
+      update: 'agy update',
+    },
   },
   pi: cli('pi', 'Pi', true),
   'acp-registry': {

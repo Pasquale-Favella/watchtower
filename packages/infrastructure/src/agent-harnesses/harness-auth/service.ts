@@ -18,7 +18,10 @@ import {
   type HarnessAuthState,
   idleHarnessAuthState,
 } from '@watchtower/shared/schemas/harness-auth'
-import type { AntigravityAuthMethod } from '@watchtower/shared/schemas/harness-driver-config'
+import {
+  type AntigravityAuthMethod,
+  DEFAULT_ANTIGRAVITY_AUTH_METHOD,
+} from '@watchtower/shared/schemas/harness-driver-config'
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as Deferred from 'effect/Deferred'
@@ -58,6 +61,7 @@ export interface HarnessAuthOptions {
     instanceId: string,
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E | HarnessAuthRpcError, R>
+  /** Runs in the background once the instance accepts sessions again, so it can inspect the new account. */
   readonly onChanged?: (instanceId: string) => Effect.Effect<void>
   readonly browserExecutable?: string
   readonly connect?: typeof setupPeer
@@ -86,6 +90,12 @@ const methods: Record<AntigravityAuthMethod, HarnessAuthMethod> = {
   'oauth-business': { id: 'oauth-business', label: 'Gemini Enterprise', description: null, interaction: 'browser' },
   'gemini-api-key': { id: 'gemini-api-key', label: 'Gemini API key', description: null, interaction: 'credentials' },
   'agent-platform': { id: 'agent-platform', label: 'Agent Platform', description: null, interaction: 'credentials' },
+}
+
+/** A CLI without its own Gemini Enterprise method serves those accounts through its Google sign-in. */
+function advertisedSignIn(configured: string, advertised: readonly RegistryAuthMethod[]): string | undefined {
+  if (!advertised.length) return configured
+  return [configured, DEFAULT_ANTIGRAVITY_AUTH_METHOD].find(id => advertised.some(method => method.id === id))
 }
 
 function registryGuidance(method: RegistryAuthMethod): string {
@@ -151,6 +161,21 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
         yield* events.publishAuth(state)
         return state
       })
+      const accountPending = options.onChanged !== undefined
+      const changes = new Map<string, symbol>()
+      const notifyChanged = (id: string) =>
+        Effect.suspend(() => {
+          if (!options.onChanged) return Effect.void
+          const change = Symbol()
+          changes.set(id, change)
+          return options.onChanged(id).pipe(
+            Effect.interruptible,
+            // A later change interrupts this inspection, and its own answer is still to come.
+            Effect.ensuring(
+              Effect.suspend(() => (changes.get(id) === change ? publish(id, { accountPending: false }) : Effect.void)),
+            ),
+          )
+        }).pipe(Effect.forkIn(scope, { startImmediately: true }))
       const instance = Effect.fn('HarnessAuth.instance')(function* (instanceId: string) {
         const entries = yield* store.instances
         const entry = entries.find(item => item.instanceId === instanceId)
@@ -212,8 +237,10 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
             waitForAuthorization(flow, 'loopback'),
             options.browserExecutable,
           )
+          const methodId = advertisedSignIn(flow.methodId, registryAuthMethods(initialized))
+          if (!methodId) return yield* authError('not-supported')
           yield* rpc
-            .request(initialized.info ? 'auth/login' : 'authenticate', { methodId: flow.methodId })
+            .request(initialized.info ? 'auth/login' : 'authenticate', { methodId })
             .pipe(Effect.mapError(() => authError('sign-in-failed')))
         }
         yield* verify(flow.instanceId)
@@ -262,11 +289,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
               environment: {},
               secrets: {},
             }).method
-            return {
-              ...existing,
-              methods: [methods[method]],
-              signedIn: existing.methodId === method && existing.signedIn,
-            }
+            return { ...existing, methods: [methods[method]] }
           }
           if (configured.driver !== 'acp-registry') return existing
           // A state read never starts the agent: its methods are known only after a sign-in has started it.
@@ -276,7 +299,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
           const configured = yield* instance(instanceId)
           const { driver } = configured
           if (driver !== 'antigravity' && driver !== 'acp-registry') return yield* authError('not-supported')
-          const release = activity.acquireAuth(instanceId, driver)
+          const release = activity.acquireAuth(instanceId)
           if (!release) return yield* authError('busy')
           return yield* Effect.gen(function* () {
             let choices: readonly HarnessAuthMethod[]
@@ -302,15 +325,12 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
             const method = methodId
             const flow: Flow = { id: randomUUID(), instanceId, methodId: method, code: yield* Deferred.make<string>() }
             flows.set(instanceId, flow)
-            const prior = snapshot(instanceId)
             const initial = yield* publish(instanceId, {
               phase: 'starting',
               flowId: flow.id,
               methodId: method ?? null,
               methods: choices,
               interaction: null,
-              account: null,
-              signedIn: prior.methodId === method && prior.signedIn,
               message: 'Starting sign-in.',
             })
             flow.fiber = yield* withInstanceStopped(instanceId, strategies[driver](flow, configured)).pipe(
@@ -327,11 +347,11 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
                   if (exit._tag === 'Success') {
                     yield* publish(instanceId, {
                       phase: 'succeeded',
-                      signedIn: true,
+                      accountPending,
                       message: 'Signed in.',
                       interaction: null,
                     })
-                    yield* options.onChanged?.(instanceId) ?? Effect.void
+                    yield* notifyChanged(instanceId)
                   } else if (Cause.hasInterruptsOnly(exit.cause)) {
                     yield* publish(instanceId, { phase: 'cancelled', message: 'Sign-in cancelled.', interaction: null })
                   } else {
@@ -419,7 +439,7 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
           const configured = yield* instance(id)
           if (configured.driver !== 'antigravity' && configured.driver !== 'acp-registry')
             return yield* authError('not-supported')
-          const release = activity.acquireAuth(id, configured.driver)
+          const release = activity.acquireAuth(id)
           if (!release) return yield* authError('busy')
           const logout = Effect.gen(function* () {
             const launch = yield* prepareSetupLaunch(yield* resolve(id, configured))
@@ -442,14 +462,12 @@ export function harnessAuthServiceLayer(options: HarnessAuthOptions) {
                   phase: 'idle',
                   flowId: null,
                   interaction: null,
-                  signedIn: false,
-                  account: null,
+                  accountPending,
                   message: 'Signed out.',
                 }),
               ),
-              Effect.tap(() => options.onChanged?.(id) ?? Effect.void),
             ),
-          )
+          ).pipe(Effect.tap(() => notifyChanged(id)))
         }, Effect.uninterruptible),
       })
     }),

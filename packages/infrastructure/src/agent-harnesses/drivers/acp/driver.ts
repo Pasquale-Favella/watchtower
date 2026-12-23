@@ -33,6 +33,7 @@ import {
   type InterruptAcknowledgement,
   InvalidDriverStateError,
   isAgentDriverFailure,
+  isAuthenticationRequiredError,
   type NativeSessionReference,
   OutcomeUncertainError,
   ProtocolError,
@@ -51,6 +52,7 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import { ChildProcessSpawner } from 'effect/process'
 import * as Queue from 'effect/Queue'
 import * as Schema from 'effect/Schema'
@@ -67,7 +69,7 @@ import {
 } from '../../orchestration-instructions.js'
 import { ACP_SCRUBBED_ENVIRONMENT, harnessSpawnEnvironment, shimLaunchArgs } from '../../runtime-settings.js'
 import { driverFailures, unsupportedOperations } from '../driver-failure.js'
-import { type JsonRpcTransport, spawnJsonRpcStdio } from '../json-rpc.js'
+import { ACP_AUTHENTICATION_REQUIRED, type JsonRpcTransport, spawnJsonRpcStdio } from '../json-rpc.js'
 import { attachmentText } from '../prompt-content.js'
 import {
   eventBytes,
@@ -281,8 +283,8 @@ function toDriverFailure(
   Fallback: AgentDriverFailureClass = ProtocolError,
 ): AgentDriverFailure {
   if (isAgentDriverFailure(error)) return error
-  // Authentication required (ACP).
-  if (error instanceof RequestError && error.code === -32000)
+  // The SDK rejects with the peer's plain error object, not a `RequestError`.
+  if (Predicate.hasProperty(error, 'code') && error.code === ACP_AUTHENTICATION_REQUIRED)
     return driverFailure(AuthenticationRequiredError, operation, error)
   // Request cancelled or connection closed (ACP).
   if (error instanceof RequestError && error.code === -32800)
@@ -291,6 +293,7 @@ function toDriverFailure(
 }
 
 const unsupported = unsupportedOperations('acp')
+const SIGNED_OUT_MESSAGE = 'This agent needs an account. Sign in to it, then refresh providers.'
 
 /**
  * Ledger tools and reading orchestration tools never ask; other orchestration tools ask only under
@@ -1495,7 +1498,20 @@ function createConnection(
               )
             : Effect.void
           return yield* walked.pipe(Effect.ensuring(discard))
-        }),
+        }).pipe(
+          Effect.map(catalog =>
+            options.runtime?.sessionNeedsAccount
+              ? { ...catalog, signIn: { status: 'authenticated' as const } }
+              : catalog,
+          ),
+          Effect.catchIf(isAuthenticationRequiredError, () =>
+            Effect.succeed({
+              models: [],
+              modes: [],
+              signIn: { status: 'unauthenticated' as const, message: SIGNED_OUT_MESSAGE },
+            }),
+          ),
+        ),
       loadSession: (context, native) => open(context, native),
       close: deadlineMs => closeAcpConnection(connectionState, deadlineMs),
     } satisfies AgentDriverConnection

@@ -6,7 +6,6 @@ import {
   harnessAuthStateSchema,
   idleHarnessAuthState,
 } from '@watchtower/shared/schemas/harness-auth'
-import { harnessInstallStateSchema, idleHarnessInstallState } from '@watchtower/shared/schemas/harness-install'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { RpcTest } from 'effect/rpc'
@@ -50,7 +49,6 @@ describe('harness setup contracts', () => {
       }),
     ).toThrow()
     expect(Schema.decodeUnknownSync(harnessAuthStateSchema)(idleHarnessAuthState('antigravity'))).toBeTruthy()
-    expect(Schema.decodeUnknownSync(harnessInstallStateSchema)(idleHarnessInstallState('antigravity'))).toBeTruthy()
   })
 
   it('answers registry failures with fixed messages, never raw transport detail', async () => {
