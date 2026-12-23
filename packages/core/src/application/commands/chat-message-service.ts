@@ -49,7 +49,12 @@ import { WorkspaceStore } from '../../ports/workspace-store.js'
 import { queuedHeadDisposition } from '../execution/queued-follow-up.js'
 import { type DelegationCallerScope, matchesModelSearch } from './delegation-service.js'
 import { ExecutionService } from './execution-service.js'
-import { firstMessageRefusal, logFirstRunRefusal, openedChatRefusal } from './first-run-refusal.js'
+import {
+  firstMessageRefusal,
+  isActiveTurnConflict,
+  logFirstRunRefusal,
+  openedChatRefusal,
+} from './first-run-refusal.js'
 
 const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
 const decodeSteerSender = Schema.decodeUnknownOption(
@@ -670,7 +675,7 @@ export class ChatMessageService extends Context.Service<
             .pipe(
               Effect.as(true),
               Effect.catch(error =>
-                error instanceof WorkspaceStoreError && error.code === 'admission-conflict'
+                isActiveTurnConflict(error)
                   ? Effect.succeed(false)
                   : logFirstRunRefusal('chat_send', error).pipe(
                       Effect.andThen(Effect.fail(firstMessageRefusal(error))),
