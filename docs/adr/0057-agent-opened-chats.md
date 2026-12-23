@@ -52,7 +52,8 @@ interrupted or ended uncertain was held by the pump (ADR 0044's hold rule), whil
    retry with the same id starts it. The refusal is logged as `chat.first-run.refused` with its code.
 8. **Chat messages close their two gaps.** `chat_send` to a chat that has never run starts its first Run (command
    `chat-message-start:<key>`, Run `chat-message-run:<key>`) on the sender's connection, model and effort, and
-   answers `started`. A message to a chat whose last Run did not complete answers `held`, read from the same rule the
+   answers `started`. While its Project initializes Git the message is refused with that reason and never queued,
+   because the pump cannot start a chat without a Run. A message to a chat whose last Run did not complete answers `held`, read from the same rule the
    pump applies (`queuedHeadDisposition`), so the sender is told the user must resume that chat.
 
 ## Considered options

@@ -46,10 +46,19 @@ const EXECUTION_REFUSALS: Readonly<Record<ExecutionServiceError['reason'], Refus
   ),
 }
 
+const gitInitializationReason = (error: WorkspaceStoreError) =>
+  gitInitializationConflictMessages.find(message => message === error.message)
+
+/** Only a turn that is already active takes a queued message: a chat without a Run has nothing to pump its queue. */
+export const isActiveTurnConflict = (error: StartError) =>
+  error instanceof WorkspaceStoreError &&
+  error.code === 'admission-conflict' &&
+  gitInitializationReason(error) === undefined
+
 /** Fixed text per code: the error's own message is not written for an agent. */
 const refusalOf = (error: StartError): Refusal => {
   if (!(error instanceof WorkspaceStoreError)) return EXECUTION_REFUSALS[error.reason]
-  const initializingGit = gitInitializationConflictMessages.find(message => message === error.message)
+  const initializingGit = gitInitializationReason(error)
   return initializingGit ? retryable(initializingGit) : STORE_REFUSALS[error.code]
 }
 
