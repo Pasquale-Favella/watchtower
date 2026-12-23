@@ -1,4 +1,4 @@
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Result, Schema, Stream } from 'effect'
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Logger, References, Result, Schema, Stream } from 'effect'
 import { Rpc, RpcClient, RpcGroup, RpcServer } from 'effect/rpc'
 import { describe, expect, it } from 'vitest'
 
@@ -146,6 +146,16 @@ const makeHarness = (clientPort: RpcMessagePort, serverPort: RpcMessagePort, max
   }
 }
 
+const refusalLog = () => {
+  const codes: unknown[] = []
+  const layer = Logger.layer([
+    Logger.make(({ fiber }) => {
+      codes.push(fiber.getRef(References.CurrentLogAnnotations)['code'])
+    }),
+  ])
+  return { codes, layer }
+}
+
 describe('Effect RPC port protocol', () => {
   it('runs query, typed error, and acknowledged stream through JSON frames', async () => {
     const [clientPort, serverPort, states] = makePortPair()
@@ -185,6 +195,7 @@ describe('Effect RPC port protocol', () => {
   it('closes before dispatching requests above the active-request bound', async () => {
     const [clientPort, serverPort, states] = makePortPair()
     const harness = makeHarness(clientPort, serverPort, 2)
+    const log = refusalLog()
     const result = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -202,15 +213,17 @@ describe('Effect RPC port protocol', () => {
             handlerCalls: harness.waitCalls(),
           }
         }),
-      ).pipe(Effect.provide(Layer.merge(harness.clientLayer, harness.serverLayer))),
+      ).pipe(Effect.provide(Layer.merge(harness.clientLayer, harness.serverLayer)), Effect.provide(log.layer)),
     )
 
     expect(result).toEqual({ failed: true, requestFrames: 3, handlerCalls: 2 })
+    expect(log.codes).toEqual(['too-many-requests'])
   })
 
   it('closes on a duplicate active request id without invoking its handler twice', async () => {
     const [clientPort, serverPort, states] = makePortPair()
     const harness = makeHarness(clientPort, serverPort, 2)
+    const log = refusalLog()
     const result = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -223,10 +236,11 @@ describe('Effect RPC port protocol', () => {
           const outcome = yield* Fiber.join(pending)
           return { failed: Exit.isFailure(outcome), handlerCalls: harness.waitCalls() }
         }),
-      ).pipe(Effect.provide(Layer.merge(harness.clientLayer, harness.serverLayer))),
+      ).pipe(Effect.provide(Layer.merge(harness.clientLayer, harness.serverLayer)), Effect.provide(log.layer)),
     )
 
     expect(result).toEqual({ failed: true, handlerCalls: 1 })
+    expect(log.codes).toEqual(['duplicate-request'])
   })
 
   it('closes unsupported notifications without invoking a handler', async () => {
@@ -371,6 +385,7 @@ describe('Effect RPC port protocol', () => {
   it('fails an in-flight call when the peer closes the port', async () => {
     const [clientPort, serverPort, states] = makePortPair()
     const harness = makeHarness(clientPort, serverPort)
+    const log = refusalLog()
     const disconnected = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -380,10 +395,11 @@ describe('Effect RPC port protocol', () => {
           yield* serverPort.close()
           return Exit.isFailure(yield* Fiber.join(pending))
         }),
-      ).pipe(Effect.provide(Layer.merge(harness.clientLayer, harness.serverLayer))),
+      ).pipe(Effect.provide(Layer.merge(harness.clientLayer, harness.serverLayer)), Effect.provide(log.layer)),
     )
 
     expect(disconnected).toBe(true)
+    expect(log.codes).toEqual([])
     expect(states[0].sent.filter(frame => JSON.parse(frame).tag === 'Wait')).toHaveLength(1)
   })
 
@@ -408,6 +424,7 @@ describe('Effect RPC port protocol', () => {
   it('settles pending calls when the bounded inbox overflows', async () => {
     const [clientPort, serverPort, states] = makePortPair()
     const harness = makeHarness(clientPort, serverPort)
+    const log = refusalLog()
     const overflowed = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -421,10 +438,11 @@ describe('Effect RPC port protocol', () => {
           })
           return Exit.isFailure(yield* Fiber.join(pending))
         }),
-      ).pipe(Effect.provide(Layer.merge(harness.clientLayer, harness.serverLayer))),
+      ).pipe(Effect.provide(Layer.merge(harness.clientLayer, harness.serverLayer)), Effect.provide(log.layer)),
     )
 
     expect(overflowed).toBe(true)
+    expect(log.codes).toEqual(['inbox-overflow'])
   })
 
   it('rejects malformed Exit envelopes without defecting the RPC client', async () => {

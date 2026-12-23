@@ -2,6 +2,7 @@ import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Queue from 'effect/Queue'
+import * as Result from 'effect/Result'
 import { RpcClient, RpcMessage, RpcSerialization, RpcServer } from 'effect/rpc'
 import { RpcClientDefect, RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Schema from 'effect/Schema'
@@ -13,7 +14,14 @@ import * as Scope from 'effect/Scope'
  */
 export interface RpcMessagePort {
   readonly send: (frame: string) => Effect.Effect<void, RpcPortError>
-  readonly subscribe: (receive: (frame: unknown) => void) => Effect.Effect<() => void>
+  /**
+   * A full inbox closes the connection on `receive`. A transport that can pause its peer awaits `offer`
+   * instead, which finishes once the frame has room.
+   */
+  readonly subscribe: (
+    receive: (frame: unknown) => void,
+    offer: (frame: unknown) => Effect.Effect<void>,
+  ) => Effect.Effect<() => void>
   readonly subscribeClose: (onClose: () => void) => Effect.Effect<() => void>
   readonly close: () => Effect.Effect<void>
 }
@@ -109,8 +117,20 @@ const decodeFrame = <S extends Schema.ConstraintDecoder<unknown>>(raw: unknown, 
   return Schema.decodeUnknownSync(schema)(frames[0]) as Schema.Schema.Type<S>
 }
 
+type ConnectionRefusal =
+  'inbox-overflow' | 'unsendable-reply' | 'invalid-frame' | 'notification' | 'duplicate-request' | 'too-many-requests'
+
+/** The peer sees an ordinary close, so the reason is only in this log. */
+const logRefusal = (code: ConnectionRefusal): Effect.Effect<void> =>
+  Effect.logWarning('rpc.connection.refused').pipe(Effect.annotateLogs({ event: 'rpc.connection.refused', code }))
+
 const closeQuietly = (port: RpcMessagePort): Effect.Effect<void> =>
   Effect.ignoreCause(port.close().pipe(Effect.catchDefect(() => Effect.void)))
+
+const offerTo =
+  (inbox: Queue.Queue<unknown, RpcPortError>) =>
+  (frame: unknown): Effect.Effect<void> =>
+    Effect.asVoid(Queue.offer(inbox, frame))
 
 const sanitizeServerResponse = (response: RpcMessage.FromServerEncoded): RpcMessage.FromServerEncoded => {
   if (response._tag === 'Defect') return { ...response, defect: 'RPC server failure' }
@@ -152,23 +172,23 @@ export const clientProtocolLayer = (port: RpcMessagePort): Layer.Layer<RpcClient
           Queue.failCauseUnsafe(inbox, Cause.fail(new RpcPortError({ code: 'closed' })))
         }
         yield* Scope.addFinalizer(scope, closeQuietly(port))
-        yield* Effect.acquireRelease(port.subscribe(onFrame), unsubscribe => Effect.sync(unsubscribe))
+        yield* Effect.acquireRelease(port.subscribe(onFrame, offerTo(inbox)), unsubscribe => Effect.sync(unsubscribe))
         yield* Effect.acquireRelease(port.subscribeClose(onClose), unsubscribe => Effect.sync(unsubscribe))
         yield* Effect.forkScoped(
           Effect.gen(function* () {
             while (true) {
-              const raw = yield* Queue.take(inbox).pipe(
-                Effect.catchCause(() =>
-                  Effect.andThen(
-                    reportFailure(protocolError('closed')),
-                    Effect.andThen(closeQuietly(port), Effect.fail(protocolError('closed'))),
-                  ),
-                ),
-              )
+              const taken = yield* Effect.result(Queue.take(inbox))
+              if (Result.isFailure(taken)) {
+                if (taken.failure.code === 'send-failed') yield* logRefusal('inbox-overflow')
+                yield* reportFailure(protocolError('closed'))
+                yield* closeQuietly(port)
+                return
+              }
               let frame: ServerFrame
               try {
-                frame = decodeFrame(raw, serverFrameSchema)
+                frame = decodeFrame(taken.success, serverFrameSchema)
               } catch {
+                yield* logRefusal('invalid-frame')
                 yield* reportFailure(protocolError('invalid-frame'))
                 yield* closeQuietly(port)
                 return
@@ -239,35 +259,42 @@ export const serverProtocolLayer = (
           Queue.offerUnsafe(disconnects, 0)
         }
         const closeConnection = Effect.andThen(Effect.sync(disconnect), closeQuietly(port))
+        const refuse = (code: ConnectionRefusal) => Effect.andThen(logRefusal(code), closeConnection)
         const onFrame = (frame: unknown) => {
           if (closed) return
           if (!Queue.offerUnsafe(inbox, frame)) {
             Queue.failCauseUnsafe(inbox, Cause.fail(new RpcPortError({ code: 'send-failed' })))
           }
         }
+        const refusalOf = (frame: Extract<ClientFrame, { _tag: 'Request' }>): ConnectionRefusal | undefined => {
+          if (frame.isNotification === true) return 'notification'
+          if (activeRequests.has(frame.id)) return 'duplicate-request'
+          return activeRequests.size >= maxActiveRequests ? 'too-many-requests' : undefined
+        }
         const onClose = disconnect
         yield* Scope.addFinalizer(scope, closeConnection)
-        yield* Effect.acquireRelease(port.subscribe(onFrame), unsubscribe => Effect.sync(unsubscribe))
+        yield* Effect.acquireRelease(port.subscribe(onFrame, offerTo(inbox)), unsubscribe => Effect.sync(unsubscribe))
         yield* Effect.acquireRelease(port.subscribeClose(onClose), unsubscribe => Effect.sync(unsubscribe))
         yield* Effect.forkScoped(
           Effect.gen(function* () {
             while (true) {
-              const raw = yield* Queue.take(inbox).pipe(Effect.catchCause(() => closeConnection))
+              const taken = yield* Effect.result(Queue.take(inbox))
+              if (Result.isFailure(taken)) {
+                yield* taken.failure.code === 'send-failed' ? refuse('inbox-overflow') : closeConnection
+                return
+              }
               let frame: ClientFrame
               try {
-                frame = decodeFrame(raw, clientFrameSchema)
+                frame = decodeFrame(taken.success, clientFrameSchema)
               } catch {
-                yield* closeConnection
+                yield* refuse('invalid-frame')
                 return
               }
               if (closed) return
               if (frame._tag === 'Request') {
-                if (
-                  frame.isNotification === true ||
-                  activeRequests.has(frame.id) ||
-                  activeRequests.size >= maxActiveRequests
-                ) {
-                  yield* closeConnection
+                const refusal = refusalOf(frame)
+                if (refusal) {
+                  yield* refuse(refusal)
                   return
                 }
                 activeRequests.add(frame.id)
@@ -285,7 +312,7 @@ export const serverProtocolLayer = (
             try {
               frame = encodeFrame(sanitizeServerResponse(response))
             } catch {
-              return closeConnection
+              return refuse('unsendable-reply')
             }
             return port.send(frame).pipe(
               Effect.tap(() =>

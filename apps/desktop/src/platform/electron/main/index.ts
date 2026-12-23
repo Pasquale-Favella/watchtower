@@ -66,7 +66,7 @@ import { updatesHandlers } from '@/platform/electron/main/rpc/updates-handlers.j
 import { workspacePreviewHandlers } from '@/platform/electron/main/rpc/workspace-preview-handlers.js'
 import { hostCapabilityHandlers } from '@/platform/electron/main/server/host-capability-handlers.js'
 import { ServerConnectionError } from '@/platform/electron/main/server/server-host.js'
-import { ServerProcessError } from '@/platform/electron/main/server/server-process.js'
+import { serverLostCode, ServerProcessError } from '@/platform/electron/main/server/server-process.js'
 import {
   ServerSupervisor,
   ServerSupervisorLive,
@@ -343,7 +343,7 @@ const watchServer = (server: ServerSupervisorService) =>
         if (status.state !== 'respawning' && status.state !== 'unavailable') return
         const exit = Option.getOrUndefined(yield* server.lastExit)
         safeLogOperationalEvent(status.state === 'respawning' && !exit?.fatal ? 'warn' : 'error', 'server.lost', {
-          code: logCodeFor(exit?.fatal ?? 'server-exit', 'server-exit'),
+          code: serverLostCode(exit),
         })
         if (status.state === 'respawning' && !exit?.fatal) return
         fatal('Watchtower', serverFatalMessages[exit?.fatal ?? 'boot-failed'])
@@ -420,6 +420,7 @@ app.whenReady().then(async () => {
         ? { url: `ws://127.0.0.1:${serving.value.port}${SERVER_RPC_PATH}`, token: tokens[role] }
         : undefined
     },
+    onClosed: (role, code) => safeLogOperationalEvent('info', 'shell.connection.closed', { label: role, code }),
     onConnection: (port, role, sender) => {
       const protocol = serverProtocolLayer(port)
       // RpcInstrumentation opens each request's span with its group and method, so the server's own span, which

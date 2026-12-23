@@ -11,7 +11,7 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Stream from 'effect/Stream'
 
-import { launchServer } from '../src/platform/electron/main/server/server-process.js'
+import { launchServer, serverLostCode } from '../src/platform/electron/main/server/server-process.js'
 import { ServerSupervisor, ServerSupervisorLive } from '../src/platform/electron/main/server/server-supervisor.js'
 
 type Mode = 'serves' | 'silent' | 'exits' | 'locked' | 'crashes-once' | 'ignores-stdin'
@@ -55,7 +55,7 @@ describe('the server process (ADR 0060)', () => {
       const server = yield* launchServer(launchOptions('serves'))
       expect(server.port).toBeGreaterThan(0)
       yield* server.stop(Duration.seconds(10))
-      expect(yield* server.exited).toEqual({ code: 0, fatal: undefined })
+      expect(yield* server.exited).toEqual({ code: 0, signal: undefined, fatal: undefined })
     }).pipe(Effect.scoped, Effect.provide(NodePlatformLive)),
   )
 
@@ -63,7 +63,9 @@ describe('the server process (ADR 0060)', () => {
     Effect.gen(function* () {
       const server = yield* launchServer(launchOptions('ignores-stdin'))
       yield* server.stop(Duration.millis(50))
-      expect((yield* server.exited).code).not.toBe(0)
+      expect(serverLostCode(yield* server.exited)).toMatch(
+        process.platform === 'win32' ? /^exit-1$/ : /^SIG(TERM|KILL)$/,
+      )
     }).pipe(Effect.scoped, Effect.provide(NodePlatformLive)),
   )
 
@@ -76,6 +78,17 @@ describe('the server process (ADR 0060)', () => {
       expect(yield* failure('silent')).toMatchObject({ code: 'start-timeout' })
     }).pipe(Effect.provide(NodePlatformLive)),
   )
+})
+
+describe('serverLostCode', () => {
+  it.each([
+    [undefined, 'connection-closed'],
+    [{ code: 3, signal: undefined, fatal: undefined }, 'exit-3'],
+    [{ code: undefined, signal: 'SIGSEGV', fatal: undefined }, 'SIGSEGV'],
+    [{ code: 1, signal: undefined, fatal: 'boot-failed' as const }, 'boot-failed'],
+  ])('logs %j as %s', (exit, code) => {
+    expect(serverLostCode(exit)).toBe(code)
+  })
 })
 
 describe('ServerSupervisor (ADR 0060)', () => {

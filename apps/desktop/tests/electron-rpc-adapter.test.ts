@@ -4,7 +4,11 @@ import type { RpcMessagePort } from '@watchtower/shared/rpc/port-protocol'
 import { Effect } from 'effect'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { registerElectronRpc, type RpcWindowRole } from '../src/platform/electron/main/rpc/electron.js'
+import {
+  registerElectronRpc,
+  type RpcCloseReason,
+  type RpcWindowRole,
+} from '../src/platform/electron/main/rpc/electron.js'
 import { createRpcBridge } from '../src/platform/electron/preload/rpc.js'
 
 const CONNECT = 'rpc:v1:connect'
@@ -128,6 +132,7 @@ const setup = (
   const connections: Array<{ port: RpcMessagePort; role: RpcWindowRole; sender: FakeWebContents }> = []
   const nativePorts: FakeMessagePort[] = []
   const teardowns: number[] = []
+  const closes: Array<readonly [RpcWindowRole, RpcCloseReason]> = []
   let generation = 0
   const registration = registerElectronRpc({
     ipcMain: ipcMain as never,
@@ -141,6 +146,7 @@ const setup = (
   })
   const serve = (): void =>
     registration.serve({
+      onClosed: (role, reason) => closes.push([role, reason]),
       onConnection: (port, role, webContents) => {
         connections.push({ port, role, sender: webContents as never })
         return () => teardowns.push(generation)
@@ -155,6 +161,7 @@ const setup = (
     connections,
     nativePorts,
     teardowns,
+    closes,
     serve,
     unregister: registration.dispose,
   }
@@ -335,7 +342,7 @@ describe('Electron RPC adapters', () => {
   })
 
   it('closes old generations on navigation and reconnects with a new generation', async () => {
-    const { bridge, sender, connections, teardowns } = setup()
+    const { bridge, sender, connections, teardowns, closes } = setup()
     expect(await bridge.connect()).toEqual({ _tag: 'Connected', generation: 1 })
     const firstPort = connections[0]!.port
     let closed = false
@@ -348,6 +355,10 @@ describe('Electron RPC adapters', () => {
     expect(teardowns).toHaveLength(1)
     await expect(Effect.runPromise(firstPort.send('stale'))).rejects.toMatchObject({ code: 'closed' })
     bridge.disconnect(2)
+    expect(closes).toEqual([
+      ['app', 'navigation'],
+      ['app', 'port'],
+    ])
   })
 
   it('closes all ports and scoped handlers when the adapter unregisters', async () => {

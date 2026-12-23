@@ -174,6 +174,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           }
         })()
         yield* Effect.raceFirst(program, Deferred.await(closed))
+        safeLogOperationalEvent('info', 'server.connection.closed', { label: role })
       }),
     )
 

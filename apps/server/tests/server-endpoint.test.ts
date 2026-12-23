@@ -1,8 +1,14 @@
 import { SERVER_RPC_PROTOCOL } from '@watchtower/shared/rpc/host'
+import { serverProtocolLayer } from '@watchtower/shared/rpc/port-protocol'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Layer from 'effect/Layer'
+import * as Rpc from 'effect/rpc/Rpc'
+import * as RpcGroup from 'effect/rpc/RpcGroup'
+import * as RpcServer from 'effect/rpc/RpcServer'
+import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 
 import { serveEndpoint } from '../src/transport/endpoint.js'
@@ -51,6 +57,43 @@ describe('the server endpoint (ADR 0060)', () => {
       const port = yield* serveEndpoint({ tokens, port: 0, serve: () => Effect.void, attachHost: () => Effect.void })
       const response = yield* Effect.promise(() => fetch(`http://127.0.0.1:${port}/health`))
       expect(yield* Effect.promise(() => response.text())).toBe('ok')
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('keeps a connection whose client replaces many queries in one burst', () =>
+    Effect.gen(function* () {
+      const queries = RpcGroup.make(Rpc.make('View'), Rpc.make('Last', { success: Schema.String }))
+      const handlers = queries.toLayer({ View: () => Effect.never, Last: () => Effect.succeed('answered') })
+      const port = yield* serveEndpoint({
+        tokens,
+        port: 0,
+        serve: connection =>
+          Layer.launch(
+            RpcServer.layer(queries).pipe(Layer.provide(handlers), Layer.provide(serverProtocolLayer(connection))),
+          ),
+        attachHost: () => Effect.void,
+      })
+      const outcome = yield* Effect.callback<string>(resume => {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/rpc`, [SERVER_RPC_PROTOCOL, tokens.app])
+        const request = (id: string, tag: string) =>
+          socket.send(JSON.stringify({ _tag: 'Request', id, tag, payload: null, headers: [] }))
+        socket.addEventListener('close', () => resume(Effect.succeed('closed')))
+        socket.addEventListener('message', event => {
+          const frame = JSON.parse(String(event.data))
+          if (frame.requestId === 'last') resume(Effect.succeed(frame.exit.value))
+        })
+        socket.addEventListener('open', () => {
+          for (let change = 0; change < 50; change++) {
+            for (let view = 0; view < 9; view++) {
+              if (change > 0) socket.send(JSON.stringify({ _tag: 'Interrupt', requestId: `${change - 1}-${view}` }))
+              request(`${change}-${view}`, 'View')
+            }
+          }
+          request('last', 'Last')
+        })
+        return Effect.sync(() => socket.close())
+      })
+      expect(outcome).toBe('answered')
     }).pipe(Effect.scoped),
   )
 

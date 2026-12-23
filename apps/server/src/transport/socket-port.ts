@@ -1,11 +1,13 @@
 import { type RpcMessagePort, RpcPortError } from '@watchtower/shared/rpc/port-protocol'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import type * as Scope from 'effect/Scope'
 import * as Socket from 'effect/socket/Socket'
 
 /**
- * Lives as long as the scope. Frames that arrive before the protocol subscribes are held, so a peer
- * that speaks first loses nothing.
+ * Lives as long as the scope. Reads on only when the protocol has subscribed and taken the last frames,
+ * so nothing is lost early and a burst makes the socket pause the peer.
  */
 export const socketMessagePort = Effect.fnUntraced(function* (
   socket: Socket.Socket,
@@ -14,14 +16,13 @@ export const socketMessagePort = Effect.fnUntraced(function* (
   const writer = yield* socket.writer
   const decoder = new TextDecoder()
   let closed = false
-  let pending: Array<string> | undefined = []
-  const receivers = new Set<(frame: unknown) => void>()
+  const subscribed = yield* Deferred.make<undefined>()
+  const receivers = new Set<(frame: unknown) => Effect.Effect<void>>()
   const closeListeners = new Set<() => void>()
 
   const markClosed = (): void => {
     if (closed) return
     closed = true
-    pending = undefined
     receivers.clear()
     for (const listener of [...closeListeners]) {
       try {
@@ -32,18 +33,16 @@ export const socketMessagePort = Effect.fnUntraced(function* (
     }
     closeListeners.clear()
   }
-  const deliver = (frame: string): void => {
-    if (closed) return
-    if (pending) pending.push(frame)
-    else for (const receive of [...receivers]) receive(frame)
-  }
+  const deliver = (frame: string): Effect.Effect<void> =>
+    Effect.forEach([...receivers], offer => offer(frame), { discard: true })
 
   yield* Effect.addFinalizer(() => Effect.sync(markClosed))
   yield* Effect.forkScoped(
     Effect.gen(function* () {
       while (true) {
         const batch = yield* reader.pull
-        for (const chunk of batch) deliver(typeof chunk === 'string' ? chunk : decoder.decode(chunk))
+        yield* Deferred.await(subscribed)
+        for (const chunk of batch) yield* deliver(typeof chunk === 'string' ? chunk : decoder.decode(chunk))
       }
     }).pipe(Effect.ensuring(Effect.sync(markClosed))),
   )
@@ -53,15 +52,13 @@ export const socketMessagePort = Effect.fnUntraced(function* (
       closed
         ? Effect.fail(new RpcPortError({ code: 'closed' }))
         : writer.write(frame).pipe(Effect.mapError(() => new RpcPortError({ code: 'send-failed' }))),
-    subscribe: receive =>
+    subscribe: (_receive, offer) =>
       Effect.sync(() => {
         if (closed) return () => undefined
-        receivers.add(receive)
-        const held = pending
-        pending = undefined
-        for (const frame of held ?? []) receive(frame)
+        receivers.add(offer)
+        Deferred.doneUnsafe(subscribed, Exit.succeed(undefined))
         return () => {
-          receivers.delete(receive)
+          receivers.delete(offer)
         }
       }),
     subscribeClose: onClose =>

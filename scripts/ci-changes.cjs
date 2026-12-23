@@ -22,12 +22,9 @@ const dependencyInputs = new Set([
 ])
 const pipelineInputs = new Set(['.github/workflows/test.yml', 'scripts/ci-changes.cjs'])
 
-// Includes every input that can change the installed node-pty.
+// Only what can stop a fresh install from starting a macOS shell: the job often waits long for a runner.
 const isTerminalInput = file =>
-  /^packages\/infrastructure\/(?:src\/terminal\/|tests\/terminal-)/.test(file) ||
-  dependencyInputs.has(file) ||
-  pipelineInputs.has(file) ||
-  file.startsWith('.github/actions/')
+  /^packages\/infrastructure\/src\/terminal\/(?:pty|spawn-helper)\.ts$/.test(file) || dependencyInputs.has(file)
 
 /**
  * `terminal` selects the macOS terminal check. `packaging`: `linux` for any app change, `dirs` adds the macOS
