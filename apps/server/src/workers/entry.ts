@@ -12,4 +12,7 @@ Effect.runPromiseExit(dbWorkerServerProgram(workerData as DbWorkerData, Effect.r
   if (exit._tag === 'Failure' && !Cause.hasInterruptsOnly(exit.cause)) {
     process.exitCode = 1
   }
+  // The program has closed everything it owns. An aborted fetch can still hold its connection attempt open until the
+  // attempt times out, which would keep this thread, and with it the quit, waiting.
+  process.exit()
 })

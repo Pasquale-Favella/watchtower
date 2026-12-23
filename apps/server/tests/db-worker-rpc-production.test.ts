@@ -1,4 +1,5 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { type AddressInfo, createServer, type Socket } from 'node:net'
 import { join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 
@@ -125,6 +126,54 @@ describe('production db-worker over official typed RPC', () => {
       expect(native?.threadId).toBe(-1)
     } finally {
       await client.shutdown()
+    }
+  }, 20_000)
+
+  it('ends its thread by itself while an aborted request still holds its connection', async () => {
+    const profile = join(directory, 'stalled-network-profile')
+    const fixture = prepareProviderFixture(profile)
+    const sockets: Socket[] = []
+    let connected: () => void = () => {}
+    const requested = new Promise<void>(resolve => (connected = resolve))
+    // Accepts connections and never answers, like a network that drops packets.
+    const network = createServer(socket => {
+      sockets.push(socket)
+      socket.on('error', () => {})
+      connected()
+    })
+    await new Promise<void>(resolve => network.listen(0, '127.0.0.1', resolve))
+    const proxy = `http://127.0.0.1:${(network.address() as AddressInfo).port}`
+    const env = { ...fixture.env, NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: proxy, https_proxy: proxy, NO_PROXY: '' }
+    let exitCode: number | undefined
+    let forcedTerminations = 0
+    const init: DbWorkerData = {
+      dbPath: join(profile, 'ledger.db'),
+      dataDir: profile,
+      cacheDir: join(profile, 'cache'),
+    }
+    const client = new DbWorkerClient(init, entry, (path, data) => {
+      const native = new Worker(path, { workerData: data, env })
+      native.on('exit', code => {
+        exitCode = code
+      })
+      const terminate = native.terminate.bind(native)
+      native.terminate = () => {
+        forcedTerminations++
+        return terminate()
+      }
+      return native
+    })
+    try {
+      await client.ready
+      const refresh = client.call({ tag: 'pricing:refresh', payload: undefined }).catch(() => undefined)
+      await requested
+      await client.shutdown()
+      await refresh
+      expect({ exitCode, forcedTerminations }).toEqual({ exitCode: 0, forcedTerminations: 0 })
+    } finally {
+      await client.shutdown()
+      for (const socket of sockets) socket.destroy()
+      network.close()
     }
   }, 20_000)
 
