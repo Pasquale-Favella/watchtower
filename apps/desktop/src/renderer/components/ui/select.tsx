@@ -4,6 +4,7 @@ import { Select as SelectPrimitive } from '@base-ui/react/select'
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
 import * as React from 'react'
 
+import { usePopupCollisionPadding } from '@/renderer/platform/hooks/use-popup-collision-padding'
 import { cn } from '@/renderer/platform/lib/utils'
 
 const Select = SelectPrimitive.Root
@@ -53,9 +54,11 @@ function SelectContent({
   ...props
 }: SelectPrimitive.Popup.Props &
   Pick<SelectPrimitive.Positioner.Props, 'align' | 'alignOffset' | 'side' | 'sideOffset' | 'alignItemWithTrigger'>) {
+  const collisionPadding = usePopupCollisionPadding()
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Positioner
+        collisionPadding={collisionPadding}
         side={side}
         sideOffset={sideOffset}
         align={align}

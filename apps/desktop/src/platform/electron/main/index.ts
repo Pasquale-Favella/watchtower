@@ -73,6 +73,7 @@ import {
   type ServerSupervisorService,
 } from '@/platform/electron/main/server/server-supervisor.js'
 import { AppUpdates, AutomaticUpdateChecks, updatesLayer } from '@/platform/electron/main/updates.js'
+import { applyPageTheme, windowChromeOptions } from '@/platform/electron/main/window-chrome.js'
 
 /**
  * The desktop shell (ADR 0060). The preload routes each window request to the process that serves it: this shell or the
@@ -116,6 +117,7 @@ function createWindow(): BrowserWindow {
     height: 820,
     show: false,
     autoHideMenuBar: true,
+    ...windowChromeOptions(process.platform),
     ...(existsSync(devIcon) ? { icon: devIcon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -127,7 +129,12 @@ function createWindow(): BrowserWindow {
 
   mainWindow = window
   rendererRoles.set(window.webContents, 'app')
-  window.on('ready-to-show', () => window.show())
+  const applyTheme = () => applyPageTheme(window, process.platform)
+  window.webContents.on('did-change-theme-color', applyTheme)
+  window.on('ready-to-show', async () => {
+    await applyTheme()
+    if (!window.isDestroyed()) window.show()
+  })
   backgroundShell?.attachMainWindow(window)
 
   if (desktop.rendererUrl) {

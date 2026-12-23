@@ -4,6 +4,7 @@ import { Menu as MenuPrimitive } from '@base-ui/react/menu'
 import { CheckIcon, ChevronRightIcon } from 'lucide-react'
 import * as React from 'react'
 
+import { usePopupCollisionPadding } from '@/renderer/platform/hooks/use-popup-collision-padding'
 import { cn } from '@/renderer/platform/lib/utils'
 
 function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
@@ -26,9 +27,11 @@ function DropdownMenuContent({
   className,
   ...props
 }: MenuPrimitive.Popup.Props & Pick<MenuPrimitive.Positioner.Props, 'align' | 'alignOffset' | 'side' | 'sideOffset'>) {
+  const collisionPadding = usePopupCollisionPadding()
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
+        collisionPadding={collisionPadding}
         className="isolate z-50 outline-none"
         align={align}
         alignOffset={alignOffset}

@@ -117,7 +117,11 @@ export function Frame({ children }: { readonly children: React.ReactNode }): Rea
   if (!wide)
     return (
       <Sheet open={controls.open} onOpenChange={controls.setOpen}>
-        <SheetContent side="right" showCloseButton={false} className="w-[min(760px,95vw)] gap-0 p-0 sm:max-w-none">
+        <SheetContent
+          side="right"
+          showCloseButton={false}
+          className="[&_[data-slot=right-panel-header]]:titlebar-row w-(--panel-width) gap-0 p-0 [--panel-width:min(760px,95vw)] [--titlebar-gutter:0.375rem] [--titlebar-row-start:calc(100vw-var(--panel-width))] sm:max-w-none"
+        >
           <SheetTitle className="sr-only">Right panel</SheetTitle>
           {content}
         </SheetContent>

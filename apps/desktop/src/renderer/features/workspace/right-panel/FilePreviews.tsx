@@ -271,7 +271,7 @@ export function ImageFilePreview({
       </div>
       {expanded && (
         <Dialog open onOpenChange={setExpanded}>
-          <DialogContent className="max-h-[94vh] sm:max-w-[94vw]">
+          <DialogContent className="max-h-[calc(94vh-var(--titlebar-overlay-height))] sm:max-w-[94vw]">
             <DialogTitle>{path}</DialogTitle>
             <img src={dataUrl} alt={path} className="max-h-[80vh] max-w-full object-contain" />
           </DialogContent>

@@ -39,9 +39,16 @@ export function AppRoot() {
         <SidebarProvider className="h-screen" resize={sidebarWidth}>
           <SidebarToggleShortcut />
           <AppSidebar />
-          <SidebarInset className="min-h-0 min-w-0">
-            <ApplicationConnectionNotice />
+          <SidebarInset className="min-h-0 min-w-0 md:peer-data-[state=collapsed]:[--titlebar-row-start:var(--sidebar-width-icon)] md:peer-data-[state=expanded]:[--titlebar-row-start:var(--sidebar-width)]">
             <Outlet />
+            {/* The later drag region wins, so the header's would cover the half of the resize rail that reaches over it. */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute top-0 left-0 hidden h-(--titlebar-height) w-2 [-webkit-app-region:no-drag] md:block"
+            />
+            <div className="absolute inset-x-0 top-(--titlebar-height) z-10">
+              <ApplicationConnectionNotice />
+            </div>
           </SidebarInset>
         </SidebarProvider>
       </TooltipProvider>

@@ -19,7 +19,6 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarHeader,
   SidebarMenu,
   SidebarMenuBadge,
   SidebarMenuButton,
@@ -46,11 +45,11 @@ const VERTICALS = [
 
 function VerticalSwitcher() {
   const { vertical, switchVertical } = useAppVerticalStore()
-  const { isMobile } = useSidebar()
+  const { isMobile, state } = useSidebar()
   const active = vertical === 'analytics' ? VERTICALS[0] : VERTICALS[1]
 
   return (
-    <SidebarMenu>
+    <SidebarMenu className="w-auto min-w-0">
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -58,11 +57,11 @@ function VerticalSwitcher() {
             render={
               <SidebarMenuButton
                 size="lg"
-                className="data-open:bg-sidebar-accent data-open:text-sidebar-accent-foreground group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0!"
+                className="data-open:bg-sidebar-accent data-open:text-sidebar-accent-foreground h-10 px-1.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0!"
               />
             }
           >
-            <div className="bg-primary/10 text-primary flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg">
+            <div className="bg-primary/10 text-primary flex aspect-square size-7 shrink-0 items-center justify-center rounded-lg">
               <WatchtowerIcon className="size-5!" />
             </div>
             <div className="grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden">
@@ -71,7 +70,11 @@ function VerticalSwitcher() {
             </div>
             <ChevronsUpDown className="ml-auto group-data-[collapsible=icon]:hidden" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent className="min-w-52" align="start" side={isMobile ? 'bottom' : 'right'}>
+          <DropdownMenuContent
+            className="min-w-52"
+            align="start"
+            side={isMobile || state === 'expanded' ? 'bottom' : 'right'}
+          >
             <DropdownMenuGroup>
               <DropdownMenuLabel>Application</DropdownMenuLabel>
               {VERTICALS.map(item => (
@@ -175,9 +178,13 @@ export function AppSidebar(props: ComponentProps<typeof Sidebar>) {
 
   return (
     <Sidebar collapsible="icon" {...props}>
-      <SidebarHeader>
+      <div
+        data-slot="sidebar-header"
+        data-sidebar="header"
+        className="titlebar-row group-data-[collapsible=icon]:titlebar-row-stacked flex items-center [--titlebar-gutter:0.5rem] [--titlebar-row-end:calc(100vw-var(--sidebar-width))]"
+      >
         <VerticalSwitcher />
-      </SidebarHeader>
+      </div>
       <SidebarContent>{vertical === 'workspace' ? <WorkspaceSidebar /> : <AnalyticsNavigation />}</SidebarContent>
       <SidebarFooter>
         {vertical === 'analytics' && <AnalyticsScopeCaption />}
