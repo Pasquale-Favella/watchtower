@@ -11,7 +11,7 @@ Deliberate decisions embedded here:
 - **The efficiency grade** is a weighted score (45% one-shot rate, 30% cache-hit fraction, 25% retry component) with a default when unmeasurable; retry tax and routing waste (against a cheapest-"reliable" baseline) are computed per model.
 - **PR spend is turn-by-turn only** — legacy whole-session-split (`approx`) rows are dropped so every returned row carries honest attribution and costs are summable.
 - **Models offers three lenses** — by-model (aliased), by-task, and an audit view keyed by the **raw** model identity exposing both the provider's recorded tokens and the normalized priced totals, so distinct models merged under a shared alias keep their token-source identity.
-- **Compare is not pre-materialized** — all numbers recompute per the selected pair (a pair is user-selected), with a default of the top-two by cost.
+- **Compare is not pre-materialized** — all numbers recompute per the selected pair and optional project (both user-selected), with a default of the top-two by cost.
 - **Config is read live per query.** Repository reads include current aliases and price overrides, so a quick-add edit repaints the affected rows with no rescan.
 - **Output validation.** Application queries validate their payloads with Effect Schema, and the renderer validates again on arrival. Request validation remains specific to each IPC or SDK boundary.
 

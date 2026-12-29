@@ -69,8 +69,9 @@ export type CompareReport = Schema.Schema.Type<typeof compareReportSchema>
 export const compareProjectSchema = Schema.Struct({
   key: writable(Schema.String),
   name: writable(Schema.String),
-  /** Null when the sessions recorded no directory. */
   path: writable(Schema.NullOr(Schema.String)),
+  /** Set on the bucket of a provider's sessions that recorded no directory. */
+  orphanProvider: writable(Schema.NullOr(Schema.String)),
 })
 export type CompareProject = Schema.Schema.Type<typeof compareProjectSchema>
 

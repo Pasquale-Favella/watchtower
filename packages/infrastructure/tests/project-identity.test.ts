@@ -16,6 +16,7 @@ import type { SpendPayload } from '@watchtower/shared/schemas/spend'
 import * as Effect from 'effect/Effect'
 import { describe, expect, it } from 'vitest'
 
+import type { CachedCall } from '../src/ingestion/session-cache.js'
 import type { EngineRuntime } from '../src/runtime/engine-runtime.js'
 import { buildFixtureCachedCall, buildFixtureCachedFile, buildFixtureCachedTurn } from './fixtures/cached-file.js'
 import { atTime, openLedgerFixture, viewInputs } from './fixtures/ledger-runtime.js'
@@ -63,21 +64,14 @@ function portSession(
     models?: readonly string[]
   },
 ): void {
-  const turn = buildFixtureCachedTurn(0, 'Do the thing', { sessionId: opts.sessionId })
-  turn.calls[0]!.costUSD = opts.costUSD
-  const turns = [turn]
-  if (opts.models) {
-    turns.splice(
-      0,
-      1,
-      ...opts.models.map((model, index) =>
-        buildFixtureCachedTurn(index, `Prompt ${index}`, {
-          sessionId: opts.sessionId,
-          calls: [{ ...buildFixtureCachedCall(index), model, costUSD: opts.costUSD }],
-        }),
-      ),
-    )
-  }
+  const turnWith = (index: number, prompt: string, call: Partial<CachedCall>) =>
+    buildFixtureCachedTurn(index, prompt, {
+      sessionId: opts.sessionId,
+      calls: [{ ...buildFixtureCachedCall(index), costUSD: opts.costUSD, ...call }],
+    })
+  const turns = opts.models
+    ? opts.models.map((model, index) => turnWith(index, `Prompt ${index}`, { model }))
+    : [turnWith(0, 'Do the thing', {})]
   const file = buildFixtureCachedFile({
     turns,
     ...(opts.workingDirectory ? { workingDirectory: opts.workingDirectory } : {}),
@@ -372,9 +366,9 @@ describe('Compare within one project', () => {
     portProjects(runtime)
     const all = queryCompare(runtime)
     expect(all.projects).toEqual([
-      { key: 'orphan:cursor', name: 'orphan:cursor', path: null },
-      { key: keyA, name: 'src', path: '/a/src' },
-      { key: keyB, name: 'src', path: '/b/src' },
+      { key: 'orphan:cursor', name: 'orphan:cursor', path: null, orphanProvider: 'cursor' },
+      { key: keyA, name: 'src', path: '/a/src', orphanProvider: null },
+      { key: keyB, name: 'src', path: '/b/src', orphanProvider: null },
     ])
     expect(queryCompare(runtime, keyA).projects).toEqual(all.projects)
   })

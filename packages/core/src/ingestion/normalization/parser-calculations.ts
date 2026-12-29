@@ -18,6 +18,13 @@ export function projectNameFromPath(projectPath: string, fallback: string): stri
   return normalized.split('/').filter(Boolean).pop() ?? fallback
 }
 
+const ORPHAN_KEY_PREFIX = 'orphan:'
+
+/** The provider of an orphan bucket's key, or null for a project with a directory. */
+export function orphanProviderOf(projectKey: string): string | null {
+  return projectKey.startsWith(ORPHAN_KEY_PREFIX) ? projectKey.slice(ORPHAN_KEY_PREFIX.length) : null
+}
+
 export function deriveCanonicalProjectKey(
   projectPath: string | null | undefined,
   workingDirectory: string | null | undefined,
@@ -25,7 +32,7 @@ export function deriveCanonicalProjectKey(
   canonicalCwd?: string | null,
 ): string {
   const canonical = (canonicalCwd ?? projectPath ?? workingDirectory ?? '').trim()
-  return canonical ? normalizeProjectPathKey(canonical) : `orphan:${provider}`
+  return canonical ? normalizeProjectPathKey(canonical) : `${ORPHAN_KEY_PREFIX}${provider}`
 }
 
 export function buildSpawnPrSets(

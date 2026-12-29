@@ -1,4 +1,4 @@
-import { type ComparePair, type ComparePayload, comparePayloadSchema } from '@watchtower/shared/schemas/compare'
+import { type ComparePayload, comparePayloadSchema, type CompareRequest } from '@watchtower/shared/schemas/compare'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -14,10 +14,7 @@ import type { ScopedViewQueryInputs } from './view-queries.js'
 
 const decodeComparePayload = Schema.decodeUnknownEffect(comparePayloadSchema)
 
-export type CompareQueryInputs = ScopedViewQueryInputs & {
-  readonly pair?: ComparePair
-  readonly projectKey?: string
-}
+export type CompareQueryInputs = ScopedViewQueryInputs & CompareRequest
 
 export const queryCompareView = Effect.fn('queryCompareView')(function* (
   input: CompareQueryInputs,

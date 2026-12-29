@@ -266,20 +266,23 @@ describe('queryCompareView', () => {
     expect(payload.models[1]).toMatchObject({ model: 'raw-alpha', costUSD: 0.002, inputTokens: 100 })
   })
 
-  it('uses the top two for absent, identical, or unknown pairs', async () => {
+  it('fills whatever a pair does not cover with the costliest other model', async () => {
     const { runtime } = openLedgerFixture()
     seedLedger(runtime)
     const data = await getSnapshotData(runtime)
     const queries = queryPort(() => Effect.succeed(data))
     const diagnostics = PricingDiagnostics.of({ reportUnpricedModels: () => Effect.void })
     const clock = testClock(() => NOW.getTime())
-    for (const pair of [
-      undefined,
-      { modelA: 'raw-alpha', modelB: 'raw-alpha' },
-      { modelA: 'missing', modelB: 'beta-model' },
-    ]) {
+    for (const [pair, expected] of [
+      [undefined, ['raw-alpha', 'beta-model']],
+      [{ modelA: 'missing', modelB: 'gone' }, ['raw-alpha', 'beta-model']],
+      [{ modelA: 'missing', modelB: 'gamma-model' }, ['raw-alpha', 'gamma-model']],
+      [{ modelA: 'missing', modelB: 'raw-alpha' }, ['beta-model', 'raw-alpha']],
+      [{ modelA: 'gamma-model', modelB: 'missing' }, ['gamma-model', 'raw-alpha']],
+      [{ modelA: 'beta-model', modelB: 'beta-model' }, ['beta-model', 'raw-alpha']],
+    ] as const) {
       const payload = await Effect.runPromise(runQuery(queries, diagnostics, clock, { period: 'lifetime' }, pair))
-      expect([payload.report?.modelA.model, payload.report?.modelB.model]).toEqual(['raw-alpha', 'beta-model'])
+      expect([payload.report?.modelA.model, payload.report?.modelB.model]).toEqual(expected)
     }
     const swapped = await Effect.runPromise(
       runQuery(queries, diagnostics, clock, { period: 'lifetime' }, { modelA: 'beta-model', modelB: 'gamma-model' }),

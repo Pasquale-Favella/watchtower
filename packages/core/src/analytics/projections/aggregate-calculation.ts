@@ -20,7 +20,11 @@ import {
 } from '../../domain/pricing/pricing-calculation.js'
 import { canonicalSessionProject } from '../../domain/sessions/canonical-session-project.js'
 import { type SessionRow, sessionRowFromSummary } from '../../domain/sessions/session-row.js'
-import { buildSpawnPrSets, extractPrUrlsFromProviderCall } from '../../ingestion/normalization/parser-calculations.js'
+import {
+  buildSpawnPrSets,
+  extractPrUrlsFromProviderCall,
+  orphanProviderOf,
+} from '../../ingestion/normalization/parser-calculations.js'
 import type { LedgerCallFactsRow } from './read-projections.js'
 
 /**
@@ -516,7 +520,7 @@ export function groupSummariesIntoProjects(sessions: SessionSummary[]): ProjectS
     const first = list[0]!
     const canonicalPath = list.find(s => s.projectPath)?.projectPath
     return {
-      project: key.startsWith('orphan:') ? key : first.project,
+      project: orphanProviderOf(key) === null ? first.project : key,
       projectPath: canonicalPath ?? list.find(s => s.workingDirectory)?.workingDirectory ?? first.project,
       totalCostUSD: list.reduce((sum, s) => sum + s.totalCostUSD, 0),
       totalSavingsUSD: list.reduce((sum, s) => sum + s.totalSavingsUSD, 0),

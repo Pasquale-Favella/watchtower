@@ -139,8 +139,8 @@ const comparePayload = {
     workingStyle: [{ label: 'Edits', valueA: 1, valueB: 2, formatFn: 'number' }],
   },
   projects: [
-    { key: '/a/src', name: 'src', path: '/a/src' },
-    { key: 'orphan:codex', name: 'orphan:codex', path: null },
+    { key: '/a/src', name: 'src', path: '/a/src', orphanProvider: null },
+    { key: 'orphan:codex', name: 'orphan:codex', path: null, orphanProvider: 'codex' },
   ],
 }
 

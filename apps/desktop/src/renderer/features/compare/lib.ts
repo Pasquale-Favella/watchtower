@@ -20,8 +20,6 @@ export function compareValue(value: number | null, fn: CompareFormatFn, currency
   }
 }
 
-const ORPHAN_KEY_PREFIX = 'orphan:'
-
 export interface ProjectOption {
   /** Null offers every project together. */
   readonly project: CompareProject | null
@@ -34,8 +32,8 @@ const ALL_PROJECTS: ProjectOption = { project: null, label: 'All projects', deta
 
 export function projectOption(project: CompareProject | null): ProjectOption {
   if (project === null) return ALL_PROJECTS
-  if (project.path === null && project.key.startsWith(ORPHAN_KEY_PREFIX)) {
-    const provider = providerTitle(project.key.slice(ORPHAN_KEY_PREFIX.length))
+  if (project.orphanProvider !== null) {
+    const provider = providerTitle(project.orphanProvider)
     return { project, label: `Unknown project (${provider})`, detail: 'Sessions without a recorded folder' }
   }
   return { project, label: project.name, detail: project.path ?? project.key }

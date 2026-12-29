@@ -175,9 +175,9 @@ describe('compare lib helpers', () => {
 })
 
 describe('compare project options', () => {
-  const first = { key: '/a/src', name: 'src', path: '/a/src' }
-  const second = { key: '/b/src', name: 'src', path: '/b/src' }
-  const orphan = { key: 'orphan:codex', name: 'orphan:codex', path: null }
+  const first = { key: '/a/src', name: 'src', path: '/a/src', orphanProvider: null }
+  const second = { key: '/b/src', name: 'src', path: '/b/src', orphanProvider: null }
+  const orphan = { key: 'orphan:codex', name: 'orphan:codex', path: null, orphanProvider: 'codex' }
 
   it('offers all projects first and tells duplicate names apart by path', () => {
     expect(projectOptions([first, second], null).map(({ label, detail }) => [label, detail])).toEqual([

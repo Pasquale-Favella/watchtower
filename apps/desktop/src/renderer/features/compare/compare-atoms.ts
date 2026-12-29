@@ -18,24 +18,6 @@ export function pairFromPayload(payload: ComparePayload | null): ComparePair | u
 export const compareRequestKey = ({ scope, projectKey, pair }: CompareRequest): string =>
   JSON.stringify([scope, projectKey ?? null, pair ?? null])
 
-/** Null while the shown pair stands; otherwise two distinct models. */
-export function pairToSelect(
-  models: ReadonlyArray<{ readonly model: string }> | undefined,
-  pair: ComparePair | undefined,
-): ComparePair | null {
-  if (!models) return null
-  const available = new Set(models.map(model => model.model))
-  const firstOtherThan = (taken: string | undefined) => models.find(model => model.model !== taken)?.model
-  const keptB = pair && available.has(pair.modelB) ? pair.modelB : undefined
-  const nextA = pair && available.has(pair.modelA) ? pair.modelA : firstOtherThan(keptB)
-  const nextB = keptB ?? firstOtherThan(nextA)
-  if (nextA && nextB && (nextA !== pair?.modelA || nextB !== pair?.modelB)) return { modelA: nextA, modelB: nextB }
-  return null
-}
-
-const samePair = (a: ComparePair | undefined, b: ComparePair | undefined): boolean =>
-  a === b || (a !== undefined && b !== undefined && a.modelA === b.modelA && a.modelB === b.modelB)
-
 export type CompareQuery = (
   request: CompareRequest,
   selectionId: string,
@@ -82,12 +64,6 @@ export function createCompareAtoms(query: CompareQuery = applicationCompareQuery
       context.set(compareSelectionAtom, undefined)
     },
   )
-  /** Corrected against the loaded models, without writing back to the pick. */
-  const effectiveCompareSelectionAtom = Atom.readable(get => {
-    const selection = get(compareSelectionAtom)
-    const payload = Option.getOrNull(AsyncResult.value(get(compareSlot.resultAtom)))
-    return pairToSelect(payload?.models, selection ?? pairFromPayload(payload)) ?? selection
-  }).pipe(Atom.withEquality(samePair))
   /**
    * The previous payload is read without subscribing, so a payload arriving for the same scope and pick never
    * re-requests. It only seeds a request for the same project: another one starts from its own default pair.
@@ -99,14 +75,22 @@ export function createCompareAtoms(query: CompareQuery = applicationCompareQuery
       get.once(compareSlot.requestAtom)?.projectKey === projectKey
         ? pairFromPayload(Option.getOrNull(AsyncResult.value(get.once(compareSlot.resultAtom))))
         : undefined
-    const pair = get(effectiveCompareSelectionAtom) ?? shown
+    const pair = get(compareSelectionAtom) ?? shown
     return {
       scope,
       ...(projectKey === undefined ? {} : { projectKey }),
       ...(pair === undefined ? {} : { pair }),
     }
   }).pipe(Atom.withEquality<CompareRequest>((a, b) => compareRequestKey(a) === compareRequestKey(b)))
-  return { compareSlot, compareSelectionAtom, compareProjectAtom, compareRequestAtom }
+  /** The last loaded list stays on offer while another request loads or after it fails. */
+  const compareProjectsAtom = Atom.keepAlive(
+    Atom.readable((get): readonly CompareProject[] => {
+      const payload = Option.getOrNull(AsyncResult.value(get(compareSlot.resultAtom)))
+      return payload?.projects ?? Option.getOrElse(get.self<readonly CompareProject[]>(), () => [])
+    }),
+  )
+  return { compareSlot, compareSelectionAtom, compareProjectAtom, compareProjectsAtom, compareRequestAtom }
 }
 
-export const { compareSlot, compareSelectionAtom, compareProjectAtom, compareRequestAtom } = createCompareAtoms()
+export const { compareSlot, compareSelectionAtom, compareProjectAtom, compareProjectsAtom, compareRequestAtom } =
+  createCompareAtoms()

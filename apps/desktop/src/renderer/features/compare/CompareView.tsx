@@ -302,7 +302,7 @@ function ProjectPicker({
 }
 
 export function CompareView(): React.JSX.Element {
-  const { compare, pair, selectPair, project, selectProject, provider, setProvider, detectedProviders } =
+  const { compare, pair, selectPair, projects, project, selectProject, provider, setProvider, detectedProviders } =
     useCompareStore()
   const payload = remoteData(compare)
 
@@ -325,7 +325,7 @@ export function CompareView(): React.JSX.Element {
         {providerOptions.length > 1 && (
           <SegTabs aria-label="Provider" options={providerOptions} value={provider} onChange={setProvider} />
         )}
-        <ProjectPicker projects={payload?.projects ?? []} selected={project} onSelect={selectProject} />
+        <ProjectPicker projects={projects} selected={project} onSelect={selectProject} />
       </div>
 
       <RemoteBoundary
