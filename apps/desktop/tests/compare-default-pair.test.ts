@@ -1,4 +1,4 @@
-import type { ComparePair, ComparePayload } from '@watchtower/shared/schemas/compare'
+import type { ComparePair, ComparePayload, CompareRequest } from '@watchtower/shared/schemas/compare'
 import type { OverviewScope } from '@watchtower/shared/schemas/overview'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -34,21 +34,23 @@ const modelB = { ...modelA, model: 'model-b', displayName: 'Model B' }
 const defaultPayload: ComparePayload = {
   models: [modelA, modelB],
   report: { modelA, modelB, metrics: [], categories: [], workingStyle: [] },
+  projects: [],
 }
 
 const alternatePayload: ComparePayload = {
   models: [modelB, modelA],
   report: { modelA: modelB, modelB: modelA, metrics: [], categories: [], workingStyle: [] },
+  projects: [],
 }
 
 const registries: AtomRegistry.AtomRegistry[] = []
-function setup(compare?: (scope: OverviewScope, pair?: ComparePair) => Promise<ComparePayload | null>) {
+function setup(compare?: (request: CompareRequest) => Promise<ComparePayload | null>) {
   const registry = AtomRegistry.make()
   registries.push(registry)
   const runtime = Atom.context()
   const client = makeAnalyticsRpcTestClient(runtime, { compare })
-  const query = createCompareQuery(client.runtime, (scope, pair) =>
-    Effect.flatMap(client, service => service('compare:view', pair === undefined ? { scope } : { scope, pair })),
+  const query = createCompareQuery(client.runtime, request =>
+    Effect.flatMap(client, service => service('compare:view', request)),
   )
   const { compareSlot } = createCompareAtoms(query)
   return { registry, compareSlot }
@@ -77,7 +79,7 @@ describe('native Compare query pair selection', () => {
     registry.set(compareSlot.requestAtom, { scope })
     const unpin = compareSlot.pin(registry)
     await settle(registry, compareSlot)
-    expect(compare).toHaveBeenCalledExactlyOnceWith(scope, undefined)
+    expect(compare).toHaveBeenCalledExactlyOnceWith({ scope })
     expect(pairFromPayload(AsyncResult.getOrThrow(registry.get(compareSlot.resultAtom)))).toEqual({
       modelA: 'model-a',
       modelB: 'model-b',
@@ -88,7 +90,7 @@ describe('native Compare query pair selection', () => {
     registry.set(compareSlot.refreshAtom, undefined)
     await vi.waitFor(() => expect(compare).toHaveBeenCalledTimes(2))
     await settle(registry, compareSlot)
-    expect(compare).toHaveBeenNthCalledWith(2, scope, { modelA: 'model-a', modelB: 'model-b' })
+    expect(compare).toHaveBeenNthCalledWith(2, { scope, pair: { modelA: 'model-a', modelB: 'model-b' } })
   })
 
   it('preserves explicit ordered pairs and gives A/B/A fresh selections', async () => {
@@ -98,7 +100,7 @@ describe('native Compare query pair selection', () => {
       resolve: (payload: ComparePayload) => void
     }> = []
     const compare = vi.fn(
-      (scope: OverviewScope, pair?: ComparePair) =>
+      ({ scope, pair }: CompareRequest) =>
         new Promise<ComparePayload>(resolve => requests.push({ scope, pair, resolve })),
     )
     const { registry, compareSlot } = setup(compare)
@@ -142,8 +144,8 @@ describe('native Compare query pair selection', () => {
     registry.set(compareSlot.refreshAtom, undefined)
     await vi.waitFor(() => expect(registry.get(compareSlot.resultAtom)._tag).toBe('Failure'))
     const result = registry.get(compareSlot.resultAtom)
-    expect(compare).toHaveBeenNthCalledWith(1, scope, undefined)
-    expect(compare).toHaveBeenNthCalledWith(2, scope, { modelA: 'model-a', modelB: 'model-b' })
+    expect(compare).toHaveBeenNthCalledWith(1, { scope })
+    expect(compare).toHaveBeenNthCalledWith(2, { scope, pair: { modelA: 'model-a', modelB: 'model-b' } })
     expect(AsyncResult.isFailure(result)).toBe(true)
     if (AsyncResult.isFailure(result)) {
       expect(Option.getOrThrow(result.previousSuccess).value).toEqual(defaultPayload)
@@ -159,7 +161,7 @@ describe('native Compare query pair selection', () => {
       resolve: (payload: ComparePayload) => void
     }> = []
     const compare = vi.fn(
-      (scope: OverviewScope, pair?: ComparePair) =>
+      ({ scope, pair }: CompareRequest) =>
         new Promise<ComparePayload>(resolve => requests.push({ scope, pair, resolve })),
     )
     const { registry, compareSlot } = setup(compare)
@@ -199,8 +201,8 @@ describe('native Compare query pair selection', () => {
     expect(pairFromPayload(AsyncResult.getOrThrow(registry.get(compareSlot.resultAtom)))).toBeUndefined()
     registry.set(compareSlot.refreshAtom, undefined)
     await vi.waitFor(() => expect(registry.get(compareSlot.resultAtom)._tag).toBe('Failure'))
-    expect(compare).toHaveBeenNthCalledWith(1, scope, undefined)
-    expect(compare).toHaveBeenNthCalledWith(2, scope, undefined)
+    expect(compare).toHaveBeenNthCalledWith(1, { scope })
+    expect(compare).toHaveBeenNthCalledWith(2, { scope })
     expect(registry.get(compareSlot.requestAtom)?.pair).toBeUndefined()
   })
 })

@@ -97,7 +97,7 @@ const legacyOperations: Readonly<Record<string, LegacyOperation>> = {
   'pullRequests:view': { tag: 'pullRequests:view', payload: scope },
   'spend:view': { tag: 'spend:view', payload: scope },
   'models:view': { tag: 'models:view', payload: scope },
-  'compare:view': { tag: 'compare:view', payload: args => ({ scope: args[0], pair: args[1] }) },
+  'compare:view': { tag: 'compare:view', payload: args => ({ scope: args[0], pair: args[1], projectKey: args[2] }) },
   'optimize:view': { tag: 'optimize:view', payload: scope },
   'optimize:yield': { tag: 'optimize:yield', payload: scope },
   'skills:view': { tag: 'skills:view', payload: args => ({ scope: args[0], thresholds: args[1] }) },

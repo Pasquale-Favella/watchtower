@@ -1,6 +1,6 @@
 import { AnalyticsRpcGroup } from '@watchtower/shared/rpc/analytics'
 import { AnalyticsRpcError } from '@watchtower/shared/rpc/errors'
-import type { ComparePair, ComparePayload } from '@watchtower/shared/schemas/compare'
+import type { ComparePayload, CompareRequest } from '@watchtower/shared/schemas/compare'
 import type { ModelsPayload } from '@watchtower/shared/schemas/models'
 import type { OptimizePayload } from '@watchtower/shared/schemas/optimize'
 import type { OverviewPayload, OverviewScope } from '@watchtower/shared/schemas/overview'
@@ -17,7 +17,7 @@ import * as RpcTest from 'effect/rpc/RpcTest'
 
 export interface AnalyticsRpcTestHandlers {
   readonly overview?: (scope: OverviewScope) => Promise<OverviewPayload | null>
-  readonly compare?: (scope: OverviewScope, pair?: ComparePair) => Promise<ComparePayload | null>
+  readonly compare?: (request: CompareRequest) => Promise<ComparePayload | null>
   readonly sessionRows?: (scope: OverviewScope) => Promise<SessionRow[]>
   readonly session?: (request: {
     readonly sessionId: string
@@ -51,7 +51,7 @@ export function makeAnalyticsRpcTestClient(
       'pullRequests:view': ({ scope }) => fromPromise(() => overrides.pullRequests?.(scope) ?? Promise.resolve(null)),
       'spend:view': ({ scope }) => fromPromise(() => overrides.spend?.(scope) ?? Promise.resolve(null)),
       'models:view': ({ scope }) => fromPromise(() => overrides.models?.(scope) ?? Promise.resolve(null)),
-      'compare:view': ({ scope, pair }) => fromPromise(() => overrides.compare?.(scope, pair) ?? Promise.resolve(null)),
+      'compare:view': request => fromPromise(() => overrides.compare?.(request) ?? Promise.resolve(null)),
       'optimize:view': ({ scope }) => fromPromise(() => overrides.optimize?.(scope) ?? Promise.resolve(null)),
       'optimize:yield': ({ scope }) => fromPromise(() => overrides.yield?.(scope) ?? Promise.resolve(null)),
       'skills:view': ({ scope, thresholds }) =>
