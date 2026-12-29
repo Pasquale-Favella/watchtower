@@ -3,19 +3,21 @@ import {
   buildSessionSummariesFromSnapshot,
   groupSummariesIntoProjects,
 } from '@watchtower/core/analytics/projections/aggregate-calculation'
+import { queryCompareView } from '@watchtower/core/application/queries/compare-query'
 import type { LedgerQuerySnapshot } from '@watchtower/core/application/queries/ledger-query-snapshot'
 import { loadLedgerQuerySnapshotEffect } from '@watchtower/core/application/queries/ledger-query-snapshot'
 import { querySpendView } from '@watchtower/core/application/queries/spend-query'
 import type { SessionSummary } from '@watchtower/core/domain/observations/types'
 import { normalizeProjectPathKey } from '@watchtower/core/ingestion/normalization/parser-calculations'
-import { LedgerIngest } from '@watchtower/core/ports/repository'
+import { LedgerConfig, LedgerIngest } from '@watchtower/core/ports/repository'
+import type { ComparePayload } from '@watchtower/shared/schemas/compare'
 import type { PortInput } from '@watchtower/shared/schemas/port'
 import type { SpendPayload } from '@watchtower/shared/schemas/spend'
 import * as Effect from 'effect/Effect'
 import { describe, expect, it } from 'vitest'
 
 import type { EngineRuntime } from '../src/runtime/engine-runtime.js'
-import { buildFixtureCachedFile, buildFixtureCachedTurn } from './fixtures/cached-file.js'
+import { buildFixtureCachedCall, buildFixtureCachedFile, buildFixtureCachedTurn } from './fixtures/cached-file.js'
 import { atTime, openLedgerFixture, viewInputs } from './fixtures/ledger-runtime.js'
 
 // One checkout spelled four ways by four providers must form one project shell; orphans and nested checkouts stay
@@ -43,6 +45,11 @@ function querySpend(runtime: EngineRuntime): SpendPayload {
   return runtime.runSync(atTime(querySpendView(viewInputs({ period: 'lifetime' })), now))
 }
 
+function queryCompare(runtime: EngineRuntime, projectKey?: string): ComparePayload {
+  const now = new Date('2026-08-01T00:00:00.000Z')
+  return runtime.runSync(atTime(queryCompareView({ ...viewInputs({ period: 'lifetime' }), projectKey }), now))
+}
+
 function portSession(
   runtime: EngineRuntime,
   opts: {
@@ -53,12 +60,26 @@ function portSession(
     costUSD: number
     workingDirectory?: string
     canonicalCwd?: string
+    models?: readonly string[]
   },
 ): void {
   const turn = buildFixtureCachedTurn(0, 'Do the thing', { sessionId: opts.sessionId })
   turn.calls[0]!.costUSD = opts.costUSD
+  const turns = [turn]
+  if (opts.models) {
+    turns.splice(
+      0,
+      1,
+      ...opts.models.map((model, index) =>
+        buildFixtureCachedTurn(index, `Prompt ${index}`, {
+          sessionId: opts.sessionId,
+          calls: [{ ...buildFixtureCachedCall(index), model, costUSD: opts.costUSD }],
+        }),
+      ),
+    )
+  }
   const file = buildFixtureCachedFile({
-    turns: [turn],
+    turns,
     ...(opts.workingDirectory ? { workingDirectory: opts.workingDirectory } : {}),
     ...(opts.canonicalCwd ? { canonicalCwd: opts.canonicalCwd, canonicalProjectName: 'watchtower' } : {}),
   })
@@ -309,5 +330,98 @@ describe('canonical project identity at the aggregation seam', () => {
     const shells = groupSummariesIntoProjects(summaries)
     expect(shells).toHaveLength(1)
     expect(shells[0]!.totalCostUSD).toBeCloseTo(1.5, 9)
+  })
+})
+
+describe('Compare within one project', () => {
+  function portProjects(runtime: EngineRuntime): void {
+    portSession(runtime, {
+      provider: 'codex',
+      sessionId: 'sess-a',
+      filePath: '/tmp/tr-ident/compare/a.jsonl',
+      project: 'src',
+      costUSD: 1,
+      workingDirectory: '/a/src',
+      models: ['model-one', 'model-two'],
+    })
+    portSession(runtime, {
+      provider: 'codex',
+      sessionId: 'sess-b',
+      filePath: '/tmp/tr-ident/compare/b.jsonl',
+      project: 'src',
+      costUSD: 5,
+      workingDirectory: '/b/src',
+      models: ['model-two', 'model-three'],
+    })
+    portSession(runtime, {
+      provider: 'cursor',
+      sessionId: 'sess-orphan',
+      filePath: '/tmp/tr-ident/compare/orphan.jsonl',
+      project: 'cursor',
+      costUSD: 0.5,
+      models: ['model-one'],
+    })
+  }
+
+  const keyA = normalizeProjectPathKey('/a/src')
+  const keyB = normalizeProjectPathKey('/b/src')
+  const totalCost = (payload: ComparePayload): number => payload.models.reduce((sum, model) => sum + model.costUSD, 0)
+
+  it('lists same-leaf checkouts and the orphan bucket as separate projects, whichever is selected', () => {
+    const { runtime } = openLedgerFixture()
+    portProjects(runtime)
+    const all = queryCompare(runtime)
+    expect(all.projects).toEqual([
+      { key: 'orphan:cursor', name: 'orphan:cursor', path: null },
+      { key: keyA, name: 'src', path: '/a/src' },
+      { key: keyB, name: 'src', path: '/b/src' },
+    ])
+    expect(queryCompare(runtime, keyA).projects).toEqual(all.projects)
+  })
+
+  it('compares only the models of the selected project and picks its own default pair', () => {
+    const { runtime } = openLedgerFixture()
+    portProjects(runtime)
+    const all = queryCompare(runtime)
+    expect(all.models.map(model => [model.model, model.costUSD])).toEqual([
+      ['model-two', 6],
+      ['model-three', 5],
+      ['model-one', 1.5],
+    ])
+
+    const first = queryCompare(runtime, keyA)
+    expect(first.models.map(model => [model.model, model.costUSD])).toEqual([
+      ['model-one', 1],
+      ['model-two', 1],
+    ])
+    expect(first.report?.modelA.model).toBe('model-one')
+    expect(first.report?.modelB.model).toBe('model-two')
+    expect(first.report?.categories.reduce((sum, row) => sum + row.turnsA + row.turnsB, 0)).toBe(2)
+  })
+
+  it('has no report for a project with one model or none', () => {
+    const { runtime } = openLedgerFixture()
+    portProjects(runtime)
+    const orphan = queryCompare(runtime, 'orphan:cursor')
+    expect(orphan.models.map(model => model.model)).toEqual(['model-one'])
+    expect(orphan.report).toBeNull()
+    expect(queryCompare(runtime, '/gone')).toMatchObject({ models: [], report: null })
+  })
+
+  it('costs a project like Spend does, with an alias and a price override applied', () => {
+    const { runtime } = openLedgerFixture()
+    portProjects(runtime)
+    runtime.runSync(
+      Effect.gen(function* () {
+        const config = yield* LedgerConfig
+        yield* config.setModelAlias('model-one', 'priced-model')
+        yield* config.setPriceOverride('priced-model', { inputPricePerMillion: 1000, outputPricePerMillion: 2000 })
+      }),
+    )
+    const spend = querySpend(runtime)
+    expect(totalCost(queryCompare(runtime, keyA))).not.toBeCloseTo(2, 6)
+    expect(spend.flow.projects).toHaveLength(3)
+    for (const project of spend.flow.projects)
+      expect(totalCost(queryCompare(runtime, project.id))).toBeCloseTo(project.cost, 9)
   })
 })

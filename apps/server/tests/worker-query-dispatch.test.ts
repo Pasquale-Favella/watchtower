@@ -15,6 +15,7 @@ const calls: Array<DbWorkerCall<LedgerQueryTag>> = [
   { tag: 'spend:view', payload: { scope } },
   { tag: 'models:view', payload: { scope } },
   { tag: 'compare:view', payload: { scope } },
+  { tag: 'compare:view', payload: { scope, projectKey: '/a/src' } },
   { tag: 'optimize:view', payload: { scope } },
   { tag: 'skills:view', payload: { scope } },
   { tag: 'optimize:yield', payload: { scope } },

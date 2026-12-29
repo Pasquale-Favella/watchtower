@@ -34,11 +34,13 @@ const modelB = { ...modelA, model: 'model-b', displayName: 'Model B' }
 const defaultPayload: ComparePayload = {
   models: [modelA, modelB],
   report: { modelA, modelB, metrics: [], categories: [], workingStyle: [] },
+  projects: [],
 }
 
 const alternatePayload: ComparePayload = {
   models: [modelB, modelA],
   report: { modelA: modelB, modelB: modelA, metrics: [], categories: [], workingStyle: [] },
+  projects: [],
 }
 
 const registries: AtomRegistry.AtomRegistry[] = []
@@ -47,8 +49,8 @@ function setup(compare?: (scope: OverviewScope, pair?: ComparePair) => Promise<C
   registries.push(registry)
   const runtime = Atom.context()
   const client = makeAnalyticsRpcTestClient(runtime, { compare })
-  const query = createCompareQuery(client.runtime, (scope, pair) =>
-    Effect.flatMap(client, service => service('compare:view', pair === undefined ? { scope } : { scope, pair })),
+  const query = createCompareQuery(client.runtime, request =>
+    Effect.flatMap(client, service => service('compare:view', request)),
   )
   const { compareSlot } = createCompareAtoms(query)
   return { registry, compareSlot }

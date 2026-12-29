@@ -251,6 +251,10 @@ side-by-side card of performance and efficiency metrics: one-shot rate, retry
 rate, cost per call, cost per edit, output tokens per call, and cache-hit
 rate, plus per-category one-shot bars and a working-style summary.
 
+A project picker narrows the comparison to one project. Projects that share a
+name are told apart by their path, and sessions without a recorded folder are
+grouped as an unknown project per provider.
+
 ### Coach & Skills
 
 A coaching chat with one harness agent. It answers from your usage ledger through the read-only `watchtower-ledger`

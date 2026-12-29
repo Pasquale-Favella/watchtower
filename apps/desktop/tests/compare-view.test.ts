@@ -12,7 +12,13 @@ import type { OverviewScope } from '@watchtower/shared/schemas/overview'
 import * as Effect from 'effect/Effect'
 import { describe, expect, it } from 'vitest'
 
-import { compareValue } from '../src/renderer/features/compare/lib.js'
+import {
+  compareValue,
+  insufficientModelsMessage,
+  matchesProjectQuery,
+  projectOption,
+  projectOptions,
+} from '../src/renderer/features/compare/lib.js'
 
 const NOW = new Date(2026, 6, 15)
 
@@ -152,7 +158,7 @@ describe('queryCompareView (aggregation seam scope)', () => {
   it('returns an empty payload for an empty ledger', () => {
     const { runtime } = openLedgerFixture()
     const payload = compareView(runtime)
-    expect(payload).toEqual({ models: [], report: null })
+    expect(payload).toEqual({ models: [], report: null, projects: [] })
   })
 })
 
@@ -165,5 +171,37 @@ describe('compare lib helpers', () => {
     expect(compareValue(1.234, 'decimal', currency)).toBe('1.23')
     expect(compareValue(152600000, 'compact', currency)).toBe('152.6M')
     expect(compareValue(null, 'percent', currency)).toBe('—')
+  })
+})
+
+describe('compare project options', () => {
+  const first = { key: '/a/src', name: 'src', path: '/a/src' }
+  const second = { key: '/b/src', name: 'src', path: '/b/src' }
+  const orphan = { key: 'orphan:codex', name: 'orphan:codex', path: null }
+
+  it('offers all projects first and tells duplicate names apart by path', () => {
+    expect(projectOptions([first, second], null).map(({ label, detail }) => [label, detail])).toEqual([
+      ['All projects', 'Every project in this range'],
+      ['src', '/a/src'],
+      ['src', '/b/src'],
+    ])
+    expect(matchesProjectQuery(projectOption(second), 'SRC /b')).toBe(true)
+    expect(matchesProjectQuery(projectOption(first), 'SRC /b')).toBe(false)
+  })
+
+  it('names the bucket of sessions without a folder', () => {
+    expect(projectOption(orphan).label).toBe('Unknown project (Codex)')
+  })
+
+  it('keeps a selected project that the scope no longer contains, once', () => {
+    expect(projectOptions([second], first).map(option => option.project)).toEqual([null, first, second])
+    expect(projectOptions([first, second], first).map(option => option.project)).toEqual([null, first, second])
+  })
+
+  it('explains an empty project apart from one with a single model', () => {
+    expect(insufficientModelsMessage(0, first)).toBe('No usage for src in this range.')
+    expect(insufficientModelsMessage(1, first)).toBe(
+      'Need at least two models with usage for src in this range to compare.',
+    )
   })
 })

@@ -138,6 +138,10 @@ const comparePayload = {
     ],
     workingStyle: [{ label: 'Edits', valueA: 1, valueB: 2, formatFn: 'number' }],
   },
+  projects: [
+    { key: '/a/src', name: 'src', path: '/a/src' },
+    { key: 'orphan:codex', name: 'orphan:codex', path: null },
+  ],
 }
 
 describe('leaf view Effect Schema contracts', () => {

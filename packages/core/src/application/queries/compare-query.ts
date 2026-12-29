@@ -14,7 +14,10 @@ import type { ScopedViewQueryInputs } from './view-queries.js'
 
 const decodeComparePayload = Schema.decodeUnknownEffect(comparePayloadSchema)
 
-export type CompareQueryInputs = ScopedViewQueryInputs & { readonly pair?: ComparePair }
+export type CompareQueryInputs = ScopedViewQueryInputs & {
+  readonly pair?: ComparePair
+  readonly projectKey?: string
+}
 
 export const queryCompareView = Effect.fn('queryCompareView')(function* (
   input: CompareQueryInputs,
@@ -26,7 +29,7 @@ export const queryCompareView = Effect.fn('queryCompareView')(function* (
     range,
     provider: input.scope.provider,
   })
-  const payload = calculateComparePayload(calculation.summaries, snapshot.catalogue, input.pair)
+  const payload = calculateComparePayload(calculation.summaries, snapshot.catalogue, input)
   const diagnostics = yield* PricingDiagnostics
   yield* diagnostics.reportUnpricedModels(calculation.unpricedModels)
   return yield* decodeComparePayload(payload)

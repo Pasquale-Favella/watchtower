@@ -79,8 +79,8 @@ const queryHandlers: QueryHandlers = {
   'models:view': ({ scope }) =>
     queryModelsView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
 
-  'compare:view': ({ scope, pair }) =>
-    queryCompareView({ scope, pair, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
+  'compare:view': request =>
+    queryCompareView({ ...request, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),
 
   'optimize:view': ({ scope }) =>
     queryOptimizeView({ scope, catalogue: captureModelPricingCatalogue(), proxyPaths: captureProxyPaths() }),

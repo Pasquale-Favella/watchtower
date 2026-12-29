@@ -1,5 +1,7 @@
 import * as Schema from 'effect/Schema'
 
+import { overviewScopeSchema } from './overview.js'
+
 const finiteNumber = Schema.Finite
 const writable = Schema.mutableKey
 const mutableArray = <S extends Schema.ConstraintDecoder<unknown>>(schema: S) => Schema.mutable(Schema.Array(schema))
@@ -63,9 +65,20 @@ export const compareReportSchema = Schema.Struct({
 })
 export type CompareReport = Schema.Schema.Type<typeof compareReportSchema>
 
+/** `key` identifies the project; the name repeats across checkouts, so `path` tells them apart. */
+export const compareProjectSchema = Schema.Struct({
+  key: writable(Schema.String),
+  name: writable(Schema.String),
+  /** Null when the sessions recorded no directory. */
+  path: writable(Schema.NullOr(Schema.String)),
+})
+export type CompareProject = Schema.Schema.Type<typeof compareProjectSchema>
+
 export const comparePayloadSchema = Schema.Struct({
   models: writable(mutableArray(compareModelStatSchema)),
   report: writable(Schema.NullOr(compareReportSchema)),
+  /** Every project of the scope, whichever one is selected. */
+  projects: writable(mutableArray(compareProjectSchema)),
 })
 export type ComparePayload = Schema.Schema.Type<typeof comparePayloadSchema>
 
@@ -74,3 +87,11 @@ export const comparePairSchema = Schema.Struct({
   modelB: writable(Schema.String),
 })
 export type ComparePair = Schema.Schema.Type<typeof comparePairSchema>
+
+/** Without a `projectKey`, all projects are compared together. */
+export const compareRequestSchema = Schema.Struct({
+  scope: overviewScopeSchema,
+  projectKey: Schema.optional(Schema.String),
+  pair: Schema.optional(comparePairSchema),
+})
+export type CompareRequest = Schema.Schema.Type<typeof compareRequestSchema>

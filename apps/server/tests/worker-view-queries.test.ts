@@ -301,7 +301,7 @@ describe('worker view queries', () => {
     })
   })
 
-  it('passes the requested Compare pair through to the application query', async () => {
+  it('passes the requested Compare pair and project through to the application query', async () => {
     await withWorker(async (context, owner) => {
       owner.runtime.runSync(
         Effect.flatMap(LedgerIngest, ingest =>
@@ -326,7 +326,7 @@ describe('worker view queries', () => {
       const summaries = buildSessionSummariesFromSnapshotResult(querySnapshot, {
         range: overviewDateRange(scope, now),
       }).summaries
-      const expected = calculateComparePayload(summaries, querySnapshot.catalogue, pair)
+      const expected = calculateComparePayload(summaries, querySnapshot.catalogue, { pair })
       const queries = owner.runtime.runSync(LedgerQueries)
       const snapshot = vi.spyOn(queries, 'getRequestSnapshotData')
 
@@ -334,6 +334,11 @@ describe('worker view queries', () => {
       expect(expected.report?.modelA.model).toBe(pair.modelA)
       expect(expected.report?.modelB.model).toBe(pair.modelB)
       expect(snapshot).toHaveBeenCalledTimes(1)
+      await expect(context.dispatch('compare:view', [scope, pair, 'no-such-project'])).resolves.toEqual({
+        models: [],
+        report: null,
+        projects: expected.projects,
+      })
     })
   })
 
