@@ -421,11 +421,9 @@ export class DbWorkerContext {
       'cadence:get': () => this.provideRuntime(Effect.flatMap(LedgerConfig, config => config.getRefreshCadence())),
       'cadence:set': ({ value }) => {
         const reschedule = this.scheduleCadenceEffect()
-        const configChanged = this.configChanged
         return this.provideRuntime(
           Effect.gen(function* () {
             yield* setRefreshCadence(value)
-            yield* configChanged
             yield* reschedule
             const config = yield* LedgerConfig
             return yield* config.getRefreshCadence()
@@ -524,8 +522,6 @@ export class DbWorkerContext {
         return this.provideRuntime(
           Effect.gen({ self: this }, function* () {
             const selected = yield* selectDisplayCurrency(code)
-            // `currency:changed` waits for the exchange rate, which may never arrive.
-            yield* this.configChanged
             yield* Effect.sync(() =>
               this.startBackgroundFx(
                 Effect.gen(function* () {

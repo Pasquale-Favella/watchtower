@@ -179,8 +179,7 @@ describe('worker configuration commands use the owned ports', () => {
           created: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/),
         },
       ])
-      // One per write above: two cadence, two startup modes, two aliases, two prices and a dismissal.
-      expect(events.filter(event => event.event === 'config:changed')).toHaveLength(9)
+      expect(events.filter(event => event.event === 'config:changed')).toHaveLength(4)
       for (const spy of nativePortCalls) expect(spy).toHaveBeenCalled()
     })
   })

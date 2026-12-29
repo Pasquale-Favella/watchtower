@@ -29,6 +29,8 @@ const idlePort = (): DbWorkerPort => ({ postMessage: () => {}, on: () => undefin
 class HeldReadWorker {
   readonly events: DbWorkerEvent[] = []
   readonly client: DbWorkerClient
+  /** The write commits, but its caller sees a failure. */
+  loseAcknowledgementOf: DbWorkerCall['tag'] | null = null
   private readonly context: DbWorkerContext
   private deliver: (event: DbWorkerEvent) => void = () => {}
   private held: { tag: string; computed: () => void; release: Deferred.Deferred<undefined> } | null = null
@@ -54,6 +56,7 @@ class HeldReadWorker {
 
   private respond(call: DbWorkerCall): Effect.Effect<unknown, unknown> {
     return Effect.tap(this.context.dispatchEffect(call), () => {
+      if (call.tag === this.loseAcknowledgementOf) return Effect.fail(new Error('acknowledgement lost'))
       const held = this.held
       if (held?.tag !== call.tag) return Effect.void
       this.held = null
@@ -136,7 +139,7 @@ describe('a read in flight while a setting changes', () => {
   ]
 
   it.each(races)('$read.tag resolves with the value after $write.tag', async ({ read, write }) => {
-    // The exchange rate never arrives, so only the acknowledged write can invalidate the read.
+    // The exchange rate never arrives, so `currency:changed` cannot invalidate the read.
     if (write.tag === 'currency:set') respond = () => new Promise(() => {})
     const before = await worker.client.call(read)
     const { response, release } = await worker.hold(read)
@@ -149,13 +152,34 @@ describe('a read in flight while a setting changes', () => {
     expect(received).toEqual(after)
   })
 
+  it('cadence:get resolves with the committed value when the write reports a failure', async () => {
+    const { response, release } = await worker.hold({ tag: 'cadence:get', payload: undefined })
+    worker.loseAcknowledgementOf = 'cadence:set'
+    const write = worker.client.call({ tag: 'cadence:set', payload: { value: 'manual' } })
+    await expect(write).rejects.toThrow('acknowledgement lost')
+    release()
+    await expect(response).resolves.toBe('manual')
+  })
+
+  it.each(races)('$write.tag makes every window refetch only when prices changed', async ({ write }) => {
+    if (write.tag === 'currency:set') respond = () => new Promise(() => {})
+    await worker.client.call(write)
+    const broadcasts = worker.events.filter(event => event.event === 'config:changed')
+    expect(broadcasts).toHaveLength(write.tag === 'pricing:refresh' ? 1 : 0)
+  })
+
   it('currency:get resolves with the rate a background refresh stored', async () => {
     let deliverRate = (_: Response): void => {}
     respond = () => new Promise(resolve => (deliverRate = resolve))
     await worker.client.call({ tag: 'currency:set', payload: { code: 'EUR' } })
     const { response, release } = await worker.hold({ tag: 'currency:get', payload: undefined })
+    const changed = new Promise<void>(resolve => {
+      worker.client.onEvent(event => {
+        if (event.event === 'currency:changed') resolve()
+      })
+    })
     deliverRate(Response.json({ rates: { EUR: 0.9 } }))
-    await vi.waitFor(() => expect(worker.events.some(event => event.event === 'currency:changed')).toBe(true))
+    await changed
     release()
     await expect(response).resolves.toMatchObject({ code: 'EUR', rate: 0.9 })
   })

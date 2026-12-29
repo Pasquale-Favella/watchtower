@@ -338,14 +338,17 @@ describe('settings capability atoms', () => {
     expect(openSystemSettings).toHaveBeenCalledTimes(1)
   })
 
-  it('invalidates active pricing queries once after a successful refresh and not after a failed refresh', async () => {
+  it('refetches active pricing queries once per broadcast refresh and not after a failed refresh', async () => {
     let refreshes = 0
+    let broadcastRefresh = async (): Promise<void> => {}
     let modelReads = 0
     const { atoms, client, registry } = setup({
       request: async (operation: string) => {
         if (operation === 'pricing:refresh') {
           refreshes += 1
-          return refreshes === 1 ? { ok: true } : { ok: false, error: 'offline' }
+          if (refreshes > 1) return { ok: false, error: 'offline' }
+          await broadcastRefresh()
+          return { ok: true }
         }
         if (operation === 'models:view') {
           modelReads += 1
@@ -360,11 +363,35 @@ describe('settings capability atoms', () => {
       { serializationKey: 'settings-pricing', reactivityKeys: ['pricing'] },
     )
     registry.mount(modelsSlot)
+    const applyFrameAtom = client.runtime.fn<AppLifecycleFrame>()(frame =>
+      applyLifecycleFrame(
+        { epoch: 'pricing-test', generation: 0, sequence: 0 },
+        {
+          registry,
+          readinessAtom: Atom.make<AppLifecycleReadiness>({ state: 'ready', message: null }),
+          invalidate: () => Reactivity.invalidate(['ledger', 'pricing']),
+          resetLedger: () => {},
+        },
+        frame,
+      ),
+    )
+    broadcastRefresh = () =>
+      dispatch(registry, applyFrameAtom, {
+        _tag: 'Event',
+        envelope: {
+          epoch: 'pricing-test',
+          sequence: 1,
+          ledgerGeneration: 0,
+          configRevision: 1,
+          event: { _tag: 'ConfigChanged', configRevision: 1 },
+        },
+      })
 
     await waitForSuccess(registry, modelsSlot)
     expect(modelReads).toBe(1)
     expect(await dispatch(registry, atoms.refreshPricingAtom, undefined)).toMatchObject({ ok: true })
-    await vi.waitFor(() => expect(modelReads).toBe(2))
+    await waitForSuccess(registry, modelsSlot)
+    expect(modelReads).toBe(2)
 
     expect(await dispatch(registry, atoms.refreshPricingAtom, undefined)).toEqual({ ok: false, message: 'offline' })
     expect(modelReads).toBe(2)
