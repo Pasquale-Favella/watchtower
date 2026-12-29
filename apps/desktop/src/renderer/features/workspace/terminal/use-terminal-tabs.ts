@@ -9,7 +9,7 @@ import {
 import * as Schema from 'effect/Schema'
 import { useCallback, useContext, useEffect, useEffectEvent, useState } from 'react'
 
-import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { dismissErrorToast, showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
 import { closeTerminalAtom, sendTerminalCommand } from './terminal-atoms.js'
 import { takeTerminalCommand, useQueuedTerminalCommands } from './terminal-command-queue.js'
@@ -62,18 +62,17 @@ export function useTerminalTabs(owner: TerminalOwner, groupId = 'drawer') {
   }
   const close = async (id: TerminalId): Promise<void> => {
     if (!terminals.includes(id)) return
+    const toastId = `workspace:terminal:${ownerKey}:${id}:close`
     try {
       await closeTerminal({ ...terminalTargetPayload(owner), terminalId: id })
-      command({ kind: 'close', id })
     } catch (cause) {
-      if (isTerminalRpcError(cause) && cause.code === 'not-found') command({ kind: 'close', id })
-      else
-        showErrorToast(
-          'workspace:terminal:close',
-          "Couldn't close terminal",
-          'Could not close this terminal. Try again.',
-        )
+      if (!isTerminalRpcError(cause) || cause.code !== 'not-found') {
+        showErrorToast(toastId, "Couldn't close terminal", 'Could not close this terminal. Try again.')
+        return
+      }
     }
+    command({ kind: 'close', id })
+    dismissErrorToast(toastId)
   }
   const reportStatus = useCallback((id: TerminalId, status: TerminalPaneStatus) => {
     setStatuses(previous => (previous[id] === status ? previous : { ...previous, [id]: status }))

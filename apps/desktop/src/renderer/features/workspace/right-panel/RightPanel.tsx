@@ -6,7 +6,7 @@ import { ResizableHandle, ResizablePanel } from '@/renderer/components/ui/resiza
 import { Sheet, SheetContent, SheetTitle } from '@/renderer/components/ui/sheet'
 import { claimContentWidth } from '@/renderer/components/ui/sidebar-width'
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { dismissErrorToast, showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { closePanelSurfaces } from './close-panel-surfaces.js'
@@ -67,6 +67,7 @@ export function Root({
           release: surface => releaseSurface(registry, surface),
           remove: controls.closeSurface,
         })
+        if (closed) dismissErrorToast('workspace:panel:close')
       } catch {
         showErrorToast('workspace:panel:close', "Couldn't close tab", 'Could not close the panel tab. Try again.')
       }

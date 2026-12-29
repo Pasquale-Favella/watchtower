@@ -5,7 +5,7 @@ import type { AgentRunId, ConversationId, TaskId } from '@watchtower/shared/sche
 import { useContext, useState } from 'react'
 
 import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
-import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { dismissErrorToast, showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { remoteData } from '@/renderer/platform/lib/remote.js'
 
 import { useComposerPreferenceSeed, useDraftReply } from '../drafts/use-workspace-draft.js'
@@ -115,6 +115,7 @@ export function useConversationTurnActions({
       seedPreference(created.conversationId, forkComposerPreference(created))
       registry.refresh(conversationForkLinksAtom(conversationId))
       setForkingRunId(null)
+      dismissErrorToast(FORK_ERROR_TOAST)
       openChat({ projectId: created.projectId, taskId: created.taskId, conversationId: created.conversationId })
     } catch (cause) {
       setForkingRunId(null)

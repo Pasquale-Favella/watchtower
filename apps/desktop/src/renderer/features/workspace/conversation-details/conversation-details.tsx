@@ -15,7 +15,7 @@ import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { showErrorToast, useErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { reportOperation, useErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { remoteData, remoteError, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 
 import { CheckoutStrip } from '../composer/WorkspaceCheckoutStrip.js'
@@ -308,16 +308,12 @@ function InitializeGitRow({
       disabled={initialize.pending}
       blockedReason={initializeGitBlockedReason(activeRun)}
       onClick={() => {
-        initialize
-          .execute({ projectId })
-          .then(onInitialized)
-          .catch(cause => {
-            showErrorToast(
-              `workspace:project:${projectId}:initialize-git`,
-              'Git initialization failed',
-              cause instanceof Error ? cause.message : 'Git could not initialize the folder.',
-            )
-          })
+        void reportOperation(
+          `workspace:project:${projectId}:initialize-git`,
+          'Git initialization failed',
+          initialize.execute({ projectId }).then(onInitialized),
+          cause => (cause instanceof Error ? cause.message : 'Git could not initialize the folder.'),
+        )
       }}
     />
   )

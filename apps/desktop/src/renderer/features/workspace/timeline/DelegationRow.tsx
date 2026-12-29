@@ -7,7 +7,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
-import { showErrorToast, useErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { remoteData } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
@@ -61,16 +61,7 @@ export function DelegationRow({
   // Copy never takes the preview: when the whole result is not loaded yet, it is read now.
   const loadFullResult = async () => {
     if (!delegationId) throw new Error('The delegated task is not loaded.')
-    try {
-      return await readFullResult(() => readRecord(delegationId))
-    } catch (cause) {
-      showErrorToast(
-        `workspace:delegation:${delegationId}:copy`,
-        "Couldn't copy delegated task result",
-        cause instanceof Error ? cause.message : null,
-      )
-      throw cause
-    }
+    return readFullResult(() => readRecord(delegationId))
   }
   return (
     <DelegationRowView

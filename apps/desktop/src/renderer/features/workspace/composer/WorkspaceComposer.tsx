@@ -5,7 +5,7 @@ import { useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
-import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { reportOperation, useErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 
 import {
@@ -386,10 +386,12 @@ function WorkspaceComposerContent({
 
   const stopRun = () => {
     if (!activeRun || !target.contextComplete) return
-    setError(null)
-    interrupt
-      .execute({ runId: activeRun.id, commandId: commandIdFor(`interrupt:${activeRun.id}`) })
-      .catch((cause: unknown) => setError(errorMessage(cause, 'Could not request Run interruption.')))
+    void reportOperation(
+      `workspace:composer:${conversationId}:stop`,
+      "Couldn't stop the run",
+      interrupt.execute({ runId: activeRun.id, commandId: commandIdFor(`interrupt:${activeRun.id}`) }),
+      cause => errorMessage(cause, 'Could not request Run interruption.'),
+    )
   }
 
   const steer = () => {
@@ -405,10 +407,20 @@ function WorkspaceComposerContent({
     void sendIntent({ kind: 'steer', prompt, draftValue: draft, command })
   }
 
+  /** Cancel and resume share it: either one takes the prompt out of the queue. */
+  const queuedToastId = (commandId: string) => `workspace:composer:${conversationId}:queued:${commandId}`
+
   const cancelQueued = (commandId: string) => {
-    cancelFollowUp
-      .execute({ conversationId, targetCommandId: commandId, commandId: commandIdFor(`cancel:${commandId}`) })
-      .catch((cause: unknown) => setError(errorMessage(cause, 'Could not cancel the queued prompt.')))
+    void reportOperation(
+      queuedToastId(commandId),
+      "Couldn't cancel the queued message",
+      cancelFollowUp.execute({
+        conversationId,
+        targetCommandId: commandId,
+        commandId: commandIdFor(`cancel:${commandId}`),
+      }),
+      cause => errorMessage(cause, 'Could not cancel the queued prompt.'),
+    )
   }
 
   const canResumeQueued = (item: QueuedFollowUp) =>
@@ -427,11 +439,12 @@ function WorkspaceComposerContent({
       commandId: commandIdFor(`promote:${item.commandId}`),
     })
     if (!command) return
-    promoteFollowUp
-      .execute(command)
-      .catch((cause: unknown) =>
-        setError(errorMessage(cause, 'Dispatch outcome is unresolved. Refresh the Task snapshot before retrying.')),
-      )
+    void reportOperation(
+      queuedToastId(item.commandId),
+      "Couldn't resume the queued message",
+      promoteFollowUp.execute(command),
+      cause => errorMessage(cause, 'Dispatch outcome is unresolved. Refresh the Task snapshot before retrying.'),
+    )
   }
 
   const dispatchPrompt = (alternate: boolean) => {

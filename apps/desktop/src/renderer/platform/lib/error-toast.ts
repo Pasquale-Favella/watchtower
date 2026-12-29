@@ -50,6 +50,24 @@ export function reportCommandResult(
   return result.ok
 }
 
+/** For a command that rejects when it fails. Use an id that only the same action on the same target shares. */
+export function reportOperation(
+  id: string,
+  title: string,
+  operation: Promise<unknown>,
+  describe: (cause: unknown) => string,
+): Promise<boolean> {
+  return operation.then(
+    () => reportCommandResult(id, title, { ok: true }),
+    (cause: unknown) => reportCommandResult(id, title, { ok: false, message: describe(cause) }),
+  )
+}
+
+/** Sonner merges into a toast with the same id, so an earlier failure's duration and description must be cleared. */
+export function showSuccessToast(id: string, title: string): void {
+  toast.success(title, { id, duration: undefined, description: undefined })
+}
+
 /** For a retry that supersedes the failure. */
 export function dismissErrorToast(id: string): void {
   toast.dismiss(id)

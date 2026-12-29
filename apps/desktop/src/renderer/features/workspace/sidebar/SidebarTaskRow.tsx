@@ -3,7 +3,6 @@ import type { ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
 import { differenceInMinutes } from 'date-fns'
 import { Archive, ArchiveRestore, Pencil } from 'lucide-react'
 import { memo, useCallback, useRef, useState } from 'react'
-import { toast } from 'sonner'
 
 import { Button } from '@/renderer/components/ui/button'
 import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
@@ -11,7 +10,7 @@ import { Input } from '@/renderer/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
 import { openContextMenuFromKeyboard } from '@/renderer/platform/lib/context-menu-keyboard.js'
-import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { dismissErrorToast, showErrorToast, showSuccessToast } from '@/renderer/platform/lib/error-toast.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { sidebarTaskPresentation } from '../delegation/sidebar-delegation.js'
@@ -154,6 +153,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
       await renameTask.execute({ taskId: task.id, title })
       setError(null)
       setEditing(false)
+      dismissErrorToast(`workspace:rename:${task.id}`)
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'Could not rename chat.'
       setError(message)
@@ -168,6 +168,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
     try {
       await setTaskArchived.execute({ taskId: task.id, archived: task.status !== 'archived' })
       setError(null)
+      dismissErrorToast(`workspace:archive:${task.id}`)
     } catch (cause) {
       showErrorToast(
         `workspace:archive:${task.id}`,
@@ -182,7 +183,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
     if (text === null) return
     try {
       await navigator.clipboard.writeText(text)
-      toast.success(SIDEBAR_TASK_COPY_NOTICE[action], { id: `workspace:copy-chat:${task.id}` })
+      showSuccessToast(`workspace:copy-chat:${task.id}`, SIDEBAR_TASK_COPY_NOTICE[action])
     } catch (cause) {
       showErrorToast(
         `workspace:copy-chat:${task.id}`,
