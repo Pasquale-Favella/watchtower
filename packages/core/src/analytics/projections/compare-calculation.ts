@@ -4,7 +4,9 @@ import {
   type CompareModelStat,
   type ComparePair,
   type ComparePayload,
+  type CompareProject,
   type CompareReport,
+  type CompareRequest,
   type CompareWinner,
   type ComparisonRow,
   type WorkingStyleRow,
@@ -14,6 +16,8 @@ import type { SessionSummary } from '../../domain/observations/types.js'
 import { getShortModelName } from '../../domain/pricing/model-names.js'
 import type { PricingCatalogue } from '../../domain/pricing/pricing-calculation.js'
 import { resolveModelNameAlias } from '../../domain/pricing/pricing-calculation.js'
+import { normalizeProjectPathKey, orphanProviderOf } from '../../ingestion/normalization/parser-calculations.js'
+import { sessionProjectKey } from './aggregate-calculation.js'
 
 export type {
   CategoryComparison,
@@ -21,6 +25,7 @@ export type {
   CompareModelStat,
   ComparePair,
   ComparePayload,
+  CompareProject,
   CompareReport,
   CompareWinner,
   ComparisonRow,
@@ -291,33 +296,56 @@ function computeWorkingStyle(sessions: SessionSummary[], modelA: string, modelB:
   ]
 }
 
+/** Keeps the half of the pair that the models cover and fills the other with the costliest remaining model. */
 function resolvePair(
   models: CompareModelStat[],
   pair: ComparePair | undefined,
 ): { a: CompareModelStat; b: CompareModelStat } | null {
-  const defaultA = models[0]
-  const defaultB = models[1]
-  if (!defaultA || !defaultB) return null
+  const pickedA = models.find(model => model.model === pair?.modelA)
+  const pickedB = models.find(model => model.model === pair?.modelB && model !== pickedA)
+  const a = pickedA ?? models.find(model => model !== pickedB)
+  const b = pickedB ?? models.find(model => model !== a)
+  return a && b ? { a, b } : null
+}
 
-  if (pair) {
-    const a = models.find(model => model.model === pair.modelA)
-    const b = models.find(model => model.model === pair.modelB)
-    if (a && b && a !== b) return { a, b }
+/** The path a key was built from, in its original case; a case-folded key stands in for a path that differs. */
+function projectPathOf(session: SessionSummary, key: string): string | null {
+  const path = session.projectPath
+  if (!path) return null
+  return normalizeProjectPathKey(path) === key ? path : key
+}
+
+function listProjects(sessions: SessionSummary[]): CompareProject[] {
+  const byKey = new Map<string, CompareProject>()
+  for (const session of sessions) {
+    const key = sessionProjectKey(session)
+    if (byKey.has(key)) continue
+    byKey.set(key, {
+      key,
+      name: session.project,
+      path: projectPathOf(session, key),
+      orphanProvider: orphanProviderOf(key),
+    })
   }
-  return { a: defaultA, b: defaultB }
+  return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key))
 }
 
 export function calculateComparePayload(
-  sessions: SessionSummary[],
+  scopedSessions: SessionSummary[],
   catalogue: PricingCatalogue,
-  pair?: ComparePair,
+  { pair, projectKey }: Pick<CompareRequest, 'pair' | 'projectKey'> = {},
 ): ComparePayload {
+  const projects = listProjects(scopedSessions)
+  const sessions =
+    projectKey === undefined
+      ? scopedSessions
+      : scopedSessions.filter(session => sessionProjectKey(session) === projectKey)
   const models = accumulateModelStats(sessions, catalogue).sort(
     (a, b) => b.costUSD - a.costUSD || a.model.localeCompare(b.model),
   )
 
   const resolvedPair = resolvePair(models, pair)
-  if (!resolvedPair) return { models, report: null }
+  if (!resolvedPair) return { models, report: null, projects }
   const { a, b } = resolvedPair
   const reportBody: CompareReport = {
     modelA: a,
@@ -326,5 +354,5 @@ export function calculateComparePayload(
     categories: computeCategoryComparison(sessions, a.model, b.model),
     workingStyle: computeWorkingStyle(sessions, a.model, b.model),
   }
-  return { models, report: reportBody }
+  return { models, report: reportBody, projects }
 }

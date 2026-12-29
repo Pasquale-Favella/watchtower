@@ -116,6 +116,22 @@ const SUPERVISOR_DRAIN_TIMEOUT_MS = 2_000
 const SHUTDOWN_CALL: DbWorkerCall<'worker:shutdown'> = { tag: 'worker:shutdown', payload: undefined }
 const SCAN_ABORT_CALL: DbWorkerCall<'scan:abort'> = { tag: 'scan:abort', payload: undefined }
 
+/** Broadcasts after which a read dispatched earlier may carry an old value. */
+const STALE_READ_EVENTS: ReadonlySet<DbWorkerEvent['event']> = new Set<DbWorkerEvent['event']>([
+  'store:changed',
+  'config:changed',
+  'currency:changed',
+  'ledger:reset',
+])
+
+/** They change what a read returns, but a broadcast would only make every window refetch. */
+const UNANNOUNCED_WRITES: ReadonlySet<DbWorkerTag> = new Set<DbWorkerTag>([
+  'cadence:set',
+  'currency:set',
+  'ledger-mcp:startup:set',
+  'skills:dismiss',
+])
+
 const shutDown = (): Error => new Error('data worker shut down')
 
 /** Refused by the supervisor; callers get the failure that made the worker unavailable instead. */
@@ -156,7 +172,7 @@ export class DbWorkerClient {
   private recovery: Deferred.Deferred<undefined, unknown> | null = null
   /** Reported to refused calls. */
   private lastFailure: Error | null = null
-  /** Advances when a broadcast means an in-flight read may be stale. */
+  /** Advances when an in-flight read may have become stale. */
   private dataRevision = 0
   private eventListeners = new Set<(event: DbWorkerEvent) => void>()
   private replacementListeners = new Set<() => void>()
@@ -280,8 +296,7 @@ export class DbWorkerClient {
   }
 
   private deliver(event: DbWorkerEvent): void {
-    if (event.event === 'store:changed' || event.event === 'config:changed' || event.event === 'ledger:reset')
-      this.dataRevision++
+    if (STALE_READ_EVENTS.has(event.event)) this.dataRevision++
     this.emitEvent(event)
   }
 
@@ -294,10 +309,18 @@ export class DbWorkerClient {
   private send(call: DbWorkerCall, beforeDispatch?: () => void): Effect.Effect<unknown, unknown> {
     const control = call.tag === 'worker:shutdown'
     // Graceful shutdown never waits for a respawn: a crashed worker has nothing to close.
-    return this.withGeneration(control, control ? 'refuse' : 'queue', generation => {
+    const response = this.withGeneration(control, control ? 'refuse' : 'queue', generation => {
       beforeDispatch?.()
       return generation.request(call)
     })
+    if (!UNANNOUNCED_WRITES.has(call.tag)) return response
+    // Also after a failure, which can follow the commit.
+    return Effect.ensuring(
+      response,
+      Effect.sync(() => {
+        this.dataRevision++
+      }),
+    )
   }
 
   /**
@@ -352,7 +375,7 @@ export class DbWorkerClient {
     return request
   }
 
-  /** Repeats a read when a mutation broadcast overtook its response. */
+  /** Repeats a read when a mutation overtook its response. */
   private stableRead(call: DbWorkerCall): Effect.Effect<unknown, unknown> {
     return Effect.gen({ self: this }, function* () {
       while (true) {

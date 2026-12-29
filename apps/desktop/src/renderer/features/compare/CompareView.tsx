@@ -2,18 +2,37 @@ import type {
   CategoryComparison,
   CompareModelStat,
   ComparePair,
+  CompareProject,
   CompareWinner,
   ComparisonRow,
   WorkingStyleRow,
 } from '@watchtower/shared/schemas/compare'
+import { ChevronDownIcon } from 'lucide-react'
 
 import { Panel, PanelAction, PanelContent, PanelHeader, PanelTitle } from '@/renderer/components/blocks/Panel'
 import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { LoadingRegion, SkeletonCard, SkeletonLines } from '@/renderer/components/blocks/skeletons'
+import { Button } from '@/renderer/components/ui/button'
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxTrigger,
+} from '@/renderer/components/ui/combobox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
-import { compareValue } from '@/renderer/features/compare/lib'
+import {
+  compareValue,
+  insufficientModelsMessage,
+  matchesProjectQuery,
+  type ProjectOption,
+  projectOption,
+  projectOptions,
+} from '@/renderer/features/compare/lib'
 import { useCompareStore } from '@/renderer/features/compare/use-compare-store'
 import { categoryLabel } from '@/renderer/platform/lib/models'
 import { seriesColorForModel } from '@/renderer/platform/lib/modelSeries'
@@ -225,8 +244,66 @@ function ModelPicker({
   )
 }
 
+function ProjectPicker({
+  projects,
+  selected,
+  onSelect,
+}: {
+  projects: readonly CompareProject[]
+  selected: CompareProject | null
+  onSelect: (project: CompareProject | null) => void
+}) {
+  const current = projectOption(selected)
+  return (
+    <Combobox
+      items={projectOptions(projects, selected)}
+      value={current}
+      isItemEqualToValue={(item, value) => item.project?.key === value.project?.key}
+      itemToStringLabel={option => option.label}
+      filter={matchesProjectQuery}
+      onValueChange={next => {
+        if (next) onSelect(next.project)
+      }}
+      autoHighlight
+    >
+      <ComboboxTrigger
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label="Project"
+            title={current.detail}
+            className="h-[26px] max-w-64 gap-1.5 rounded-md px-2 text-[11px] font-normal"
+          >
+            <span className="min-w-0 truncate">{current.label}</span>
+            <ChevronDownIcon className="text-muted-foreground pointer-events-none size-3.5 shrink-0" />
+          </Button>
+        }
+      />
+      <ComboboxContent align="center" className="w-80">
+        <ComboboxInput showTrigger={false} placeholder="Search projects…" autoFocus />
+        <ComboboxEmpty>No matching projects.</ComboboxEmpty>
+        <ComboboxList>
+          {(option: ProjectOption) => (
+            <ComboboxItem key={option.project?.key ?? ''} value={option}>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-foreground truncate text-[12px] font-medium">{option.label}</span>
+                <span className="text-muted-foreground truncate text-[9.5px]" title={option.detail}>
+                  {option.detail}
+                </span>
+              </span>
+            </ComboboxItem>
+          )}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
+  )
+}
+
 export function CompareView(): React.JSX.Element {
-  const { compare, pair, selectPair, provider, setProvider, detectedProviders } = useCompareStore()
+  const { compare, pair, selectPair, projects, project, selectProject, provider, setProvider, detectedProviders } =
+    useCompareStore()
   const payload = remoteData(compare)
 
   const providerOptions = providerOptionsFromDetected(detectedProviders)
@@ -244,11 +321,12 @@ export function CompareView(): React.JSX.Element {
 
   return (
     <div className={cn('w-full max-w-[1180px]', motionClass('flex flex-col gap-3', 'section-fade'))}>
-      {providerOptions.length > 1 && (
-        <div className="flex justify-center">
+      <div className="flex flex-wrap items-center justify-center gap-2.5">
+        {providerOptions.length > 1 && (
           <SegTabs aria-label="Provider" options={providerOptions} value={provider} onChange={setProvider} />
-        </div>
-      )}
+        )}
+        <ProjectPicker projects={projects} selected={project} onSelect={selectProject} />
+      </div>
 
       <RemoteBoundary
         remote={compare}
@@ -276,7 +354,7 @@ export function CompareView(): React.JSX.Element {
         {payload =>
           payload.models.length < 2 ? (
             <div className="border-border bg-card text-muted-foreground rounded-lg border px-3.5 py-6 text-center text-[12px]">
-              Need at least two models with usage in this range to compare.
+              {insufficientModelsMessage(payload.models.length, project)}
             </div>
           ) : (
             <>

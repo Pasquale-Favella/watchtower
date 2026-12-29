@@ -4,9 +4,60 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 
 import { DbWorker, DbWorkerRequestError, makeDbWorkerRpc } from '../src/workers/db-worker.js'
-import { DB_WORKER_TAGS, type DbWorkerCall, readFlightKey } from '../src/workers/rpc-operations.js'
+import {
+  DB_WORKER_TAGS,
+  type DbWorkerCall,
+  type DbWorkerTag,
+  DEDUPABLE_READS,
+  readFlightKey,
+} from '../src/workers/rpc-operations.js'
 import { fakeDbWorker } from './db-worker-fake.js'
 import { makeControlledDbWorker, overviewCall } from './db-worker-transport-helper.js'
+
+/** A new operation fails here until it is classified. */
+const CLASSIFICATION: Readonly<Record<DbWorkerTag, 'shared-read' | 'always-runs'>> = {
+  'cadence:get': 'shared-read',
+  'store:status': 'shared-read',
+  'store:views': 'shared-read',
+  'store:projects': 'shared-read',
+  'store:sessions': 'shared-read',
+  'store:session': 'shared-read',
+  'store:analytics': 'shared-read',
+  'store:search': 'shared-read',
+  'overview:query': 'shared-read',
+  'sessions:view': 'shared-read',
+  'pullRequests:view': 'shared-read',
+  'spend:view': 'shared-read',
+  'models:view': 'shared-read',
+  'compare:view': 'shared-read',
+  'optimize:view': 'shared-read',
+  'optimize:yield': 'shared-read',
+  'skills:view': 'shared-read',
+  'models:getAliases': 'shared-read',
+  'models:getPriceOverrides': 'shared-read',
+  'settings:info': 'shared-read',
+  'ledger-mcp:scope': 'shared-read',
+  'ledger-mcp:calls': 'shared-read',
+  'ledger-mcp:startup:get': 'shared-read',
+  'currency:get': 'shared-read',
+  'currency:list': 'shared-read',
+  'export:csv': 'always-runs',
+  'export:json': 'always-runs',
+  'skills:dismiss': 'always-runs',
+  'models:addAlias': 'always-runs',
+  'models:removeAlias': 'always-runs',
+  'models:setPrice': 'always-runs',
+  'models:removePriceOverride': 'always-runs',
+  'ledger-mcp:startup:set': 'always-runs',
+  'cadence:set': 'always-runs',
+  'currency:set': 'always-runs',
+  'scan:start': 'always-runs',
+  'scan:active': 'always-runs',
+  'scan:abort': 'always-runs',
+  'settings:clear': 'always-runs',
+  'pricing:refresh': 'always-runs',
+  'worker:shutdown': 'always-runs',
+}
 
 describe('typed db-worker calls', () => {
   it('lists every unary worker operation and never the transport-owned ones', () => {
@@ -14,6 +65,12 @@ describe('typed db-worker calls', () => {
     expect(DB_WORKER_TAGS).toContain('worker:shutdown')
     expect(DB_WORKER_TAGS).not.toContain('worker:events')
     expect(DB_WORKER_TAGS).not.toContain('worker:ready')
+  })
+
+  it('classifies every operation as a shared read or one that always runs', () => {
+    expect([...DB_WORKER_TAGS].sort()).toEqual(Object.keys(CLASSIFICATION).sort())
+    for (const tag of DB_WORKER_TAGS)
+      expect([tag, DEDUPABLE_READS.has(tag)]).toEqual([tag, CLASSIFICATION[tag] === 'shared-read'])
   })
 
   it('keys a coalescible read by its tag and payload, and never a write', () => {

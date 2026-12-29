@@ -101,6 +101,8 @@ export class DbWorkerContext {
   private activeScan: ActiveScan | null = null
   private cadenceFiber: Fiber.Fiber<unknown, never> | null = null
   private cadenceGeneration = 0
+  /** Emitted before the write is acknowledged, so a read already in flight is repeated. */
+  private readonly configChanged = Effect.sync(() => this.emit({ event: 'config:changed' }))
   private readonly backgroundScope = Scope.makeUnsafe()
   private readonly scanScope = Scope.makeUnsafe()
   /** Closing scanScope interrupts the scan and waits for its finalizers. */
@@ -401,12 +403,11 @@ export class DbWorkerContext {
   }
 
   private configOperations(): OperationHandlers<typeof WorkerConfigRpcs> {
-    const configChanged = Effect.sync(() => this.emit({ event: 'config:changed' }))
     const config =
       <Tag extends LedgerConfigTag>(tag: Tag) =>
       (payload: DbWorkerPayload<Tag>): Effect.Effect<unknown, unknown> =>
         // The tag and its payload come from the same record entry.
-        this.provideRuntime(ledgerConfigRequest({ tag, payload } as DbWorkerCall<LedgerConfigTag>, configChanged))
+        this.provideRuntime(ledgerConfigRequest({ tag, payload } as DbWorkerCall<LedgerConfigTag>, this.configChanged))
     return {
       'skills:dismiss': config('skills:dismiss'),
       'models:addAlias': config('models:addAlias'),
@@ -497,6 +498,7 @@ export class DbWorkerContext {
       'pricing:refresh': () =>
         this.provideRuntime(
           refreshPricingNowEffect().pipe(
+            Effect.andThen(this.configChanged),
             Effect.map(() => ({ ok: true as const })),
             Effect.catch(() => Effect.succeed({ ok: false as const, error: PRICING_REFRESH_FAILURE_MESSAGE })),
           ),

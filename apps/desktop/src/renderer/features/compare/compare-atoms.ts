@@ -1,6 +1,5 @@
 import type { AnalyticsCallError } from '@watchtower/shared/rpc/errors'
-import type { ComparePair, ComparePayload } from '@watchtower/shared/schemas/compare'
-import type { OverviewScope } from '@watchtower/shared/schemas/overview'
+import type { ComparePair, ComparePayload, CompareProject, CompareRequest } from '@watchtower/shared/schemas/compare'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -11,33 +10,13 @@ import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query'
 import { overviewScopeAtom } from '@/renderer/platform/atoms/scope-atoms'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 
-export interface CompareRequest {
-  readonly scope: OverviewScope
-  readonly pair?: ComparePair
-}
-
 export function pairFromPayload(payload: ComparePayload | null): ComparePair | undefined {
   const report = payload?.report
   return report ? { modelA: report.modelA.model, modelB: report.modelB.model } : undefined
 }
 
-export const compareRequestKey = ({ scope, pair }: CompareRequest): string => JSON.stringify([scope, pair ?? null])
-
-/** Null while the shown pair stands. */
-export function pairToSelect(
-  models: ReadonlyArray<{ readonly model: string }> | undefined,
-  pair: ComparePair | undefined,
-): ComparePair | null {
-  if (!models) return null
-  const available = new Set(models.map(model => model.model))
-  const nextA = pair?.modelA && available.has(pair.modelA) ? pair.modelA : (models[0]?.model ?? null)
-  const nextB = pair?.modelB && available.has(pair.modelB) ? pair.modelB : (models[1]?.model ?? null)
-  if (nextA && nextB && (nextA !== pair?.modelA || nextB !== pair?.modelB)) return { modelA: nextA, modelB: nextB }
-  return null
-}
-
-const samePair = (a: ComparePair | undefined, b: ComparePair | undefined): boolean =>
-  a === b || (a !== undefined && b !== undefined && a.modelA === b.modelA && a.modelB === b.modelB)
+export const compareRequestKey = ({ scope, projectKey, pair }: CompareRequest): string =>
+  JSON.stringify([scope, projectKey ?? null, pair ?? null])
 
 export type CompareQuery = (
   request: CompareRequest,
@@ -47,8 +26,7 @@ export type CompareQuery = (
 export function createCompareQuery<Services>(
   runtime: Atom.AtomRuntime<Services, never>,
   call: (
-    scope: OverviewScope,
-    pair: ComparePair | undefined,
+    request: CompareRequest,
   ) => Effect.Effect<ComparePayload | null, AnalyticsCallError | RpcClientError, Services>,
 ): CompareQuery {
   return request =>
@@ -60,14 +38,14 @@ export function createCompareQuery<Services>(
             AsyncResult.value,
           )
           const pair = request.pair ?? pairFromPayload(Option.getOrNull(previous))
-          return yield* call(request.scope, pair)
+          return yield* call(pair === undefined ? request : { ...request, pair })
         }),
       ),
     )
 }
 
-const applicationCompareQuery = createCompareQuery(ApplicationClient.runtime, (scope, pair) =>
-  Effect.flatMap(ApplicationClient, client => client('compare:view', pair === undefined ? { scope } : { scope, pair })),
+const applicationCompareQuery = createCompareQuery(ApplicationClient.runtime, request =>
+  Effect.flatMap(ApplicationClient, client => client('compare:view', request)),
 )
 
 export function createCompareAtoms(query: CompareQuery = applicationCompareQuery) {
@@ -76,24 +54,43 @@ export function createCompareAtoms(query: CompareQuery = applicationCompareQuery
     query,
   })
   const compareSelectionAtom = Atom.keepAlive(Atom.make<ComparePair | undefined>(undefined))
-  /** Corrected against the loaded models, without writing back to the pick. */
-  const effectiveCompareSelectionAtom = Atom.readable(get => {
-    const selection = get(compareSelectionAtom)
-    const payload = Option.getOrNull(AsyncResult.value(get(compareSlot.resultAtom)))
-    return pairToSelect(payload?.models, selection ?? pairFromPayload(payload)) ?? selection
-  }).pipe(Atom.withEquality(samePair))
+  const selectedProjectAtom = Atom.keepAlive(Atom.make<CompareProject | null>(null))
+  /** Kept whole, so its name survives a scope without it. Null compares all projects. */
+  const compareProjectAtom = Atom.writable(
+    get => get(selectedProjectAtom),
+    (context, project: CompareProject | null) => {
+      context.set(selectedProjectAtom, project)
+      // A pick made among another project's models does not carry over.
+      context.set(compareSelectionAtom, undefined)
+    },
+  )
   /**
    * The previous payload is read without subscribing, so a payload arriving for the same scope and pick never
-   * re-requests.
+   * re-requests. It only seeds a request for the same project: another one starts from its own default pair.
    */
   const compareRequestAtom = Atom.readable((get): CompareRequest => {
     const scope = get(overviewScopeAtom)
-    const pair =
-      get(effectiveCompareSelectionAtom) ??
-      pairFromPayload(Option.getOrNull(AsyncResult.value(get.once(compareSlot.resultAtom))))
-    return pair === undefined ? { scope } : { scope, pair }
+    const projectKey = get(compareProjectAtom)?.key
+    const shown =
+      get.once(compareSlot.requestAtom)?.projectKey === projectKey
+        ? pairFromPayload(Option.getOrNull(AsyncResult.value(get.once(compareSlot.resultAtom))))
+        : undefined
+    const pair = get(compareSelectionAtom) ?? shown
+    return {
+      scope,
+      ...(projectKey === undefined ? {} : { projectKey }),
+      ...(pair === undefined ? {} : { pair }),
+    }
   }).pipe(Atom.withEquality<CompareRequest>((a, b) => compareRequestKey(a) === compareRequestKey(b)))
-  return { compareSlot, compareSelectionAtom, compareRequestAtom }
+  /** The last loaded list stays on offer while another request loads or after it fails. */
+  const compareProjectsAtom = Atom.keepAlive(
+    Atom.readable((get): readonly CompareProject[] => {
+      const payload = Option.getOrNull(AsyncResult.value(get(compareSlot.resultAtom)))
+      return payload?.projects ?? Option.getOrElse(get.self<readonly CompareProject[]>(), () => [])
+    }),
+  )
+  return { compareSlot, compareSelectionAtom, compareProjectAtom, compareProjectsAtom, compareRequestAtom }
 }
 
-export const { compareSlot, compareSelectionAtom, compareRequestAtom } = createCompareAtoms()
+export const { compareSlot, compareSelectionAtom, compareProjectAtom, compareProjectsAtom, compareRequestAtom } =
+  createCompareAtoms()

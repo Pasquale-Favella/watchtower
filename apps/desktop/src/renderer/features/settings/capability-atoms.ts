@@ -2,7 +2,6 @@ import type { ConfigCallError } from '@watchtower/shared/rpc/errors'
 import type { NativeCallError } from '@watchtower/shared/rpc/native'
 import * as Effect from 'effect/Effect'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
-import * as Reactivity from 'effect/reactivity/Reactivity'
 import { RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Stream from 'effect/Stream'
 
@@ -100,7 +99,7 @@ export function createSettingsCapabilityAtoms(client: typeof ApplicationClient, 
       const result = yield* Effect.result(Effect.flatMap(client, rpc => rpc('pricing:refresh', undefined)))
       if (result._tag === 'Failure') return { ok: false as const, message: safeFailureMessage(result.failure) }
       if (!result.success.ok) return { ok: false as const, message: result.success.error ?? 'Pricing refresh failed.' }
-      yield* Reactivity.invalidate(['pricing'])
+      // The `ConfigChanged` event refetches the prices in every window, this one included.
       return { ok: true as const, result: result.success }
     }),
   )

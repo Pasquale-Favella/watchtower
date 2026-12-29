@@ -2,7 +2,7 @@ import { Rpc, RpcGroup } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
 import { cadenceValueSchema } from '../schemas/cadence.js'
-import { comparePairSchema, comparePayloadSchema } from '../schemas/compare.js'
+import { comparePayloadSchema, compareRequestSchema } from '../schemas/compare.js'
 import { exportResultSchema } from '../schemas/export.js'
 import { activeCurrencySchema, currencyOptionsSchema } from '../schemas/fx.js'
 import { pricingRefreshResultSchema, scanStatusSchema, settingsInfoSchema } from '../schemas/ipc.js'
@@ -69,7 +69,6 @@ export type WorkerRpcSuccess<A> = { readonly value: A; readonly eventSequence: n
 
 const error = WorkerRpcError
 const scopedRequest = Schema.Struct({ scope: overviewScopeSchema })
-const compareRequest = Schema.Struct({ scope: overviewScopeSchema, pair: Schema.optional(comparePairSchema) })
 const skillsRequest = Schema.Struct({
   scope: overviewScopeSchema,
   thresholds: Schema.optional(skillsThresholdsSchema),
@@ -155,7 +154,7 @@ export const WorkerQueryRpcs = RpcGroup.make(
   Rpc.make('pullRequests:view', { payload: scopedRequest, ...unary(Schema.NullOr(pullRequestsPayloadSchema)) }),
   Rpc.make('spend:view', { payload: scopedRequest, ...unary(Schema.NullOr(spendPayloadSchema)) }),
   Rpc.make('models:view', { payload: scopedRequest, ...unary(Schema.NullOr(modelsPayloadSchema)) }),
-  Rpc.make('compare:view', { payload: compareRequest, ...unary(Schema.NullOr(comparePayloadSchema)) }),
+  Rpc.make('compare:view', { payload: compareRequestSchema, ...unary(Schema.NullOr(comparePayloadSchema)) }),
   Rpc.make('optimize:view', { payload: scopedRequest, ...unary(Schema.NullOr(optimizePayloadSchema)) }),
   Rpc.make('optimize:yield', { payload: scopedRequest, ...unary(Schema.NullOr(yieldPayloadSchema)) }),
   Rpc.make('skills:view', { payload: skillsRequest, ...unary(Schema.NullOr(skillsPayloadSchema)) }),

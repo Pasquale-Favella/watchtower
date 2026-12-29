@@ -351,6 +351,7 @@ describe('dropped columns require explicit focused consumers', () => {
         '../core/src/analytics/detectors/optimize-calculation.ts:p',
         '../core/src/analytics/detectors/optimize-calculation.ts:project',
         '../core/src/analytics/projections/aggregate-calculation.ts:s',
+        '../core/src/analytics/projections/compare-calculation.ts:session',
         '../core/src/analytics/projections/store-rows-calculation.ts:canonical',
         '../core/src/analytics/projections/store-rows-calculation.ts:item',
         '../core/src/analytics/projections/store-rows-calculation.ts:session',

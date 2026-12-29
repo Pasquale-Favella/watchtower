@@ -1,7 +1,7 @@
 import { Rpc, RpcGroup } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
-import { comparePairSchema, comparePayloadSchema } from '../schemas/compare.js'
+import { comparePayloadSchema, compareRequestSchema } from '../schemas/compare.js'
 import { modelsPayloadSchema } from '../schemas/models.js'
 import { optimizePayloadSchema } from '../schemas/optimize.js'
 import { overviewPayloadSchema, overviewScopeSchema } from '../schemas/overview.js'
@@ -24,10 +24,6 @@ const sessionListFilterSchema = Schema.Struct({
   project: Schema.optional(Schema.String),
   since: Schema.optional(Schema.String),
   until: Schema.optional(Schema.String),
-})
-const compareRequestSchema = Schema.Struct({
-  scope: overviewScopeSchema,
-  pair: Schema.optional(comparePairSchema),
 })
 const skillsRequestSchema = Schema.Struct({
   scope: overviewScopeSchema,
