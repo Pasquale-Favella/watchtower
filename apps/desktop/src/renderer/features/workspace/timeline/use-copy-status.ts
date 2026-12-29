@@ -1,6 +1,6 @@
 import { type Dispatch, type SetStateAction, useEffect, useState } from 'react'
 
-export type CopyStatus = 'idle' | 'copying' | 'copied' | 'failed'
+export type CopyStatus = 'idle' | 'copying' | 'copied'
 
 const COPIED_FEEDBACK_MS = 1500
 

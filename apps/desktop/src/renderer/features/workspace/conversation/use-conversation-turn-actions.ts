@@ -5,7 +5,7 @@ import type { AgentRunId, ConversationId, TaskId } from '@watchtower/shared/sche
 import { useContext, useState } from 'react'
 
 import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
-import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { dismissErrorToast, showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { remoteData } from '@/renderer/platform/lib/remote.js'
 
 import { useComposerPreferenceSeed, useDraftReply } from '../drafts/use-workspace-draft.js'
@@ -30,8 +30,6 @@ export interface ConversationTurnActions {
   /** Absent where the chat has no composer to reply from. */
   readonly reply?: ((target: TurnActionTarget, trigger: HTMLElement) => void) | undefined
 }
-
-const FORK_ERROR_TOAST = 'conversation-fork-failed'
 
 /** A forked chat starts with the choices of its source turn. */
 function forkComposerPreference({ agent }: ConversationFork) {
@@ -105,6 +103,7 @@ export function useConversationTurnActions({
 
   const fork = async ({ runId }: TurnActionTarget) => {
     if (!conversationId || forkingRunId !== null) return
+    const toastId = `workspace:conversation:${conversationId}:fork:${runId}`
     setForkingRunId(runId)
     try {
       const created = await forkCommand.execute({
@@ -115,10 +114,11 @@ export function useConversationTurnActions({
       seedPreference(created.conversationId, forkComposerPreference(created))
       registry.refresh(conversationForkLinksAtom(conversationId))
       setForkingRunId(null)
+      dismissErrorToast(toastId)
       openChat({ projectId: created.projectId, taskId: created.taskId, conversationId: created.conversationId })
     } catch (cause) {
       setForkingRunId(null)
-      showErrorToast(FORK_ERROR_TOAST, 'Could not fork this response', errorMessage(cause))
+      showErrorToast(toastId, 'Could not fork this response', errorMessage(cause))
     }
   }
 

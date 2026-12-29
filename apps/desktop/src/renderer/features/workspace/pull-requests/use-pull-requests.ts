@@ -10,11 +10,16 @@ import {
   setSettingsOpenAtom,
 } from '@/renderer/platform/atoms/settings-dialog-atoms.js'
 import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
-import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { dismissErrorToast, reportOperation, showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { openExternalAtom } from '@/renderer/platform/lib/native-capabilities.js'
 import type { Remote } from '@/renderer/platform/lib/remote.js'
 
-import type { PullRequestCommand, PullRequestInput, PullRequestResult } from './lib.js'
+import {
+  type PullRequestCommand,
+  pullRequestCommandSlot,
+  type PullRequestInput,
+  type PullRequestResult,
+} from './lib.js'
 import {
   pullRequestByUrlQueryAtom,
   pullRequestChecksQueryAtom,
@@ -75,17 +80,12 @@ export function usePullRequestByUrl(url: string | null) {
   return { remote: url === null ? null : remoteOf(result), refresh: useAtomRefresh(atom) }
 }
 
-/** One toast slot, so a repeated failure updates the visible toast. */
-const PULL_REQUEST_COMMAND_TOAST_ID = 'workspace:pull-request:command'
+const COMMAND_FAILURE_TITLE = 'Pull request action failed'
 
-function showCommandFailure(cause: unknown): void {
-  showErrorToast(
-    PULL_REQUEST_COMMAND_TOAST_ID,
-    'Pull request action failed',
-    cause instanceof Error
-      ? cause.message
-      : 'The pull request operation could not be confirmed. Refresh before retrying.',
-  )
+function commandFailure(cause: unknown): string {
+  return cause instanceof Error
+    ? cause.message
+    : 'The pull request operation could not be confirmed. Refresh before retrying.'
 }
 
 /**
@@ -94,9 +94,11 @@ function showCommandFailure(cause: unknown): void {
  */
 export function usePullRequestCommands(target: PullRequestWriteTarget) {
   const registry = useContext(RegistryContext)
-  const inFlightAtom = pullRequestWritesInFlightAtom(pullRequestWriteKey(target))
+  const targetKey = pullRequestWriteKey(target)
+  const inFlightAtom = pullRequestWritesInFlightAtom(targetKey)
   const inFlight = useAtomValue(inFlightAtom)
   const openExternal = useAtomSet(openExternalAtom, { mode: 'promise' })
+  const toastId = (action: string) => `workspace:pull-request:${targetKey}:${action}`
   const busy = () => registry.get(inFlightAtom) > 0
   return {
     pending: inFlight > 0,
@@ -104,23 +106,31 @@ export function usePullRequestCommands(target: PullRequestWriteTarget) {
     execute: (command: PullRequestCommand): Promise<boolean> =>
       busy()
         ? Promise.resolve(false)
-        : runPullRequestWrite(registry, target, pullRequestCommandAtom, command).then(
-            () => true,
-            (cause: unknown) => {
-              showCommandFailure(cause)
-              return false
-            },
+        : reportOperation(
+            toastId(pullRequestCommandSlot(command)),
+            COMMAND_FAILURE_TITLE,
+            runPullRequestWrite(registry, target, pullRequestCommandAtom, command),
+            commandFailure,
           ),
     create: (request: PullRequestInput<'pull-requests:create'>) =>
       busy()
         ? Promise.resolve(null)
-        : runPullRequestWrite(registry, target, pullRequestCreateAtom, request).catch((cause: unknown) => {
-            showCommandFailure(cause)
-            return null
-          }),
+        : runPullRequestWrite(registry, target, pullRequestCreateAtom, request).then(
+            created => {
+              dismissErrorToast(toastId('create'))
+              return created
+            },
+            (cause: unknown) => {
+              showErrorToast(toastId('create'), COMMAND_FAILURE_TITLE, commandFailure(cause))
+              return null
+            },
+          ),
     openExternal: (url: string) => {
-      void openExternal(url).catch(() =>
-        showErrorToast(PULL_REQUEST_COMMAND_TOAST_ID, 'Could not open link', 'Could not open this link.'),
+      void reportOperation(
+        `workspace:pull-request:open-link:${url}`,
+        'Could not open link',
+        openExternal(url),
+        () => 'Could not open this link.',
       )
     },
   }

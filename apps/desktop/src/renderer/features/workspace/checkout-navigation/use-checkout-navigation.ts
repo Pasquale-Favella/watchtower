@@ -4,14 +4,18 @@ import type { CheckoutScope } from '@watchtower/shared/schemas/checkout-inspecti
 import type { EditorPosition } from '@watchtower/shared/schemas/external-editors'
 import { useEffect, useRef, useState } from 'react'
 
-import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { reportOperation } from '@/renderer/platform/lib/error-toast.js'
 
+import { checkoutInspectionKey } from '../right-panel/checkout-refresh-atoms.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import { downloadCheckoutFileAtom, openCheckoutFileAtom, revealCheckoutFileAtom } from './checkout-navigation-atoms.js'
 import { useExternalEditors } from './use-external-editors.js'
 
-/** One toast slot, so a repeated failure updates the visible toast. */
-const CHECKOUT_NAVIGATION_TOAST_ID = 'workspace:checkout:navigation'
+const NAVIGATION_FAILURE_TITLE = {
+  download: "Couldn't download file",
+  open: "Couldn't open file",
+  reveal: "Couldn't reveal file",
+}
 
 export function useOpenCheckoutFile() {
   return useAtomSet(openCheckoutFileAtom, { mode: 'promise' })
@@ -28,20 +32,17 @@ export function useCheckoutNavigation(scope: CheckoutScope, path: string | null)
   useEffect(() => {
     commands.current = { openFile, revealFile }
   })
-  async function run(title: string, operation: () => Promise<void>): Promise<boolean> {
+  async function run(action: keyof typeof NAVIGATION_FAILURE_TITLE, operation: () => Promise<void>): Promise<boolean> {
     if (!path || locked.current) return false
     locked.current = true
     setPending(true)
     try {
-      await operation()
-      return true
-    } catch (cause) {
-      showErrorToast(
-        CHECKOUT_NAVIGATION_TOAST_ID,
-        title,
-        cause instanceof Error ? cause.message : 'Could not open this file.',
+      return await reportOperation(
+        `workspace:checkout:${checkoutInspectionKey(scope)}:${action}:${path}`,
+        NAVIGATION_FAILURE_TITLE[action],
+        operation(),
+        cause => (cause instanceof Error ? cause.message : 'Could not open this file.'),
       )
-      return false
     } finally {
       locked.current = false
       setPending(false)
@@ -50,7 +51,7 @@ export function useCheckoutNavigation(scope: CheckoutScope, path: string | null)
   return {
     download: async (): Promise<boolean> =>
       path
-        ? run("Couldn't download file", async () => {
+        ? run('download', async () => {
             await downloadFile({ ...scope, path })
           })
         : false,
@@ -61,11 +62,11 @@ export function useCheckoutNavigation(scope: CheckoutScope, path: string | null)
       if (!path) return false
       const editor = selected ?? editors.preferred?.id
       if (selected) editors.remember(selected)
-      return run("Couldn't open file", () =>
+      return run('open', () =>
         commands.current.openFile({ ...scope, path, ...(editor ? { editor } : {}), ...position }),
       )
     },
     reveal: async (): Promise<boolean> =>
-      path ? run("Couldn't reveal file", () => commands.current.revealFile({ ...scope, path })) : false,
+      path ? run('reveal', () => commands.current.revealFile({ ...scope, path })) : false,
   }
 }

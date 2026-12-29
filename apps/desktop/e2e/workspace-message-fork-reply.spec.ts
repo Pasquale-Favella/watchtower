@@ -59,6 +59,20 @@ test('replies to a response from the composer and forks a response into a linked
     await window.mouse.move(0, 0)
     await expect(actionRow).toHaveCSS('opacity', '0')
 
+    await window.evaluate(() => {
+      let refused = false
+      navigator.clipboard.writeText = async () => {
+        if (refused) return
+        refused = true
+        throw new Error('Clipboard refused')
+      }
+    })
+    const copyFailure = window.locator('[data-sonner-toast]').filter({ hasText: "Couldn't copy to the clipboard" })
+    await (await turnAction(firstTurn, 'Copy response')).click()
+    await expect(copyFailure).toContainText('Clipboard refused')
+    await (await turnAction(firstTurn, 'Copy response')).click()
+    await expect(copyFailure).toHaveCount(0)
+
     await (await turnAction(firstTurn, 'Reply to this response')).click()
     const composer = main.getByRole('region', { name: 'Conversation composer', exact: true })
     const replyChip = composer.getByLabel(/^Reply to I will inspect this checkout\./)

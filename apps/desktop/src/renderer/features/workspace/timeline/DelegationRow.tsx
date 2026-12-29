@@ -7,7 +7,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
 import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
-import { showErrorToast, useErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { remoteData } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
@@ -61,16 +61,7 @@ export function DelegationRow({
   // Copy never takes the preview: when the whole result is not loaded yet, it is read now.
   const loadFullResult = async () => {
     if (!delegationId) throw new Error('The delegated task is not loaded.')
-    try {
-      return await readFullResult(() => readRecord(delegationId))
-    } catch (cause) {
-      showErrorToast(
-        `workspace:delegation:${delegationId}:copy`,
-        "Couldn't copy delegated task result",
-        cause instanceof Error ? cause.message : null,
-      )
-      throw cause
-    }
+    return readFullResult(() => readRecord(delegationId))
   }
   return (
     <DelegationRowView
@@ -134,6 +125,7 @@ export function DelegationRowView({
     fallbackText: tool.output,
     loadFullResult,
   })
+  const copyToastId = delegation ? `workspace:delegation:${delegation.id}:copy` : undefined
   return (
     <Collapsible
       open={open}
@@ -226,12 +218,20 @@ export function DelegationRowView({
         {view.isolation && <p className="text-muted-foreground">{view.isolation}</p>}
         {tool.input && <ToolOutputPanel text={tool.input} label="Task details" />}
         {result !== null && (
-          <ToolOutputPanel text={result} label="Result" running={live} copySource={copySource ?? undefined} />
+          <ToolOutputPanel
+            text={result}
+            label="Result"
+            running={live}
+            copySource={copySource ?? undefined}
+            copyToastId={copyToastId}
+          />
         )}
         {tool.error && <ToolOutputPanel text={tool.error} label="Error" error />}
         <div className="flex items-center gap-2">
           <span className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-[10px]">{tool.toolCallId}</span>
-          {result && copySource !== null && <CopyTextButton text={copySource} label="Copy delegated task result" />}
+          {result && copySource !== null && (
+            <CopyTextButton text={copySource} label="Copy delegated task result" toastId={copyToastId} />
+          )}
         </div>
       </CollapsibleContent>
     </Collapsible>

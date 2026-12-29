@@ -19,6 +19,7 @@ export function ToolOutputPanel({
   running = false,
   error = false,
   copySource,
+  copyToastId,
 }: {
   readonly text: string
   readonly label: string
@@ -27,6 +28,7 @@ export function ToolOutputPanel({
   readonly error?: boolean
   /** What Copy takes instead of the displayed text, for output that shows only part of the whole. */
   readonly copySource?: CopySource | undefined
+  readonly copyToastId?: string | undefined
 }): React.JSX.Element {
   const [wrapped, setWrapped] = useState(false)
   const formatted = useMemo(() => (terminal ? text : formatToolValue(text)), [terminal, text])
@@ -68,7 +70,7 @@ export function ToolOutputPanel({
             </Button>
           }
         />
-        <CopyTextButton text={copySource ?? copyText} label={`Copy ${label.toLowerCase()}`} />
+        <CopyTextButton text={copySource ?? copyText} label={`Copy ${label.toLowerCase()}`} toastId={copyToastId} />
       </div>
       <pre
         ref={viewport}

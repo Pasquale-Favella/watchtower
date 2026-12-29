@@ -5,7 +5,7 @@ import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { useContext } from 'react'
 
-import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { reportOperation } from '@/renderer/platform/lib/error-toast.js'
 
 import { checkoutInspectionKey } from '../right-panel/checkout-refresh-atoms.js'
 import {
@@ -17,27 +17,10 @@ import {
   runCheckoutAction,
 } from './checkout-actions-atoms.js'
 
-/** One toast slot, so a repeated failure updates the visible toast. */
-const CHECKOUT_ACTION_TOAST_ID = 'workspace:checkout:action'
-
 function statusFailure(result: AsyncResult.AsyncResult<unknown, unknown>): string | null {
   if (!AsyncResult.isFailure(result)) return null
   const cause = Cause.squash(result.cause)
   return cause instanceof Error ? cause.message : 'Could not read Git status.'
-}
-
-function confirmed(change: Promise<unknown>): Promise<boolean> {
-  return change.then(
-    () => true,
-    (cause: unknown) => {
-      showErrorToast(
-        CHECKOUT_ACTION_TOAST_ID,
-        'Checkout update failed',
-        cause instanceof Error ? cause.message : 'Could not update the checkout.',
-      )
-      return false
-    },
-  )
 }
 
 /** `pending` is true while any change of this checkout is in flight. */
@@ -46,13 +29,22 @@ export function useCheckoutActions(scope: CheckoutScope) {
   const checkoutKey = checkoutInspectionKey(scope)
   const status = useAtomValue(checkoutStatusQueryAtom(checkoutKey))
   const inFlight = useAtomValue(checkoutActionsInFlightAtom(checkoutKey))
+  const confirmed = (action: string, change: Promise<unknown>) =>
+    reportOperation(`workspace:checkout:${checkoutKey}:${action}`, 'Checkout update failed', change, cause =>
+      cause instanceof Error ? cause.message : 'Could not update the checkout.',
+    )
   return {
     status: Option.getOrNull(AsyncResult.value(status)),
     error: statusFailure(status),
     pending: inFlight > 0,
-    stage: (paths: readonly string[]) => confirmed(runCheckoutAction(registry, checkoutStageAtom, { ...scope, paths })),
+    stage: (paths: readonly string[]) =>
+      confirmed(`stage:${JSON.stringify(paths)}`, runCheckoutAction(registry, checkoutStageAtom, { ...scope, paths })),
     unstage: (paths: readonly string[]) =>
-      confirmed(runCheckoutAction(registry, checkoutUnstageAtom, { ...scope, paths })),
-    commit: (message: string) => confirmed(runCheckoutAction(registry, checkoutCommitAtom, { ...scope, message })),
+      confirmed(
+        `unstage:${JSON.stringify(paths)}`,
+        runCheckoutAction(registry, checkoutUnstageAtom, { ...scope, paths }),
+      ),
+    commit: (message: string) =>
+      confirmed('commit', runCheckoutAction(registry, checkoutCommitAtom, { ...scope, message })),
   }
 }

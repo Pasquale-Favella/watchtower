@@ -21,10 +21,6 @@ export function showErrorToast(
   })
 }
 
-/**
- * A success closes the failure an earlier attempt left. Do not mirror a stored error instead: every view that mounts
- * over it would raise it again.
- */
 /** A rejection means the command was interrupted, and counts as a failure. */
 export async function reportCommand(
   id: string,
@@ -40,6 +36,10 @@ export async function reportCommand(
   return reportCommandResult(id, title, result)
 }
 
+/**
+ * A success closes the failure an earlier attempt left. Do not mirror a stored error instead: every view that mounts
+ * over it would raise it again.
+ */
 export function reportCommandResult(
   id: string,
   title: string,
@@ -48,6 +48,24 @@ export function reportCommandResult(
   if (result.ok) dismissErrorToast(id)
   else showErrorToast(id, title, result.message)
   return result.ok
+}
+
+/** For a command that rejects when it fails. Use an id that only the same action on the same target shares. */
+export function reportOperation(
+  id: string,
+  title: string,
+  operation: Promise<unknown>,
+  describe: (cause: unknown) => string,
+): Promise<boolean> {
+  return operation.then(
+    () => reportCommandResult(id, title, { ok: true }),
+    (cause: unknown) => reportCommandResult(id, title, { ok: false, message: describe(cause) }),
+  )
+}
+
+/** Sonner merges into a toast with the same id, so an earlier failure's duration and description must be cleared. */
+export function showSuccessToast(id: string, title: string): void {
+  toast.success(title, { id, duration: undefined, description: undefined })
 }
 
 /** For a retry that supersedes the failure. */

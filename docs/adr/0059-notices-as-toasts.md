@@ -20,10 +20,10 @@ the popover), success lines under buttons. The app already had a Sonner toaster 
    to a draft with their own recovery (composer Retry, editor Retry/Discard), and persistent states (damaged ledger,
    provider sign-in failed, archived Project, app update status).
 3. **Raise a notice where the command finishes.** A notice is raised by the handler or store command that ran the
-   action, from its `{ ok, message }` result (`reportCommand`, `reportCommandResult`, `showErrorToast`); a store
-   hook that owns the command reports it, so every pane calling it reports the same way. It is not mirrored from a
-   stored error: a view that mounts later would raise an old failure again. `useErrorToast` stays for an error held in
-   component state that its own view clears.
+   action, from its `{ ok, message }` result (`reportCommand`, `reportCommandResult`, `showErrorToast`) or from its
+   promise (`reportOperation`); a store hook that owns the command reports it, so every pane calling it reports the same
+   way. It is not mirrored from a stored error: a view that mounts later would raise an old failure again.
+   `useErrorToast` stays for an error held in component state that its own view clears.
 4. **One slot per notice.** Every toast has a stable id, so a repeated failure or a progress→result change updates the
    toast instead of adding another, and a retry closes the previous failure. Sonner removes a closed toast by id after
    its exit animation, so a notice that state raises again right after its toast closed (the Harness update notice,

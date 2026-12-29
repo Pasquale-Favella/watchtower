@@ -14,7 +14,7 @@ import {
   updateHarnessSettings,
 } from '@/renderer/features/harnesses/public'
 import { useRemote } from '@/renderer/platform/hooks/use-remote-query'
-import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { reportCommandResult } from '@/renderer/platform/lib/error-toast.js'
 import { remoteData } from '@/renderer/platform/lib/remote.js'
 
 import { toggleFavoriteModel } from './model-preferences.js'
@@ -118,9 +118,7 @@ export function useToggleFavoriteModel(): {
       setPending(true)
       void togglerRef
         .current(instanceId, slug)
-        .then(result => {
-          if (!result.ok) showErrorToast('harness-favorite-model', 'Could not update favorites', result.message)
-        })
+        .then(result => reportCommandResult('harness-favorite-model', 'Could not update favorites', result))
         .finally(() => setPending(false))
     },
     [registry],

@@ -2,10 +2,11 @@ import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import type { WorkspacePreviewShortcut } from '@watchtower/shared/schemas/workspace-preview'
 import { Globe } from 'lucide-react'
 
-import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+import { reportOperation } from '@/renderer/platform/lib/error-toast.js'
 
 import type { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
 import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
+import { closeSurfacesToastId } from '../right-panel/close-panel-surfaces.js'
 import { type RightPanelSurface, surfaceLabel, surfaceResource } from '../right-panel/right-panel-state.js'
 import type { RightPanelSurfaceDefinition } from '../right-panel/surface-registry.js'
 import type { RightPanelControls } from '../right-panel/use-right-panel.js'
@@ -38,16 +39,12 @@ export function useBrowserSurface({
         onToggleTerminal()
         break
       case 'close-tab':
-        void resources
-          .closeBrowser(surface)
-          .then(() => panel.closeSurface(surface))
-          .catch(() =>
-            showErrorToast(
-              'workspace:panel:close',
-              "Couldn't close tab",
-              'Could not close the browser tab. Try again.',
-            ),
-          )
+        void reportOperation(
+          closeSurfacesToastId([surface]),
+          "Couldn't close tab",
+          resources.closeBrowser(surface).then(() => panel.closeSurface(surface)),
+          () => 'Could not close the browser tab. Try again.',
+        )
         break
       case 'next-tab':
       case 'previous-tab': {

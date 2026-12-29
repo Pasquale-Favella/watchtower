@@ -1,8 +1,8 @@
 import { CheckIcon, CopyIcon, GitFork, Reply } from 'lucide-react'
-import { useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { reportOperation } from '@/renderer/platform/lib/error-toast.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { formatMessageTime } from './message-time.js'
@@ -124,56 +124,43 @@ function MessageActionsFork({
 
 export { MessageActions, MessageActionsCopy, MessageActionsFork, MessageActionsReply, MessageActionsTime }
 
+/** Shared by copies of loaded text: the clipboard is their one target. */
+const COPY_TOAST_ID = 'workspace:copy'
+
+async function copyText(text: string | (() => Promise<string>)): Promise<void> {
+  if (!navigator.clipboard) throw new Error('The clipboard is unavailable.')
+  const value = typeof text === 'string' ? text : await text()
+  await navigator.clipboard.writeText(value)
+}
+
 /**
  * A function text is read on press, for text not loaded yet; a failed read reports why instead of copying something
- * else.
+ * else. Such text needs a `toastId` of its own, so another copy does not close its failure.
  */
 export function CopyTextButton({
   text,
   label,
   slot,
+  toastId = COPY_TOAST_ID,
 }: {
   readonly text: string | (() => Promise<string>)
   readonly label: string
+  readonly toastId?: string | undefined
   readonly slot?: string
 }): React.JSX.Element {
   const [status, setStatus] = useCopyStatus()
-  const [failure, setFailure] = useState('Could not copy to clipboard')
   const copied = status === 'copied'
   const copy = async () => {
     if (status === 'copying') return
-    if (!navigator.clipboard) {
-      setFailure('Could not copy to clipboard')
-      setStatus('failed')
-      return
-    }
-    let value: string
-    if (typeof text === 'string') value = text
-    else {
-      setStatus('copying')
-      try {
-        value = await text()
-      } catch (cause) {
-        setFailure(
-          cause instanceof Error && cause.message
-            ? `Could not copy: ${cause.message}`
-            : 'Could not load the text to copy',
-        )
-        setStatus('failed')
-        return
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(value)
-      setStatus('copied')
-    } catch {
-      setFailure('Could not copy to clipboard')
-      setStatus('failed')
-    }
+    if (typeof text !== 'string') setStatus('copying')
+    const done = await reportOperation(toastId, "Couldn't copy to the clipboard", copyText(text), cause =>
+      cause instanceof Error && cause.message ? cause.message : 'The clipboard is unavailable.',
+    )
+    setStatus(done ? 'copied' : 'idle')
   }
   return (
     <TextTooltip
-      label={status === 'failed' ? failure : status === 'copying' ? `${label}, loading` : label}
+      label={status === 'copying' ? `${label}, loading` : label}
       trigger={
         <Button
           type="button"
@@ -186,11 +173,6 @@ export function CopyTextButton({
           onClick={() => void copy()}
         >
           {copied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
-          {status === 'failed' && (
-            <span role="status" className="sr-only">
-              {failure}
-            </span>
-          )}
         </Button>
       }
     />
