@@ -35,7 +35,7 @@ export type LedgerConfigTag = keyof ConfigHandlers
 /** `changed` runs after each acknowledged write. */
 function configHandlers(changed: Effect.Effect<void>): ConfigHandlers {
   return {
-    'skills:dismiss': payload => dismissSkill(payload).pipe(Effect.as({ ok: true })),
+    'skills:dismiss': payload => acknowledgeChange(dismissSkill(payload), changed),
     'models:addAlias': ({ model, aliasOf }) => acknowledgeChange(addModelAlias(model, aliasOf), changed),
     'models:getAliases': () => Effect.flatMap(LedgerConfig, config => config.getModelAliases()),
     'models:removeAlias': ({ model }) => acknowledgeChange(removeModelAlias(model), changed),
@@ -44,7 +44,7 @@ function configHandlers(changed: Effect.Effect<void>): ConfigHandlers {
     'models:setPrice': ({ model, inputPricePerMillion, outputPricePerMillion }) =>
       acknowledgeChange(setModelPrice(model, inputPricePerMillion, outputPricePerMillion), changed),
     'ledger-mcp:startup:get': () => Effect.flatMap(LedgerConfig, config => config.getLedgerMcpStartupMode()),
-    'ledger-mcp:startup:set': ({ mode }) => setLedgerMcpStartupMode(mode),
+    'ledger-mcp:startup:set': ({ mode }) => setLedgerMcpStartupMode(mode).pipe(Effect.tap(changed)),
   }
 }
 

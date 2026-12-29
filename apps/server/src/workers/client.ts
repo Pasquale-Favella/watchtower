@@ -116,6 +116,14 @@ const SUPERVISOR_DRAIN_TIMEOUT_MS = 2_000
 const SHUTDOWN_CALL: DbWorkerCall<'worker:shutdown'> = { tag: 'worker:shutdown', payload: undefined }
 const SCAN_ABORT_CALL: DbWorkerCall<'scan:abort'> = { tag: 'scan:abort', payload: undefined }
 
+/** Broadcasts after which a read dispatched earlier may carry an old value. */
+const STALE_READ_EVENTS: ReadonlySet<DbWorkerEvent['event']> = new Set<DbWorkerEvent['event']>([
+  'store:changed',
+  'config:changed',
+  'currency:changed',
+  'ledger:reset',
+])
+
 const shutDown = (): Error => new Error('data worker shut down')
 
 /** Refused by the supervisor; callers get the failure that made the worker unavailable instead. */
@@ -280,8 +288,7 @@ export class DbWorkerClient {
   }
 
   private deliver(event: DbWorkerEvent): void {
-    if (event.event === 'store:changed' || event.event === 'config:changed' || event.event === 'ledger:reset')
-      this.dataRevision++
+    if (STALE_READ_EVENTS.has(event.event)) this.dataRevision++
     this.emitEvent(event)
   }
 
