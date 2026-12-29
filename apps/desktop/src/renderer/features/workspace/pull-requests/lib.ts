@@ -19,3 +19,18 @@ type CommandTag = Exclude<
 export type PullRequestCommand = {
   [Tag in CommandTag]: { readonly tag: Tag; readonly request: PullRequestInput<Tag> }
 }[CommandTag]
+
+/** Commands of one pull request share a toast slot only when they do the same thing to the same target. */
+export function pullRequestCommandSlot(command: PullRequestCommand): string {
+  switch (command.tag) {
+    case 'pull-requests:action':
+      return `${command.tag}:${command.request.action}`
+    case 'pull-requests:reply':
+    case 'pull-requests:resolveThread':
+      return `${command.tag}:${command.request.threadId}`
+    case 'pull-requests:comment':
+    case 'pull-requests:review':
+    case 'pull-requests:update':
+      return command.tag
+  }
+}

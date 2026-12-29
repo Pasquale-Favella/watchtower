@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { reportOperation } from '@/renderer/platform/lib/error-toast.js'
 
+import { checkoutInspectionKey } from '../right-panel/checkout-refresh-atoms.js'
 import { useWorkspaceOperation } from '../use-workspace-operation.js'
 import { downloadCheckoutFileAtom, openCheckoutFileAtom, revealCheckoutFileAtom } from './checkout-navigation-atoms.js'
 import { useExternalEditors } from './use-external-editors.js'
@@ -37,7 +38,7 @@ export function useCheckoutNavigation(scope: CheckoutScope, path: string | null)
     setPending(true)
     try {
       return await reportOperation(
-        `workspace:checkout:navigation:${action}`,
+        `workspace:checkout:${checkoutInspectionKey(scope)}:${action}:${path}`,
         NAVIGATION_FAILURE_TITLE[action],
         operation(),
         cause => (cause instanceof Error ? cause.message : 'Could not open this file.'),

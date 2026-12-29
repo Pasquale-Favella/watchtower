@@ -6,6 +6,10 @@ interface CloseActions {
   readonly remove: (surface: RightPanelSurface) => void
 }
 
+export function closeSurfacesToastId(surfaces: readonly RightPanelSurface[]): string {
+  return `workspace:panel:close:${surfaces.join(',')}`
+}
+
 /** Bulk closes collect every confirmation before releasing a resource or changing the tab list. */
 export async function closePanelSurfaces(
   surfaces: readonly RightPanelSurface[],

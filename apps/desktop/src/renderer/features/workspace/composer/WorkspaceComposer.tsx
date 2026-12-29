@@ -388,7 +388,7 @@ function WorkspaceComposerContent({
     if (!activeRun || !target.contextComplete) return
     void reportOperation(
       `workspace:composer:${conversationId}:stop`,
-      "Couldn't stop the run",
+      "Couldn't stop the Run",
       interrupt.execute({ runId: activeRun.id, commandId: commandIdFor(`interrupt:${activeRun.id}`) }),
       cause => errorMessage(cause, 'Could not request Run interruption.'),
     )
@@ -413,7 +413,7 @@ function WorkspaceComposerContent({
   const cancelQueued = (commandId: string) => {
     void reportOperation(
       queuedToastId(commandId),
-      "Couldn't cancel the queued message",
+      "Couldn't cancel the queued prompt",
       cancelFollowUp.execute({
         conversationId,
         targetCommandId: commandId,
@@ -441,7 +441,7 @@ function WorkspaceComposerContent({
     if (!command) return
     void reportOperation(
       queuedToastId(item.commandId),
-      "Couldn't resume the queued message",
+      "Couldn't resume the queued prompt",
       promoteFollowUp.execute(command),
       cause => errorMessage(cause, 'Dispatch outcome is unresolved. Refresh the Task snapshot before retrying.'),
     )

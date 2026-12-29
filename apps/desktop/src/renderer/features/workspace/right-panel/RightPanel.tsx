@@ -9,7 +9,7 @@ import { TextTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@/renderer
 import { dismissErrorToast, showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
-import { closePanelSurfaces } from './close-panel-surfaces.js'
+import { closePanelSurfaces, closeSurfacesToastId } from './close-panel-surfaces.js'
 import {
   RightPanelContext,
   type RightPanelContextValue,
@@ -60,6 +60,7 @@ export function Root({
     const closeSurfaces = async (targets: ReadonlyArray<RightPanelSurface>, activate?: RightPanelSurface) => {
       if (closing.current) return
       closing.current = true
+      const toastId = closeSurfacesToastId(targets)
       let closed = false
       try {
         closed = await closePanelSurfaces(targets, {
@@ -67,9 +68,9 @@ export function Root({
           release: surface => releaseSurface(registry, surface),
           remove: controls.closeSurface,
         })
-        if (closed) dismissErrorToast('workspace:panel:close')
+        if (closed) dismissErrorToast(toastId)
       } catch {
-        showErrorToast('workspace:panel:close', "Couldn't close tab", 'Could not close the panel tab. Try again.')
+        showErrorToast(toastId, "Couldn't close tab", 'Could not close the panel tab. Try again.')
       }
       if (closed && activate) controls.activate(activate)
       closing.current = false

@@ -14,7 +14,12 @@ import { dismissErrorToast, reportOperation, showErrorToast } from '@/renderer/p
 import { openExternalAtom } from '@/renderer/platform/lib/native-capabilities.js'
 import type { Remote } from '@/renderer/platform/lib/remote.js'
 
-import type { PullRequestCommand, PullRequestInput, PullRequestResult } from './lib.js'
+import {
+  type PullRequestCommand,
+  pullRequestCommandSlot,
+  type PullRequestInput,
+  type PullRequestResult,
+} from './lib.js'
 import {
   pullRequestByUrlQueryAtom,
   pullRequestChecksQueryAtom,
@@ -102,7 +107,7 @@ export function usePullRequestCommands(target: PullRequestWriteTarget) {
       busy()
         ? Promise.resolve(false)
         : reportOperation(
-            toastId(command.tag),
+            toastId(pullRequestCommandSlot(command)),
             COMMAND_FAILURE_TITLE,
             runPullRequestWrite(registry, target, pullRequestCommandAtom, command),
             commandFailure,
@@ -122,7 +127,7 @@ export function usePullRequestCommands(target: PullRequestWriteTarget) {
           ),
     openExternal: (url: string) => {
       void reportOperation(
-        'workspace:pull-request:open-link',
+        `workspace:pull-request:open-link:${url}`,
         'Could not open link',
         openExternal(url),
         () => 'Could not open this link.',

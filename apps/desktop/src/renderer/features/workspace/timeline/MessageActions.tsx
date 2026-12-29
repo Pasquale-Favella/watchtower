@@ -124,25 +124,28 @@ function MessageActionsFork({
 
 export { MessageActions, MessageActionsCopy, MessageActionsFork, MessageActionsReply, MessageActionsTime }
 
-/** One toast slot, so a repeated failure updates the visible toast. */
+/** Shared by copies of loaded text: the clipboard is their one target. */
 const COPY_TOAST_ID = 'workspace:copy'
 
 async function copyText(text: string | (() => Promise<string>)): Promise<void> {
+  if (!navigator.clipboard) throw new Error('The clipboard is unavailable.')
   const value = typeof text === 'string' ? text : await text()
   await navigator.clipboard.writeText(value)
 }
 
 /**
  * A function text is read on press, for text not loaded yet; a failed read reports why instead of copying something
- * else.
+ * else. Such text needs a `toastId` of its own, so another copy does not close its failure.
  */
 export function CopyTextButton({
   text,
   label,
   slot,
+  toastId = COPY_TOAST_ID,
 }: {
   readonly text: string | (() => Promise<string>)
   readonly label: string
+  readonly toastId?: string | undefined
   readonly slot?: string
 }): React.JSX.Element {
   const [status, setStatus] = useCopyStatus()
@@ -150,7 +153,7 @@ export function CopyTextButton({
   const copy = async () => {
     if (status === 'copying') return
     if (typeof text !== 'string') setStatus('copying')
-    const done = await reportOperation(COPY_TOAST_ID, "Couldn't copy to the clipboard", copyText(text), cause =>
+    const done = await reportOperation(toastId, "Couldn't copy to the clipboard", copyText(text), cause =>
       cause instanceof Error && cause.message ? cause.message : 'The clipboard is unavailable.',
     )
     setStatus(done ? 'copied' : 'idle')

@@ -29,7 +29,7 @@ export function useCheckoutActions(scope: CheckoutScope) {
   const checkoutKey = checkoutInspectionKey(scope)
   const status = useAtomValue(checkoutStatusQueryAtom(checkoutKey))
   const inFlight = useAtomValue(checkoutActionsInFlightAtom(checkoutKey))
-  const confirmed = (action: 'stage' | 'unstage' | 'commit', change: Promise<unknown>) =>
+  const confirmed = (action: string, change: Promise<unknown>) =>
     reportOperation(`workspace:checkout:${checkoutKey}:${action}`, 'Checkout update failed', change, cause =>
       cause instanceof Error ? cause.message : 'Could not update the checkout.',
     )
@@ -38,9 +38,12 @@ export function useCheckoutActions(scope: CheckoutScope) {
     error: statusFailure(status),
     pending: inFlight > 0,
     stage: (paths: readonly string[]) =>
-      confirmed('stage', runCheckoutAction(registry, checkoutStageAtom, { ...scope, paths })),
+      confirmed(`stage:${JSON.stringify(paths)}`, runCheckoutAction(registry, checkoutStageAtom, { ...scope, paths })),
     unstage: (paths: readonly string[]) =>
-      confirmed('unstage', runCheckoutAction(registry, checkoutUnstageAtom, { ...scope, paths })),
+      confirmed(
+        `unstage:${JSON.stringify(paths)}`,
+        runCheckoutAction(registry, checkoutUnstageAtom, { ...scope, paths }),
+      ),
     commit: (message: string) =>
       confirmed('commit', runCheckoutAction(registry, checkoutCommitAtom, { ...scope, message })),
   }

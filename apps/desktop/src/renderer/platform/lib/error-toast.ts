@@ -21,10 +21,6 @@ export function showErrorToast(
   })
 }
 
-/**
- * A success closes the failure an earlier attempt left. Do not mirror a stored error instead: every view that mounts
- * over it would raise it again.
- */
 /** A rejection means the command was interrupted, and counts as a failure. */
 export async function reportCommand(
   id: string,
@@ -40,6 +36,10 @@ export async function reportCommand(
   return reportCommandResult(id, title, result)
 }
 
+/**
+ * A success closes the failure an earlier attempt left. Do not mirror a stored error instead: every view that mounts
+ * over it would raise it again.
+ */
 export function reportCommandResult(
   id: string,
   title: string,

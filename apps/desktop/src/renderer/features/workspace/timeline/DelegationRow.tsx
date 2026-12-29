@@ -125,6 +125,7 @@ export function DelegationRowView({
     fallbackText: tool.output,
     loadFullResult,
   })
+  const copyToastId = delegation ? `workspace:delegation:${delegation.id}:copy` : undefined
   return (
     <Collapsible
       open={open}
@@ -217,12 +218,20 @@ export function DelegationRowView({
         {view.isolation && <p className="text-muted-foreground">{view.isolation}</p>}
         {tool.input && <ToolOutputPanel text={tool.input} label="Task details" />}
         {result !== null && (
-          <ToolOutputPanel text={result} label="Result" running={live} copySource={copySource ?? undefined} />
+          <ToolOutputPanel
+            text={result}
+            label="Result"
+            running={live}
+            copySource={copySource ?? undefined}
+            copyToastId={copyToastId}
+          />
         )}
         {tool.error && <ToolOutputPanel text={tool.error} label="Error" error />}
         <div className="flex items-center gap-2">
           <span className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-[10px]">{tool.toolCallId}</span>
-          {result && copySource !== null && <CopyTextButton text={copySource} label="Copy delegated task result" />}
+          {result && copySource !== null && (
+            <CopyTextButton text={copySource} label="Copy delegated task result" toastId={copyToastId} />
+          )}
         </div>
       </CollapsibleContent>
     </Collapsible>
