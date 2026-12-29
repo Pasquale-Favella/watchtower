@@ -446,14 +446,24 @@ function spawnShimTree(directory: string): {
   return { leader, pids }
 }
 
-const isRunning = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
+const listProcesses = Effect.gen(function* () {
+  const table = yield* liveWindowsProcesses().list
+  if (table === undefined) return yield* Effect.die(new Error('The Windows process table could not be read'))
+  return table
+})
+
+/**
+ * Windows soon gives a freed PID to a new process, often one of another test file running beside this one, so only
+ * the PID and creation time together name a process.
+ */
+const stillRunning = (started: ReadonlyArray<WindowsProcessEntry>) =>
+  Effect.map(listProcesses, table =>
+    started.filter(
+      ({ pid, createdAtMs }) =>
+        table.some(entry => entry.pid === pid && entry.createdAtMs === createdAtMs) &&
+        liveWindowsProcesses().isAlive(pid),
+    ),
+  )
 
 describe('killProcessTree on Windows processes', () => {
   it.live.skipIf(!isWindows)(
@@ -461,12 +471,13 @@ describe('killProcessTree on Windows processes', () => {
     () =>
       Effect.gen(function* () {
         const directory = mkdtempSync(join(tmpdir(), 'watchtower-tree-kill-'))
-        const started: number[] = []
+        let started: ReadonlyArray<WindowsProcessEntry> = []
         try {
           for (const shimDiesFirst of [false, true]) {
             const { leader, pids } = spawnShimTree(directory)
-            const [node, agent] = yield* Effect.promise(() => pids)
-            started.push(node, agent)
+            const tree = [leader.pid ?? 0, ...(yield* Effect.promise(() => pids))]
+            started = (yield* listProcesses).filter(entry => tree.includes(entry.pid))
+            expect(started).toHaveLength(tree.length)
             if (shimDiesFirst) {
               // The shim's death orphans node and its agent: `taskkill /T` can no longer reach them from the leader.
               const exited = new Promise(resolve => leader.once('exit', resolve))
@@ -474,10 +485,10 @@ describe('killProcessTree on Windows processes', () => {
               yield* Effect.promise(() => exited)
             }
             expect(yield* killProcessTree(leader.pid ?? 0, { timeoutMs: 15_000 })).toEqual({ status: 'confirmed' })
-            expect([leader.pid ?? 0, node, agent].filter(isRunning)).toEqual([])
+            expect(yield* stillRunning(started)).toEqual([])
           }
         } finally {
-          for (const pid of started.filter(isRunning)) process.kill(pid, 'SIGKILL')
+          for (const { pid } of yield* stillRunning(started)) liveWindowsProcesses().terminate(pid)
           rmSync(directory, { recursive: true, force: true })
         }
       }),
