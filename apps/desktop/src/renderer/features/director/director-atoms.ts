@@ -32,6 +32,8 @@ registerScopedWorkspaceQueries([directorOverviewSlot])
 
 export type DirectorTab = 'chat' | 'review' | 'activity' | 'lessons'
 export const directorTabAtom = Atom.keepAlive(Atom.make<DirectorTab>('chat'))
+/** Review and Activity show the same project. Null shows all. */
+export const directorProjectAtom = Atom.keepAlive(Atom.make<ProjectId | null>(null))
 
 /** Shown instead of the stored settings until they catch up. */
 export const pendingSettingsAtom = Atom.keepAlive(Atom.make<DirectorSettings | null>(null))

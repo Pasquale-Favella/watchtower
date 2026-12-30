@@ -31,6 +31,7 @@ import {
   directorChatSlot,
   type DirectorLessonEdit,
   directorOverviewSlot,
+  directorProjectAtom,
   directorSpendSlot,
   directorTabAtom,
   dismissCommand,
@@ -50,6 +51,7 @@ export function useDirectorOverview() {
 }
 
 export const useDirectorTab = () => useAtom(directorTabAtom)
+export const useDirectorProject = () => useAtom(directorProjectAtom)
 
 export function useOpenDirector() {
   const setTab = useAtomSet(directorTabAtom)

@@ -27,8 +27,7 @@ import { DirectorChatTab } from './DirectorChatTab.js'
 import { DirectorMascot } from './DirectorMascot.js'
 import { DirectorModeControl } from './DirectorModeControl.js'
 import { LessonsTab } from './LessonsTab.js'
-import { approvalRecord } from './proposal-view.js'
-import { ProposalCard } from './ProposalCard.js'
+import { ReviewTab } from './ReviewTab.js'
 
 const COLUMN = 'mx-auto w-full max-w-[780px] px-6'
 
@@ -119,7 +118,6 @@ function DirectorTabs({
 }) {
   const [tab, setTab] = useDirectorTab()
   const { startNew, opening } = useNewDirectorChat()
-  const record = approvalRecord(overview.recent)
   return (
     <Tabs value={tab} onValueChange={value => setTab(value as DirectorTab)} className="min-h-0 flex-1 gap-0">
       <div className={`${COLUMN} flex items-center border-b py-2`}>
@@ -164,18 +162,7 @@ function DirectorTabs({
       </TabsContent>
       <TabsContent value="review" className="min-h-0 flex-1 overflow-y-auto">
         <div className={`${COLUMN} flex flex-col gap-4 py-5`}>
-          {overview.waiting.map(proposal => (
-            <ProposalCard key={proposal.id} proposal={proposal} />
-          ))}
-          {overview.waiting.length === 0 && (
-            <Empty>
-              <EmptyHeader>
-                <EmptyTitle>Nothing to review</EmptyTitle>
-                <EmptyDescription>Replies Director drafts for your stopped chats wait here for you.</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          )}
-          {record && <p className="text-muted-foreground text-center text-xs">{record}</p>}
+          <ReviewTab overview={overview} />
         </div>
       </TabsContent>
       <TabsContent value="activity" className="min-h-0 flex-1 overflow-y-auto">
