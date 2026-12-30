@@ -1,3 +1,4 @@
+import { isDirectorCheckRun } from '@watchtower/shared/schemas/director'
 import type { AgentAccessMode } from '@watchtower/shared/schemas/execution'
 import type { ConversationId, Task, WorkspaceCheckoutId } from '@watchtower/shared/schemas/workspace'
 import type { QueuedFollowUp } from '@watchtower/shared/schemas/workspace-store'
@@ -250,8 +251,10 @@ function WorkspaceComposerContent({
   const { access, busy, initialChoice, choosingInitialCheckout, steerAvailable, stopPrimary } = controls
   const promptHistory = [...(remoteData(conversationHistory)?.items ?? [])]
     .reverse()
-    .flatMap(({ userMessage }) =>
-      userMessage && (userMessage.origin ?? 'user') === 'user' ? [userMessage.content] : [],
+    .flatMap(({ event, userMessage }) =>
+      userMessage && (userMessage.origin ?? 'user') === 'user' && !isDirectorCheckRun(event.runId)
+        ? [userMessage.content]
+        : [],
     )
   const changeAccessMode = (mode: AgentAccessMode) => setPreferences({ accessMode: mode })
 

@@ -527,7 +527,7 @@ function DirectorCheckNotice({ at }: { readonly at: string }): React.JSX.Element
   return (
     <p className="text-muted-foreground flex items-center gap-1.5 py-2 text-xs">
       <Clock aria-hidden className="size-3 shrink-0" />
-      Checked your chats
+      Check of your stopped chats
       <MessageActionsTime timestamp={at} />
     </p>
   )
