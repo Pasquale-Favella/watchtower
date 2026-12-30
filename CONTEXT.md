@@ -107,7 +107,8 @@ _Avoid_: director workspace
 
 **Stopped chat**:
 A top-level chat in a Project chosen for Director whose last Run completed or failed at least 3 minutes and at most
-7 days ago, with no open request, queued message or active Delegated Task, and no Director proposal for that Run.
+7 days ago, with no open request, queued message or active Delegated Task, and no Director proposal for that Run. A
+chat the user stopped does not count, even when its turn still completed or failed.
 _Avoid_: blocked chat, stuck chat
 
 **Director proposal**:
