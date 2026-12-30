@@ -1,4 +1,4 @@
-import { CRON_FIELDS, type CronField, cronParts, cronProblem } from '@watchtower/shared/cron-expression'
+import { CRON_FIELDS, CRON_LIMITS, type CronField, cronParts, cronProblem } from '@watchtower/shared/cron-expression'
 
 interface TextRange {
   readonly start: number
@@ -33,19 +33,35 @@ function leadingFields(text: string): ReadonlyArray<string> {
   return (end < 0 ? parts : parts.slice(0, end)).slice(0, CRON_FIELDS.length + 1)
 }
 
-/** The expression in a crontab line, a YAML or JSON setting or plain text. Null when there is none. */
+const SHORTCUT = /^@(?:hourly|daily|midnight|weekly|monthly|yearly|annually|reboot)$/i
+
+function expressionIn(text: string): string | null {
+  const [first = ''] = cronParts(text)
+  if (SHORTCUT.test(first)) return first
+  const fields = leadingFields(text.replace(/[;,\s]+$/, ''))
+  return fields.length >= CRON_FIELDS.length ? fields.join(' ') : null
+}
+
+/**
+ * The expression in a crontab line, a YAML or JSON setting or plain text. One that is not valid is returned too, so the
+ * error is about what was pasted. Null when the text is not an expression.
+ */
 export function pastedCron(pasted: string): string | null {
-  for (const line of pasted.split(/\r?\n/)) {
-    if (/^\s*#/.test(line)) continue
-    const quoted = [...line.matchAll(/(["'`])(.*?)\1/g)].map(match => match[2] ?? '')
-    for (const text of [...quoted, line.replace(/^[-\s]*\w+\s*[:=]\s*/, ''), line]) {
-      const [first = ''] = cronParts(text)
-      if (/^@[a-z]+$/i.test(first)) return first
-      const fields = leadingFields(text)
-      if (fields.length >= CRON_FIELDS.length) return fields.join(' ')
+  const lines = pasted
+    .split(/\r?\n/)
+    .map(line => line.replace(/^\s*-\s+/, '').trim())
+    .filter(line => line !== '' && !line.startsWith('#'))
+  for (const line of lines) {
+    // The start of the line comes first: a command after it can have numbers in quotes.
+    const quoted = [...line.matchAll(/["'`“‘](.*?)["'`”’]/g)].map(match => match[1] ?? '')
+    for (const text of [line, line.replace(/^\w+\s*[:=]\s*/, ''), ...quoted]) {
+      const expression = expressionIn(text)
+      if (expression !== null) return expression
     }
   }
-  return null
+  const [only = ''] = lines
+  const looksLikeCron = /^(?:[\d*?]|(?:CRON_)?TZ=)/.test(only) && cronParts(only).length >= CRON_FIELDS.length
+  return lines.length === 1 && looksLikeCron ? cronParts(only).join(' ') : null
 }
 
 /** Types like the user, so Undo brings back what was there. */
@@ -56,13 +72,32 @@ export function typeOver(input: HTMLInputElement | null, text: string): void {
   document.execCommand('insertText', false, text)
 }
 
-/** A range, list, step or name that is still being written. */
-const isPartial = (token: string) => /[-/,]$/.test(token) || /(?:^|[-,])[a-z]{1,2}$/i.test(token)
+/** A range, list, step or name that is still being written, such as `9-1` on the way to `9-17`. */
+function isPartial(field: CronField, token: string): boolean {
+  if (/[-/,]$/.test(token) || /(?:^|[-,])[a-z]{1,2}$/i.test(token)) return true
+  const range = /(?:^|,)(\d+)-(\d)$/.exec(token)
+  if (!range) return false
+  const [from, to] = [Number(range[1]), Number(range[2])]
+  return from > to && to > 0 && to * 10 <= CRON_LIMITS[field].max && from <= to * 10 + 9
+}
+
+/** The field under the caret is wrong only because it is not complete. */
+export function isMidField(value: string, active: CronField | null): boolean {
+  const field = cronProblem(value)?.field ?? null
+  return field !== null && field === active && isPartial(field, cronParts(value)[CRON_FIELDS.indexOf(field)] ?? '')
+}
 
 /** Nothing typed so far is wrong: fields are missing at the end, or the one under the caret is not complete. */
 export function isUnfinished(value: string, active: CronField | null): boolean {
+  const problem = cronProblem(value)
+  if (problem === null) return false
+  const { length } = cronParts(value)
+  return length === 0 || problem.field === CRON_FIELDS[length] || isMidField(value, active)
+}
+
+/** The text with `*` for the fields before `field` that are missing, ready to write that one. */
+export function padTo(value: string, field: CronField): string {
   const parts = cronParts(value)
-  const field = cronProblem(value)?.field ?? null
-  if (parts.length === 0 || field === CRON_FIELDS[parts.length]) return true
-  return field !== null && field === active && isPartial(parts[CRON_FIELDS.indexOf(field)] ?? '')
+  const missing = CRON_FIELDS.indexOf(field) - parts.length
+  return missing < 0 ? value : [...parts, ...Array.from({ length: missing }, () => '*'), ''].join(' ')
 }

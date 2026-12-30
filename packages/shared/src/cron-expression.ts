@@ -7,7 +7,7 @@ const PROBE = new Date('2028-01-01T00:00:00Z')
 export const CRON_FIELDS = ['minute', 'hour', 'day', 'month', 'weekday'] as const
 export type CronField = (typeof CRON_FIELDS)[number]
 
-const LIMITS: Record<CronField, { readonly min: number; readonly max: number }> = {
+export const CRON_LIMITS: Record<CronField, { readonly min: number; readonly max: number }> = {
   minute: { min: 0, max: 59 },
   hour: { min: 0, max: 23 },
   day: { min: 1, max: 31 },
@@ -72,7 +72,7 @@ const numberIn = (field: CronField, value: string): number | null => {
 }
 
 function fieldProblem(field: CronField, value: string): CronProblem | null {
-  const { min, max } = LIMITS[field]
+  const { min, max } = CRON_LIMITS[field]
   const name = FIELD_NAMES[field]
   const problem = (message: string, suggestion?: string): CronProblem => ({
     field,
@@ -110,8 +110,10 @@ function fieldProblem(field: CronField, value: string): CronProblem | null {
       const last = field === 'weekday' ? 6 : max
       // Sunday is also 7, so 7-2 means 0-2.
       const fixed = from > last ? `0-${to}` : wrapped(from, to, min, last)
+      const every = step === undefined ? '' : `/${step}`
+      const split = fixed.replaceAll(',', `${every},`) + every
       const suggestion = step === undefined && value === item ? fixed : undefined
-      return problem(`${name} range ${range} goes backwards.`, suggestion)
+      return problem(`${name} range ${range} goes backwards. Write ${split} instead.`, suggestion)
     }
   }
   return null
@@ -125,8 +127,14 @@ const wrapped = (from: number, to: number, min: number, max: number) =>
     .map(([start, end]) => (start === end ? String(start) : `${start}-${end}`))
     .join(',')
 
-/** Null when the expression works. The message says what to change. */
+/** Null when the expression works. The message says what to change, and a suggestion always works. */
 export function cronProblem(expression: string): CronProblem | null {
+  const problem = findProblem(expression)
+  if (problem?.suggestion === undefined || cronProblem(problem.suggestion) === null) return problem
+  return { field: problem.field, message: problem.message }
+}
+
+function findProblem(expression: string): CronProblem | null {
   const parts = cronParts(expression)
   if (parts.length === 0) return { field: null, message: 'Enter five fields, such as 0 9 * * 1-5.' }
   const [first = ''] = parts
@@ -140,6 +148,12 @@ export function cronProblem(expression: string): CronProblem | null {
       ...(suggestion ? { suggestion } : {}),
     }
   }
+  if (/^(?:CRON_)?TZ=/.test(first))
+    return {
+      field: null,
+      message: `Remove ${first}. Times use this computer's time zone.`,
+      suggestion: parts.slice(1).join(' '),
+    }
   for (const [index, field] of CRON_FIELDS.entries()) {
     const value = parts[index]
     if (value === undefined) break
@@ -164,10 +178,14 @@ export function cronProblem(expression: string): CronProblem | null {
   if (parts.length > CRON_FIELDS.length) {
     const rest = parts.slice(1).join(' ')
     const seconds = parts.length === CRON_FIELDS.length + 1 && cronProblem(rest) === null
+    // `0 9 * * 1-5 *` can also end with a year, and dropping the first field would change its meaning.
+    const maybeYear = parts.at(-1) === '*' && parts.at(-2) !== '*'
     return {
       field: null,
-      message: seconds ? 'Use five fields: there is no field for seconds.' : `Use five fields, not ${parts.length}.`,
-      ...(seconds ? { suggestion: rest } : {}),
+      message: seconds
+        ? `Use five fields: there is no field for seconds${maybeYear ? ' or years' : ''}.`
+        : `Use five fields, not ${parts.length}.`,
+      ...(seconds && !maybeYear ? { suggestion: rest } : {}),
     }
   }
   return parseCron(expression)

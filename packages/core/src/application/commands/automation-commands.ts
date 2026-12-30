@@ -68,10 +68,12 @@ export const makeAutomationCommands = ({ store, ids, timeZone }: AutomationComma
     const now = yield* Clock.currentTimeMillis
     const { timing, ...content } = draft
     // One whose only time has passed has nothing left to pause: a new time starts it again, another edit does not.
-    const finished = existing?.timing._tag === 'once' && existing.timing.at <= now
+    const finished = existing?.timing._tag === 'once' && !existing.enabled && existing.timing.at <= now
     const newTiming = JSON.stringify(existing?.timing) !== JSON.stringify(timing)
     const enabled = options.enabled ?? (finished ? newTiming : (existing?.enabled ?? true))
-    const next = enabled ? nextDueAt(timing, { from: now, now, timeZone: timeZone() }) : null
+    // A start that is due but not claimed yet must survive an edit of the text.
+    const due = !newTiming && existing?.enabled ? existing.nextDueAt : null
+    const next = enabled ? (due ?? nextDueAt(timing, { from: now, now, timeZone: timeZone() })) : null
     if (enabled && next === null)
       return yield* new AutomationError({
         code: 'time-passed',

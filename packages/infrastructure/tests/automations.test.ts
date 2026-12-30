@@ -248,13 +248,16 @@ describe('automation runs', () => {
     ),
   )
 
-  it.effect('edits the text of one whose only time has passed, and a new time starts it again', () =>
+  it.effect('keeps a due start through an edit, and starts a finished one again only at a new time', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { commands } = yield* automationHarness
-        const draft: AutomationDraft = { ...daily, timing: { _tag: 'once', at: START + MINUTE } }
+        const draft = { ...daily, timing: { _tag: 'once' as const, at: START + MINUTE } }
         const { id } = yield* commands.save(draft)
         yield* TestClock.adjust('5 minutes')
+        const due = { ...draft, name: 'Due' }
+        expect(yield* commands.save(due, { id })).toMatchObject({ enabled: true, nextDueAt: draft.timing.at })
+        yield* commands.setEnabled(id, false)
         expect(yield* commands.save({ ...draft, name: 'Renamed' }, { id })).toMatchObject({
           name: 'Renamed',
           enabled: false,

@@ -207,7 +207,7 @@ export const makeDirectorAutomations = (options: DirectorAutomationsOptions) => 
           ? { id: existing.id }
           : {
               newId:
-                `automation-${yield* ids.derivedKey(`${caller.runId}:automation:${JSON.stringify([name, projectId, prompt, timing])}`)}` as ScheduleId,
+                `automation-${yield* ids.derivedKey(`${caller.runId}:automation:${JSON.stringify(draft)}`)}` as ScheduleId,
             }),
         directorRunId: caller.runId,
       })
