@@ -252,6 +252,7 @@ test('Director finds habits in the chats, and the user decides which become less
     await director.getByRole('tab', { name: 'Review', exact: true }).click()
     await director.getByRole('tab', { name: 'Lessons 3 new', exact: true }).click()
     await expect(text).toHaveValue('One change per pull request.')
+    await expect(text).not.toBeFocused()
     await text.press('Escape')
     await expect(single).toBeFocused()
     await single.getByRole('button', { name: /^Edit suggestion/ }).click()

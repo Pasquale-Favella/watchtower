@@ -111,6 +111,11 @@ describe('habitsWorthAsking', () => {
       expect(ask(found).habits.map(({ scope }) => scope)).toEqual([everywhere])
   })
 
+  it('gives the wider rule the place of the narrower one', () => {
+    const found = [habit({ scope: inProject('p-1') }), habit({ text: 'Add a screenshot.' }), habit()]
+    expect(ask(found).habits.map(({ text }) => text)).toEqual(['Run the type check.', 'Add a screenshot.'])
+  })
+
   it('does not compare with a lesson of another project', () => {
     const lessons = [lesson('l-1', 'Run the type check.', { scope: inProject('p-2') })]
     const found = habit({ scope: inProject('p-1'), similarTo: 'l-1' })

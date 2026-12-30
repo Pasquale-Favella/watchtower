@@ -93,7 +93,10 @@ export function habitsWorthAsking(
     else if (!alreadySaid(habits, habit)) {
       const similarTo = similarLesson(known.lessons, habit)
       const wider = { text, scope, chats, quote, ...(similarTo ? { similarTo } : {}) }
-      habits = [...habits.filter(narrower => !alreadySaid([wider], narrower)), wider]
+      const kept = habits.filter(narrower => !alreadySaid([wider], narrower))
+      // It takes the place of the first rule it covers, because the surest come first.
+      const place = habits.findIndex(narrower => alreadySaid([wider], narrower))
+      habits = place === -1 ? [...habits, wider] : kept.toSpliced(place, 0, wider)
     }
   }
   return { habits, leftOut }

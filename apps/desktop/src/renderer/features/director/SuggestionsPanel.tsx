@@ -6,6 +6,7 @@ import {
 } from '@watchtower/shared/schemas/director'
 import type { DirectorLearning, DirectorSuggestion } from '@watchtower/shared/schemas/director-learning'
 import { Check, Pencil } from 'lucide-react'
+import { useState } from 'react'
 
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
@@ -75,8 +76,8 @@ function ReadingStatus({ reading, onRetry }: { readonly reading: Reading; readon
   const age = compactElapsedTime(reading.startedAt, now)
   return (
     <p className="text-muted-foreground text-xs">
-      Nothing to approve. Director read {readText(reading)}, {age === 'now' ? 'just now' : `${age} ago`}.{' '}
-      {leftOutText(reading.leftOut)}
+      Nothing to approve. Director read {readText(reading)}
+      <span aria-live="off">, {age === 'now' ? 'just now' : `${age} ago`}</span>. {leftOutText(reading.leftOut)}
     </p>
   )
 }
@@ -142,6 +143,8 @@ function Suggestion({
 }) {
   const { approve, reject, settling } = useSuggestionActions(suggestion.id)
   const [edited, setEdited] = useSuggestionDraft(suggestion.id)
+  // A draft kept from before must not take the focus when the tab opens again.
+  const [editPressed, setEditPressed] = useState(false)
   const { text, scope } = edited ?? suggestion
   const lesson = { text: text.trim(), scope }
   const ready = !settling && lesson.text !== ''
@@ -174,7 +177,10 @@ function Suggestion({
               variant="ghost"
               aria-label={`Edit suggestion: ${suggestion.text}`}
               disabled={settling}
-              onClick={() => setEdited({ text, scope })}
+              onClick={() => {
+                setEditPressed(true)
+                setEdited({ text, scope })
+              }}
             >
               <Pencil />
             </Button>
@@ -202,7 +208,7 @@ function Suggestion({
         <div className="flex min-w-64 flex-1 flex-col gap-1.5">
           {edited ? (
             <Input
-              autoFocus
+              autoFocus={editPressed}
               aria-label="Lesson"
               className="h-8 text-sm"
               value={edited.text}

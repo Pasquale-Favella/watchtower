@@ -37,7 +37,7 @@ export function directorLearnPrompt({
     [
       `A habit is worth suggesting only when the user said it, in any words, in at least ${DIRECTOR_HABIT_MIN_CHATS} different chats.`,
       '- Write it as one short rule, in the language the user writes in, that an agent can follow without the chats.',
-      '- Leave out one-off requests, facts about one piece of work, and text the user only pasted, such as a log, an error or a document.',
+      '- Leave out one-off requests, facts about one piece of work, and text the user only pasted or sent as Watchtower wrote it, such as a log, a document or a finding with its fix.',
       '- Give `project` when it is about one project only.',
     ].join('\n'),
     `Projects:\n${[...projects].map(([id, name]) => `- ${JSON.stringify(name)}, id \`${id}\``).join('\n')}`,
