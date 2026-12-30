@@ -168,7 +168,7 @@ export type CreateDirectorProposalCommand = Schema.Schema.Type<typeof createDire
 export const approveDirectorProposalCommandSchema = Schema.Struct({
   proposalId: directorProposalIdSchema,
   approvedBy: directorApprovalSchema,
-  /** Null starts the failed turn again; only a `retry` proposal allows it. */
+  /** Null starts the failed turn again; only a `retry` proposal, or the user, allows it. */
   message: Schema.NullOr(messageText),
   approvedAt: timestamp,
   /** Saved only with the approval, so neither is kept without the other. */
@@ -215,8 +215,10 @@ export const directorChatFactsSchema = Schema.Struct({
   activeDelegation: Schema.Boolean,
   /** A proposal already covers this Run. */
   handled: Schema.Boolean,
-  /** Automatic checks that covered this Run and ended well: a failed one read nothing. */
+  /** Automatic checks that covered this Run, without the failed ones: most of those read nothing. */
   checks: count,
+  /** The failed ones too. */
+  checkAttempts: count,
   /** Messages Director sent by itself since the user last wrote in the chat or approved one. */
   directorMessages: count,
 })

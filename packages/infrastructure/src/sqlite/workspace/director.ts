@@ -281,8 +281,9 @@ export function makeDirector(
         (
           SELECT COUNT(*) FROM workspace_director_checked_turn c
           JOIN workspace_agent_run own ON own.id = c.director_run_id
-          WHERE c.run_id = facts.run_id AND own.status = 'completed'
+          WHERE c.run_id = facts.run_id AND own.status <> 'failed'
         ) AS checks,
+        (SELECT COUNT(*) FROM workspace_director_checked_turn c WHERE c.run_id = facts.run_id) AS "checkAttempts",
         (
           SELECT COUNT(*) FROM workspace_message m
           WHERE m.conversation_id = facts.conversation_id AND m.origin = 'director'

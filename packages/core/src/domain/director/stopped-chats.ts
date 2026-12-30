@@ -39,8 +39,8 @@ export const stoppedChats = (
 /** A turn whose checks recorded nothing is not paid for again and again. The user can still press Check now. */
 export const DIRECTOR_AUTOMATIC_CHECKS_MAX = 2
 
-/** The least checked come first, so the newest chats never keep the others waiting. */
+/** The least tried come first, so chats whose check keeps failing never keep the others waiting. */
 export const automaticallyChecked = (chats: ReadonlyArray<DirectorChatFacts>): ReadonlyArray<DirectorChatFacts> =>
   chats
     .filter(chat => chat.checks < DIRECTOR_AUTOMATIC_CHECKS_MAX)
-    .toSorted((left, right) => left.checks - right.checks)
+    .toSorted((left, right) => left.checkAttempts - right.checkAttempts)

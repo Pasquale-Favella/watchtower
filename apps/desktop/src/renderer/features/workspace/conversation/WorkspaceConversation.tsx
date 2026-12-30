@@ -527,7 +527,7 @@ function DirectorCheckNotice({ at }: { readonly at: string }): React.JSX.Element
   return (
     <p className="text-muted-foreground flex items-center gap-1.5 py-2 text-xs">
       <Clock aria-hidden className="size-3 shrink-0" />
-      Checked your chats
+      Check of your stopped chats
       <MessageActionsTime timestamp={at} />
     </p>
   )
@@ -568,6 +568,8 @@ function UserMessageEntry({
   const sender = message.origin === 'chat' ? message.chatSender : undefined
   const director = message.origin === 'director' ? message.director : undefined
   if ((sender || director) && content !== undefined) content = chatMessageBody(content)
+  // The bubble says what was started again; the prompt itself is written for the agent.
+  const agentOnly = director?.author === 'delegation'
   return (
     <article
       className={`group/message relative mb-6 max-w-[85%] space-y-1 ${sender || director ? 'mr-auto' : 'ml-auto'}`}
@@ -577,17 +579,19 @@ function UserMessageEntry({
       {/* Another chat's agent wrote this, so it shows on the agent side. */}
       {sender || director ? (
         <AgentMessageBubble sender={sender} director={director}>
-          <PromptMessageContent
-            content={content}
-            attachments={message.attachments}
-            commands={promptCommands}
-            bodyClassName="bg-muted rounded-lg px-3 py-2"
-          />
+          {!agentOnly && (
+            <PromptMessageContent
+              content={content}
+              attachments={message.attachments}
+              commands={promptCommands}
+              bodyClassName="bg-muted rounded-lg px-3 py-2"
+            />
+          )}
         </AgentMessageBubble>
       ) : (
         <PromptMessageContent content={content} attachments={message.attachments} commands={promptCommands} />
       )}
-      {reference && content === undefined && (
+      {reference && content === undefined && !agentOnly && (
         <PayloadControl
           reference={reference}
           owner={`message:${message.id}`}
@@ -607,7 +611,7 @@ function UserMessageEntry({
         className={`bg-popover absolute -bottom-6 z-20 rounded-md px-1 shadow-sm ${sender || director ? 'left-9.5 justify-start' : 'right-0 justify-end'}`}
       >
         <MessageActionsTime timestamp={message.createdAt} />
-        <MessageActionsCopy text={content ?? ''} label="Copy message" />
+        {!agentOnly && <MessageActionsCopy text={content ?? ''} label="Copy message" />}
       </MessageActions>
       {delivery && delivery !== 'sent' && (
         <p className="text-muted-foreground text-xs" role="status">

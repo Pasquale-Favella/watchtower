@@ -18,6 +18,7 @@ const chat: DirectorChatFacts = {
   activeDelegation: false,
   handled: false,
   checks: 0,
+  checkAttempts: 0,
   stoppedByUser: false,
   directorMessages: 0,
 }
