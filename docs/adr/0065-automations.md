@@ -21,7 +21,7 @@ Director.
    in its chat.
 6. **Director writes only when the user asks.** Its automation tools refuse an automatic check, so the text of another
    chat cannot schedule work. A repeated call in one turn changes the same automation. One written by Director takes
-   Director's agent and the access mode of its turn, and the chat shows it as a card.
+   Director's agent and the safest access mode, and the chat shows it as a card.
 7. **Fixed times are cron.** The Daily form writes a cron expression, and the form opens as Daily when an expression says
    no more than a time and some weekdays.
 8. **Words come from the parsed expression**, not from its text, so the preview says when it really starts. An error names

@@ -6,6 +6,7 @@ import { useState } from 'react'
 
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
+import { accessModeConfig } from '@/renderer/features/workspace/public'
 import { ProjectLabel } from '@/renderer/features/workspace/public-ui'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 import { remoteData } from '@/renderer/platform/lib/remote'
@@ -34,7 +35,7 @@ function AutomationCard({ automation }: { readonly automation: AutomationView })
   const { setEnabled, runNow, starting } = useAutomationActions()
   const now = useTick(30_000)
   const [editing, setEditing] = useState(false)
-  const { id, name, enabled, projectId, timing, lastRun } = automation
+  const { id, name, enabled, projectId, timing, lastRun, accessMode } = automation
   const done = timing._tag === 'once' && timing.at <= now
   return (
     <article aria-label={`Automation ${name}`} className="bg-card flex flex-col gap-2 rounded-lg border px-3.5 py-3">
@@ -55,6 +56,9 @@ function AutomationCard({ automation }: { readonly automation: AutomationView })
           )}
         </p>
         <p className="text-muted-foreground text-xs tabular-nums">{nextRuns(automation, now)}</p>
+        <p className="text-muted-foreground text-xs">
+          {accessModeConfig[accessMode].label}: {accessModeConfig[accessMode].description}
+        </p>
       </div>
       <div className="flex flex-wrap gap-2">
         <Button
