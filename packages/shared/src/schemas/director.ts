@@ -219,6 +219,11 @@ export type DirectorChatFacts = Schema.Schema.Type<typeof directorChatFactsSchem
 /** Starts the id of a Run made by a check, so it is told apart from a Run the user's message started. */
 export const DIRECTOR_CHECK_RUN_PREFIX = 'director-check-run:'
 export const isDirectorCheckRun = (runId: string): boolean => runId.startsWith(DIRECTOR_CHECK_RUN_PREFIX)
+/** Starts the id of a Run that looks for habits in the user's messages. */
+export const DIRECTOR_LEARN_RUN_PREFIX = 'director-learn-run:'
+export const isDirectorLearnRun = (runId: string): boolean => runId.startsWith(DIRECTOR_LEARN_RUN_PREFIX)
+/** Its prompt is Watchtower's, not the user's words. */
+export const isDirectorOwnRun = (runId: string): boolean => isDirectorCheckRun(runId) || isDirectorLearnRun(runId)
 
 export const directorCheckResultSchema = Schema.Union([
   Schema.TaggedStruct('started', { chats: count }),

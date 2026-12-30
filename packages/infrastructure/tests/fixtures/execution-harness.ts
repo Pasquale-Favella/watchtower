@@ -264,6 +264,7 @@ export const harness = Effect.gen(function* () {
     fail,
     stoppedChat,
     check,
+    callerOf,
     userTurn,
   }
 })

@@ -15,6 +15,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'index_director_suggestion_by_status',
+    tbl_name: 'workspace_director_suggestion',
+    sql: 'CREATE INDEX index_director_suggestion_by_status\n        ON workspace_director_suggestion (status)',
+  },
+  {
+    type: 'index',
     name: 'index_dispatch_intent_by_conversation',
     tbl_name: 'workspace_dispatch_intent',
     sql: 'CREATE INDEX index_dispatch_intent_by_conversation\n        ON workspace_dispatch_intent (conversation_id)',
@@ -137,6 +143,18 @@ export const workspaceSchemaSnapshot = [
     type: 'index',
     name: 'sqlite_autoindex_workspace_director_proposal_2',
     tbl_name: 'workspace_director_proposal',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_director_reading_1',
+    tbl_name: 'workspace_director_reading',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_director_suggestion_1',
+    tbl_name: 'workspace_director_suggestion',
     sql: null,
   },
   {
@@ -393,9 +411,21 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'table',
+    name: 'workspace_director_reading',
+    tbl_name: 'workspace_director_reading',
+    sql: 'CREATE TABLE workspace_director_reading (\n        run_id TEXT PRIMARY KEY,\n        finished INTEGER NOT NULL CHECK (finished IN (0, 1)),\n        payload TEXT NOT NULL\n      )',
+  },
+  {
+    type: 'table',
     name: 'workspace_director_settings',
     tbl_name: 'workspace_director_settings',
     sql: 'CREATE TABLE workspace_director_settings (\n        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),\n        payload TEXT NOT NULL\n      )',
+  },
+  {
+    type: 'table',
+    name: 'workspace_director_suggestion',
+    tbl_name: 'workspace_director_suggestion',
+    sql: "CREATE TABLE workspace_director_suggestion (\n        id TEXT PRIMARY KEY,\n        status TEXT NOT NULL CHECK (status IN ('waiting', 'approved', 'rejected')),\n        payload TEXT NOT NULL\n      )",
   },
   {
     type: 'table',
@@ -589,5 +619,9 @@ export const workspaceMigrationJournalSnapshot = [
   {
     migration_id: 25,
     name: 'automations',
+  },
+  {
+    migration_id: 26,
+    name: 'director_learning',
   },
 ]

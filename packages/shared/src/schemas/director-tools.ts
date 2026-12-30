@@ -9,6 +9,7 @@ import {
   directorOutcomeSchema,
   directorProposalStatusSchema,
 } from './director.js'
+import { DIRECTOR_QUOTE_MAX_CHARS, DIRECTOR_SUGGESTIONS_MAX, directorLeftOutSchema } from './director-learning.js'
 import { agentRunStatusSchema } from './execution.js'
 import { intervalMinutesSchema } from './schedule.js'
 
@@ -88,6 +89,40 @@ export const directorToolLessonInputSchema = Schema.Struct({
 export const directorToolForgetInputSchema = Schema.Struct({
   lesson: idText.annotate({ description: 'Lesson id from director_context.' }),
 })
+
+const sequence = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))
+const amount = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(100))
+
+export const directorToolMessagesInputSchema = Schema.Struct({
+  before: Schema.optionalKey(sequence.annotate({ description: '`before` of the last read, for the older messages.' })),
+})
+
+export const directorToolSuggestInputSchema = Schema.Struct({
+  habits: Schema.Array(
+    Schema.Struct({
+      text: bounded(DIRECTOR_LESSON_MAX_CHARS).annotate({ description: 'One rule.' }),
+      project: Schema.optionalKey(
+        idText.annotate({ description: 'Project id, when it is about that project only. Omit for everywhere.' }),
+      ),
+      messages: Schema.Array(sequence)
+        .check(Schema.isMinLength(2), Schema.isMaxLength(50))
+        .annotate({ description: 'Ids of the messages that say it, from at least two chats.' }),
+      quote: Schema.optionalKey(
+        bounded(DIRECTOR_QUOTE_MAX_CHARS).annotate({
+          description: 'The words that say it best, copied exactly from one of those messages.',
+        }),
+      ),
+      similar: Schema.optionalKey(
+        idText.annotate({ description: 'Id of the lesson it changes or adds to, if there is one.' }),
+      ),
+    }),
+  ).check(Schema.isMaxLength(DIRECTOR_SUGGESTIONS_MAX)),
+  alreadySaved: Schema.optionalKey(amount.annotate({ description: 'Habits you left out because a lesson says them.' })),
+  alreadyRejected: Schema.optionalKey(
+    amount.annotate({ description: 'Habits you left out because the user rejected them.' }),
+  ),
+})
+export type DirectorToolSuggestInput = Schema.Schema.Type<typeof directorToolSuggestInputSchema>
 
 const automation = idText.annotate({ description: 'Automation id from director_automations.' })
 
@@ -257,3 +292,23 @@ export const directorToolDeleteAutomationOutputSchema = Schema.Struct({
 
 export const directorToolLessonOutputSchema = Schema.Struct({ lesson: Schema.String, saved: Schema.Literal(true) })
 export const directorToolForgetOutputSchema = Schema.Struct({ lesson: Schema.String, forgotten: Schema.Literal(true) })
+
+export const directorToolMessagesOutputSchema = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      id: Schema.Number,
+      chat: Schema.String,
+      title: Schema.String,
+      project: Schema.String,
+      text: Schema.String,
+    }),
+  ),
+  before: Schema.optionalKey(Schema.Number),
+})
+export type DirectorToolMessages = Schema.Schema.Type<typeof directorToolMessagesOutputSchema>
+
+export const directorToolSuggestOutputSchema = Schema.Struct({
+  /** Suggestions the user now sees. */
+  waiting: Schema.Number,
+  leftOut: directorLeftOutSchema,
+})

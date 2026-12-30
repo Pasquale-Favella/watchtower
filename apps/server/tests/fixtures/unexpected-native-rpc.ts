@@ -184,6 +184,10 @@ const unexpectedDirectorRpcGroupHandlers = DirectorRpcGroup.toLayer({
   'director:dismiss': unexpected,
   'director:saveLesson': unexpected,
   'director:deleteLesson': unexpected,
+  'director:learning': unexpected,
+  'director:learn': unexpected,
+  'director:approveSuggestion': unexpected,
+  'director:rejectSuggestions': unexpected,
 })
 
 const unexpectedAutomationsRpcGroupHandlers = AutomationsRpcGroup.toLayer({
