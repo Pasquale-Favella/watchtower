@@ -124,7 +124,7 @@ function DirectorMessageBubble({
         </span>
       }
       name={<span className="font-medium">Director</span>}
-      role={director.approvedBy === 'user' ? 'approved by you' : 'sent for you'}
+      role={`${director.retry ? 'started again, ' : ''}${director.approvedBy === 'user' ? 'approved by you' : 'sent for you'}`}
       action={
         <button
           type="button"

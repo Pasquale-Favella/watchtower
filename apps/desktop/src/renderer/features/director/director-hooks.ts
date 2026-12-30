@@ -16,10 +16,11 @@ import {
 } from '@/renderer/features/workspace/public.js'
 import type { IsolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import { restartRpcQuery } from '@/renderer/platform/atoms/rpc-query.js'
-import { remoteErrorOf } from '@/renderer/platform/hooks/use-remote-query.js'
+import { remoteErrorOf, useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
 import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store.js'
 import { reportOperation, showErrorToast, showSuccessToast } from '@/renderer/platform/lib/error-toast.js'
 import { remoteData, remoteMap } from '@/renderer/platform/lib/remote.js'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter.js'
 import { navigateToSection } from '@/renderer/platform/navigation.js'
 
 import {
@@ -31,6 +32,7 @@ import {
   type DirectorLessonEdit,
   directorOverviewSlot,
   directorProjectsSlot,
+  directorSpendSlot,
   directorTabAtom,
   dismissCommand,
   newChatCommand,
@@ -64,6 +66,13 @@ export const useDirectorProjects = () => useWorkspaceQuery(directorProjectsSlot,
 /** Undefined for an archived Project. */
 export function useDirectorProjectName(projectId: string | undefined): string | undefined {
   return remoteData(useDirectorProjects())?.find(project => project.id === projectId)?.name
+}
+
+/** Null until the ledger has read the agent's session files. */
+export function useDirectorSpend(sessionId: string | null): string | null {
+  const { formatUsd } = useCurrencyFormatter()
+  const session = remoteData(useRemote(directorSpendSlot, sessionId === null ? null : { sessionId }))
+  return session ? formatUsd(session.totalCostUSD) : null
 }
 
 export function useDirectorSettings() {
@@ -124,7 +133,8 @@ export function useProposalActions(proposalId: DirectorProposalView['id']) {
   const approve = useDirectorCommand(approveCommand, 'approve', "Couldn't send the reply")
   const dismiss = useDirectorCommand(dismissCommand, 'dismiss', "Couldn't skip the proposal")
   return {
-    approve: (message: string, lesson?: DirectorLessonDraft) => approve(proposalId, { proposalId, message, lesson }),
+    approve: (message: string | null, lesson?: DirectorLessonDraft) =>
+      approve(proposalId, { proposalId, message, lesson }),
     dismiss: () => dismiss(proposalId, { proposalId }),
   }
 }

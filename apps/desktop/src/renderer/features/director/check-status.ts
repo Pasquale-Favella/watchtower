@@ -2,7 +2,7 @@ import type { DirectorMode, DirectorOverview } from '@watchtower/shared/schemas/
 
 export type CheckTimes = Pick<DirectorOverview, 'nextCheckAt' | 'lastCheck'>
 
-const clockTime = (at: number): string =>
+export const clockTime = (at: number): string =>
   new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 
 export const nextCheckText = (nextCheckAt: number): string => `Next check at ${clockTime(nextCheckAt)}`

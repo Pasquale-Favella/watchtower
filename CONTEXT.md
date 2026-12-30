@@ -117,6 +117,11 @@ reason and, for a message, a draft. There is at most one per Run a chat stopped 
 on.
 _Avoid_: suggestion, action
 
+**Director mode**:
+Off starts no automatic check. **Learning** leaves every proposal for the user to approve. **Autonomous** sends a message
+or a retry at once, at most 3 in a row to one chat, and leaves the rest for the user (ADR 0064).
+_Avoid_: autopilot, full access
+
 **Director lesson**:
 A rule the user taught Director, for one chat, one Project or everywhere. It is stored on this computer only.
 _Avoid_: memory, preference

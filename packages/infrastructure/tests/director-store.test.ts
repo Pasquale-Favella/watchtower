@@ -238,7 +238,37 @@ describe('Director storage', () => {
           undefined,
           'director',
         ])
-        expect((yield* chats(store))[0]).toMatchObject({ runId: 'run-2', directorMessages: 1 })
+        expect((yield* chats(store))[0]).toMatchObject({ runId: 'run-2', directorMessages: 0 })
+      }),
+    ),
+  )
+
+  it.effect('starts a failed turn again with its own message, and only a failed one', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        yield* openChat(store)
+        yield* runOnce(store, 'run-1', 'failed')
+        const retry = { ...proposal, outcome: 'retry' as const, message: null }
+        yield* store.createDirectorProposal(retry)
+        const approveRetry = store.approveDirectorProposal({ ...approval, approvedBy: 'director', message: null })
+        expect(yield* approveRetry).toMatchObject({ status: 'sent', sentMessage: null, result: null })
+        yield* approveRetry
+        const queued = (yield* store.listQueuedFollowUps(conversationId)).items
+        expect(queued).toMatchObject([{ director: { proposalId: proposal.id, approvedBy: 'director', retry: true } }])
+        expect(chatMessageBody(queued[0]!.prompt)).toBe('Fix the test')
+      }),
+    ),
+  )
+
+  it.effect('refuses to approve a message proposal without a message', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        yield* openChat(store)
+        yield* runOnce(store, 'run-1', 'failed')
+        yield* store.createDirectorProposal(proposal)
+        expect(yield* Effect.flip(store.approveDirectorProposal({ ...approval, message: null }))).toMatchObject({
+          code: 'invalid-transition',
+        })
       }),
     ),
   )

@@ -12,6 +12,7 @@ import { useWorkspaceDamage, useWorkspaceHotkeys } from '@/renderer/features/wor
 import { WorkspaceProjectDialog } from '@/renderer/features/workspace/public-ui'
 import { remoteData } from '@/renderer/platform/lib/remote'
 
+import { ActivityTab } from './ActivityTab.js'
 import { nextCheckText } from './check-status.js'
 import {
   type DirectorTab,
@@ -23,7 +24,9 @@ import {
 } from './director-hooks.js'
 import { DirectorChatTab } from './DirectorChatTab.js'
 import { DirectorMascot } from './DirectorMascot.js'
+import { DirectorModeControl } from './DirectorModeControl.js'
 import { LessonsTab } from './LessonsTab.js'
+import { approvalRecord } from './proposal-view.js'
 import { ProposalCard } from './ProposalCard.js'
 
 const COLUMN = 'mx-auto w-full max-w-[780px] px-6'
@@ -34,20 +37,22 @@ export function DirectorView() {
   const damaged = useWorkspaceDamage()
   const { check, checking } = useCheckNow()
   const openSettings = useOpenDirectorSettings()
-  const nextCheckAt = remoteData(overview)?.nextCheckAt ?? null
+  const data = remoteData(overview)
+  const nextCheckAt = data?.nextCheckAt ?? null
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label="Director">
       <WorkspaceProjectDialog />
       <header className="titlebar-row flex items-center gap-2 border-b">
         <SidebarTrigger aria-label="Toggle workspace navigation" />
         <DirectorMascot mood="idle" className="size-4 shrink-0" />
-        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">Director</h1>
+        <h1 className="truncate text-sm font-medium">Director</h1>
+        {data && <DirectorModeControl mode={data.settings.mode} />}
         {nextCheckAt !== null && (
-          <span className="text-muted-foreground hidden text-xs tabular-nums sm:inline">
+          <span className="text-muted-foreground hidden truncate text-xs tabular-nums md:inline">
             {nextCheckText(nextCheckAt)}
           </span>
         )}
-        <Button variant="outline" size="sm" disabled={checking} onClick={() => void check()}>
+        <Button variant="outline" size="sm" className="ml-auto" disabled={checking} onClick={() => void check()}>
           <Play />
           Check now
         </Button>
@@ -64,9 +69,9 @@ export function DirectorView() {
         <DamagedDatabasePanel damaged={damaged} className="m-4" />
       ) : (
         <RemoteBoundary remote={overview} loadingLabel="Loading Director…">
-          {data =>
-            data.settings.agent && data.settings.projectIds.length > 0 ? (
-              <DirectorTabs overview={data} />
+          {current =>
+            current.settings.agent && current.settings.projectIds.length > 0 ? (
+              <DirectorTabs overview={current} />
             ) : (
               <DirectorSetup onOpenSettings={openSettings} />
             )
@@ -83,8 +88,8 @@ function DirectorSetup({ onOpenSettings }: { readonly onOpenSettings: () => void
       <EmptyHeader>
         <EmptyTitle>Let Director keep your chats moving</EmptyTitle>
         <EmptyDescription>
-          It reads the chats that stopped, drafts the reply you would give, and waits for your approval. Choose an agent
-          and the projects it may read.
+          It reads the chats that stopped, drafts the reply you would give, and starts by asking for your approval.
+          Choose an agent and the projects it may read.
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
@@ -104,6 +109,7 @@ function Count({ value }: { readonly value: number }) {
 function DirectorTabs({ overview }: { readonly overview: DirectorOverview }) {
   const [tab, setTab] = useDirectorTab()
   const { startNew, opening } = useDirectorChat()
+  const record = approvalRecord(overview.recent)
   return (
     <Tabs value={tab} onValueChange={value => setTab(value as DirectorTab)} className="min-h-0 flex-1 gap-0">
       <div className={`${COLUMN} flex items-center border-b py-2`}>
@@ -113,6 +119,7 @@ function DirectorTabs({ overview }: { readonly overview: DirectorOverview }) {
             Review
             <Count value={overview.waiting.length} />
           </TabsTrigger>
+          <TabsTrigger value="activity">Activity</TabsTrigger>
           <TabsTrigger value="lessons">
             Lessons
             <Count value={overview.lessons.length} />
@@ -147,6 +154,12 @@ function DirectorTabs({ overview }: { readonly overview: DirectorOverview }) {
               </EmptyHeader>
             </Empty>
           )}
+          {record && <p className="text-muted-foreground text-center text-xs">{record}</p>}
+        </div>
+      </TabsContent>
+      <TabsContent value="activity" className="min-h-0 flex-1 overflow-y-auto">
+        <div className={`${COLUMN} py-5`}>
+          <ActivityTab overview={overview} />
         </div>
       </TabsContent>
       <TabsContent value="lessons" className="min-h-0 flex-1 overflow-y-auto">

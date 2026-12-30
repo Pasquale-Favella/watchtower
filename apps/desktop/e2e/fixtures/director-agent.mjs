@@ -45,13 +45,13 @@ const direct = (endpoint, text) =>
       const read = await call('director_read', { chat })
       if (!read.messages.some(message => message.text.includes('Shall I update the docs too?')))
         throw new Error('director_read did not return the question')
-      await call('director_propose', {
+      const { status } = await call('director_propose', {
         chat,
         outcome: 'message',
         reason: 'The agent asks for a yes on work you already requested.',
         message: 'Yes, update the docs too.',
       })
-      return 'One chat waits for you in Review.'
+      return status === 'sent' ? 'I answered one chat for you.' : 'One chat waits for you in Review.'
     }
     if (text.includes('Always ask for tests')) {
       await call('director_lesson', { text: 'Always ask for tests.', scope: 'everywhere' })

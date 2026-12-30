@@ -18,6 +18,7 @@ import { remoteData } from '@/renderer/platform/lib/remote'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { useDirectorProjectName, useDirectorProjects, useLessonActions } from './director-hooks.js'
+import { LessonForm } from './LessonForm.js'
 import { LessonScope } from './LessonScope.js'
 
 type Filter = 'all' | 'everywhere' | 'narrow'
@@ -26,7 +27,6 @@ const FILTERS: ReadonlyArray<{ readonly value: Filter; readonly label: string }>
   { value: 'everywhere', label: 'Everywhere' },
   { value: 'narrow', label: 'One project or chat' },
 ]
-const EVERYWHERE = 'everywhere'
 
 export function LessonsTab({ lessons }: { readonly lessons: readonly DirectorLesson[] }) {
   const [search, setSearch] = useState('')
@@ -130,80 +130,5 @@ function LessonRow({ lesson, onEdit }: { readonly lesson: DirectorLesson; readon
         />
       </div>
     </div>
-  )
-}
-
-function LessonForm({ lesson, onClose }: { readonly lesson?: DirectorLesson; readonly onClose: () => void }) {
-  const { save } = useLessonActions()
-  const [text, setText] = useState(lesson?.text ?? '')
-  const [scope, setScope] = useState<DirectorLessonScope>(lesson?.scope ?? { _tag: 'everywhere' })
-  const [saving, setSaving] = useState(false)
-  const trimmed = text.trim()
-  return (
-    <form
-      className="flex flex-wrap items-center gap-2"
-      onSubmit={event => {
-        event.preventDefault()
-        if (!trimmed) return
-        setSaving(true)
-        void save({ ...(lesson ? { id: lesson.id } : {}), text: trimmed, scope }).then(ok => {
-          if (ok) onClose()
-          else setSaving(false)
-        })
-      }}
-    >
-      <Input
-        autoFocus
-        aria-label="Lesson"
-        placeholder="For example: run the tests before you say it is done."
-        className="h-8 min-w-64 flex-1 text-sm"
-        value={text}
-        maxLength={DIRECTOR_LESSON_MAX_CHARS}
-        onChange={event => setText(event.target.value)}
-      />
-      {scope._tag === 'chat' ? <LessonScope scope={scope} /> : <ScopeSelect scope={scope} onChange={setScope} />}
-      <Button type="submit" size="sm" disabled={saving || !trimmed}>
-        Save
-      </Button>
-      <Button type="button" size="sm" variant="ghost" onClick={onClose}>
-        Cancel
-      </Button>
-    </form>
-  )
-}
-
-function ScopeSelect({
-  scope,
-  onChange,
-}: {
-  readonly scope: DirectorLessonScope
-  readonly onChange: (scope: DirectorLessonScope) => void
-}) {
-  const projects = remoteData(useDirectorProjects()) ?? []
-  const selected = scope._tag === 'project' ? scope.projectId : undefined
-  const selectedName = useDirectorProjectName(selected)
-  return (
-    <Select
-      value={selected ?? EVERYWHERE}
-      onValueChange={value =>
-        onChange(
-          value === null || value === EVERYWHERE
-            ? { _tag: 'everywhere' }
-            : { _tag: 'project', projectId: value as ProjectId },
-        )
-      }
-    >
-      <SelectTrigger size="sm" aria-label="Where the lesson applies" className="w-44">
-        <SelectValue>{selected ? (selectedName ?? 'Unknown project') : 'Everywhere'}</SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={EVERYWHERE}>Everywhere</SelectItem>
-        {projects.map(project => (
-          <SelectItem key={project.id} value={project.id}>
-            {project.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   )
 }

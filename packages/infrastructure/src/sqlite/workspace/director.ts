@@ -1,5 +1,6 @@
+import { queuedRunId } from '@watchtower/core/domain/execution/queued-run'
 import type { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
-import { directorMessagePrompt } from '@watchtower/shared/chat-message-text'
+import { directorMessagePrompt, directorRetryPrompt } from '@watchtower/shared/chat-message-text'
 import {
   approveDirectorProposalCommandSchema,
   createDirectorProposalCommandSchema,
@@ -17,7 +18,8 @@ import {
   dismissDirectorProposalCommandSchema,
   saveDirectorSettingsCommandSchema,
 } from '@watchtower/shared/schemas/director'
-import { agentAccessModeSchema } from '@watchtower/shared/schemas/execution'
+import { agentAccessModeSchema, agentRunStatusSchema } from '@watchtower/shared/schemas/execution'
+import { promptAttachmentsSchema } from '@watchtower/shared/schemas/prompt-context'
 import { agentRunIdSchema, projectIdSchema } from '@watchtower/shared/schemas/workspace'
 import { coachChatSchema } from '@watchtower/shared/schemas/workspace-store'
 import * as Effect from 'effect/Effect'
@@ -47,17 +49,24 @@ const decodeDismissal = decodeInput(dismissDirectorProposalCommandSchema, 'Direc
 const decodeProposalQuery = decodeInput(directorProposalQuerySchema, 'Director proposal query is invalid')
 const decodeChatQuery = decodeInput(directorChatQuerySchema, 'Director chat query is invalid')
 
+const MESSAGE_COMMAND = 'director-message:'
+
 const totalRow = Schema.Struct({ total: Schema.Number })
 const proposalRow = Schema.Struct({
   payload: Schema.fromJsonString(directorProposalSchema),
   projectId: projectIdSchema,
   chatTitle: Schema.String,
   stale: Schema.BooleanFromBit,
+  resultStatus: Schema.NullOr(agentRunStatusSchema),
+  resultFinishedAt: Schema.NullOr(Schema.String),
 })
 const chatStateRow = Schema.Struct({
   runId: agentRunIdSchema,
   accessMode: agentAccessModeSchema,
   open: Schema.BooleanFromBit,
+  failed: Schema.BooleanFromBit,
+  prompt: Schema.String,
+  attachments: Schema.fromJsonString(promptAttachmentsSchema),
 })
 const chatFactsRow = Schema.Struct({
   ...directorChatFactsSchema.fields,
@@ -72,6 +81,7 @@ const proposalView = (row: typeof proposalRow.Type): DirectorProposalView => ({
   status: row.payload.status === 'waiting' && row.stale ? 'expired' : row.payload.status,
   projectId: row.projectId,
   chatTitle: row.chatTitle,
+  result: row.resultStatus ? { status: row.resultStatus, finishedAt: row.resultFinishedAt } : null,
 })
 
 export function makeDirector(
@@ -127,14 +137,20 @@ export function makeDirector(
   const proposalColumns = sql`
     d.payload, t.project_id AS "projectId",
     COALESCE(json_extract(t.payload, '$.title'), '') AS "chatTitle",
-    (${latestRunId(sql`d.conversation_id`)} IS NOT d.after_run_id OR NOT ${openChat}) AS stale
+    (${latestRunId(sql`d.conversation_id`)} IS NOT d.after_run_id OR NOT ${openChat}) AS stale,
+    result.status AS "resultStatus", json_extract(result.payload, '$.finishedAt') AS "resultFinishedAt"
+  `
+
+  const proposalSource = sql`
+    FROM workspace_director_proposal d JOIN workspace_task t ON t.id = d.task_id
+    LEFT JOIN workspace_agent_run result ON result.id = ${queuedRunId(MESSAGE_COMMAND)} || d.id
   `
 
   const findProposal = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: proposalRow,
     execute: id => sql`
-      SELECT ${proposalColumns} FROM workspace_director_proposal d JOIN workspace_task t ON t.id = d.task_id
+      SELECT ${proposalColumns} ${proposalSource}
       WHERE d.id = ${id}
     `,
   })
@@ -143,7 +159,7 @@ export function makeDirector(
     Request: Schema.Struct({ limit: Schema.Number }),
     Result: proposalRow,
     execute: ({ limit }) => sql`
-      SELECT ${proposalColumns} FROM workspace_director_proposal d JOIN workspace_task t ON t.id = d.task_id
+      SELECT ${proposalColumns} ${proposalSource}
       ORDER BY d.created_at DESC, d.id LIMIT ${limit}
     `,
   })
@@ -154,7 +170,7 @@ export function makeDirector(
     execute: ({ limit }) => sql`
       SELECT * FROM (
         SELECT ${proposalColumns}, d.created_at, d.id
-        FROM workspace_director_proposal d JOIN workspace_task t ON t.id = d.task_id
+        ${proposalSource}
         WHERE d.status = 'waiting'
       ) WHERE stale = 0
       ORDER BY created_at DESC, id LIMIT ${limit}
@@ -166,7 +182,8 @@ export function makeDirector(
     Result: chatStateRow,
     execute: ({ taskId, conversationId }) => sql`
       SELECT r.id AS "runId", i.access_mode AS "accessMode",
-        (r.status IN ('completed', 'failed') AND ${openChat}) AS open
+        (r.status IN ('completed', 'failed') AND ${openChat}) AS open,
+        r.status = 'failed' AS failed, i.prompt, i.attachments
       FROM workspace_agent_run r
       JOIN workspace_dispatch_intent i ON i.run_id = r.id
       JOIN workspace_task t ON t.id = r.task_id
@@ -213,9 +230,11 @@ export function makeDirector(
         ) AS handled,
         (
           SELECT COUNT(*) FROM workspace_message m
-          WHERE m.conversation_id = facts.conversation_id AND m.origin = 'director' AND m.rowid > COALESCE((
+          WHERE m.conversation_id = facts.conversation_id AND m.origin = 'director'
+            AND json_extract(m.director, '$.approvedBy') = 'director' AND m.rowid > COALESCE((
             SELECT MAX(own.rowid) FROM workspace_message own
-            WHERE own.conversation_id = facts.conversation_id AND own.role = 'user' AND own.origin = 'user'
+            WHERE own.conversation_id = facts.conversation_id AND own.role = 'user'
+              AND (own.origin = 'user' OR json_extract(own.director, '$.approvedBy') = 'user')
           ), 0)
         ) AS "directorMessages"
       FROM facts
@@ -326,6 +345,8 @@ export function makeDirector(
             `
             if (covered.length > 0)
               return yield* safeError('admission-conflict', 'Director already has a proposal for this turn')
+            if (command.outcome === 'retry' && !chat.value.failed)
+              return yield* safeError('invalid-transition', 'Only a failed turn can start again')
             const noted = command.outcome === 'finished' || command.outcome === 'skipped'
             const proposal: DirectorProposal = {
               ...command,
@@ -359,15 +380,20 @@ export function makeDirector(
               return yield* safeError('invalid-transition', 'Director proposal is already settled')
             const chat = yield* storedData(findChatState(proposal))
             if (row.stale || Option.isNone(chat) || !chat.value.open) return proposalView({ ...row, stale: true })
+            const retry = message === null
+            if (retry && (proposal.outcome !== 'retry' || !chat.value.failed))
+              return yield* safeError('invalid-transition', 'Director approval needs a message')
             yield* enqueueFollowUp({
-              commandId: `director-message:${proposal.id}`,
+              commandId: `${MESSAGE_COMMAND}${proposal.id}`,
               issuedAt: approvedAt,
               taskId: proposal.taskId,
               conversationId: proposal.conversationId,
-              prompt: directorMessagePrompt(approvedBy, message),
+              ...(retry
+                ? { prompt: directorRetryPrompt(chat.value.prompt), attachments: chat.value.attachments }
+                : { prompt: directorMessagePrompt(approvedBy, message) }),
               accessMode: chat.value.accessMode,
               origin: 'director',
-              director: { proposalId: proposal.id, approvedBy },
+              director: { proposalId: proposal.id, approvedBy, ...(retry ? { retry } : {}) },
             })
             yield* enqueueFollowUpPump('director-message')
             const sent: DirectorProposal = {

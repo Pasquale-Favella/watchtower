@@ -13,6 +13,7 @@ import { registerScopedWorkspaceQueries } from '@/renderer/features/workspace/pu
 import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
+import { type SessionRequest, sessionRequestKey } from '@/renderer/platform/lib/query-keys.js'
 
 const PROJECTS_PAGE = 50
 
@@ -52,16 +53,23 @@ export const directorProjectsSlot = createRpcQuerySlot({
 
 registerScopedWorkspaceQueries([directorOverviewSlot, directorProjectsSlot])
 
-export type DirectorTab = 'chat' | 'review' | 'lessons'
+export type DirectorTab = 'chat' | 'review' | 'activity' | 'lessons'
 export const directorTabAtom = Atom.keepAlive(Atom.make<DirectorTab>('chat'))
 
 /** Shown instead of the stored settings until they catch up. */
 export const pendingSettingsAtom = Atom.keepAlive(Atom.make<DirectorSettings | null>(null))
 export const savingSettingsAtom = Atom.keepAlive(Atom.make(false))
 
+export const directorSpendSlot = createRpcQuerySlot({
+  key: sessionRequestKey,
+  query: (request: SessionRequest, serializationKey) =>
+    ApplicationClient.query('store:session', request, { serializationKey, reactivityKeys: ['ledger', 'pricing'] }),
+})
+
 export interface DirectorApproval {
   readonly proposalId: DirectorProposal['id']
-  readonly message: string
+  /** Null starts the failed turn again. */
+  readonly message: string | null
   readonly lesson?: DirectorLessonDraft | undefined
 }
 export interface DirectorLessonEdit extends DirectorLessonDraft {

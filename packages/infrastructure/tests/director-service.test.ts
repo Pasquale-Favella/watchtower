@@ -306,7 +306,7 @@ describe('DirectorService', () => {
         expect(yield* h.director.checkNow).toEqual({ _tag: 'nothingStopped' })
         yield* h.stoppedChat('2', 'Released?')
         const next = yield* h.check
-        expect(next.prompt).toContain('Lesson: Ask for the changelog first.')
+        expect(next.prompt).toMatch(/Lesson `lesson-[^`]+`: Ask for the changelog first\./)
         expect(next.prompt).not.toContain('Only for another chat.')
         expect(next.prompt).not.toContain('Always say please.')
         yield* h.complete(next.runId, 'Nothing to propose.')
@@ -418,6 +418,70 @@ describe('DirectorService', () => {
         })
         yield* h.director.saveSettings({ ...learning, mode: 'off' })
         expect((yield* readDirectorOverview(h.store)).nextCheckAt).toBeNull()
+      }),
+    ),
+  )
+
+  it.effect('answers by itself in Autonomous, and leaves the fourth message in a row to the user', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        yield* h.stoppedChat('1', 'Go on?')
+        yield* h.director.saveSettings({ ...learning, mode: 'autonomous' })
+        const lesson = yield* h.director.saveLesson({ text: 'Say yes to tests.', scope: { _tag: 'everywhere' } })
+        const answer = Effect.gen(function* () {
+          const run = yield* h.check
+          const proposed = yield* h.director.toolPropose(run.caller, {
+            chat: 't-1',
+            outcome: 'message',
+            reason: 'It waits.',
+            message: 'Go on.',
+            lesson: lesson.id,
+          })
+          yield* h.complete(run.runId, 'Done.')
+          return proposed
+        })
+        const deliver = Effect.gen(function* () {
+          yield* h.execution.wakeQueuedFollowUps()
+          const delivered = yield* h.nextSubmitted
+          expect(delivered.prompt).toContain('on behalf of the user')
+          yield* h.complete(delivered.runId, 'Go on?')
+        })
+        for (const _ of [1, 2, 3]) {
+          expect(yield* answer).toMatchObject({ status: 'sent' })
+          yield* deliver
+        }
+        expect(yield* answer).toMatchObject({ status: 'waiting' })
+
+        const { waiting, recent } = yield* readDirectorOverview(h.store)
+        expect(recent.filter(item => item.approvedBy === 'director')).toHaveLength(3)
+        expect(recent[1]).toMatchObject({ lesson: 'Say yes to tests.', result: { status: 'completed' } })
+        yield* h.director.approve(waiting[0]!.id, 'Yes, go on.')
+        yield* h.execution.wakeQueuedFollowUps()
+        yield* h.complete((yield* h.nextSubmitted).runId, 'Go on?')
+        // The approval was the user taking part, so the count starts again.
+        expect(yield* answer).toMatchObject({ status: 'sent' })
+        yield* deliver
+      }),
+    ),
+  )
+
+  it.effect('sends nothing by itself when the user turned it off during the check', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        yield* h.stoppedChat('1', 'Go on?')
+        yield* h.director.saveSettings({ ...learning, mode: 'autonomous' })
+        const run = yield* h.check
+        yield* h.director.saveSettings({ ...learning, mode: 'off' })
+        const proposed = yield* h.director.toolPropose(run.caller, {
+          chat: 't-1',
+          outcome: 'message',
+          reason: 'It waits.',
+          message: 'Go on.',
+        })
+        expect(proposed.status).toBe('waiting')
+        yield* h.complete(run.runId, 'One proposal.')
       }),
     ),
   )

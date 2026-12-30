@@ -13,5 +13,7 @@ export type DirectorApproval = Schema.Schema.Type<typeof directorApprovalSchema>
 export const directorMessageSchema = Schema.Struct({
   proposalId: directorProposalIdSchema,
   approvedBy: directorApprovalSchema,
+  /** The failed turn's own message, started again. */
+  retry: Schema.optional(Schema.Boolean),
 })
 export type DirectorMessage = Schema.Schema.Type<typeof directorMessageSchema>

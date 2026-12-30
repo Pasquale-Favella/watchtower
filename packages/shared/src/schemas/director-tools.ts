@@ -45,16 +45,16 @@ export const directorToolReadInputSchema = Schema.Struct({
   ),
 })
 
-/** `retry` is not offered: a proposal cannot start a failed Run again yet. */
-const proposedOutcome = Schema.Literals(['message', 'needsUser', 'finished', 'skipped'])
-
 export const directorToolProposeInputSchema = Schema.Struct({
   chat,
-  outcome: proposedOutcome.annotate({
+  outcome: directorOutcomeSchema.annotate({
     description:
-      '`message`: a reply you would send. `needsUser`: only the user can answer. `finished`: the work is done. `skipped`: nothing useful to do.',
+      '`message`: a reply you would send. `retry`: start the failed turn again with the same message. `needsUser`: only the user can answer. `finished`: the work is done. `skipped`: nothing useful to do.',
   }),
   reason: reason.annotate({ description: 'Why, in one or two sentences the user reads.' }),
+  lesson: Schema.optionalKey(
+    idText.annotate({ description: 'Id of the lesson that decided the outcome, if one did.' }),
+  ),
   message: Schema.optionalKey(
     message.annotate({ description: 'The reply, written as the user would. Required for `message`, else omit.' }),
   ),
@@ -96,6 +96,8 @@ export type DirectorToolChat = Schema.Schema.Type<typeof toolChatSchema>
 export const directorToolChatsOutputSchema = Schema.Struct({ items: Schema.Array(toolChatSchema) })
 export type DirectorToolChats = Schema.Schema.Type<typeof directorToolChatsOutputSchema>
 
+const toolLessonSchema = Schema.Struct({ id: Schema.String, text: Schema.String })
+
 export const directorToolReadOutputSchema = Schema.Struct({
   chat: Schema.String,
   title: Schema.String,
@@ -111,7 +113,9 @@ export const directorToolReadOutputSchema = Schema.Struct({
     }),
   ),
   before: Schema.optionalKey(Schema.Number),
-  lessons: Schema.Array(Schema.String),
+  /** Why the last Run failed. */
+  failure: Schema.optionalKey(Schema.String),
+  lessons: Schema.Array(toolLessonSchema),
 })
 export type DirectorToolTranscript = Schema.Schema.Type<typeof directorToolReadOutputSchema>
 
@@ -131,7 +135,7 @@ export const directorToolContextOutputSchema = Schema.Struct({
   instructions: Schema.String,
   projects: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
   waiting: Schema.Array(directorToolProposalOutputSchema),
-  lessons: Schema.Array(Schema.Struct({ scope: Schema.String, text: Schema.String })),
+  lessons: Schema.Array(Schema.Struct({ ...toolLessonSchema.fields, scope: Schema.String })),
 })
 export type DirectorToolContext = Schema.Schema.Type<typeof directorToolContextOutputSchema>
 

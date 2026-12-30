@@ -102,7 +102,7 @@ const TOOLS: ReadonlyArray<Tool> = [
   tool({
     name: 'director_propose',
     description:
-      'Record one outcome for the last turn of a chat. A `message` waits in Review until the user approves it; nothing is sent now.',
+      'Record one outcome for the last turn of a chat. In Learning a `message` or `retry` waits in Review until the user approves it. In Autonomous it goes to the chat at once. `status` in the result says which.',
     input: directorToolProposeInputSchema,
     output: directorToolProposalOutputSchema,
     run: ({ caller, director }, input) => director.toolPropose(caller, input),

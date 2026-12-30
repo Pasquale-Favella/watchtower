@@ -18,7 +18,7 @@ import {
   type DirectorSettings,
   isDirectorCheckRun,
 } from '@watchtower/shared/schemas/director'
-import type { DirectorProposalId } from '@watchtower/shared/schemas/director-message'
+import type { DirectorApproval, DirectorProposalId } from '@watchtower/shared/schemas/director-message'
 import type {
   DirectorToolChats,
   DirectorToolContext,
@@ -42,6 +42,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Semaphore from 'effect/Semaphore'
 
+import { sendsByItself } from '../../domain/director/autonomy.js'
 import { DIRECTOR_CHECK_MAX_CHATS, directorCheckPrompt, lessonsForChat } from '../../domain/director/check-prompt.js'
 import { directorCheckSchedule } from '../../domain/director/check-schedule.js'
 import { DIRECTOR_MAX_IDLE_MS, directorSkip, stoppedChats } from '../../domain/director/stopped-chats.js'
@@ -64,7 +65,7 @@ export interface DirectorServiceOptions {
 
 const RUN_SCAN = 200
 const READ_PAGE = 200
-const RECENT_PROPOSALS = 50
+const RECENT_PROPOSALS = 100
 const DIRECTOR_CHAT_TITLE = 'Director'
 const ORDER_REASON = 'You asked for this in the chat with Director.'
 const NEXT_WAITING = 'The user decides in Review. Do not send it yourself.'
@@ -87,7 +88,10 @@ const storeFailure = (error: WorkspaceStoreError): DirectorError => {
     case 'stale-request':
       return movedOn()
     case 'invalid-transition':
-      return new DirectorError({ code: 'invalid-request', message: 'That proposal is already closed.' })
+      return new DirectorError({
+        code: 'invalid-request',
+        message: 'That proposal is already closed, or the turn did not fail.',
+      })
     default:
       return unavailable()
   }
@@ -118,6 +122,12 @@ export const readDirectorOverview = Effect.fn('DirectorService.readDirectorOverv
     store.listDirectorLessons(),
     store.listSchedules(),
   ]).pipe(Effect.mapError(storeFailure))
+  const sessions = chat
+    ? yield* store.listNativeAgentSessions(chat.taskId, { limit: 50 }).pipe(Effect.mapError(storeFailure))
+    : null
+  const session = sessions?.items
+    .filter(item => item.conversationId === chat?.conversationId)
+    .sort((left, right) => right.generation - left.generation)[0]
   const schedule = schedules.find(item => item.id === DIRECTOR_CHECK_SCHEDULE_ID)
   return {
     settings,
@@ -125,6 +135,7 @@ export const readDirectorOverview = Effect.fn('DirectorService.readDirectorOverv
     waiting,
     recent,
     lessons,
+    chatSessionId: session?.nativeSessionId ?? null,
     nextCheckAt: schedule?.nextDueAt ?? null,
     lastCheck: schedule?.lastRun ?? null,
   }
@@ -143,7 +154,7 @@ export class DirectorService extends Context.Service<
     readonly scheduledCheck: (startId: ScheduleRunId) => Effect.Effect<ScheduleActionResult, DirectorError>
     readonly approve: (
       proposalId: DirectorProposalId,
-      message: string,
+      message: string | null,
       lesson?: DirectorLessonDraft,
     ) => Effect.Effect<DirectorProposalView, DirectorError>
     readonly dismiss: (
@@ -169,6 +180,7 @@ export class DirectorService extends Context.Service<
         readonly outcome: DirectorOutcome
         readonly reason: string
         readonly message?: string | undefined
+        readonly lesson?: string | undefined
       },
     ) => Effect.Effect<DirectorToolProposal, DirectorError>
     /** Only a Run the user's own message started may send. */
@@ -319,7 +331,7 @@ export class DirectorService extends Context.Service<
               prompt: directorCheckPrompt(
                 stopped.map(facts => ({ facts, projectName: names.get(facts.projectId) ?? '' })),
                 yield* lessonsNow,
-                settings.instructions,
+                settings,
               ),
               attachments: [],
               modelId: agent.modelId,
@@ -406,9 +418,13 @@ export class DirectorService extends Context.Service<
           })
         })
 
-        const send = Effect.fn('DirectorService.send')(function* (proposalId: DirectorProposalId, message: string) {
+        const send = Effect.fn('DirectorService.send')(function* (
+          proposalId: DirectorProposalId,
+          message: string | null,
+          approvedBy: DirectorApproval = 'user',
+        ) {
           const proposal = yield* store
-            .approveDirectorProposal({ proposalId, approvedBy: 'user', message, approvedAt: yield* now })
+            .approveDirectorProposal({ proposalId, approvedBy, message, approvedAt: yield* now })
             .pipe(Effect.mapError(storeFailure))
           if (proposal.status !== 'sent') return yield* movedOn()
           return proposal
@@ -417,7 +433,7 @@ export class DirectorService extends Context.Service<
         /** The lesson goes first: a full list must not lose the correction behind a message that already left. */
         const approve = Effect.fn('DirectorService.approve')(function* (
           proposalId: DirectorProposalId,
-          message: string,
+          message: string | null,
           lesson?: DirectorLessonDraft,
         ) {
           const saved = lesson ? yield* saveLesson(lesson, undefined, { proposalId }) : undefined
@@ -473,7 +489,8 @@ export class DirectorService extends Context.Service<
             waiting: waiting.map(toolProposal),
             lessons: lessons
               .filter(lesson => !lesson.paused)
-              .map(({ scope, text }) => ({
+              .map(({ id, scope, text }) => ({
+                id,
                 scope:
                   scope._tag === 'everywhere'
                     ? 'everywhere'
@@ -531,6 +548,7 @@ export class DirectorService extends Context.Service<
           const messages = transcriptMessages(page.items)
           const kept = messages.slice(-query.limit)
           const oldest = kept[0]
+          const failure = snapshot.runs.find(run => run.id === facts.runId)?.failure
           return {
             chat: facts.taskId,
             title: facts.title,
@@ -544,14 +562,20 @@ export class DirectorService extends Context.Service<
               ...(truncated ? { truncated } : {}),
             })),
             ...(oldest && (kept.length < messages.length || page.hasMore) ? { before: oldest.sequence } : {}),
-            lessons: lessonsForChat(lessons, facts).map(lesson => lesson.text),
+            ...(facts.runStatus === 'failed' && failure ? { failure } : {}),
+            lessons: lessonsForChat(lessons, facts).map(({ id, text }) => ({ id, text })),
           }
         })
 
         const createProposal = Effect.fn('DirectorService.createProposal')(function* (
           caller: DelegationCallerScope,
           facts: DirectorChatFacts,
-          input: { readonly outcome: DirectorOutcome; readonly reason: string; readonly message: string | null },
+          input: {
+            readonly outcome: DirectorOutcome
+            readonly reason: string
+            readonly message: string | null
+            readonly lesson?: string | undefined
+          },
         ) {
           const page = yield* store
             .readConversationPage(facts.conversationId, 0, READ_PAGE, undefined, { direction: 'backward' })
@@ -592,17 +616,22 @@ export class DirectorService extends Context.Service<
             readonly outcome: DirectorOutcome
             readonly reason: string
             readonly message?: string | undefined
+            readonly lesson?: string | undefined
           },
         ) {
           yield* liveCaller(caller)
           const facts = yield* findChat(input.chat)
-          return toolProposal(
-            yield* createProposal(caller, facts, {
-              outcome: input.outcome,
-              reason: input.reason,
-              message: input.message ?? null,
-            }),
-          )
+          const settings = yield* settingsNow
+          const lesson = (yield* lessonsNow).find(item => item.id === input.lesson)?.text
+          const proposal = yield* createProposal(caller, facts, {
+            outcome: input.outcome,
+            reason: input.reason,
+            message: input.message ?? null,
+            lesson,
+          })
+          const at = yield* Clock.currentTimeMillis
+          if (!sendsByItself(settings, facts, proposal, at)) return toolProposal(proposal)
+          return toolProposal(yield* send(proposal.id, proposal.message, 'director'))
         })
 
         const toolSend = Effect.fn('DirectorService.toolSend')(function* (

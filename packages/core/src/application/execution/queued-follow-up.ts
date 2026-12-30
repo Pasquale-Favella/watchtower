@@ -1,6 +1,7 @@
 import { DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
-import type { AgentRunId } from '@watchtower/shared/schemas/workspace'
 import type { BeginRunCommand, QueuedFollowUpHead } from '@watchtower/shared/schemas/workspace-store'
+
+import { queuedRunId } from '../../domain/execution/queued-run.js'
 
 export const isActiveQueueRun = (status: string): boolean =>
   status === 'queued' ||
@@ -58,7 +59,7 @@ export const commandForQueuedHead = (head: QueuedFollowUpHead): BeginRunCommand 
   return {
     commandId: `promote:${head.commandId}`,
     issuedAt: head.issuedAt,
-    runId: `queued-run:${head.commandId}` as AgentRunId,
+    runId: queuedRunId(head.commandId),
     taskId: head.taskId,
     conversationId: head.conversationId,
     checkoutId,

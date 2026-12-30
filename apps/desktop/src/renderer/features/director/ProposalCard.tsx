@@ -5,7 +5,7 @@ import {
   type DirectorLessonScope,
   type DirectorProposalView,
 } from '@watchtower/shared/schemas/director'
-import { ArrowUp, ArrowUpRight, Check, Pencil, SkipForward } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Check, Pencil, RotateCw, SkipForward } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
@@ -17,6 +17,7 @@ import { useTick } from '@/renderer/platform/hooks/use-tick'
 
 import { useOpenProposalChat, useProposalActions } from './director-hooks.js'
 import { ProjectLabel } from './LessonScope.js'
+import { proposalLabel } from './proposal-view.js'
 
 type Remember = 'no' | DirectorLessonScope['_tag']
 const REMEMBER_OPTIONS: ReadonlyArray<{ readonly value: Remember; readonly label: string }> = [
@@ -39,21 +40,6 @@ function lessonScope(remember: Remember, proposal: DirectorProposalView): Direct
   }
 }
 
-function closedLabel(proposal: DirectorProposalView): string {
-  switch (proposal.status) {
-    case 'sent':
-      return proposal.sentMessage === proposal.message ? 'Sent' : 'Sent with your changes'
-    case 'dismissed':
-      return 'Skipped'
-    case 'expired':
-      return 'The chat moved on'
-    case 'noted':
-      return proposal.outcome === 'finished' ? 'Finished' : 'Nothing to do'
-    case 'waiting':
-      return 'Waiting for you'
-  }
-}
-
 function Label({ children }: { readonly children: ReactNode }) {
   return <p className="text-muted-foreground mb-1.5 text-xs font-medium">{children}</p>
 }
@@ -73,7 +59,9 @@ export function ProposalCard({ proposal }: { readonly proposal: DirectorProposal
       <header className="flex min-w-0 items-center gap-2.5">
         <h3 className="min-w-0 truncate font-semibold">{proposal.chatTitle}</h3>
         <ProjectLabel projectId={proposal.projectId} />
-        <span className="text-muted-foreground ml-auto shrink-0 text-xs">{waiting ? age : closedLabel(proposal)}</span>
+        <span className="text-muted-foreground ml-auto shrink-0 text-xs">
+          {waiting ? age : proposalLabel(proposal).text}
+        </span>
         <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => openChat(proposal)}>
           Open chat
           <ArrowUpRight />
@@ -92,6 +80,7 @@ export function ProposalCard({ proposal }: { readonly proposal: DirectorProposal
           </p>
         </div>
       )}
+      {waiting && proposal.outcome === 'retry' && <Label>Director wants to start the failed turn again</Label>}
       <p className="text-muted-foreground text-xs">{proposal.reason}</p>
       {waiting && <ProposalAnswer proposal={proposal} />}
     </article>
@@ -110,6 +99,7 @@ function ProposalAnswer({ proposal }: { readonly proposal: DirectorProposalView 
     })
   }
   const { message } = proposal
+  const retry = proposal.outcome === 'retry'
   if (editing)
     return (
       <ProposalReply
@@ -121,7 +111,7 @@ function ProposalAnswer({ proposal }: { readonly proposal: DirectorProposalView 
     )
   return (
     <div className="flex items-center gap-2">
-      {message === null ? (
+      {message === null && !retry ? (
         <Button size="sm" disabled={settling} onClick={() => setEditing(true)}>
           <Pencil />
           Reply
@@ -129,12 +119,12 @@ function ProposalAnswer({ proposal }: { readonly proposal: DirectorProposalView 
       ) : (
         <>
           <Button size="sm" disabled={settling} onClick={() => settle(approve(message))}>
-            <Check />
-            Approve and send
+            {retry ? <RotateCw /> : <Check />}
+            {retry ? 'Start again' : 'Approve and send'}
           </Button>
           <Button size="sm" variant="outline" disabled={settling} onClick={() => setEditing(true)}>
             <Pencil />
-            Correct
+            {retry ? 'Reply instead' : 'Correct'}
           </Button>
         </>
       )}
