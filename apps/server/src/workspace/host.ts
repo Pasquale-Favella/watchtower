@@ -58,6 +58,7 @@ import { acquireDirectorMcp } from '../director/director-mcp.js'
 import { acquireOrchestratorMcp, type OrchestrationRunner } from '../orchestrator/orchestrator-mcp.js'
 import { ShutdownGate } from '../shutdown-gate.js'
 import { COACH_PROJECT_ID, sweepCoachChats } from './coach-project.js'
+import { computerTimeZone } from './computer-time-zone.js'
 import {
   ConnectionInspectionError,
   discoverWorkspacePromptCatalog,
@@ -114,6 +115,7 @@ export interface WorkspaceHostOptions extends WorkspaceWorkerSupervisorOptions {
   readonly createWorktree?: DelegationServiceOptions['createWorktree']
   /** Absent means no orchestrator endpoint is attached. */
   readonly runOrchestration?: OrchestrationRunner
+  readonly schedulesAfterOpenMs?: number
   readonly closeDeadlineMs?: number
   readonly connectionInspectionDeadlineMs?: number
   readonly connectionCleanupDeadlineMs?: number
@@ -219,7 +221,7 @@ function unavailableStore(message = 'Workspace storage is unavailable.'): Worksp
 }
 
 /** An overdue schedule must not compete with the launch, nor act before the user sees what the last session left. */
-const SCHEDULES_AFTER_OPEN = '1 minute'
+const SCHEDULES_AFTER_OPEN_MS = 60_000
 
 const closedExecution = () =>
   new ExecutionServiceError({ reason: 'service-stopped', message: UNAVAILABLE, nativeCleanup: 'unconfirmed' })
@@ -277,12 +279,13 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       let stopped = false
       /** Store writes made through the host signal it after they commit. */
       let outboxDispatcher: OutboxDispatcher | undefined
+      let schedulesOpen = false
       const signalOutbox = Effect.suspend(() => outboxDispatcher?.wake ?? Effect.void)
       const adaptStore = (store: WorkspaceStore['Service']) =>
         withWriteSignal(
           withWriteSignal(withEventWatermark(store, advanceEventWatermark(store)), OUTBOX_WRITES, signalOutbox),
           SCHEDULE_WRITES,
-          Effect.suspend(() => scheduler.wake),
+          Effect.suspend(() => (schedulesOpen ? scheduler.wake : Effect.void)),
         )
 
       const retireExecution = Effect.fn('WorkspaceHost.retireExecution')(function* () {
@@ -866,7 +869,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       const scheduler: Scheduler = yield* makeScheduler({
         store,
         ids: yield* Effect.provide(IdGenerator, IdGeneratorLive),
-        timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+        timeZone: computerTimeZone,
         deliver: Effect.suspend(() => openExecution),
       })
       const ensureOpen: WorkspaceHost['Service']['ensureOpen'] = Effect.gen(function* () {
@@ -878,7 +881,17 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         openExecution = executionGate
           .withPermit(getExecution())
           .pipe(Effect.asVoid, Effect.provide(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>()))
-        yield* Effect.forkIn(Effect.delay(scheduler.wake, SCHEDULES_AFTER_OPEN), appScope)
+        yield* Effect.forkIn(
+          Effect.sleep(options.schedulesAfterOpenMs ?? SCHEDULES_AFTER_OPEN_MS).pipe(
+            Effect.andThen(
+              Effect.suspend(() => {
+                schedulesOpen = true
+                return scheduler.wake
+              }),
+            ),
+          ),
+          appScope,
+        )
         yield* Effect.forkIn(
           Effect.gen(function* () {
             let afterPosition = 0

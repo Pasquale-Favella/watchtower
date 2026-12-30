@@ -48,6 +48,7 @@ import { directorCheckSchedule } from '../../domain/director/check-schedule.js'
 import {
   automaticallyChecked,
   DIRECTOR_MAX_IDLE_MS,
+  type DirectorSkip,
   directorSkip,
   stoppedChats,
 } from '../../domain/director/stopped-chats.js'
@@ -85,6 +86,14 @@ const chatNotFound = () =>
   })
 const movedOn = () =>
   new DirectorError({ code: 'chat-moved-on', message: 'That chat moved on, so nothing was sent. Read it again.' })
+
+const NOT_STOPPED: Partial<Record<DirectorSkip, string>> = {
+  'not-stopped': 'That chat is still working, or its last turn ended in a way only the user can clear.',
+  'stopped-by-user': 'The user stopped that chat, so only they can start it again, by writing in it.',
+  'pending-request': 'That chat asks for an approval or an answer that only the user can give.',
+  'queued-message': 'A message already waits in that chat.',
+  'active-delegation': 'That chat waits for a task it delegated.',
+}
 
 const storeFailure = (error: WorkspaceStoreError): DirectorError => {
   switch (error.code) {
@@ -577,6 +586,15 @@ export class DirectorService extends Context.Service<
           }
         })
 
+        const findStoppedChat = Effect.fn('DirectorService.findStoppedChat')(function* (chat: string) {
+          const facts = yield* findChat(chat)
+          const skip = directorSkip(facts, yield* Clock.currentTimeMillis)
+          const reason = skip && NOT_STOPPED[skip]
+          if (reason)
+            return yield* new DirectorError({ code: 'chat-not-stopped', message: `Nothing was sent. ${reason}` })
+          return facts
+        })
+
         const createProposal = Effect.fn('DirectorService.createProposal')(function* (
           caller: DelegationCallerScope,
           facts: DirectorChatFacts,
@@ -624,7 +642,7 @@ export class DirectorService extends Context.Service<
           },
         ) {
           yield* liveCaller(caller)
-          const facts = yield* findChat(input.chat)
+          const facts = yield* findStoppedChat(input.chat)
           return toolProposal(
             yield* createProposal(caller, facts, {
               outcome: input.outcome,
@@ -639,7 +657,7 @@ export class DirectorService extends Context.Service<
           input: { readonly chat: string; readonly message: string; readonly reason?: string | undefined },
         ) {
           yield* orderedByUser(caller)
-          const facts = yield* findChat(input.chat)
+          const facts = yield* findStoppedChat(input.chat)
           const [covering] = yield* store
             .listDirectorProposals({
               waitingOnly: false,

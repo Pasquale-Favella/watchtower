@@ -250,7 +250,9 @@ function WorkspaceComposerContent({
   const { access, busy, initialChoice, choosingInitialCheckout, steerAvailable, stopPrimary } = controls
   const promptHistory = [...(remoteData(conversationHistory)?.items ?? [])]
     .reverse()
-    .flatMap(item => (item.userMessage ? [item.userMessage.content] : []))
+    .flatMap(({ userMessage }) =>
+      userMessage && (userMessage.origin ?? 'user') === 'user' ? [userMessage.content] : [],
+    )
   const changeAccessMode = (mode: AgentAccessMode) => setPreferences({ accessMode: mode })
 
   const clearDraft = () => {
@@ -486,7 +488,8 @@ function WorkspaceComposerContent({
       .catch((cause: unknown) => setBranchError(errorMessage(cause, 'Could not switch branches.')))
   }
   const scopedAgent =
-    agentScope && scopedAgentChanges(agentScope, connectionsData?.items ?? [], controls.declaredConfigOptions)
+    agentScope &&
+    scopedAgentChanges(agentScope, connectionsData?.items ?? [], controls.declaredConfigOptions, connectionId)
   const changeConnection = (id: string) => {
     const locked = controls.lockedConnectionId
     if (!controls.canSwitchConnection || (locked && id !== locked)) return

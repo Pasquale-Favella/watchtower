@@ -139,6 +139,26 @@ describe('schedules', () => {
     }),
   )
 
+  it.effect('drops a chosen hour that waited while the app was quit', () =>
+    Effect.gen(function* () {
+      const h = yield* harness
+      yield* h.store.saveDirectorSettings({
+        settings: learning,
+        schedule: {
+          ...directorCheckSchedule(learning, START),
+          timing: { _tag: 'cron', expression: '30 11 * * *' },
+          nextDueAt: START + 30 * MINUTE,
+        },
+      })
+      yield* h.scheduler.wake
+      yield* h.pass(30)
+      const [effect] = yield* h.owed
+      yield* TestClock.setTime(START + 9 * 60 * MINUTE)
+      yield* h.run(effect, Effect.die('A chosen hour must not start hours later.'))
+      expect((yield* h.schedule)?.lastRun).toMatchObject({ status: 'skipped', reason: 'missed' })
+    }),
+  )
+
   it.effect('skips a start while the last one still waits, and recovers from one the outbox gave up', () =>
     Effect.gen(function* () {
       const h = yield* harness

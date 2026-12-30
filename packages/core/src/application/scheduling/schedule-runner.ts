@@ -4,9 +4,11 @@ import type {
   ScheduleRunReason,
   SettleScheduleRunCommand,
 } from '@watchtower/shared/schemas/schedule'
+import * as Clock from 'effect/Clock'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 
+import { staleStart } from '../../domain/scheduling/due-schedule.js'
 import type { WorkspaceStore } from '../../ports/workspace-store.js'
 
 export type ScheduleActionResult = Pick<SettleScheduleRunCommand, 'status' | 'reason' | 'agentRunId'>
@@ -33,15 +35,17 @@ export const makeScheduleRunner = (
   Effect.fn('ScheduleRunner.run')(function* (runId: ScheduleRunId) {
     const run = yield* store.getQueuedScheduleRun(runId)
     if (!run) return
-    const result = run.current
-      ? yield* handlers[run.action._tag](run.action, runId).pipe(
-          Effect.catch(error =>
-            Effect.logWarning('schedule.action.failed', error).pipe(
-              Effect.annotateLogs({ event: 'schedule.action.failed', action: run.action._tag }),
-              Effect.as({ status: 'failed' as const, reason: 'unavailable' as const, agentRunId: null }),
+    const late = staleStart(run.timing, Date.parse(run.claimedAt), yield* Clock.currentTimeMillis)
+    const result =
+      run.current && !late
+        ? yield* handlers[run.action._tag](run.action, runId).pipe(
+            Effect.catch(error =>
+              Effect.logWarning('schedule.action.failed', error).pipe(
+                Effect.annotateLogs({ event: 'schedule.action.failed', action: run.action._tag }),
+                Effect.as({ status: 'failed' as const, reason: 'unavailable' as const, agentRunId: null }),
+              ),
             ),
-          ),
-        )
-      : skippedAction('changed')
+          )
+        : skippedAction(run.current ? 'missed' : 'changed')
     yield* store.settleScheduleRun({ runId, ...result, settledAt: DateTime.formatIso(yield* DateTime.now) })
   })

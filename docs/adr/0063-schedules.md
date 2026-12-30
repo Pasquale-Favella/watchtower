@@ -18,7 +18,8 @@ the app has serve one feature each and live in memory, so none survives a restar
 3. **Pure rules in core decide.** `nextDueAt` and `planDue` take the clock and the time zone as arguments. An interval
    counts from its due time, so a late start does not drift.
 4. **Missed times.** However many intervals passed while the app was closed or the computer asleep, one start covers
-   them. A cron or single time reached more than 10 minutes late is recorded as skipped: the user chose the hour.
+   them. A cron or single time reached more than 10 minutes late is recorded as skipped: the user chose the hour. So is
+   one claimed in time whose start waited longer than that, because the app was quit in between.
 5. **The claim is one transaction.** It checks the revision and the due time, records the run, arms the next due time
    and owes `schedule.run` through the outbox. Two passes cannot start the same due time, and a crash loses none.
 6. **An edit wins.** Changing the timing, the action or the enabled state raises the revision, and a start still waiting
@@ -28,7 +29,8 @@ the app has serve one feature each and live in memory, so none survives a restar
 8. **The scheduler does no work itself.** It sleeps until the nearest due time, reading the clock at least once a minute
    because a sleeping computer makes a long timer late. It reads the store only on a wake or a due time, and with no
    enabled schedule no timer runs. The execution owner opens only when a start is owed, and the first pass waits one
-   minute after the Workspace opens.
+   minute after the Workspace opens. A start claimed before the app quit is owed already, so it is delivered as the
+   Workspace opens.
 9. **Actions are typed.** `schedule.run` calls the handler of the action's tag. A handler is idempotent on the run id,
    and a failure is recorded, not retried: the next due time tries again. The last 50 runs of each schedule are kept.
 10. **Director's check is the first action.** Its schedule is saved in the transaction that saves Director's settings,

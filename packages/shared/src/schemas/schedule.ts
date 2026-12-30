@@ -132,6 +132,8 @@ export type SettleScheduleRunCommand = Schema.Schema.Type<typeof settleScheduleR
 export const queuedScheduleRunSchema = Schema.Struct({
   id: scheduleRunIdSchema,
   action: scheduleActionSchema,
+  timing: scheduleTimingSchema,
+  claimedAt: timestamp,
   /** False once the schedule was edited or paused. */
   current: Schema.Boolean,
 })

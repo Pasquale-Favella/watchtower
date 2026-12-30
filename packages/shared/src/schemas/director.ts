@@ -223,6 +223,7 @@ export const directorErrorCodeSchema = Schema.Literals([
   'caller-not-active',
   'order-required',
   'chat-moved-on',
+  'chat-not-stopped',
   'already-proposed',
   'lesson-limit',
   'busy',

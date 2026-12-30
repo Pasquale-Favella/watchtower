@@ -2,7 +2,7 @@ import { parseCron } from '@watchtower/shared/cron-expression'
 import type { ScheduleTiming } from '@watchtower/shared/schemas/schedule'
 import { describe, expect, it } from 'vitest'
 
-import { correctedDueAt, nextDueAt, planDue } from '../src/domain/scheduling/due-schedule.js'
+import { correctedDueAt, nextDueAt, planDue, staleStart } from '../src/domain/scheduling/due-schedule.js'
 
 const ms = (iso: string) => Date.parse(iso)
 const iso = (at: number | null) => (at === null ? null : new Date(at).toISOString())
@@ -16,6 +16,13 @@ describe('due schedules', () => {
     const dueAt = ms('2026-12-30T10:00:00Z')
     const plan = planDue(every(30), { dueAt, now: dueAt + 4_000, timeZone: 'UTC' })
     expect({ ...plan, nextDueAt: iso(plan.nextDueAt) }).toEqual({ start: true, nextDueAt: '2026-12-30T10:30:00.000Z' })
+  })
+
+  it('drops a fixed time whose start waited too long, never an interval', () => {
+    const claimedAt = ms('2026-12-30T08:00:00Z')
+    expect(staleStart(cron('0 9 * * *'), claimedAt, claimedAt + 10 * 60_000)).toBe(false)
+    expect(staleStart(cron('0 9 * * *'), claimedAt, claimedAt + 11 * 60_000)).toBe(true)
+    expect(staleStart(every(30), claimedAt, claimedAt + 9 * 3_600_000)).toBe(false)
   })
 
   it('covers every missed interval with one start', () => {

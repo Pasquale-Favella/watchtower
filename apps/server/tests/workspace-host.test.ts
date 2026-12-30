@@ -1035,6 +1035,7 @@ describe('Coach project policies', () => {
   it('starts a due schedule through the outbox, and opens the execution owner only then', async () => {
     const opened: Array<string> = []
     const { runtime } = fixture('due-schedule', undefined, undefined, undefined, {
+      schedulesAfterOpenMs: 500,
       loadDrivers: () =>
         Effect.sync(() => {
           opened.push('drivers')
@@ -1060,13 +1061,13 @@ describe('Coach project policies', () => {
       const host = await runtime.runPromise(WorkspaceHost)
       await runtime.runPromise(host.ensureOpen)
       const now = Date.now()
-      await runtime.runPromise(save(now + 3_600_000, 60))
-      expect((await runtime.runPromise(host.store.listSchedules()))[0]?.lastRun).toBeNull()
-      expect(opened).toEqual([])
+      const lastRun = async () => (await runtime.runPromise(host.store.listSchedules()))[0]?.lastRun
       await runtime.runPromise(save(now - 1_000, 30))
-      await expect
-        .poll(async () => (await runtime.runPromise(host.store.listSchedules()))[0]?.lastRun)
-        .toMatchObject({ dueAt: now - 1_000, status: 'skipped', reason: 'not-set-up' })
+      // A save while the app opens does not bring an overdue start forward.
+      await runtime.runPromise(Effect.sleep(100))
+      expect(await lastRun()).toBeNull()
+      expect(opened).toEqual([])
+      await expect.poll(lastRun).toMatchObject({ dueAt: now - 1_000, status: 'skipped', reason: 'not-set-up' })
       expect(opened).toEqual(['drivers'])
     } finally {
       await runtime.dispose()

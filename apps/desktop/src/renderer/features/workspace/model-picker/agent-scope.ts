@@ -54,15 +54,23 @@ export function withAgentChange(
 
 /**
  * What a picker's callbacks do to the agent of a scope. The options start from the agent as it is then: one pick can
- * change the connection first, and the options on screen still belong to the one before.
+ * change the connection first, and the options on screen still belong to the one before. A scope without an agent takes
+ * the connection on screen, or a model picked there would be lost.
  */
 export function scopedAgentChanges(
   { update }: Pick<AgentScope, 'update'>,
   connections: readonly WorkspaceConnection[],
   declaredOptions: readonly AgentConfigOption[] = [],
+  shownConnectionId?: string,
 ) {
   const change = (next: (current: AgentSelection | null) => AgentSelectionChange) =>
-    update(current => withAgentChange(current, next(current), connections))
+    update(current =>
+      withAgentChange(
+        current,
+        { ...(current ? {} : { connectionId: shownConnectionId }), ...next(current) },
+        connections,
+      ),
+    )
   return {
     connection: (connectionId: string) => change(() => ({ connectionId })),
     model: (modelId: string) =>
