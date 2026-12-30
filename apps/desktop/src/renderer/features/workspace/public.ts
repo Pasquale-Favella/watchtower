@@ -14,3 +14,4 @@ export {
   type MergeMethod,
   useSourceControlPreferences,
 } from './source-control-preferences'
+export { isTerminalFocusTarget } from './terminal/terminal-keys'

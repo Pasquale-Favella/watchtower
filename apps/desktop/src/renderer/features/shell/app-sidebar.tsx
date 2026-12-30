@@ -1,5 +1,5 @@
 import { useRouterState } from '@tanstack/react-router'
-import { ChartNoAxesCombined, Check, ChevronsUpDown, PanelsTopLeft, Settings } from 'lucide-react'
+import { ChartNoAxesCombined, Check, ChevronsUpDown, PanelsTopLeft, Search, Settings } from 'lucide-react'
 import type { ComponentProps } from 'react'
 
 import { WatchtowerIcon } from '@/renderer/components/blocks/WatchtowerIcon'
@@ -31,6 +31,7 @@ import { SECTION_ICONS } from '@/renderer/features/shell/section-icons'
 import { SidebarUpdateButton, UpdateToasts } from '@/renderer/features/updates/public'
 import { WorkspaceSidebar } from '@/renderer/features/workspace/public-ui'
 import { useAppVerticalStore } from '@/renderer/platform/hooks/use-app-vertical-store'
+import { usePaletteStore } from '@/renderer/platform/hooks/use-palette-store'
 import { useScopeStore } from '@/renderer/platform/hooks/use-scope-store'
 import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store'
 import { PERIOD_LABELS } from '@/renderer/platform/lib/settings-constants'
@@ -141,7 +142,9 @@ function AnalyticsScopeCaption() {
 function SidebarUtilityRow() {
   const { showSettings } = useSettingsDialogStore()
   const { isMobile, setOpenMobile } = useSidebar()
+  const { setOpen: setPaletteOpen } = usePaletteStore()
   const shortcut = displayShortcutForAction('settings')
+  const paletteShortcut = displayShortcutForAction('commandPalette')
 
   return (
     <div className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col">
@@ -166,6 +169,29 @@ function SidebarUtilityRow() {
         <TooltipContent side="top">
           Settings
           {shortcut && <Kbd>{shortcut}</Kbd>}
+        </TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Command palette"
+              className="text-sidebar-foreground/80 hover:text-sidebar-foreground"
+              onClick={() => {
+                setPaletteOpen(true)
+                if (isMobile) setOpenMobile(false)
+              }}
+            />
+          }
+        >
+          <Search />
+        </TooltipTrigger>
+        <TooltipContent side="top">
+          Command palette
+          {paletteShortcut && <Kbd>{paletteShortcut}</Kbd>}
         </TooltipContent>
       </Tooltip>
       <SidebarUpdateButton />

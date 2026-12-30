@@ -50,6 +50,7 @@ import { resolveAccessMode } from '../model-picker/access-mode.js'
 import { useWorkspaceAgentPreferences } from '../model-picker/agent-preferences.js'
 import { configOptionsForModel, configValuesForOptions } from '../model-picker/config-values.js'
 import { useAgentChoice } from '../model-picker/use-agent-choice.js'
+import { ChatPaletteCommands } from '../palette/ChatPaletteCommands.js'
 import { useDraftPanelContext } from '../panel-host/use-workspace-panel-context.js'
 import { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
 import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
@@ -288,6 +289,15 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
             <ChatHeaderPanelToggle open={panel.open} onToggle={panel.toggle} />
           </ChatHeaderToggles>
         </ChatHeader>
+      )}
+      {!coach && (
+        <ChatPaletteCommands
+          diffAvailable={diffAvailable && checkout.mode === 'local'}
+          panel={panel}
+          onToggleDetails={toggleDetails}
+          onToggleTerminal={terminal.toggle}
+          onOpenBrowser={() => resources.openBrowser()}
+        />
       )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div

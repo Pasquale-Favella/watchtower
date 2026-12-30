@@ -92,6 +92,52 @@ export function scoreQueryMatch(input: {
   return null
 }
 
+const WORD_BOUNDARIES = [' ', '-', '_', '/', '.', ':', '(', '#']
+
+function foldSearchText(value: string): string {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase()
+}
+
+function initialsOf(value: string): string {
+  return value
+    .split(/[^\p{L}\p{N}]+/u)
+    .map(word => word.charAt(0))
+    .join('')
+}
+
+/**
+ * Every word of the query must match one of the fields, in any order; earlier fields weigh more. Case and accents are
+ * ignored, and the first field also matches by its initials. An empty query matches everything.
+ */
+export function scoreSearchWords(fields: readonly string[], query: string): number | null {
+  const phrase = foldSearchText(query).replace(/\s+/g, ' ')
+  if (!phrase) return 0
+  const folded = fields.map(foldSearchText)
+  const name = folded[0] ?? ''
+  if (name === phrase) return -100
+  let score = name.startsWith(phrase) ? -20 : name.includes(phrase) ? -10 : 0
+  for (const word of phrase.split(' ')) {
+    let best: number | null = word.length > 1 && initialsOf(name).startsWith(word) ? 8 : null
+    for (const [index, value] of folded.entries()) {
+      const base = index === 0 ? 0 : 20
+      const match = scoreQueryMatch({
+        value,
+        query: word,
+        exactBase: base,
+        prefixBase: base + 2,
+        boundaryBase: base + 4,
+        includesBase: base + 6,
+        boundaryMarkers: WORD_BOUNDARIES,
+        ignorePosition: true,
+      })
+      if (match !== null && (best === null || match < best)) best = match
+    }
+    if (best === null) return null
+    score += best
+  }
+  return score
+}
+
 export function scorePromptSkillMatch(name: string, description: string | undefined, query: string): number | null {
   if (query === 'skill') return 0
   const skillQuery = query.startsWith('skill:') ? query.slice('skill:'.length) : query

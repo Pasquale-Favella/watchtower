@@ -726,6 +726,8 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
           invoke('workspace-worker:searchPromptConversations', request, client =>
             client['workspace-worker:searchPromptConversations'](request),
           ),
+        searchChats: request =>
+          invoke('workspace-worker:searchChats', request, client => client['workspace-worker:searchChats'](request)),
         readTaskDetail: (
           taskId: TaskId,
           options?: WorkspaceEntityPageOptions,

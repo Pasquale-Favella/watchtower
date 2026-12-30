@@ -37,6 +37,12 @@ export const selectSettingsPaneAtom = Atom.writable(
   },
 )
 
+export const openSettingsPaneAtom = Atom.writable(
+  get => get(settingsDialogAtom).pane,
+  (context, target: { readonly group: SettingsGroup; readonly pane: SettingsPane }) =>
+    context.set(settingsDialogAtom, { open: true, ...target }),
+)
+
 export function openSettings(registry: AtomRegistry.AtomRegistry): void {
   registry.set(setSettingsOpenAtom, true)
 }

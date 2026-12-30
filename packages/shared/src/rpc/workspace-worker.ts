@@ -10,6 +10,7 @@ import {
 import { delegationListSchema, delegationRecordSchema } from '../schemas/delegation.js'
 import { promptConversationMatchesSchema, promptConversationSearchSchema } from '../schemas/prompt-context.js'
 import { agentRunIdSchema, conversationIdSchema, projectIdSchema, taskIdSchema } from '../schemas/workspace.js'
+import { workspaceChatMatchesSchema, workspaceChatSearchSchema } from '../schemas/workspace-chat-search.js'
 import {
   claimOutboxEffectsCommandSchema,
   outboxDueAtSchema,
@@ -283,6 +284,11 @@ export const WorkspaceWorkerRpcGroup = RpcGroup.make(
   Rpc.make('workspace-worker:searchPromptConversations', {
     payload: promptConversationSearchSchema,
     success: promptConversationMatchesSchema,
+    error,
+  }),
+  Rpc.make('workspace-worker:searchChats', {
+    payload: workspaceChatSearchSchema,
+    success: workspaceChatMatchesSchema,
     error,
   }),
   Rpc.make('workspace-worker:readTaskDetail', {

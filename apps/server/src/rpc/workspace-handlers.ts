@@ -553,6 +553,7 @@ export function workspaceHandlers<R = never>(
             : Effect.fail(failure('unavailable')),
         'workspace:getProject': ({ projectId, options }) => read(() => store.getProject(projectId, options)),
         'workspace:listTasks': ({ projectId, options }) => read(() => store.listTasks(projectId, options)),
+        'workspace:searchChats': request => read(() => store.searchChats(request)),
         'workspace:readTaskDetail': ({ taskId, options }) => read(() => store.readTaskDetail(taskId, options)),
         'workspace:readTaskSnapshot': ({ taskId, runLimit }) => read(() => store.readTaskSnapshot(taskId, runLimit)),
         'workspace:listNativeAgentSessions': ({ taskId, options }) =>

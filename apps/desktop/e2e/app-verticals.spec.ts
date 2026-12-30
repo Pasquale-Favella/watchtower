@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 import { dismissOnboarding, withApp } from './app'
 import { switchVertical } from './verticals'
 
-test('Workspace opens by default and the vertical switcher scopes Analytics commands', async () => {
+test('Workspace opens by default and the vertical switcher scopes each palette and its shortcuts', async () => {
   await withApp(async ({ window }) => {
     await dismissOnboarding(window)
     await expect(window.getByRole('main', { name: 'Agent workspace' })).toBeVisible()
@@ -21,9 +21,14 @@ test('Workspace opens by default and the vertical switcher scopes Analytics comm
 
     await window.keyboard.press('ControlOrMeta+1')
     await window.keyboard.press('ControlOrMeta+9')
-    await window.keyboard.press('ControlOrMeta+k')
     await expect(workspace).toBeVisible()
-    await expect(window.getByPlaceholder('Go to a section or run an action...')).toHaveCount(0)
+    const palette = window.getByRole('combobox', { name: 'Search commands' })
+    await window.keyboard.press('ControlOrMeta+k')
+    await expect(palette).toBeFocused()
+    await expect(window.getByRole('option', { name: 'Add project' })).toBeVisible()
+    await expect(window.getByRole('option', { name: 'Overview' })).toHaveCount(0)
+    await window.keyboard.press('Escape')
+    await expect(window.getByRole('dialog')).toHaveCount(0)
 
     await window.keyboard.press('ControlOrMeta+b')
     await expect(window.getByRole('button', { name: 'Add project', exact: true })).toBeHidden()
@@ -45,8 +50,9 @@ test('Workspace opens by default and the vertical switcher scopes Analytics comm
     await window.keyboard.press('ControlOrMeta+b')
     await expect(window.getByRole('button', { name: 'Overview', exact: true })).toBeVisible()
     await window.keyboard.press('ControlOrMeta+k')
-    await expect(window.getByPlaceholder('Go to a section or run an action...')).toBeVisible()
-    await expect(window.getByRole('option', { name: 'Workspace', exact: true })).toHaveCount(0)
+    await expect(palette).toBeFocused()
+    await expect(window.getByRole('option', { name: 'Overview' })).toBeVisible()
+    await expect(window.getByRole('option', { name: 'Add project' })).toHaveCount(0)
     await window.keyboard.press('Escape')
 
     await switchVertical(window, 'Workspace')

@@ -25,6 +25,7 @@ import {
   useWorkspaceTask,
   useWorkspaceTaskSnapshot,
 } from '../hooks.js'
+import { ChatPaletteCommands } from '../palette/ChatPaletteCommands.js'
 import { useTaskPanelResourceKey } from '../panel-host/use-workspace-panel-context.js'
 import { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
 import { WorkspacePanelHost } from '../panel-host/WorkspacePanelHost.js'
@@ -222,6 +223,17 @@ export function WorkspaceChatColumn({
   return (
     <Popover open={detailsPopoverOpen} onOpenChange={setDetailsOpen}>
       {header}
+      {!coach && (
+        <ChatPaletteCommands
+          task={task}
+          busy={parentBusy}
+          diffAvailable={diffAvailable}
+          panel={panel}
+          onToggleDetails={toggleDetails}
+          onToggleTerminal={terminal.toggle}
+          onOpenBrowser={() => resources.openBrowser()}
+        />
+      )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
           ref={measureContainer}

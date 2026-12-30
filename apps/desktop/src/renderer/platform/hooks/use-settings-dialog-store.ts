@@ -2,6 +2,7 @@ import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useCallback } from 'react'
 
 import {
+  openSettingsPaneAtom,
   selectSettingsGroupAtom,
   selectSettingsPaneAtom,
   setSettingsOpenAtom,
@@ -13,6 +14,7 @@ export function useSettingsDialogStore() {
   const setOpen = useAtomSet(setSettingsOpenAtom)
   const selectGroup = useAtomSet(selectSettingsGroupAtom)
   const selectPane = useAtomSet(selectSettingsPaneAtom)
+  const showSettingsPane = useAtomSet(openSettingsPaneAtom)
   const showSettings = useCallback(() => setOpen(true), [setOpen])
-  return { ...state, setOpen, showSettings, selectGroup, selectPane }
+  return { ...state, setOpen, showSettings, showSettingsPane, selectGroup, selectPane }
 }

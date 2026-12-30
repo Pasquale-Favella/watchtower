@@ -6,9 +6,12 @@ import { TooltipProvider } from '@/renderer/components/ui/tooltip'
 import { SettingsDialog } from '@/renderer/features/settings/SettingsView'
 import { useSettingsHotkey } from '@/renderer/features/settings/use-settings-hotkey'
 import { AppSidebar } from '@/renderer/features/shell/app-sidebar'
+import { AppPaletteCommands } from '@/renderer/features/shell/AppPaletteCommands'
+import { CommandPalette } from '@/renderer/features/shell/CommandPalette'
 import { Onboarding } from '@/renderer/features/shell/Onboarding'
 import { SidebarToggleShortcut } from '@/renderer/features/shell/SidebarToggleShortcut'
 import { Splash } from '@/renderer/features/shell/splash/Splash'
+import { usePaletteHotkey } from '@/renderer/features/shell/use-palette-hotkey'
 import { useShellStore } from '@/renderer/features/shell/use-shell-store'
 import { useSidebarWidth } from '@/renderer/features/shell/use-sidebar-width'
 import { useSyncAppVerticalFromRoute } from '@/renderer/platform/hooks/use-app-vertical-store'
@@ -17,6 +20,7 @@ export function AppRoot() {
   useAppBootstrap()
   useSyncAppVerticalFromRoute()
   useSettingsHotkey()
+  usePaletteHotkey()
 
   const { hydrated, onboardingVertical } = useShellStore()
   const sidebarWidth = useSidebarWidth()
@@ -38,6 +42,8 @@ export function AppRoot() {
         <SettingsDialog />
         <SidebarProvider className="h-screen" resize={sidebarWidth}>
           <SidebarToggleShortcut />
+          <AppPaletteCommands />
+          <CommandPalette />
           <AppSidebar />
           <SidebarInset className="min-h-0 min-w-0 md:peer-data-[state=collapsed]:[--titlebar-row-start:var(--sidebar-width-icon)] md:peer-data-[state=expanded]:[--titlebar-row-start:var(--sidebar-width)]">
             <Outlet />
