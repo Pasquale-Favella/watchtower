@@ -24,8 +24,8 @@ export const textTool: Tool<'text'> = {
           (place, id) => `<div ${KEY}="${id}" style="${place};${width};font-size:16px;line-height:1.4">Text</div>`,
           { x: Math.round(x), y: Math.round(y) },
         )
-        bench.use('select')
-        if (key) bench.editText({ screenId: screen.id, key })
+        bench.leaveTool()
+        bench.editText({ screenId: screen.id, key })
       })
     },
   }),

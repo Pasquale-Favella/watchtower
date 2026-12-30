@@ -7,16 +7,13 @@ import { displayShortcut } from '@/renderer/platform/shortcuts'
 
 import type { useEditorActions } from './use-editor'
 
-type Editor = Pick<
-  ReturnType<typeof useEditorActions>,
-  'undo' | 'redo' | 'undoLabel' | 'redoLabel' | 'saving' | 'settle'
->
+type Editor = Pick<ReturnType<typeof useEditorActions>, 'undo' | 'redo' | 'undoLabel' | 'redoLabel' | 'saving' | 'save'>
 
 export function History({ editor }: { readonly editor: Editor }) {
-  const { undo, redo, undoLabel, redoLabel, saving, settle } = editor
+  const { undo, redo, undoLabel, redoLabel, saving, save } = editor
   return (
     <div className="flex items-center gap-0.5">
-      <SaveState saving={saving} onRetry={() => void settle([])} />
+      <SaveState saving={saving} onRetry={save} />
       <HistoryButton label="Undo" shortcut="Mod+Z" step={undoLabel} onClick={undo}>
         <Undo2 />
       </HistoryButton>

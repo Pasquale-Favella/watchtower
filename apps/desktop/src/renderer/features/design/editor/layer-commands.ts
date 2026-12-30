@@ -5,14 +5,18 @@ import type { DesignEditor } from './design-editor.js'
 import {
   childLayers,
   copyHtml,
+  FRAME,
   HIDDEN,
-  isLayer,
+  inlineStyle,
+  isLocked,
+  isText,
   KEY,
   keyOf,
   type LayerElement,
   layerOf,
   LOCKED,
   NAME,
+  nestingOf,
   newKey,
   parentLayer,
 } from './document.js'
@@ -27,6 +31,16 @@ export interface Target {
   readonly keys: readonly string[]
 }
 type Command = (target: Target) => readonly string[] | null
+
+/** Every layer beside the selected ones, or at the top of the screen. */
+export const siblingLayers: Command = ({ editor, screen, keys }) => {
+  const document = editor.documentOf(screen.id)
+  if (!document) return null
+  const [first] = outermostLayers(document, keys)
+  return childLayers(first?.parentElement ?? document.body)
+    .filter(element => !isLocked(element))
+    .map(keyOf)
+}
 
 const plural = (count: number, one: string, many: string): string => (count === 1 ? one : many)
 
@@ -86,7 +100,7 @@ function orderLayer({ editor, screen }: Target, element: LayerElement, by: 1 | -
   const index = siblings.indexOf(element)
   const before = by === 1 ? siblings[index + 2] : siblings[index - 1]
   if (by === 1 ? index === siblings.length - 1 : index === 0) return
-  const at: Place = { ...placeOf(element), beforeKey: before ? keyOf(before) : null }
+  const at: Place = { parentKey: placeOf(element).parentKey, beforeKey: before ? keyOf(before) : null }
   editor.edit(screen.id, { label: 'Changed the order', edits: [{ _tag: 'move', key: keyOf(element), at }] })
 }
 
@@ -94,6 +108,13 @@ function orderLayer({ editor, screen }: Target, element: LayerElement, by: 1 | -
 export const orderLayers = (target: Target, by: 1 | -1): void => {
   const [only] = elementsOf(target)
   if (only) orderLayer(target, only, by)
+}
+
+/** Keeps grouped layers in a row or a column as far apart as they were. */
+function flowOf(parent: Element | null): string {
+  const style = parent?.ownerDocument.defaultView?.getComputedStyle(parent)
+  if (!style?.display.endsWith('flex')) return ''
+  return `display:flex;flex-direction:${style.flexDirection};gap:${style.gap};align-items:${style.alignItems}`
 }
 
 /** Wraps layers of one parent in a box that takes their place. */
@@ -112,7 +133,7 @@ export const groupLayers: Command = target => {
   const style =
     free && bounds
       ? `${placedAt(top.ownerDocument, { x: bounds.x - origin.x, y: bounds.y - origin.y })};width:${bounds.width}px;height:${bounds.height}px`
-      : ''
+      : flowOf(top.parentElement)
   target.editor.edit(target.screen.id, {
     label: 'Grouped layers',
     edits: [
@@ -130,11 +151,27 @@ export const groupLayers: Command = target => {
   return [key]
 }
 
+/** Taking apart a box that shows something, such as a card, would lose what it shows. */
+export function canUngroup(target: Target): boolean {
+  const [group, ...others] = elementsOf(target)
+  if (!group || others.length > 0 || isText(group) || childLayers(group).length === 0) return false
+  if (group.hasAttribute(FRAME)) return false
+  const style = group.ownerDocument.defaultView?.getComputedStyle(group)
+  return (
+    style !== undefined &&
+    style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+    style.backgroundImage === 'none' &&
+    style.boxShadow === 'none' &&
+    Number.parseFloat(style.borderWidth || '0') === 0 &&
+    Number.parseFloat(style.padding || '0') === 0
+  )
+}
+
 /** Puts what a box holds in its place. */
 export const ungroupLayers: Command = target => {
   const [group] = elementsOf(target)
-  const children = group ? childLayers(group) : []
-  if (!group || children.length === 0) return null
+  if (!group || !canUngroup(target)) return null
+  const children = childLayers(group)
   const box = boxOf(group)
   const parent = parentLayer(group)
   const origin = parent ? boxOf(parent) : { x: 0, y: 0 }
@@ -143,7 +180,7 @@ export const ungroupLayers: Command = target => {
     label: 'Ungrouped layers',
     edits: [
       ...children.flatMap((element): readonly ScreenEdit[] => [
-        { _tag: 'move', key: keyOf(element), at: { ...placeOf(group), beforeKey: keyOf(group) } },
+        { _tag: 'move', key: keyOf(element), at: { parentKey: placeOf(group).parentKey, beforeKey: keyOf(group) } },
         ...(positioned && isFree(element) ? [freeMover(element)(box.x - origin.x, box.y - origin.y)] : []),
       ]),
       { _tag: 'remove', key: keyOf(group) },
@@ -176,7 +213,7 @@ export function toggleHidden({ editor, screen }: Target, key: string): void {
   editor.edit(screen.id, {
     label: hidden === null ? 'Hid a layer' : 'Showed a layer',
     edits: [
-      { _tag: 'setAttribute', key, name: HIDDEN, value: hidden === null ? element.style.display : null },
+      { _tag: 'setAttribute', key, name: HIDDEN, value: hidden === null ? inlineStyle(element).display : null },
       { _tag: 'setStyle', key, styles: { display: hidden === null ? 'none' : hidden || null } },
     ],
   })
@@ -189,22 +226,54 @@ export const layersHtml = (target: Target): string => {
   return elements.map(element => element.outerHTML).join('\n')
 }
 
-/** Pastes into the selected box, or after the selected layer. Plain text becomes a text layer. */
+/** What the clipboard holds as HTML; plain words become a paragraph. */
+export function pastedHtml(html: string, text: string): string {
+  if (html.trim()) return html
+  if (text.trim() === '' || text.trim().startsWith('<')) return text
+  const paragraph = document.createElement('p')
+  paragraph.textContent = text
+  return paragraph.outerHTML
+}
+
+/** A free copy beside its original would hide it. */
+function asideOf(document: Document, element: LayerElement): void {
+  const key = element.getAttribute(KEY)
+  const style = inlineStyle(element)
+  if (key === null || !layerOf(document, key) || style.position !== 'absolute') return
+  for (const side of ['left', 'top'] as const)
+    if (style[side].endsWith('px')) style[side] = `${Number.parseFloat(style[side]) + COPY_OFFSET}px`
+  element.setAttribute('style', style.cssText)
+}
+
+/** Pastes after the selected layer, or on top of the screen. Goes outwards until HTML allows the layers there. */
 export function pasteLayers(target: Target, html: string): readonly string[] | null {
-  const document = target.editor.documentOf(target.screen.id)
-  if (!document) return null
-  const template = document.createElement('template')
-  template.innerHTML = html
-  const copies = [...template.content.children].filter(isLayer).map(copyHtml)
-  if (copies.length === 0) return null
-  const selected = target.keys[0] === undefined ? null : layerOf(document, target.keys[0])
+  const page = target.editor.documentOf(target.screen.id)
+  if (!page) return null
+  const pasted = childLayers(new DOMParser().parseFromString(html, 'text/html').body)
+  if (pasted.length === 0) return null
+  const canHold = nestingOf(pasted)
+  let after = target.keys[0] === undefined ? null : layerOf(page, target.keys[0])
+  while (after?.parentElement && !canHold(after.parentElement)) after = parentLayer(after)
+  for (const element of pasted) asideOf(page, element)
+  const copies = pasted.map(copyHtml)
+  const at = after ? placeOf(after) : { parentKey: null, beforeKey: null }
   target.editor.edit(target.screen.id, {
     label: plural(copies.length, 'Pasted a layer', 'Pasted layers'),
-    edits: copies.map(copy => ({
-      _tag: 'insert',
-      at: selected ? placeOf(selected) : { parentKey: null, beforeKey: null },
-      html: copy.html,
-    })),
+    edits: copies.map(copy => ({ _tag: 'insert', at, html: copy.html })),
   })
   return copies.map(({ key }) => key)
+}
+
+/** Moves layers to a place in the list. False when HTML does not allow them there. */
+export function moveLayers({ editor, screen, keys }: Target, at: Place): boolean {
+  const document = editor.documentOf(screen.id)
+  if (!document) return false
+  const elements = outermostLayers(document, keys)
+  const parent = at.parentKey === null ? document.body : layerOf(document, at.parentKey)
+  if (!parent || !nestingOf(elements)(parent)) return false
+  editor.edit(screen.id, {
+    label: plural(elements.length, 'Moved a layer', 'Moved layers'),
+    edits: elements.map(element => ({ _tag: 'move', key: keyOf(element), at })),
+  })
+  return true
 }

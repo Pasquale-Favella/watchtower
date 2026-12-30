@@ -3,16 +3,16 @@ import { useContext } from 'react'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
-import { fitCamera } from '../camera.js'
-import { canvasSizeAtom, pageCameraAtom } from '../canvas-atoms.js'
-import { type CanvasPlace, duplicateScreen, targetOf } from './canvas-tools.js'
+import { type CanvasPlace, duplicateScreen, targetOf, zoomToScreen } from './canvas-commands.js'
 import { layerOf, LOCKED } from './document.js'
-import { selectionAtom } from './editor-atoms.js'
+import { editorStateAtom, selectionAtom } from './editor-atoms.js'
 import {
+  canUngroup,
   duplicateLayers,
   groupLayers,
   layersHtml,
   orderLayers,
+  pastedHtml,
   pasteLayers,
   removeLayers,
   type Target,
@@ -25,6 +25,8 @@ import {
 export function useCanvasMenu(place: CanvasPlace) {
   const registry = useContext(RegistryContext)
   const { screenIds, keys } = useAtomValue(selectionAtom(place.designId))
+  // What the menu says depends on the page, which changes without the selection.
+  useAtomValue(editorStateAtom(place.designId))
   const target = targetOf(registry, place)
   const document = target?.editor.documentOf(target.screen.id)
   const [key] = keys
@@ -43,6 +45,7 @@ export function useCanvasMenu(place: CanvasPlace) {
     /** The selected screen can be edited. */
     ready: document !== null && document !== undefined,
     locked: key !== undefined && document ? (layerOf(document, key)?.hasAttribute(LOCKED) ?? false) : false,
+    canUngroup: target !== null && keys.length > 0 && canUngroup(target),
     copy: () =>
       run(found => {
         copy(found)
@@ -56,7 +59,7 @@ export function useCanvasMenu(place: CanvasPlace) {
     paste: () =>
       void navigator.clipboard
         .readText()
-        .then(html => run(found => pasteLayers(found, html)))
+        .then(text => run(found => pasteLayers(found, pastedHtml('', text))))
         .catch(() => showErrorToast('design:paste', "Couldn't read the clipboard", 'Try again.')),
     duplicate: () => run(duplicateLayers),
     group: () => run(groupLayers),
@@ -79,7 +82,7 @@ export function useCanvasMenu(place: CanvasPlace) {
       }),
     duplicateScreen: () => duplicateScreen(registry, place),
     zoomToScreen: () => {
-      if (target) registry.set(pageCameraAtom(place.pageId), fitCamera(target.screen, registry.get(canvasSizeAtom)))
+      if (target) zoomToScreen(registry, place, target.screen)
     },
   }
 }

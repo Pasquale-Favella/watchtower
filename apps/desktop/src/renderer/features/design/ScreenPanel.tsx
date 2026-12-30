@@ -17,7 +17,7 @@ import { cn } from '@/renderer/platform/lib/utils'
 
 import { DeleteDialog } from './DeleteDialog'
 import { authorLabel, editedLabel, screenStatus, STATUS_LABEL, WARNING_TEXT } from './design-text'
-import type { CanvasPlace } from './editor/canvas-tools'
+import type { CanvasPlace } from './editor/canvas-commands'
 import { HtmlPanel } from './editor/HtmlPanel'
 import { Inspector } from './editor/Inspector'
 import { usePanelTab } from './editor/use-panels'

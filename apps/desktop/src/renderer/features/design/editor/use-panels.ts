@@ -1,19 +1,21 @@
-import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import type { DesignId, DesignScreen } from '@watchtower/shared/schemas/design'
 import { useContext } from 'react'
+import { toast } from 'sonner'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
 import type { Box } from '../camera.js'
-import { type CanvasPlace, targetOf } from './canvas-tools.js'
-import { BODY } from './document.js'
-import { hoveredAtom, selectionAtom } from './editor-atoms.js'
+import { type CanvasPlace, targetOf } from './canvas-commands.js'
+import { BODY, hasOneRoot } from './document.js'
+import { canvasInputAtom, hoveredAtom, selectionAtom } from './editor-atoms.js'
 import type { Place } from './edits.js'
 import { pickImageFile, readImage } from './image-file.js'
-import { duplicateLayers, removeLayers, renameLayer, type Target, toggleHidden, toggleLock } from './layer-commands.js'
+import { moveLayers, removeLayers, renameLayer, type Target, toggleHidden, toggleLock } from './layer-commands.js'
 import {
   hoveredKeyAtom,
   htmlAtom,
+  htmlDraftAtom,
   inspectedAtom,
   layerRowsAtom,
   openLayersAtom,
@@ -80,14 +82,15 @@ export function useLayers({ designId, pageId }: CanvasPlace, screen: DesignScree
         return null
       }),
     remove: () => run(keys, removeLayers),
-    duplicate: () => run(keys, duplicateLayers),
+    /** Hands a key or a clipboard event to the canvas, which knows what to do with the selection. */
+    key: (event: KeyboardEvent) => registry.get(canvasInputAtom)?.key(event) ?? false,
+    copy: (event: ClipboardEvent) => registry.get(canvasInputAtom)?.copy(event),
+    paste: (event: ClipboardEvent) => registry.get(canvasInputAtom)?.paste(event),
     move: (layers: readonly string[], at: Place) =>
-      run(layers, ({ editor }) => {
-        editor.edit(screen.id, {
-          label: layers.length === 1 ? 'Moved a layer' : 'Moved layers',
-          edits: layers.map(layer => ({ _tag: 'move', key: layer, at })),
-        })
-        return layers
+      run(layers, target => {
+        if (moveLayers(target, at)) return layers
+        toast.info("These layers can't go there", { id: 'design:move', description: 'HTML does not allow it.' })
+        return null
       }),
   }
 }
@@ -152,18 +155,34 @@ export type InspectorActions = ReturnType<typeof useInspector>
 export const useScreenColors = (designId: DesignId, screenId: DesignScreen['id']): readonly string[] =>
   useAtomValue(screenColorsAtom({ designId, screenId }))
 
-export function useHtml({ designId, pageId }: CanvasPlace, screen: DesignScreen) {
+export function useHtml({ designId, pageId }: CanvasPlace, screen: DesignScreen, selectedKey: string | null) {
   const registry = useContext(RegistryContext)
+  const [draft, setDraft] = useAtom(htmlDraftAtom({ screenId: screen.id, layer: selectedKey }))
+  const html = useAtomValue(htmlAtom({ designId, screenId: screen.id }))
+  const changed = draft !== null && draft.text !== html
+  const fits = !changed || selectedKey === null || hasOneRoot(draft.text)
   return {
-    html: useAtomValue(htmlAtom({ designId, screenId: screen.id })),
-    save: (html: string) => {
+    html,
+    text: draft?.text ?? html,
+    changed,
+    /** Null when the draft can be applied. */
+    problem: fits ? null : 'A layer is one element. Put everything inside it.',
+    /** The screen changed since the user started to type. */
+    outdated: changed && draft.from !== html,
+    write: (text: string) => setDraft({ from: draft?.from ?? html ?? '', text }),
+    discard: () => setDraft(null),
+    apply: () => {
       const target = targetOf(registry, { designId, pageId })
-      if (!target) return
-      const [key] = target.keys
+      if (!target || !changed || !fits) return
       target.editor.edit(screen.id, {
         label: 'Edited the HTML',
-        edits: [key === undefined ? { _tag: 'setDocument', html } : { _tag: 'replace', key, html }],
+        edits: [
+          selectedKey === null
+            ? { _tag: 'setDocument', html: draft.text }
+            : { _tag: 'replace', key: selectedKey, html: draft.text },
+        ],
       })
+      setDraft(null)
     },
   }
 }

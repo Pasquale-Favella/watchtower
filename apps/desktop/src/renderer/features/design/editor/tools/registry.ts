@@ -15,6 +15,6 @@ export const TOOLS = [
   textTool,
   imageTool,
 ] as const
-export type ToolId = 'select' | 'hand' | 'frame' | 'rectangle' | 'ellipse' | 'pen' | 'text' | 'image'
+export type ToolId = (typeof TOOLS)[number]['id']
 
 export const toolOf = (id: ToolId) => TOOLS.find(tool => tool.id === id) ?? selectTool

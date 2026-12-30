@@ -1,29 +1,28 @@
-import {
-  DESIGN_NAME_MAX_CHARS,
-  type DesignId,
-  type DesignPageId,
-  type DesignScreenId,
-} from '@watchtower/shared/schemas/design'
-import * as Option from 'effect/Option'
-import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import type { DesignScreenId } from '@watchtower/shared/schemas/design'
 import type { AtomRegistry } from 'effect/reactivity/AtomRegistry'
+import { toast } from 'sonner'
 
-import { boundsOf, type Box, type Camera, type Direction, fitCamera } from '../camera.js'
-import { canvasSizeAtom, pageCameraAtom } from '../canvas-atoms.js'
-import { addScreenOperation, copyName, type NewScreen } from '../new-screen.js'
+import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
+
+import type { Box, Direction } from '../camera.js'
+import { cameraOf, type CanvasPlace, editorOf, selectOn, targetOf, zoomToScreen } from './canvas-commands.js'
 import type { DesignEditor } from './design-editor.js'
-import { childLayers, isText, keyOf, layerOf, parentLayer, serializeDocument } from './document.js'
+import { childLayers, isText, KEY, keyOf, layerOf, NAME, newKey, parentLayer } from './document.js'
 import {
-  designEditorAtom,
+  canvasInputAtom,
+  editorStateAtom,
   feedbackAtom,
+  finishTyping,
   hoveredAtom,
   NOTHING,
   pageScreensAtom,
-  type Selection,
+  previewAtom,
   selectionAtom,
+  textEditingAtom,
   toolAtom,
 } from './editor-atoms.js'
-import { contains, distances, type Handle, HANDLES, type Point, shift } from './geometry.js'
+import { contains, type Handle, HANDLES, type Point } from './geometry.js'
+import { readImage } from './image-file.js'
 import {
   duplicateLayers,
   groupLayers,
@@ -32,12 +31,14 @@ import {
   NUDGE_FAR,
   nudgeLayers,
   orderLayers,
+  pastedHtml,
   pasteLayers,
   removeLayers,
+  siblingLayers,
   type Target,
   ungroupLayers,
 } from './layer-commands.js'
-import { boxOf, pickDeeper, pickLayer } from './picking.js'
+import { pickLayer } from './picking.js'
 import { guideBoxes, pageGuidesAtom, rulersShownAtom } from './ruler-atoms.js'
 import { alignLayers, type Alignment } from './style-commands.js'
 import { editText } from './text-editing.js'
@@ -47,15 +48,11 @@ import { type ActiveTool, type At, type Gesture, type Press, toLocal, type Workb
 /** A press that moves less than this, on the display, is a click. */
 const DRAG_MIN = 3
 
-export interface CanvasPlace {
-  readonly designId: DesignId
-  readonly pageId: DesignPageId
-}
-
 export interface CanvasActions {
   readonly addScreen: (box: Box) => void
   readonly pickImage: Workbench['pickImage']
   readonly deleteScreens: (screenIds: readonly DesignScreenId[]) => void
+  readonly duplicateScreen: () => void
 }
 
 const ARROWS: Readonly<Record<string, Direction>> = {
@@ -83,57 +80,6 @@ const atOf = (event: Pick<MouseEvent, 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaK
   command: event.ctrlKey || event.metaKey,
 })
 
-export const editorOf = (registry: AtomRegistry, designId: DesignId): DesignEditor | null =>
-  Option.getOrNull(AsyncResult.value(registry.get(designEditorAtom(designId))))
-
-function select(registry: AtomRegistry, place: CanvasPlace, selection: Selection): void {
-  registry.set(selectionAtom(place.designId), selection)
-  registry.set(hoveredAtom, null)
-}
-
-/** What the layer commands act on, or null when no layer is selected. */
-export function targetOf(registry: AtomRegistry, place: CanvasPlace): Target | null {
-  const editor = editorOf(registry, place.designId)
-  const { screenIds, keys } = registry.get(selectionAtom(place.designId))
-  const screen = registry.get(pageScreensAtom(place)).find(({ id }) => id === screenIds[0])
-  return editor && screen && screenIds.length === 1 ? { editor, screen, keys } : null
-}
-
-/** Adds a screen in a step the user can undo, and selects it. */
-export function addScreen(registry: AtomRegistry, place: CanvasPlace, label: string, screen: NewScreen, at?: Point) {
-  const operation = { ...addScreenOperation(place.pageId, registry.get(pageScreensAtom(place)), screen), ...at }
-  editorOf(registry, place.designId)?.changeDesign({
-    label,
-    operations: [operation],
-    undo: [{ _tag: 'removeScreen', screenId: operation.screenId }],
-  })
-  select(registry, place, { screenIds: [operation.screenId], keys: [] })
-}
-
-/** Copies the selected screen as it is now, once it can be edited. */
-export function duplicateScreen(registry: AtomRegistry, place: CanvasPlace): void {
-  const target = targetOf(registry, place)
-  const document = target?.editor.documentOf(target.screen.id)
-  if (!target || !document) return
-  const { name, width, height } = target.screen
-  addScreen(registry, place, 'Duplicated a screen', {
-    name: copyName(name),
-    width,
-    height,
-    html: serializeDocument(document),
-    summary: `Copied from ${name}`.slice(0, DESIGN_NAME_MAX_CHARS),
-  })
-}
-
-/** Goes back or forward one step and shows where it happened. */
-export function travel(registry: AtomRegistry, designId: DesignId, direction: 'undo' | 'redo'): void {
-  const editor = editorOf(registry, designId)
-  const screenId = editor?.[direction]()
-  const selectionOf = selectionAtom(designId)
-  if (screenId && !registry.get(selectionOf).screenIds.includes(screenId))
-    registry.set(selectionOf, { screenIds: [screenId], keys: [] })
-}
-
 /**
  * Turns pointer and keyboard events on the canvas into gestures of the current tool. What it does not take reaches the
  * camera and React as before.
@@ -145,11 +91,10 @@ export function attachCanvasTools(
   actions: CanvasActions,
 ): () => void {
   const screensAtom = pageScreensAtom(place)
-  const cameraAtom = pageCameraAtom(place.pageId)
   const selected = selectionAtom(place.designId)
 
   const screens = () => registry.get(screensAtom)
-  const camera = (): Camera => registry.get(cameraAtom) ?? fitCamera(boundsOf(screens()), registry.get(canvasSizeAtom))
+  const camera = () => cameraOf(registry, place)
   const pointOf = (event: MouseEvent): Point => {
     const { left, top } = canvas.getBoundingClientRect()
     const { x, y, zoom } = camera()
@@ -159,13 +104,27 @@ export function attachCanvasTools(
     canvas.querySelector<HTMLElement>(`[data-screen="${CSS.escape(screenId)}"]`)
   const focusCanvas = () => canvas.focus({ preventScroll: true })
 
+  const startTyping = (editor: DesignEditor, target: { readonly screenId: DesignScreenId; readonly key: string }) =>
+    editText(registry, editor, target, {
+      focusCanvas,
+      onPressBeside: ({ screenId, key }, at) => {
+        const document = editor.liveOf(screenId)
+        const screen = screens().find(({ id }) => id === screenId)
+        const beside = document && screen ? pickLayer(document, screen, at, [key], false) : null
+        selectOn(registry, place, { screenIds: [screenId], keys: beside === null ? [] : [beside] })
+      },
+      whenLive: (screenId, run) =>
+        registry.subscribe(editorStateAtom(place.designId), () => {
+          if (editor.liveOf(screenId)) run()
+        }),
+    })
+
   const bench = (editor: DesignEditor): Workbench => ({
     editor,
-    pageId: place.pageId,
     screens,
     guides: () => (registry.get(rulersShownAtom) ? guideBoxes(registry.get(pageGuidesAtom(place.pageId))) : []),
     selection: () => registry.get(selected),
-    select: selection => select(registry, place, selection),
+    select: selection => selectOn(registry, place, selection),
     pixels: count => count / camera().zoom,
     show: feedback => registry.set(feedbackAtom, feedback),
     showScreen: (screen, box) => {
@@ -174,8 +133,14 @@ export function attachCanvasTools(
       const { x, y, width, height } = box ?? screen
       Object.assign(element.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` })
     },
-    editText: editing => editText(registry, editor, editing, focusCanvas),
-    use: tool => registry.set(toolAtom, tool),
+    hover: hovered => {
+      const before = registry.get(hoveredAtom)
+      if (before?.key !== hovered?.key || before?.screenId !== hovered?.screenId) registry.set(hoveredAtom, hovered)
+    },
+    overview: () => canvas.querySelector('[data-overview]') !== null,
+    zoomTo: screen => zoomToScreen(registry, place, screen),
+    editText: target => startTyping(editor, target),
+    leaveTool: () => registry.set(toolAtom, 'select'),
     addScreen: actions.addScreen,
     pickImage: actions.pickImage,
   })
@@ -251,8 +216,20 @@ export function attachCanvasTools(
   const onPointerDown = (event: PointerEvent) => {
     taken = false
     if (event.button !== 0 || canvas.hasAttribute('data-grab')) return
+    finishTyping(registry)
     const press = pressOf(event)
     const { screenIds } = registry.get(selected)
+    const chosen = registry.get(toolAtom)
+    const older = registry.get(previewAtom(place.designId))
+    if (older && older.screenId === press.screen?.id && chosen !== 'select' && chosen !== 'hand') {
+      taken = true
+      event.stopImmediatePropagation()
+      toast.info('This is an older version', {
+        id: 'design:older',
+        description: 'Show the newest one to edit it, or restore this one.',
+      })
+      return
+    }
     wasSelected = [...wasSelected.slice(-1), press.screen !== null && screenIds.includes(press.screen.id)]
     const started = activeTool()?.press(press)
     if (!started) return
@@ -270,62 +247,31 @@ export function attachCanvasTools(
     if (taken && event.detail > 0) event.stopImmediatePropagation()
   }
 
+  /** Pressing or letting go of a key changes what the pointer shows, without moving it. */
+  let lastHover: PointerEvent | null = null
   const hover = (event: PointerEvent) => {
     if (event.buttons !== 0) return
-    const active = activeTool()
-    const press = pressOf(event)
-    active?.hover?.(press)
-    if (registry.get(toolAtom) !== 'select') return
-    const { screenIds, keys } = registry.get(selected)
-    const { screen } = press
-    const document =
-      screen &&
-      screenIds.length === 1 &&
-      screenIds[0] === screen.id &&
-      editorOf(registry, place.designId)?.liveOf(screen.id)
-    const key =
-      document && press.on === 'canvas'
-        ? pickLayer(document, screen, toLocal(screen, press.point), keys, press.command)
-        : null
-    const before = registry.get(hoveredAtom)
-    if (before?.key !== key || before?.screenId !== screen?.id)
-      registry.set(hoveredAtom, screen && key ? { screenId: screen.id, key } : null)
-    const from = document && keys.length === 1 && keys[0] ? layerOf(document, keys[0]) : null
-    if (!press.alt || !document || !screen || !from) {
-      if (registry.get(feedbackAtom)?.distances) registry.set(feedbackAtom, null)
-      return
-    }
-    const other = key && key !== keys[0] ? layerOf(document, key) : null
-    const around = other ? boxOf(other) : { x: 0, y: 0, width: screen.width, height: screen.height }
-    registry.set(feedbackAtom, {
-      distances: distances(shift(boxOf(from), screen.x, screen.y), shift(around, screen.x, screen.y)),
-    })
+    lastHover = event
+    activeTool()?.hover?.(pressOf(event))
   }
-  const onLeave = () => registry.set(hoveredAtom, null)
+  const onAlt = (event: KeyboardEvent) => {
+    if (event.key !== 'Alt' || !lastHover || gesture) return
+    activeTool()?.hover?.({ ...pressOf(lastHover), alt: event.type === 'keydown' })
+  }
+  const onLeave = () => {
+    lastHover = null
+    registry.set(hoveredAtom, null)
+  }
 
   const onDoubleClick = (event: MouseEvent) => {
-    if (registry.get(toolAtom) !== 'select') return
-    const press = pressOf(event)
-    const { screen } = press
-    if (!screen) return
+    const active = activeTool()
+    if (!active?.doubleClick) return
     event.stopImmediatePropagation()
-    const editor = editorOf(registry, place.designId)
-    const document = editor?.liveOf(screen.id)
-    const { keys } = registry.get(selected)
-    if (press.on === 'name' || !wasSelected[0] || !editor || !document || !keys[0]) {
-      registry.set(cameraAtom, fitCamera(screen, registry.get(canvasSizeAtom)))
-      return
-    }
-    const current = layerOf(document, keys[0])
-    if (current && isText(current)) bench(editor).editText({ screenId: screen.id, key: keys[0] })
-    else {
-      const deeper = pickDeeper(document, toLocal(screen, press.point), keys[0])
-      if (deeper) select(registry, place, { screenIds: [screen.id], keys: [deeper] })
-    }
+    active.doubleClick(pressOf(event), wasSelected[0] === true)
   }
 
   const selectKeys = ({ screen }: Target, keys: readonly string[] | null) => {
-    if (keys) select(registry, place, { screenIds: [screen.id], keys })
+    if (keys) selectOn(registry, place, { screenIds: [screen.id], keys })
   }
 
   /** Enter goes into a layer, or starts typing; Escape goes back out. */
@@ -333,7 +279,7 @@ export function attachCanvasTools(
     const document = target.editor.liveOf(target.screen.id)
     const element = document && target.keys[0] ? layerOf(document, target.keys[0]) : null
     if (!element) return false
-    if (isText(element)) bench(target.editor).editText({ screenId: target.screen.id, key: keyOf(element) })
+    if (isText(element)) startTyping(target.editor, { screenId: target.screen.id, key: keyOf(element) })
     else selectKeys(target, childLayers(element).slice(0, 1).map(keyOf))
     return true
   }
@@ -362,50 +308,66 @@ export function attachCanvasTools(
     return true
   }
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.target !== canvas) return
-    const used = (): boolean => {
-      if (gesture && event.key === 'Escape') {
-        gesture.cancel()
-        return true
-      }
-      if (gesture) return false
-      if (activeTool()?.key?.(event.key)) return true
-      const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
-      const chosen = plain ? TOOLS.find(({ shortcut }) => event.code === `Key${shortcut}`) : undefined
-      if (chosen) {
-        registry.set(toolAtom, chosen.id)
-        return true
-      }
-      if (event.key === 'Escape' && registry.get(toolAtom) !== 'select') {
-        registry.set(toolAtom, 'select')
-        return true
-      }
-      const target = targetOf(registry, place)
-      if (target && target.keys.length > 0) return layerKey(event, target)
-      const { screenIds } = registry.get(selected)
-      if (screenIds.length === 0) return false
-      if (event.key === 'Delete' || event.key === 'Backspace') actions.deleteScreens(screenIds)
-      else if ((event.ctrlKey || event.metaKey) && event.code === 'KeyD') duplicateScreen(registry, place)
-      else return false
+  /** True when the key did something. */
+  const handleKey = (event: KeyboardEvent): boolean => {
+    if (gesture) {
+      if (event.key !== 'Escape') return false
+      gesture.cancel()
       return true
     }
-    if (!used()) return
+    if (activeTool()?.key?.(event.key)) return true
+    const command = event.ctrlKey || event.metaKey
+    const plain = !command && !event.altKey && !event.shiftKey
+    const chosen = plain ? TOOLS.find(({ shortcut }) => event.code === `Key${shortcut}`) : undefined
+    if (chosen) {
+      registry.set(toolAtom, chosen.id)
+      return true
+    }
+    if (event.key === 'Escape' && registry.get(toolAtom) !== 'select') {
+      registry.set(toolAtom, 'select')
+      return true
+    }
+    const target = targetOf(registry, place)
+    if (command && event.code === 'KeyA') {
+      if (target) selectKeys(target, siblingLayers(target))
+      else selectOn(registry, place, { screenIds: screens().map(({ id }) => id), keys: [] })
+      return true
+    }
+    if (target && target.keys.length > 0) return layerKey(event, target)
+    const { screenIds } = registry.get(selected)
+    if (screenIds.length === 0) return false
+    if (event.key === 'Delete' || event.key === 'Backspace') actions.deleteScreens(screenIds)
+    else if (command && event.code === 'KeyD') actions.duplicateScreen()
+    else return false
+    return true
+  }
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    onAlt(event)
+    if (event.target !== canvas) return
+    const typing = registry.get(textEditingAtom)
+    if (typing?.type && !event.ctrlKey && !event.metaKey) {
+      if (event.key === 'Escape') typing.finish()
+      else typing.type(event.key)
+    } else if (!handleKey(event)) return
     event.preventDefault()
     event.stopImmediatePropagation()
   }
 
   /** The menu acts on the selection, so a press outside it selects first. */
   const onContextMenu = (event: MouseEvent) => {
+    // The keyboard opens it for what is selected.
+    if (event instanceof PointerEvent && event.pointerType === '') return
+    finishTyping(registry)
     const press = pressOf(event)
     const { screen } = press
     const { screenIds, keys } = registry.get(selected)
     if (!screen) {
-      select(registry, place, NOTHING)
+      selectOn(registry, place, NOTHING)
       return
     }
     if (!screenIds.includes(screen.id)) {
-      select(registry, place, { screenIds: [screen.id], keys: [] })
+      selectOn(registry, place, { screenIds: [screen.id], keys: [] })
       return
     }
     const document = screenIds.length === 1 ? editorOf(registry, place.designId)?.liveOf(screen.id) : null
@@ -413,28 +375,48 @@ export function attachCanvasTools(
     const key =
       press.on === 'name' ? null : pickLayer(document, screen, toLocal(screen, press.point), keys, press.command)
     if (key === null || !keys.includes(key))
-      select(registry, place, { screenIds: [screen.id], keys: key === null ? [] : [key] })
+      selectOn(registry, place, { screenIds: [screen.id], keys: key === null ? [] : [key] })
   }
 
-  const onCopy = (event: ClipboardEvent) => {
+  const copy = (event: ClipboardEvent) => {
     const target = targetOf(registry, place)
-    if (event.target !== canvas || !target || target.keys.length === 0 || !event.clipboardData) return
+    if (!target || target.keys.length === 0 || !event.clipboardData) return
     event.preventDefault()
     const html = layersHtml(target)
     event.clipboardData.setData('text/html', html)
     event.clipboardData.setData('text/plain', html)
     if (event.type === 'cut') selectKeys(target, removeLayers(target))
   }
-  const onPaste = (event: ClipboardEvent) => {
-    const target = targetOf(registry, place)
-    if (event.target !== canvas || !target || !event.clipboardData) return
-    event.preventDefault()
-    const html = event.clipboardData.getData('text/html')
-    const text = event.clipboardData.getData('text/plain')
-    const paragraph = document.createElement('p')
-    paragraph.textContent = text
-    selectKeys(target, pasteLayers(target, html || (text.trim().startsWith('<') ? text : paragraph.outerHTML)))
+  const pasteImage = async (target: Target, file: File) => {
+    try {
+      const { source, width } = await readImage(file)
+      const style = `width:${Math.min(width, Math.round(target.screen.width / 2))}px;height:auto`
+      selectKeys(
+        target,
+        pasteLayers(target, `<img ${KEY}="${newKey()}" ${NAME}="Image" alt="" src="${source}" style="${style}">`),
+      )
+    } catch {
+      showErrorToast('design:image', "Couldn't paste the image", 'It is not an image this app can read.')
+    }
   }
+  const paste = (event: ClipboardEvent) => {
+    const target = targetOf(registry, place)
+    if (!target || !event.clipboardData) return
+    event.preventDefault()
+    const image = [...event.clipboardData.files].find(({ type }) => type.startsWith('image/'))
+    if (image) void pasteImage(target, image)
+    else {
+      const html = pastedHtml(event.clipboardData.getData('text/html'), event.clipboardData.getData('text/plain'))
+      selectKeys(target, pasteLayers(target, html))
+    }
+  }
+  const onCopy = (event: ClipboardEvent) => {
+    if (event.target === canvas) copy(event)
+  }
+  const onPaste = (event: ClipboardEvent) => {
+    if (event.target === canvas) paste(event)
+  }
+  registry.set(canvasInputAtom, { key: handleKey, copy, paste })
 
   canvas.addEventListener('pointerdown', onPointerDown, true)
   canvas.addEventListener('click', onClick, true)
@@ -442,6 +424,7 @@ export function attachCanvasTools(
   canvas.addEventListener('pointermove', hover)
   canvas.addEventListener('pointerleave', onLeave)
   canvas.addEventListener('keydown', onKeyDown, true)
+  canvas.addEventListener('keyup', onAlt)
   canvas.addEventListener('contextmenu', onContextMenu, true)
   canvas.addEventListener('copy', onCopy)
   canvas.addEventListener('cut', onCopy)
@@ -450,6 +433,8 @@ export function attachCanvasTools(
     gesture?.cancel()
     tool?.active.leave?.()
     stopFollowing()
+    finishTyping(registry)
+    registry.set(canvasInputAtom, null)
     registry.set(feedbackAtom, null)
     registry.set(hoveredAtom, null)
     canvas.removeEventListener('pointerdown', onPointerDown, true)
@@ -458,12 +443,10 @@ export function attachCanvasTools(
     canvas.removeEventListener('pointermove', hover)
     canvas.removeEventListener('pointerleave', onLeave)
     canvas.removeEventListener('keydown', onKeyDown, true)
+    canvas.removeEventListener('keyup', onAlt)
     canvas.removeEventListener('contextmenu', onContextMenu, true)
     canvas.removeEventListener('copy', onCopy)
     canvas.removeEventListener('cut', onCopy)
     canvas.removeEventListener('paste', onPaste)
   }
 }
-
-export const clearSelection = (registry: AtomRegistry, designId: DesignId): void =>
-  registry.set(selectionAtom(designId), NOTHING)

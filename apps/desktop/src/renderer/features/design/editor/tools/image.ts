@@ -21,7 +21,7 @@ export const imageTool: Tool<'image'> = {
         move: () => undefined,
         cancel: () => undefined,
         end: () => {
-          bench.use('select')
+          bench.leaveTool()
           void bench.pickImage().then(image => {
             if (!image) return
             const scale = Math.min(

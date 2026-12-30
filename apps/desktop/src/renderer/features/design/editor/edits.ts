@@ -1,4 +1,4 @@
-import { ensureKeys, KEY, layerOf } from './document.js'
+import { ensureKeys, inlineStyle, KEY, layerOf } from './document.js'
 
 /** The closed list of changes to the inside of a screen. Both copies of a screen change only through these. */
 export type ScreenEdit =
@@ -29,16 +29,42 @@ export interface StyleEdit {
 export interface Place {
   readonly parentKey: string | null
   readonly beforeKey: string | null
+  /** How much lies between the place and `beforeKey`: a letter of text counts one, any other node too. */
+  readonly gap?: number
 }
 
+const isTextNode = (node: Node): node is Text => node.nodeType === 3
+const lengthOf = (node: Node): number => (isTextNode(node) ? node.data.length : 1)
+const keyed = (node: Node): string | null => (node.nodeType === 1 ? (node as Element).getAttribute(KEY) : null)
+
+/** Counts letters, because parsing the page again joins texts that lie side by side. */
 export const placeOf = (element: Element): Place => {
-  let next = element.nextElementSibling
-  while (next && !next.hasAttribute(KEY)) next = next.nextElementSibling
+  let gap = 0
+  let next = element.nextSibling
+  while (next && keyed(next) === null) {
+    gap += lengthOf(next)
+    next = next.nextSibling
+  }
   const parent = element.parentElement
   return {
     parentKey: parent && parent !== element.ownerDocument.body ? parent.getAttribute(KEY) : null,
-    beforeKey: next?.getAttribute(KEY) ?? null,
+    beforeKey: next && keyed(next),
+    ...(gap > 0 && { gap }),
   }
+}
+
+/** The node `gap` before `end`, or before the end of the parent. */
+function nodeBefore(parent: Element, end: Node | null, gap: number): Node | null {
+  let at = end
+  for (let left = gap; left > 0;) {
+    const previous: ChildNode | null = at ? at.previousSibling : parent.lastChild
+    if (!previous) break
+    const length = lengthOf(previous)
+    if (length > left && isTextNode(previous)) return previous.splitText(length - left)
+    at = previous
+    left -= length
+  }
+  return at
 }
 
 const parse = (document: Document, html: string): Element | null => {
@@ -48,11 +74,15 @@ const parse = (document: Document, html: string): Element | null => {
 }
 
 /** False when the place is gone or lies inside the element itself. */
-function put(document: Document, element: Element, { parentKey, beforeKey }: Place): boolean {
+function put(document: Document, element: Element, { parentKey, beforeKey, gap = 0 }: Place): boolean {
   const parent = parentKey === null ? document.body : layerOf(document, parentKey)
   if (!parent || element.contains(parent)) return false
   const before = beforeKey === null ? null : layerOf(document, beforeKey)
-  parent.insertBefore(element, before?.parentElement === parent ? before : null)
+  if (before === element) return true
+  const end = before?.parentElement === parent ? before : null
+  element.remove()
+  // What the gap was counted from is gone, so it says nothing.
+  parent.insertBefore(element, beforeKey !== null && !end ? null : nodeBefore(parent, end, gap))
   return true
 }
 
@@ -80,10 +110,12 @@ function applyEdit(document: Document, edit: ScreenEdit): ScreenEdit | null {
   switch (edit._tag) {
     case 'setStyle': {
       const before = element.getAttribute('style')
+      const style = inlineStyle(element)
       for (const [name, value] of Object.entries(edit.styles))
-        if (value === null) element.style.removeProperty(name)
-        else element.style.setProperty(name, value)
-      if (element.getAttribute('style') === '') element.removeAttribute('style')
+        if (value === null) style.removeProperty(name)
+        else style.setProperty(name, value)
+      if (style.cssText === '') element.removeAttribute('style')
+      else element.setAttribute('style', style.cssText)
       return { _tag: 'setAttribute', key, name: 'style', value: before }
     }
     case 'setAttribute': {

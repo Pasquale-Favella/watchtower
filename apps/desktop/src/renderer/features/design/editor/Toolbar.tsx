@@ -10,7 +10,7 @@ export function Toolbar({ onChosen }: { readonly onChosen: () => void }) {
     <div
       role="toolbar"
       aria-label="Tools"
-      className="bg-popover absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border p-1 shadow-md"
+      className="bg-popover pointer-events-auto flex items-center gap-0.5 rounded-xl border p-1 shadow-md"
     >
       {TOOLS.map(({ id, label, shortcut, icon: Icon }) => (
         <Tooltip key={id}>

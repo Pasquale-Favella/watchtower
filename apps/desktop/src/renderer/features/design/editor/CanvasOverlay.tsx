@@ -31,8 +31,10 @@ export function CanvasOverlay({ designId, pageId }: { readonly designId: DesignI
   return (
     <div aria-hidden className="contents">
       {hovered && !feedback && <Outline box={hovered} width={1} />}
-      {shown.map(box => (
-        <Outline key={`${box.x} ${box.y} ${box.width} ${box.height}`} box={box} width={feedback?.boxes ? 1 : 1.5} />
+      {feedback?.into && <Outline box={feedback.into} width={2} />}
+      {shown.map((box, index) => (
+        // eslint-disable-next-line @eslint-react/no-array-index-key -- Boxes move with every step of a drag and have no other identity.
+        <Outline key={index} box={box} width={feedback?.boxes ? 1 : 1.5} />
       ))}
       {!feedback?.boxes && boxes[0] && handles.length > 0 && <Handles box={boxes[0]} handles={handles} />}
       {feedback?.marquee && (

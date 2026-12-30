@@ -50,9 +50,10 @@ export function Rulers({ pageId }: { readonly pageId: DesignPageId }) {
   return (
     <div ref={attach} data-rulers className="pointer-events-none absolute inset-0 overflow-clip">
       {(['x', 'y'] as const).flatMap(axis =>
-        guides[axis].map(at => (
+        guides[axis].map((at, index) => (
           <GuideHandle
-            key={`${axis}${at}`}
+            // eslint-disable-next-line @eslint-react/no-array-index-key -- A guide keeps its turn when it moves, and the keyboard must stay on it.
+            key={`${axis}${index}`}
             axis={axis}
             at={dragged?.axis === axis && dragged.from === at ? dragged.at : at}
             onPointerDown={follow(axis, at)}

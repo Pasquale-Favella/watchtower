@@ -40,10 +40,11 @@ import {
 } from '@/renderer/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 
-import type { CanvasPlace } from './canvas-tools'
+import type { CanvasPlace } from './canvas-commands'
 import { BODY } from './document'
 import { AddButton, ColorField, IconButton, NumberField, Section, Swatches, TextField } from './fields'
 import { type Color, colorText, type Flow, type Inspected, type Shadow, shadowText, type SizeMode } from './inspect'
+import { Opening } from './Opening'
 import { type Alignment, FLOW_STYLES, sizeModeStyles, type StylesOf } from './style-commands'
 import { type InspectorActions, useInspector, useScreenColors } from './use-panels'
 
@@ -70,7 +71,7 @@ export function Inspector({ place, screen }: { readonly place: CanvasPlace; read
   const actions = useInspector(place, screen)
   const { items } = actions
   const [first] = items ?? []
-  if (!items) return <p className="text-muted-foreground p-3 text-xs">Opening the screen…</p>
+  if (!items) return <Opening place={place} screen={screen} />
   if (!first) return null
   const isPage = first.key === BODY
   const kinds = new Set(items.map(({ kind }) => kind))

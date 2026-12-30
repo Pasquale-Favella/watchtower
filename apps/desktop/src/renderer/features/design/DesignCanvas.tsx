@@ -112,7 +112,7 @@ export function DesignCanvas({
   }
 
   return (
-    <div className="relative min-h-0 min-w-0 flex-1">
+    <div className="@container/canvas relative min-h-0 min-w-0 flex-1">
       <ContextMenu>
         {/* Clipped, not hidden: focus could scroll a hidden overflow behind the camera's back. */}
         <ContextMenuTrigger
@@ -150,27 +150,29 @@ export function DesignCanvas({
         <CanvasMenu place={place} onDeleteScreens={onDeleteScreens} />
       </ContextMenu>
       {rulers.shown && <Rulers pageId={pageId} />}
-      <Toolbar onChosen={focus} />
-      <div
-        // A mouse click gives the keyboard back to the canvas, so its keys and Space keep working.
-        onClick={event => {
-          if (event.detail > 0) focus()
-        }}
-        className="bg-popover absolute bottom-4 left-4 flex items-center rounded-lg border p-0.5 shadow-sm"
-      >
-        <CanvasButton label="Zoom out" shortcut="-" onClick={zoomOut}>
-          <Minus />
-        </CanvasButton>
-        <ZoomLabel pageId={pageId} fitted={canvas.fitted} onClick={canvas.zoomToActual} />
-        <CanvasButton label="Zoom in" shortcut="=" onClick={zoomIn}>
-          <Plus />
-        </CanvasButton>
-        <CanvasButton label="Fit all screens" shortcut="Shift+1" onClick={canvas.fit}>
-          <Maximize />
-        </CanvasButton>
-        <CanvasButton label={rulers.shown ? 'Hide rulers' : 'Show rulers'} shortcut="Shift+R" onClick={rulers.toggle}>
-          <Ruler />
-        </CanvasButton>
+      <div className="pointer-events-none absolute inset-x-4 bottom-4 flex flex-wrap-reverse items-center justify-center gap-2 @min-[52rem]/canvas:grid @min-[52rem]/canvas:grid-cols-[1fr_auto_1fr]">
+        <div
+          // A mouse click gives the keyboard back to the canvas, so its keys and Space keep working.
+          onClick={event => {
+            if (event.detail > 0) focus()
+          }}
+          className="bg-popover pointer-events-auto flex items-center justify-self-start rounded-lg border p-0.5 shadow-sm"
+        >
+          <CanvasButton label="Zoom out" shortcut="-" onClick={zoomOut}>
+            <Minus />
+          </CanvasButton>
+          <ZoomLabel pageId={pageId} fitted={canvas.fitted} onClick={canvas.zoomToActual} />
+          <CanvasButton label="Zoom in" shortcut="=" onClick={zoomIn}>
+            <Plus />
+          </CanvasButton>
+          <CanvasButton label="Fit all screens" shortcut="Shift+1" onClick={canvas.fit}>
+            <Maximize />
+          </CanvasButton>
+          <CanvasButton label={rulers.shown ? 'Hide rulers' : 'Show rulers'} shortcut="Shift+R" onClick={rulers.toggle}>
+            <Ruler />
+          </CanvasButton>
+        </div>
+        <Toolbar onChosen={focus} />
       </div>
     </div>
   )
@@ -268,7 +270,7 @@ const CanvasScreen = memo(function CanvasScreen({
   readonly selected: boolean
   readonly onSelect: (screenId: DesignScreenId) => void
 }) {
-  const { copy, live: editable, typing, attach } = useScreenCopy(designId, screen.id)
+  const { copy, live: editable, typing, attach, mount } = useScreenCopy(designId, screen.id)
   const edited = previewVersion === null ? copy : null
   return (
     <div
@@ -293,7 +295,7 @@ const CanvasScreen = memo(function CanvasScreen({
             aria-hidden
             data-screen-name
             className={cn(
-              'pointer-events-auto min-w-0 cursor-default truncate text-xs outline-none',
+              'pointer-events-auto min-w-0 cursor-move truncate text-xs outline-none',
               selected ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
             )}
           >
@@ -310,7 +312,16 @@ const CanvasScreen = memo(function CanvasScreen({
             <ScreenFrame screensUrl={screensUrl} screen={screen} version={previewVersion ?? screen.version} />
           </div>
         )}
-        {edited && <EditableScreen screen={screen} copy={edited} live={editable} typing={typing} onAttach={attach} />}
+        {edited && (
+          <EditableScreen
+            screen={screen}
+            copy={edited}
+            live={editable}
+            typing={typing}
+            onAttach={attach}
+            onMount={mount}
+          />
+        )}
       </div>
       <button
         id={elementId(screen.id)}

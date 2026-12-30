@@ -6,9 +6,10 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { cn } from '@/renderer/platform/lib/utils'
 
-import type { CanvasPlace } from './canvas-tools'
+import type { CanvasPlace } from './canvas-commands'
 import type { LayerKind, LayerRow } from './document'
 import type { Place } from './edits'
+import { Opening } from './Opening'
 import { useLayers } from './use-panels'
 
 const ICON = { box: Square, text: Type, image: Image, vector: PenTool } as const satisfies Record<LayerKind, unknown>
@@ -46,7 +47,7 @@ export function Layers({ place, screen }: { readonly place: CanvasPlace; readonl
   const dragged = useRef<readonly string[]>([])
   const list = useRef<HTMLUListElement>(null)
 
-  if (!rows) return <p className="text-muted-foreground px-2 py-1 text-xs">Opening the screen…</p>
+  if (!rows) return <Opening place={place} screen={screen} />
   if (rows.length === 0)
     return <p className="text-muted-foreground px-2 py-1 text-xs">Empty. Draw on the screen to add a layer.</p>
 
@@ -54,6 +55,10 @@ export function Layers({ place, screen }: { readonly place: CanvasPlace; readonl
     if (key === undefined) return
     select([key])
     list.current?.querySelector<HTMLElement>(`[data-layer="${CSS.escape(key)}"]`)?.focus()
+  }
+  const step = (key: string | undefined, extend: boolean) => {
+    focusRow(key)
+    if (key !== undefined && extend) select([key, ...keys.filter(item => item !== key)])
   }
   const press = (key: string, event: React.MouseEvent) => {
     const from = rows.findIndex(({ layer }) => layer.key === keys.at(-1))
@@ -74,8 +79,8 @@ export function Layers({ place, screen }: { readonly place: CanvasPlace; readonl
     if (event.target !== event.currentTarget) return
     const { key } = row.layer
     const command = event.ctrlKey || event.metaKey
-    if (event.key === 'ArrowDown') focusRow(rows[index + 1]?.layer.key)
-    else if (event.key === 'ArrowUp') focusRow(rows[index - 1]?.layer.key)
+    if (event.key === 'ArrowDown' && !command && !event.altKey) step(rows[index + 1]?.layer.key, event.shiftKey)
+    else if (event.key === 'ArrowUp' && !command && !event.altKey) step(rows[index - 1]?.layer.key, event.shiftKey)
     else if (event.key === 'Home') focusRow(rows[0]?.layer.key)
     else if (event.key === 'End') focusRow(rows.at(-1)?.layer.key)
     else if (event.key === 'ArrowRight') {
@@ -90,8 +95,7 @@ export function Layers({ place, screen }: { readonly place: CanvasPlace; readonl
       const next = rows[index + 1] ?? rows[index - 1]
       layers.remove()
       focusRow(next?.layer.key)
-    } else if (command && event.code === 'KeyD') layers.duplicate()
-    else return
+    } else if (!layers.key(event.nativeEvent)) return
     event.preventDefault()
     event.stopPropagation()
   }
@@ -106,6 +110,9 @@ export function Layers({ place, screen }: { readonly place: CanvasPlace; readonl
       className="flex flex-col"
       onPointerLeave={() => layers.hover(null)}
       onDragLeave={() => setDrop(null)}
+      onCopy={event => layers.copy(event.nativeEvent)}
+      onCut={event => layers.copy(event.nativeEvent)}
+      onPaste={event => layers.paste(event.nativeEvent)}
     >
       {rows.map((row, index) => (
         <Row
@@ -118,6 +125,9 @@ export function Layers({ place, screen }: { readonly place: CanvasPlace; readonl
           drop={drop?.key === row.layer.key ? drop.side : null}
           onKeyDown={event => onRowKey(event, row, index)}
           onPress={event => press(row.layer.key, event)}
+          onContextMenu={() => {
+            if (!keys.includes(row.layer.key)) select([row.layer.key])
+          }}
           onHover={() => layers.hover(row.layer.key)}
           onToggle={() => layers.toggle(row.layer.key, row.open === false)}
           onRename={() => setRenaming(row.layer.key)}
@@ -185,7 +195,10 @@ function Row({
   readonly onRenamed: (name: string) => void
   readonly onLock: () => void
   readonly onHide: () => void
-} & Pick<React.ComponentProps<'li'>, 'onKeyDown' | 'onDragStart' | 'onDragOver' | 'onDrop' | 'onDragEnd'>) {
+} & Pick<
+  React.ComponentProps<'li'>,
+  'onContextMenu' | 'onKeyDown' | 'onDragStart' | 'onDragOver' | 'onDrop' | 'onDragEnd'
+>) {
   const Icon = ICON[layer.kind]
   const reveal = useCallback(
     (element: HTMLLIElement | null) => {

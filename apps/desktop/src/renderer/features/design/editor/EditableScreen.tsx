@@ -15,19 +15,22 @@ export function EditableScreen({
   live,
   typing,
   onAttach,
+  onMount,
 }: {
   readonly screen: DesignScreen
   readonly copy: ScreenCopy
   readonly live: boolean
   readonly typing: boolean
-  readonly onAttach: (copy: ScreenCopy, document: Document | null) => void
+  readonly onAttach: (copy: ScreenCopy, document: Document) => void
+  /** Returns what to do when the page goes. */
+  readonly onMount: (copy: ScreenCopy) => () => void
 }) {
   const watch = useCallback(
     (element: HTMLIFrameElement | null) => {
       if (!element) return
-      return () => onAttach(copy, null)
+      return onMount(copy)
     },
-    [copy, onAttach],
+    [copy, onMount],
   )
   return (
     <iframe
@@ -39,7 +42,9 @@ export function EditableScreen({
       scrolling="no"
       referrerPolicy="no-referrer"
       tabIndex={-1}
-      onLoad={event => onAttach(copy, event.currentTarget.contentDocument)}
+      onLoad={({ currentTarget: { contentDocument } }) => {
+        if (contentDocument) onAttach(copy, contentDocument)
+      }}
       className={cn(
         'absolute inset-0 block size-full border-0 bg-white',
         typing ? 'pointer-events-auto z-10' : 'pointer-events-none',

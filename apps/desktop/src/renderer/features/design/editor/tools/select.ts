@@ -2,11 +2,12 @@ import type { DesignScreen, DesignScreenId } from '@watchtower/shared/schemas/de
 import { MousePointer2 } from 'lucide-react'
 
 import { boundsOf, type Box } from '../../camera.js'
-import { copyHtml, keyOf, type LayerElement } from '../document.js'
+import { copyHtml, FRAME, isText, keyOf, type LayerElement, layerOf, parentLayer } from '../document.js'
 import type { Selection } from '../editor-atoms.js'
 import { placeOf, type ScreenEdit } from '../edits.js'
 import {
   boxBetween,
+  distances,
   type Guide,
   type Handle,
   overlaps,
@@ -17,8 +18,8 @@ import {
   snapMove,
   snapResize,
 } from '../geometry.js'
-import { type Drop, dropAt, freeingMover, freeMover, resizer } from '../layout-edits.js'
-import { boxOf, isFree, layersIn, outermostLayers, pickLayer, snapTargets } from '../picking.js'
+import { type Drop, dropFinder, frameAt, freeingMover, freeMover, resizer, shiftBetween } from '../layout-edits.js'
+import { boxOf, isFree, layersIn, outermostLayers, pickDeeper, pickLayer, snapTargets } from '../picking.js'
 import { sizeLabel } from './draw.js'
 import { type At, type Gesture, type Press, toLocal, type Tool, type Workbench } from './tool.js'
 
@@ -39,8 +40,8 @@ const toPage = (screen: Box, guides: readonly Guide[]): readonly Guide[] =>
 const guidesOn = (bench: Workbench, screen: Box): readonly Box[] =>
   bench.guides().map(guide => shift(guide, -screen.x, -screen.y))
 
-const isLast = (press: Selection, screenId: DesignScreenId): boolean =>
-  press.screenIds.length === 1 && press.screenIds[0] === screenId
+const isOnly = ({ screenIds }: Selection, screenId: DesignScreenId): boolean =>
+  screenIds.length === 1 && screenIds[0] === screenId
 
 /** The straight way there while Shift is held. */
 const travelled = (start: Point, { point, shift: straight }: At) => {
@@ -170,9 +171,24 @@ function resizeLayer(
 const copyEdits = (elements: readonly LayerElement[]): readonly ScreenEdit[] =>
   elements.map(element => ({
     _tag: 'insert',
-    at: { ...placeOf(element), beforeKey: keyOf(element) },
+    at: { parentKey: placeOf(element).parentKey, beforeKey: keyOf(element) },
     html: copyHtml(element).html,
   }))
+
+/** Free layers join the frame they are dropped on, and leave the one they are dragged out of. */
+function reframe(document: Document | null, elements: readonly LayerElement[], point: Point) {
+  const held = elements.map(parentLayer)
+  if (!document || !held.every(parent => parent === null || parent.hasAttribute(FRAME))) return null
+  const frame = frameAt(document, point, elements)
+  if (held.every(parent => parent === frame)) return null
+  return {
+    frame,
+    moves: elements.map(element => ({
+      by: shiftBetween(element, frame),
+      edit: { _tag: 'move', key: keyOf(element), at: { parentKey: frame && keyOf(frame), beforeKey: null } } as const,
+    })),
+  }
+}
 
 function moveFree(bench: Workbench, start: Point, screen: DesignScreen, elements: readonly LayerElement[]): Gesture {
   const boxes = elements.map(boxOf)
@@ -189,34 +205,48 @@ function moveFree(bench: Workbench, start: Point, screen: DesignScreen, elements
     bench.show(null)
     bench.editor.preview(screen.id, null)
   }
+  const copies = once(() => copyEdits(elements))
   return {
     move: at => {
       const { dx, dy, guides } = put(at)
-      bench.editor.preview(screen.id, [...(at.alt ? copyEdits(elements) : []), ...movers.map(move => move(dx, dy))])
+      const into = reframe(bench.editor.liveOf(screen.id), elements, toLocal(screen, at.point))?.frame
+      bench.editor.preview(screen.id, [...(at.alt ? copies() : []), ...movers.map(move => move(dx, dy))])
       bench.show({
         boxes: boxes.map(box => shift(box, screen.x + dx, screen.y + dy)),
         guides: toPage(screen, guides),
+        ...(into && { into: shift(boxOf(into), screen.x, screen.y) }),
       })
     },
     end: (at, moved) => {
       restore()
       if (!moved) return
       const { dx, dy } = put(at)
-      const moves = movers.map(move => move(dx, dy))
-      bench.editor.edit(
-        screen.id,
-        at.alt
-          ? { label: 'Copied a layer', edits: [...copyEdits(elements), ...moves] }
-          : { label: 'Moved a layer', edits: moves },
-      )
+      const joined = reframe(bench.editor.liveOf(screen.id), elements, toLocal(screen, at.point))
+      const moves = movers.map((move, index) => {
+        const by = joined?.moves[index]?.by ?? { x: 0, y: 0 }
+        return move(dx + by.x, dy + by.y)
+      })
+      bench.editor.edit(screen.id, {
+        label: at.alt ? 'Copied a layer' : 'Moved a layer',
+        edits: [...(at.alt ? copies() : []), ...moves, ...(joined?.moves.map(({ edit }) => edit) ?? [])],
+      })
     },
     cancel: restore,
   }
 }
 
+/** Copying writes out the HTML of the layers, too slow for every step of a drag. */
+function once<Value>(make: () => Value): () => Value {
+  let made: { readonly value: Value } | null = null
+  return () => (made ??= { value: make() }).value
+}
+
 /** Layers in a layout change their order instead of their coordinates. */
 function reorder(bench: Workbench, start: Point, screen: DesignScreen, elements: readonly LayerElement[]): Gesture {
   const boxes = elements.map(boxOf)
+  const document = bench.editor.liveOf(screen.id)
+  const findDrop = document && dropFinder(document, elements)
+  const copies = once(() => copyEdits(elements))
   let drop: Drop | null = null
   const restore = () => {
     bench.show(null)
@@ -225,19 +255,22 @@ function reorder(bench: Workbench, start: Point, screen: DesignScreen, elements:
   return {
     move: at => {
       const [dx, dy] = [at.point.x - start.x, at.point.y - start.y]
-      bench.editor.preview(
-        screen.id,
-        elements.map(element => ({
-          _tag: 'setStyle',
-          key: keyOf(element),
-          styles: { translate: `${dx}px ${dy}px`, opacity: '0.7', 'pointer-events': 'none', 'z-index': '9999' },
-        })),
-      )
-      const document = bench.editor.liveOf(screen.id)
-      drop = document && dropAt(document, elements, toLocal(screen, at.point))
+      bench.editor.preview(screen.id, [
+        ...(at.alt ? copies() : []),
+        ...elements.map(
+          element =>
+            ({
+              _tag: 'setStyle',
+              key: keyOf(element),
+              styles: { translate: `${dx}px ${dy}px`, opacity: '0.7', 'pointer-events': 'none', 'z-index': '9999' },
+            }) as const,
+        ),
+      ])
+      drop = findDrop && findDrop(toLocal(screen, at.point))
       bench.show({
         boxes: boxes.map(box => shift(box, screen.x + dx, screen.y + dy)),
         ...(drop && { drop: shift(drop.line, screen.x, screen.y) }),
+        ...(drop?.into && { into: shift(drop.into, screen.x, screen.y) }),
       })
     },
     end: (at, moved) => {
@@ -251,7 +284,7 @@ function reorder(bench: Workbench, start: Point, screen: DesignScreen, elements:
       bench.editor.edit(screen.id, {
         label: at.alt ? 'Copied a layer' : 'Moved a layer',
         edits: [
-          ...(at.alt ? copyEdits(elements) : []),
+          ...(at.alt ? copies() : []),
           ...elements.map(element => ({ _tag: 'move', key: keyOf(element), at: place }) as const),
         ],
       })
@@ -301,9 +334,11 @@ function pressName(bench: Workbench, { point, shift: adds }: Press, screen: Desi
 }
 
 function pressScreen(bench: Workbench, at: Press, screen: DesignScreen): Gesture {
+  // Without a name to hold, the screen itself is the handle.
+  if (bench.overview()) return pressName(bench, at, screen)
   const selection = bench.selection()
   const document = bench.editor.liveOf(screen.id)
-  const active = isLast(selection, screen.id)
+  const active = isOnly(selection, screen.id)
   if (!document || (!active && !at.command)) {
     const screenIds = at.shift ? toggle(selection.screenIds, screen.id) : [screen.id]
     bench.select({ screenIds, keys: [] })
@@ -349,6 +384,48 @@ function pressScreen(bench: Workbench, at: Press, screen: DesignScreen): Gesture
   }
 }
 
+/** Shows what a press would select, and with Alt the distances from the selected layer. */
+function hover(bench: Workbench, press: Press): void {
+  const { screen } = press
+  const selection = bench.selection()
+  const document = screen && isOnly(selection, screen.id) ? bench.editor.liveOf(screen.id) : null
+  if (!screen || !document) {
+    bench.hover(null)
+    bench.show(null)
+    return
+  }
+  const { keys } = selection
+  const key =
+    press.on === 'canvas' ? pickLayer(document, screen, toLocal(screen, press.point), keys, press.command) : null
+  bench.hover(key === null ? null : { screenId: screen.id, key })
+  const from = press.alt && keys.length === 1 && keys[0] !== undefined ? layerOf(document, keys[0]) : null
+  if (!from) {
+    bench.show(null)
+    return
+  }
+  const other = key !== null && key !== keys[0] ? layerOf(document, key) : null
+  const around = other ? boxOf(other) : { x: 0, y: 0, width: screen.width, height: screen.height }
+  bench.show({ distances: distances(shift(boxOf(from), screen.x, screen.y), shift(around, screen.x, screen.y)) })
+}
+
+/** Goes to the screen first, then a level deeper each time, and types into a text. */
+function doubleClick(bench: Workbench, press: Press, again: boolean): void {
+  const { screen } = press
+  if (!screen) return
+  const document = bench.editor.liveOf(screen.id)
+  const [key] = bench.selection().keys
+  if (press.on === 'name' || !again || !document || key === undefined) {
+    bench.zoomTo(screen)
+    return
+  }
+  const current = layerOf(document, key)
+  if (current && isText(current)) bench.editText({ screenId: screen.id, key })
+  else {
+    const deeper = pickDeeper(document, toLocal(screen, press.point), key)
+    if (deeper !== null) bench.select({ screenIds: [screen.id], keys: [deeper] })
+  }
+}
+
 export const selectTool: Tool<'select'> = {
   id: 'select',
   label: 'Select',
@@ -356,6 +433,8 @@ export const selectTool: Tool<'select'> = {
   shortcut: 'V',
   cursor: 'default',
   start: bench => ({
+    hover: at => hover(bench, at),
+    doubleClick: (at, again) => doubleClick(bench, at, again),
     press: at => {
       if (typeof at.on === 'object') return pressHandle(bench, at, at.on.handle)
       if (at.screen) return at.on === 'name' ? pressName(bench, at, at.screen) : pressScreen(bench, at, at.screen)

@@ -84,7 +84,10 @@ export function useRulers(pageId: DesignPageId) {
       }
       draw()
       const stops = [registry.subscribe(cameraAtom, drawSoon), registry.subscribe(canvasSizeAtom, drawSoon)]
+      const theme = new MutationObserver(drawSoon)
+      theme.observe(document.documentElement, { attributeFilter: ['class', 'style'] })
       return () => {
+        theme.disconnect()
         if (frame !== undefined) cancelAnimationFrame(frame)
         for (const stop of stops) stop()
       }

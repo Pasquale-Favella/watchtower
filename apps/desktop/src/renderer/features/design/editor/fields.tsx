@@ -162,6 +162,7 @@ export function NumberField({
       <input
         aria-label={name}
         inputMode="decimal"
+        data-entered={draft === null}
         disabled={disabled}
         value={draft ?? shown}
         placeholder={value === null ? placeholder : undefined}
@@ -249,6 +250,7 @@ export function ColorField({
           aria-label={name}
           value={draft ?? (mixed ? '' : value.hex.slice(1).toUpperCase())}
           placeholder="Mixed"
+          data-entered={draft === null}
           spellCheck={false}
           className="placeholder:text-muted-foreground h-full w-full min-w-0 bg-transparent outline-none"
           onFocus={event => event.currentTarget.select()}

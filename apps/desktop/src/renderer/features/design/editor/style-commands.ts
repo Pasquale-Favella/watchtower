@@ -1,5 +1,5 @@
 import { boundsOf } from '../camera.js'
-import { childLayers, keyOf, type LayerElement, layerOf } from './document.js'
+import { keyOf, type LayerElement, layerOf } from './document.js'
 import type { ScreenEdit } from './edits.js'
 import type { Flow, SizeMode } from './inspect.js'
 import type { Target } from './layer-commands.js'
@@ -117,6 +117,3 @@ export function distributeLayers(target: Target, axis: 'x' | 'y'): void {
     }),
   })
 }
-
-export const holdsLayers = (target: Target): boolean =>
-  layersOf(target).some(element => childLayers(element).length > 0)

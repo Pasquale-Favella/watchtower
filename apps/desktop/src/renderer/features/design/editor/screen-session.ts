@@ -57,38 +57,72 @@ const summaryOf = (labels: ReadonlySet<string>, count: number): string =>
  * The working copy of one screen. Edits apply at once; saving follows on its own, and edits that an agent overtook are
  * applied again to its version.
  */
-export const makeScreenSession = Effect.fn('ScreenSession.make')(function* (screenId: DesignScreenId, version: number) {
+export const makeScreenSession = Effect.fn('ScreenSession.make')(function* ({
+  screenId,
+  version,
+  onReopened,
+}: {
+  readonly screenId: DesignScreenId
+  readonly version: number
+  /** The document is now someone else's version, with the unsaved changes that still fit applied to it again. */
+  readonly onReopened: (kept: readonly AppliedChange[]) => void
+}) {
   const files = yield* ScreenFiles
   const saving = yield* Semaphore.make(1)
-  let document = openDocument(yield* files.html(screenId, version))
-  let base = version
+
+  /** A write can take the place of the newest version before its HTML is read. */
+  const readNewest = Effect.gen(function* () {
+    const newest = yield* files.newestVersion(screenId)
+    const html = yield* files.html(screenId, newest).pipe(
+      Effect.catchIf(
+        ({ reason }) => reason === 'gone',
+        () => Effect.fail(new ScreenWriteError({ reason: 'conflict', message: 'This screen keeps changing.' })),
+      ),
+    )
+    return { version: newest, html }
+  }).pipe(Effect.retry({ times: RETRIES, while: ({ reason }) => reason === 'conflict' }))
+
+  const first = yield* files.html(screenId, version).pipe(
+    Effect.map(html => ({ version, html })),
+    Effect.catchIf(
+      ({ reason }) => reason === 'gone',
+      () => readNewest,
+    ),
+  )
+  let document = openDocument(first.html)
+  let base = first.version
+  /** The last version that was not written here. */
+  let foreign = first.version
   let unsaved: readonly ScreenChange[] = []
   let stretch = { version: 0, startedAt: 0, count: 0, labels: new Set<string>() }
 
-  const open = Effect.fnUntraced(function* (newest: number) {
-    document = openDocument(yield* files.html(screenId, newest))
-    base = newest
-    const kept = unsaved.map((change): AppliedChange => ({ ...change, undo: applyEdits(document, change.edits) }))
-    return kept.filter(({ undo }) => undo.length > 0)
-  })
+  const reopen = (newest: { readonly version: number; readonly html: string }) => {
+    document = openDocument(newest.html)
+    base = newest.version
+    foreign = newest.version
+    const kept = unsaved
+      .map((change): AppliedChange => ({ ...change, undo: applyEdits(document, change.edits) }))
+      .filter(({ undo }) => undo.length > 0)
+    unsaved = kept
+    onReopened(kept)
+  }
 
-  /** Writes what is unsaved. Succeeds with the changes that survived, when an agent wrote first. */
   const saveNow = Effect.gen(function* () {
-    let reopened: readonly AppliedChange[] | null = null
     while (unsaved.length > 0) {
       const batch = unsaved
       const now = yield* Clock.currentTimeMillis
       const continues = stretch.version === base && now - stretch.startedAt < Duration.toMillis(STRETCH)
       const labels = new Set([...(continues ? stretch.labels : []), ...batch.map(({ label }) => label)])
       const count = (continues ? stretch.count : 0) + batch.length
+      const html = serializeDocument(document)
       const write = files.write({
         screenId,
         baseVersion: base,
-        html: serializeDocument(document),
+        html,
         summary: summaryOf(labels, count),
         replacesBase: continues,
       })
-      const written = yield* write.pipe(
+      let written = yield* write.pipe(
         Effect.retry({ schedule: RETRY, times: RETRIES, while: ({ reason }) => reason === 'unavailable' }),
         Effect.catchIf(
           ({ reason }) => reason === 'conflict',
@@ -96,15 +130,18 @@ export const makeScreenSession = Effect.fn('ScreenSession.make')(function* (scre
         ),
       )
       if (written === null) {
-        reopened = yield* open(yield* files.newestVersion(screenId))
-        unsaved = reopened
-        continue
+        const newest = yield* readNewest
+        // The write arrived and only its answer was lost.
+        if (newest.html === html) written = newest.version
+        else {
+          reopen(newest)
+          continue
+        }
       }
       base = written
       stretch = { version: written, startedAt: continues ? stretch.startedAt : now, count, labels }
       unsaved = unsaved.slice(batch.length)
     }
-    return reopened
   })
 
   return {
@@ -115,8 +152,11 @@ export const makeScreenSession = Effect.fn('ScreenSession.make')(function* (scre
     get version() {
       return base
     },
-    get hasUnsaved() {
-      return unsaved.length > 0
+    get foreignVersion() {
+      return foreign
+    },
+    get unsaved() {
+      return unsaved
     },
     apply: (change: ScreenChange): AppliedChange => {
       const applied = { ...change, undo: applyEdits(document, change.edits) }
@@ -124,11 +164,15 @@ export const makeScreenSession = Effect.fn('ScreenSession.make')(function* (scre
       return applied
     },
     save: saving.withPermits(1)(saveNow),
-    /** Opens a version someone else wrote. False when there was nothing to do. */
+    /** Opens a version someone else wrote. Unsaved changes reach it when they are saved. */
     follow: (newest: number) =>
       saving.withPermits(1)(
         Effect.suspend(() =>
-          newest <= base || unsaved.length > 0 ? Effect.succeed(false) : Effect.as(open(newest), true),
+          newest <= base || unsaved.length > 0
+            ? Effect.void
+            : Effect.map(readNewest, read => {
+                if (read.version > base) reopen(read)
+              }),
         ),
       ),
   }

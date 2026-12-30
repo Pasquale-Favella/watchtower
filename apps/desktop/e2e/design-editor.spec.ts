@@ -105,43 +105,197 @@ test('an edited page with hostile content runs and loads nothing', async () => {
       response.end()
     })
     await new Promise<void>(resolve => elsewhere.listen(0, '127.0.0.1', resolve))
-    const main = window.getByRole('main', { name: 'Design' })
-    await main.getByRole('listitem').filter({ hasText: designName }).getByRole('button').click()
-    const file = join(directory, 'hostile.html')
-    const hostile = `http://127.0.0.1:${(elsewhere.address() as AddressInfo).port}`
-    writeFileSync(
-      file,
-      `<title>Hostile</title><meta http-equiv="refresh" content="0;url=${hostile}/refresh">
+    try {
+      const main = window.getByRole('main', { name: 'Design' })
+      await main.getByRole('listitem').filter({ hasText: designName }).getByRole('button').click()
+      const file = join(directory, 'hostile.html')
+      const hostile = `http://127.0.0.1:${(elsewhere.address() as AddressInfo).port}`
+      writeFileSync(
+        file,
+        `<title>Hostile</title><meta http-equiv="refresh" content="0;url=${hostile}/refresh">
        <link rel="stylesheet" href="${hostile}/style.css"><p id="p">Static</p>
        <img src="${hostile}/x.png" onerror="top.document.title = 'ran'"><svg onload="top.document.title = 'ran'"></svg>
        <iframe srcdoc="<script>top.document.title = 'ran'</script>"></iframe>
        <a href="${hostile}/link" style="display:block">Leave</a>
        <script>top.document.title = 'ran'</script>`,
-    )
+      )
+      await main.locator('input[type=file]').setInputFiles(file)
+      const canvas = main.getByRole('application', { name: 'Canvas' })
+      const page = canvas.frameLocator('iframe[title="Hostile"][sandbox="allow-same-origin"]')
+      await expect(page.locator('#p')).toHaveText('Static')
+
+      // Text is the only thing that takes real clicks in the page, so its links are the way out.
+      await main.getByRole('treeitem', { name: 'Leave' }).click()
+      const link = (await page.getByText('Leave').boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 }
+      await window.mouse.dblclick(link.x + 10, link.y + link.height / 2)
+      await window.mouse.click(link.x + 12, link.y + link.height / 2)
+      await window.keyboard.press('Escape')
+      await expect(page.locator('#p')).toHaveText('Static')
+
+      await main.getByRole('tab', { name: 'HTML' }).click()
+      await main
+        .getByRole('textbox', { name: 'HTML of the layer' })
+        .fill(
+          `<div><b>Pasted</b><script>top.document.title = 'ran'</script><img src=x onerror="top.document.title = 'ran'"></div>`,
+        )
+      await main.getByRole('button', { name: 'Apply' }).click()
+      await expect(page.getByText('Pasted')).toBeVisible()
+      await expect(main.getByText('Saved', { exact: true })).toBeVisible()
+      expect(await window.title()).not.toBe('ran')
+      expect(requests).toEqual([])
+    } finally {
+      elsewhere.close()
+    }
+  })
+})
+
+const CARDS = `<!doctype html><style>body{margin:0;padding:24px;font:16px sans-serif;display:flex;flex-direction:column;gap:16px}
+.card{background:#fff;border:1px solid #ccc;padding:16px;height:80px;display:flex;gap:8px;box-sizing:border-box}</style>
+<div class="card" id="one"><div><b>One</b></div><div>1</div></div><div class="card" id="two"><div><b>Two</b></div><div>2</div></div><div class="card" id="three"><div><b>Three</b></div><div>3</div></div><p id="note">Note</p>`
+
+test('the work on a screen survives panning, restoring, typing and closing', async () => {
+  test.setTimeout(180_000)
+  await withDesign(2, async ({ launched, directory, designName }) => {
+    const { window } = launched
+    const main = window.getByRole('main', { name: 'Design' })
+    await main.getByRole('listitem').filter({ hasText: designName }).getByRole('button').click()
+    const file = join(directory, 'cards.html')
+    writeFileSync(file, CARDS)
     await main.locator('input[type=file]').setInputFiles(file)
     const canvas = main.getByRole('application', { name: 'Canvas' })
-    const page = canvas.frameLocator('iframe[title="Hostile"][sandbox="allow-same-origin"]')
-    await expect(page.locator('#p')).toHaveText('Static')
+    const page = canvas.frameLocator('iframe[title="cards"][sandbox="allow-same-origin"]')
+    const boxOf = async (selector: string) =>
+      (await page.locator(selector).boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 }
+    const clickOn = async (selector: string) => {
+      const { x, y, width } = await boxOf(selector)
+      await window.mouse.click(x + width - 6, y + 6)
+    }
+    const order = () => page.locator('body > *').evaluateAll(items => items.map(({ id }) => id))
+    const layers = main.getByRole('tree', { name: 'Layers of cards' })
+    const chosen = layers.locator('[aria-selected="true"]')
+    await expect(page.locator('#one')).toBeVisible()
 
-    // Text is the only thing that takes real clicks in the page, so its links are the way out.
-    await main.getByRole('treeitem', { name: 'Leave' }).click()
-    const link = (await page.getByText('Leave').boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 }
-    await window.mouse.dblclick(link.x + 10, link.y + link.height / 2)
-    await window.mouse.click(link.x + 12, link.y + link.height / 2)
+    // Dropped anywhere on another card, a card goes beside it and never inside.
+    for (const part of [0.6, 0.9]) {
+      const [from, to] = [await boxOf('#one'), await boxOf('#three')]
+      await window.mouse.move(from.x + from.width / 2, from.y + 4)
+      await window.mouse.down()
+      await window.mouse.move(to.x + to.width / 2, to.y + to.height * part, { steps: 6 })
+      await window.mouse.up()
+      await expect.poll(order).toEqual(['two', 'three', 'one', 'note'])
+      await canvas.press('Control+z')
+      await expect.poll(order).toEqual(['one', 'two', 'three', 'note'])
+    }
+
+    // Panned out of view after an edit, the screen still takes edits when it is back.
+    await clickOn('#two')
+    await window.keyboard.press('Control+d')
+    await expect(page.locator('.card')).toHaveCount(4)
+    const { x, y } = (await canvas.boundingBox()) ?? { x: 0, y: 0 }
+    await window.mouse.move(x + 200, y + 200)
+    await window.mouse.wheel(0, 6000)
+    await expect(canvas.locator('iframe[title="cards"]')).toHaveCount(0)
+    await main.getByRole('button', { name: 'Show it' }).click()
+    await expect(page.locator('.card')).toHaveCount(4)
+    await clickOn('#three')
+    await expect(chosen).toHaveCount(1)
+    await expect(main.getByRole('textbox', { name: 'Width', exact: true })).toBeVisible()
+
+    // Restored, too.
+    await main.getByRole('tab', { name: 'Versions' }).click()
+    await expect(main.getByRole('button', { name: /Version 2,/ })).toBeVisible()
+    await main.getByRole('button', { name: /Version 1,/ }).click()
+    await canvas.press('Delete')
+    await expect(window.getByRole('alertdialog').or(window.getByRole('dialog'))).toBeVisible()
     await window.keyboard.press('Escape')
-    await expect(page.locator('#p')).toHaveText('Static')
+    await main.getByRole('button', { name: 'Restore this version' }).click()
+    await expect(page.locator('.card')).toHaveCount(3)
+    await main.getByRole('tab', { name: 'Style' }).click()
+    await clickOn('#two')
+    await expect(main.getByRole('textbox', { name: 'Width', exact: true })).toBeVisible()
 
+    // A press beside the text ends the typing, and the keyboard is the canvas's again.
+    const note = await boxOf('#note')
+    await window.mouse.click(note.x + 10, note.y + note.height / 2)
+    await window.mouse.dblclick(note.x + 10, note.y + note.height / 2)
+    await expect(page.locator('[contenteditable]')).toBeFocused()
+    await window.keyboard.type('Written')
+    await clickOn('#one')
+    await expect(page.locator('#note')).toHaveText('Written')
+    await expect(canvas).toBeFocused()
+    await window.keyboard.press('Control+z')
+    await expect(page.locator('#note')).toHaveText('Note')
+
+    // Words still being typed are kept when the screen leaves the canvas.
+    await window.mouse.click(note.x + 10, note.y + note.height / 2)
+    await window.mouse.dblclick(note.x + 10, note.y + note.height / 2)
+    await window.keyboard.type('Kept')
+    await window.mouse.move(x + 60, y + 60)
+    await window.mouse.wheel(0, 6000)
+    await main.getByRole('button', { name: 'Show it' }).click()
+    await expect(page.locator('#note')).toHaveText('Kept')
+
+    // The HTML panel keeps what cannot be applied, and leaving it does not lose it.
     await main.getByRole('tab', { name: 'HTML' }).click()
-    await main
-      .getByRole('textbox', { name: 'HTML of the layer' })
-      .fill(
-        `<div><b>Pasted</b><script>top.document.title = 'ran'</script><img src=x onerror="top.document.title = 'ran'"></div>`,
-      )
-    await main.getByRole('button', { name: 'Apply' }).click()
-    await expect(page.getByText('Pasted')).toBeVisible()
-    await expect(main.getByText('Saved', { exact: true })).toBeVisible()
-    expect(await window.title()).not.toBe('ran')
-    expect(requests).toEqual([])
-    elsewhere.close()
+    await layers.getByRole('treeitem', { name: 'Kept' }).click()
+    const code = main.getByRole('textbox', { name: 'HTML of the layer' })
+    await code.fill('just words')
+    await expect(main.getByRole('alert')).toBeVisible()
+    await code.press('Escape')
+    await layers.getByRole('treeitem').first().click()
+    await layers.getByRole('treeitem', { name: 'Kept' }).click()
+    await expect(code).toHaveValue('just words')
+
+    // An edit made right before the window closes is there when it opens again.
+    await layers.getByRole('treeitem', { name: 'Kept' }).press('Delete')
+    await window.reload()
+    await canvas.getByRole('button', { name: 'Select cards', exact: true }).dblclick()
+    await expect(page.locator('#one')).toBeVisible()
+    await expect(page.locator('#note')).toHaveCount(0)
+  })
+})
+
+test('a text typed on a screen that is still opening arrives, and frames hold what is drawn on them', async () => {
+  test.setTimeout(120_000)
+  await withDesign(3, async ({ launched, designName }) => {
+    const { window } = launched
+    const main = window.getByRole('main', { name: 'Design' })
+    await main.getByRole('listitem').filter({ hasText: designName }).getByRole('button').click()
+    const canvas = main.getByRole('application', { name: 'Canvas' })
+    await expect(canvas.locator('img')).toHaveCount(3)
+    const screen = canvas.getByRole('button', { name: 'Select Cart 2', exact: true })
+    const page = canvas.frameLocator('iframe[title="Cart 2"][sandbox="allow-same-origin"]')
+    const { x, y, width, height } = (await screen.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 }
+    await canvas.focus()
+    await window.keyboard.press('t')
+    await window.mouse.click(x + width / 4, y + height * 0.7)
+    await window.keyboard.type('Hello world')
+    await expect(page.getByText('Hello world')).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(canvas).toBeFocused()
+
+    const draw = async (key: string, from: readonly [number, number], to: readonly [number, number]) => {
+      await window.keyboard.press(key)
+      await window.mouse.move(x + width * from[0], y + height * from[1])
+      await window.mouse.down()
+      await window.mouse.move(x + width * to[0], y + height * to[1], { steps: 5 })
+      await window.mouse.up()
+    }
+    await draw('f', [0.1, 0.4], [0.9, 0.65])
+    await draw('r', [0.2, 0.45], [0.4, 0.55])
+    const held = page.locator('[data-frame] > [data-name="Rectangle"]')
+    await expect(held).toHaveCount(1)
+    const before = await held.boundingBox()
+    await draw('v', [0.3, 0.5], [0.3, 0.85])
+    await expect(held).toHaveCount(0)
+    const after = await page.locator('body > [data-name="Rectangle"]').boundingBox()
+    expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0) - height * 0.35)).toBeLessThan(8)
+
+    // In a narrow window every tool can still be pressed, and the layers are behind a button.
+    await window.setViewportSize({ width: 1000, height: 800 })
+    await main.getByRole('button', { name: 'Hand', exact: true }).click({ timeout: 5000 })
+    await main.getByRole('button', { name: 'Select', exact: true }).click({ timeout: 5000 })
+    await main.getByRole('button', { name: 'Layers', exact: true }).click()
+    await expect(window.getByRole('tree', { name: 'Layers of Cart 2' })).toBeVisible()
   })
 })

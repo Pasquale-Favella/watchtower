@@ -103,7 +103,7 @@ export const penTool: Tool<'pen'> = {
           end: () => {
             if (!closes) return
             finish(true)
-            bench.use('select')
+            bench.leaveTool()
           },
           cancel: () => {
             anchors = before
@@ -123,7 +123,7 @@ export const penTool: Tool<'pen'> = {
         }
         if (key !== 'Enter' && key !== 'Escape') return false
         finish(false)
-        bench.use('select')
+        bench.leaveTool()
         return true
       },
       leave: () => finish(false),

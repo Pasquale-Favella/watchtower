@@ -1,10 +1,10 @@
 import type { DesignScreen } from '@watchtower/shared/schemas/design'
-import { useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Textarea } from '@/renderer/components/ui/textarea'
 
-import type { CanvasPlace } from './canvas-tools'
+import type { CanvasPlace } from './canvas-commands'
+import { Opening } from './Opening'
 import { useHtml } from './use-panels'
 
 /** The HTML of what is selected. It changes the screen only when the user applies it. */
@@ -17,38 +17,41 @@ export function HtmlPanel({
   readonly screen: DesignScreen
   readonly selectedKey: string | null
 }) {
-  const { html, save } = useHtml(place, screen)
-  const [draft, setDraft] = useState<{ readonly from: string; readonly text: string } | null>(null)
-  if (html === null) return <p className="text-muted-foreground p-3 text-xs">Opening the screen…</p>
-  const text = draft?.text ?? html
-  const changed = draft !== null && draft.text !== html
-  const apply = () => {
-    if (!changed) return
-    save(draft.text)
-    setDraft(null)
-  }
+  const { html, text, changed, problem, outdated, write, discard, apply } = useHtml(place, screen, selectedKey)
+  if (html === null || text === null) return <Opening place={place} screen={screen} />
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
       <Textarea
         aria-label={selectedKey === null ? 'HTML of the screen' : 'HTML of the layer'}
+        aria-invalid={problem !== null}
         value={text}
         spellCheck={false}
         className="min-h-0 flex-1 resize-none rounded-md font-mono text-xs leading-5 md:text-xs"
-        onChange={event => setDraft({ from: draft?.from ?? html, text: event.currentTarget.value })}
+        onChange={event => write(event.currentTarget.value)}
         onKeyDown={event => {
-          if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
-          event.preventDefault()
-          apply()
+          if (event.key === 'Escape') {
+            // Leaves the field; the panel closes with the next one.
+            event.stopPropagation()
+            event.currentTarget.closest<HTMLElement>('aside')?.focus()
+          } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault()
+            apply()
+          }
         }}
       />
-      {changed && draft.from !== html && (
+      {problem !== null && (
+        <p role="alert" className="text-destructive text-xs">
+          {problem}
+        </p>
+      )}
+      {outdated && (
         <p className="text-muted-foreground text-xs">This HTML changed while you were typing. Applying replaces it.</p>
       )}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" disabled={!changed} onClick={() => setDraft(null)}>
+        <Button type="button" variant="ghost" size="sm" disabled={!changed} onClick={discard}>
           Discard
         </Button>
-        <Button type="button" size="sm" disabled={!changed} onClick={apply}>
+        <Button type="button" size="sm" disabled={!changed || problem !== null} onClick={apply}>
           Apply
         </Button>
       </div>

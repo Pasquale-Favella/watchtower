@@ -9,7 +9,7 @@ import {
 } from '@/renderer/components/ui/context-menu'
 import { displayShortcut } from '@/renderer/platform/shortcuts'
 
-import type { CanvasPlace } from './canvas-tools'
+import type { CanvasPlace } from './canvas-commands'
 import { useCanvasMenu } from './use-canvas-menu'
 
 /** The menu of what was right-clicked, which the press selected. */
@@ -38,7 +38,7 @@ function Items({ place, onDeleteScreens }: React.ComponentProps<typeof CanvasMen
         <Item label="Duplicate" shortcut="Mod+D" onClick={menu.duplicate} />
         <ContextMenuSeparator />
         <Item label="Group" shortcut="Mod+G" onClick={menu.group} />
-        <Item label="Ungroup" shortcut="Mod+Shift+G" onClick={menu.ungroup} />
+        <Item label="Ungroup" shortcut="Mod+Shift+G" disabled={!menu.canUngroup} onClick={menu.ungroup} />
         <Item label="Move later" shortcut="Mod+]" onClick={() => menu.order(1)} />
         <Item label="Move earlier" shortcut="Mod+[" onClick={() => menu.order(-1)} />
         <ContextMenuSeparator />

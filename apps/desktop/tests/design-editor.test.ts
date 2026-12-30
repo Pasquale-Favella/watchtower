@@ -1,5 +1,6 @@
 import type { DesignOperation, DesignScreen } from '@watchtower/shared/schemas/design'
 import { describe, expect, it } from '@watchtower/test-support/effect'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { TestClock } from 'effect/testing'
@@ -10,6 +11,7 @@ import {
   type EditorState,
   EMPTY_STATE,
   makeDesignEditor,
+  type Unsaved,
 } from '../src/renderer/features/design/editor/design-editor.js'
 import { ensureKeys, layerOf, layerTree, openDocument } from '../src/renderer/features/design/editor/document.js'
 import { applyEdits, type ScreenEdit } from '../src/renderer/features/design/editor/edits.js'
@@ -64,6 +66,31 @@ describe('screen edits', () => {
     expect(document.body.innerHTML).toBe(before)
   })
 
+  it('puts an element back among the words beside it', () => {
+    const document = openDocument(
+      '<button data-el="b"><svg data-el="i"></svg> Save <img data-el="a"> or <img data-el="c"> not</button>',
+    )
+    const before = document.body.innerHTML
+    const undo = applyEdits(document, [
+      { _tag: 'remove', key: 'i' },
+      { _tag: 'move', key: 'a', at: { parentKey: 'b', beforeKey: null } },
+      { _tag: 'remove', key: 'c' },
+    ])
+    // Parsing joins the texts that a removal leaves side by side.
+    const reopened = openDocument(document.body.innerHTML)
+    for (const copy of [document, reopened]) {
+      applyEdits(copy, undo)
+      expect(copy.body.innerHTML).toBe(before)
+    }
+  })
+
+  it('names new elements without renaming the others, the same in every copy', () => {
+    const html = '<p>New</p><p data-el="p-0">First</p><p data-el="p-0">Second</p>'
+    const keys = () => layerTree(openDocument(html).body).map(({ key }) => key)
+    expect(keys()).toEqual(['p-0_2', 'p-0', 'p-2'])
+    expect(keys()).toEqual(keys())
+  })
+
   it('refuses to move an element into itself', () => {
     const document = openDocument(HTML)
     expect(
@@ -75,6 +102,9 @@ describe('screen edits', () => {
 /** A server that keeps one screen. */
 const makeFiles = () => {
   const versions = [HTML]
+  let refusal: ScreenWriteError['reason'] = 'unavailable'
+  let losesAnswer = false
+  let writeTime: Duration.Input = 0
   const writes: ScreenWrite[] = []
   let failures = 0
   const layer = Layer.succeed(ScreenFiles, {
@@ -84,20 +114,30 @@ const makeFiles = () => {
       Effect.suspend(() => {
         if (failures > 0) {
           failures -= 1
-          return Effect.fail(new ScreenWriteError({ reason: 'unavailable', message: 'Down' }))
+          return Effect.fail(new ScreenWriteError({ reason: refusal, message: 'Down' }))
         }
         if (write.baseVersion !== versions.length)
           return Effect.fail(new ScreenWriteError({ reason: 'conflict', message: 'Newer' }))
         writes.push(write)
-        return Effect.succeed(versions.push(write.html))
-      }),
+        const version = versions.push(write.html)
+        if (!losesAnswer) return Effect.succeed(version)
+        losesAnswer = false
+        return Effect.fail(new ScreenWriteError({ reason: 'unavailable', message: 'Lost' }))
+      }).pipe(Effect.delay(writeTime)),
   })
   return {
     layer,
     versions,
     writes,
-    failNext: (count: number) => {
+    failNext: (count: number, reason: ScreenWriteError['reason'] = 'unavailable') => {
       failures = count
+      refusal = reason
+    },
+    loseNextAnswer: () => {
+      losesAnswer = true
+    },
+    takeTime: (time: Duration.Input) => {
+      writeTime = time
     },
   }
 }
@@ -125,10 +165,13 @@ const withEditor = <E>(
     readonly files: Files
     readonly state: () => EditorState
     readonly operations: DesignOperation[][]
+    readonly reports: string[]
   }) => Effect.Effect<void, E>,
+  options: { readonly restored?: Unsaved; readonly keep?: (unsaved: Unsaved) => void } = {},
 ) => {
   const files = makeFiles()
   const operations: DesignOperation[][] = []
+  const reports: string[] = []
   let state = EMPTY_STATE
   return Effect.gen(function* () {
     const editor = yield* makeDesignEditor({
@@ -136,12 +179,14 @@ const withEditor = <E>(
         state = next
       },
       applyOperations: applied => Effect.sync(() => void operations.push([...applied])),
-      report: () => undefined,
+      report: title => void reports.push(title),
+      restored: options.restored ?? new Map(),
+      keep: options.keep ?? (() => undefined),
     })
     editor.follow([screen])
     editor.open(screen)
     yield* settle
-    yield* use({ editor, files, state: () => state, operations })
+    yield* use({ editor, files, state: () => state, operations, reports })
   }).pipe(Effect.scoped, Effect.provide(files.layer))
 }
 
@@ -178,7 +223,7 @@ describe('design editor', () => {
         expect(files.writes).toMatchObject([{ baseVersion: 2 }])
         expect(colourOf(newest)).toBe('blue')
         expect(layerOf(newest, 'h1-0-0')?.textContent).toBe('Basket')
-        expect(state().screens.get(screenId)?.load).toBe(1)
+        expect(state().screens.get(screenId)?.copy?.html).toContain('Basket')
         editor.undo()
         expect(colourOf(editor.documentOf(screenId))).toBe('red')
       }),
@@ -192,7 +237,7 @@ describe('design editor', () => {
         editor.follow([{ ...screen, version: 2 }])
         yield* settle
         expect(layerOf(editor.documentOf(screenId) as Document, 'h1-0-0')?.textContent).toBe('Basket')
-        expect(state().screens.get(screenId)?.load).toBe(1)
+        expect(state().screens.get(screenId)?.copy?.html).toContain('Basket')
       }),
     ),
   )
@@ -240,6 +285,235 @@ describe('design editor', () => {
         editor.undo()
         yield* settle
         expect(operations).toEqual([[move(50)], [move(0)]])
+      }),
+    ),
+  )
+
+  it.effect('gives the canvas a new page after an agent wrote, and takes the one of the fifth screen away', () =>
+    withEditor(({ editor, files, state }) =>
+      Effect.gen(function* () {
+        const copyOf = () => state().screens.get(screenId)?.copy
+        const first = copyOf()
+        expect(first?.html).toContain('Your cart')
+        files.versions.push(HTML.replace('Your cart', 'Basket'))
+        editor.follow([{ ...screen, version: 2 }])
+        yield* settle
+        expect(copyOf()?.load).not.toBe(first?.load)
+        expect(copyOf()?.html).toContain('Basket')
+        for (const id of ['a', 'b', 'c', 'd']) editor.open({ id: id as never, version: 1 })
+        yield* settle
+        expect(copyOf()).toBeNull()
+        editor.open({ id: screenId, version: 2 })
+        expect(copyOf()?.html).toContain('Basket')
+      }),
+    ),
+  )
+
+  it.effect('loads the page again when it was edited while it was away', () =>
+    withEditor(({ editor, state }) =>
+      Effect.sync(() => {
+        const open = () => state().screens.get(screenId)
+        const first = open()?.copy
+        if (!first) throw new Error('The screen has no copy')
+        editor.mount(screenId, first, true)
+        editor.attach(screenId, first, openDocument(first.html))
+        expect(open()).toMatchObject({ mounted: true, live: true })
+        editor.mount(screenId, first, false)
+        editor.edit(screenId, { label: 'Changed the colour', edits: [recolour] })
+        editor.mount(screenId, first, true)
+        editor.attach(screenId, first, openDocument(first.html))
+        const second = open()?.copy
+        expect(second?.html).toContain('blue')
+        editor.mount(screenId, first, false)
+        if (second) {
+          editor.mount(screenId, second, true)
+          editor.attach(screenId, second, openDocument(second.html))
+        }
+        expect(open()).toMatchObject({ mounted: true, live: true })
+      }),
+    ),
+  )
+
+  it.effect('knows an agent wrote even when a save of its own found out', () =>
+    withEditor(({ editor, files }) =>
+      Effect.gen(function* () {
+        files.takeTime('300 millis')
+        files.versions.push(HTML.replace('Your cart', 'Basket'))
+        editor.edit(screenId, { label: 'Changed the colour', edits: [recolour] })
+        yield* TestClock.adjust('600 millis')
+        const flushed = editor.flush([screenId])
+        yield* settle
+        expect(yield* Effect.promise(() => flushed)).toBe(true)
+        expect(editor.versionsOf(screenId)).toEqual({ saved: 3, foreign: 2 })
+      }),
+    ),
+  )
+
+  it.effect('keeps the undo of an edit made while another is applied over an agent', () =>
+    withEditor(({ editor, files, state }) =>
+      Effect.gen(function* () {
+        files.takeTime('300 millis')
+        files.versions.push(HTML.replace('Your cart', 'Basket'))
+        editor.edit(screenId, { label: 'Changed the colour', edits: [recolour] })
+        yield* TestClock.adjust('900 millis')
+        editor.edit(screenId, { label: 'Deleted a layer', edits: [{ _tag: 'remove', key: 'h1-0-0' }] })
+        yield* settle
+        yield* settle
+        expect(state()).toMatchObject({ undoLabel: 'Deleted a layer', saving: 'saved' })
+        editor.undo()
+        expect(state().undoLabel).toBe('Changed the colour')
+        expect(layerOf(editor.documentOf(screenId) as Document, 'h1-0-0')?.textContent).toBe('Basket')
+        yield* settle
+      }),
+    ),
+  )
+
+  it.effect('takes a write whose answer was lost as done', () =>
+    withEditor(({ editor, files, state }) =>
+      Effect.gen(function* () {
+        files.loseNextAnswer()
+        editor.edit(screenId, { label: 'Changed the colour', edits: [recolour] })
+        yield* settle
+        yield* settle
+        expect(files.writes).toHaveLength(1)
+        expect(state().saving).toBe('saved')
+        editor.undo()
+        expect(colourOf(editor.documentOf(screenId))).toBe('red')
+      }),
+    ),
+  )
+
+  it.effect('says what is not saved until that screen is', () =>
+    withEditor(({ editor, files, state }) =>
+      Effect.gen(function* () {
+        const other = 's-2' as never
+        editor.open({ id: other, version: 1 })
+        yield* settle
+        files.failNext(1, 'too-large')
+        editor.edit(screenId, { label: 'Changed the colour', edits: [recolour] })
+        yield* settle
+        expect(state().saving).toEqual({ failed: 'Down' })
+        editor.edit(other, { label: 'Changed the colour', edits: [recolour] })
+        yield* settle
+        expect(state().saving).toEqual({ failed: 'Down' })
+        expect(yield* Effect.promise(() => editor.flush())).toBe(true)
+        expect(state().saving).toBe('saved')
+      }),
+    ),
+  )
+
+  it.effect('opens again with what a closing window could not save', () => {
+    let kept: Unsaved = new Map()
+    const closing = withEditor(
+      ({ editor, files }) =>
+        Effect.sync(() => {
+          files.failNext(1, 'too-large')
+          editor.edit(screenId, { label: 'Changed the colour', edits: [recolour] })
+        }),
+      {
+        keep: unsaved => {
+          kept = unsaved
+        },
+      },
+    )
+    return closing.pipe(
+      Effect.andThen(
+        Effect.suspend(() =>
+          withEditor(
+            ({ files, state }) =>
+              Effect.gen(function* () {
+                yield* settle
+                expect(files.writes[0]?.html).toContain('blue')
+                expect(state().undoLabel).toBe('Changed the colour')
+              }),
+            { restored: new Map(JSON.parse(JSON.stringify([...kept])) as []) },
+          ),
+        ),
+      ),
+    )
+  })
+
+  const added = 's-new' as never
+  const adding = {
+    label: 'Added a screen',
+    operations: [
+      {
+        _tag: 'addScreen',
+        screenId: added,
+        pageId: screen.pageId,
+        name: 'New',
+        x: 0,
+        y: 0,
+        width: 390,
+        height: 844,
+        html: HTML,
+        summary: 'Added',
+      },
+    ],
+    undo: [{ _tag: 'removeScreen', screenId: added }],
+  } as const
+
+  it.effect('does not take back an added screen that an agent worked on', () =>
+    withEditor(({ editor, state, operations, reports }) =>
+      Effect.gen(function* () {
+        editor.changeDesign(adding)
+        yield* settle
+        editor.follow([screen, { ...screen, id: added, version: 6 }])
+        expect(editor.undo()).toBeNull()
+        yield* settle
+        expect(operations).toHaveLength(1)
+        expect(reports).toEqual(["Couldn't undo the added screen"])
+        expect(state()).toMatchObject({ undoLabel: null, redoLabel: null })
+      }),
+    ),
+  )
+
+  it.effect('brings back an added screen with its edits', () =>
+    withEditor(({ editor, state }) =>
+      Effect.gen(function* () {
+        editor.changeDesign(adding)
+        yield* settle
+        const known = [screen, { ...screen, id: added }]
+        editor.follow(known)
+        editor.open({ id: added, version: 1 })
+        yield* settle
+        editor.edit(added, { label: 'Changed the colour', edits: [recolour] })
+        editor.undo()
+        editor.undo()
+        yield* settle
+        editor.follow([screen])
+        expect(state()).toMatchObject({ undoLabel: null, redoLabel: 'Added a screen' })
+        editor.redo()
+        editor.redo()
+        yield* settle
+        expect(colourOf(editor.documentOf(added))).toBe('blue')
+        expect(state()).toMatchObject({ undoLabel: 'Changed the colour', redoLabel: null })
+      }),
+    ),
+  )
+
+  it.effect('forgets the steps of a deleted screen', () =>
+    withEditor(({ editor, state }) =>
+      Effect.sync(() => {
+        editor.changeDesign({
+          label: 'Moved a screen',
+          operations: [{ _tag: 'updateScreen', screenId, x: 5 }],
+          undo: [{ _tag: 'updateScreen', screenId, x: 0 }],
+        })
+        editor.follow([])
+        expect(state().undoLabel).toBeNull()
+      }),
+    ),
+  )
+
+  it.effect('sends what the server takes at most, and stays within the size of a screen', () =>
+    withEditor(({ editor, operations }) =>
+      Effect.gen(function* () {
+        const steps = Array.from({ length: 101 }, () => ({ _tag: 'updateScreen', screenId, height: 20_000.4 }) as const)
+        editor.changeDesign({ label: 'Resized screens', operations: steps, undo: [] })
+        yield* settle
+        expect(operations.map(batch => batch.length)).toEqual([100, 1])
+        expect(operations[0]?.[0]).toMatchObject({ height: 10_000 })
       }),
     ),
   )

@@ -13,6 +13,7 @@ import { useCallback, useRef, useState } from 'react'
 import { ReadFailure } from '@/renderer/components/blocks/ReadFailure'
 import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
+import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,12 +25,13 @@ import { ProjectAvatar } from '@/renderer/features/workspace/public-ui'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast'
 
 import { DeleteDialog } from './DeleteDialog'
-import { type CanvasHandle, DesignCanvas, type VersionPreview } from './DesignCanvas'
+import { type CanvasHandle, DesignCanvas } from './DesignCanvas'
 import { DesignHeader } from './DesignHeader'
+import { CanvasMenu } from './editor/CanvasMenu'
 import { History } from './editor/History'
 import { onHistoryKey } from './editor/history-key'
 import { Layers } from './editor/Layers'
-import { useEditorActions, useKeepEditor, usePageScreens, useScreenRevision, useSelection } from './editor/use-editor'
+import { useEditorActions, useKeepEditor, usePageScreens, usePreview, useSelection } from './editor/use-editor'
 import { addScreenOperation, blankScreen, DEVICES, type NewScreen, readHtmlScreen } from './new-screen'
 import { PagePanel } from './PagePanel'
 import { Pages } from './Pages'
@@ -84,7 +86,7 @@ function OpenDesign({
   const drawFirst = useDrawFirst(design.id)
   useKeepEditor(design.id)
   const { selection, select: setSelection } = useSelection(design.id)
-  const [shownVersion, setShownVersion] = useState<(VersionPreview & { readonly revision: number | null }) | null>(null)
+  const { preview, show: showVersion } = usePreview(design.id)
   const [dialog, setDialog] = useState<'rename' | 'delete' | { readonly screenIds: readonly DesignScreenId[] } | null>(
     null,
   )
@@ -98,12 +100,7 @@ function OpenDesign({
   const select = (screenId: DesignScreenId | null) => {
     setSelection({ screenIds: screenId === null ? [] : [screenId], keys: [] })
   }
-  const revision = useScreenRevision(design.id, selected?.id ?? null)
-  // Selecting something else or editing goes back to the newest version.
-  const preview =
-    shownVersion && selected && shownVersion.screenId === selected.id && shownVersion.revision === revision
-      ? shownVersion
-      : null
+  const place = { designId: design.id, pageId: page.id }
   const applyHere = async (title: string, operations: readonly DesignOperation[]) => {
     const settled = await editor.settle(operations)
     return settled !== null && (await apply(design.id, title, settled))
@@ -125,7 +122,9 @@ function OpenDesign({
   const deleteScreens = async (screenIds: readonly DesignScreenId[]) => {
     const operations = screenIds.map(screenId => ({ _tag: 'removeScreen', screenId }) as const)
     const title = screenIds.length === 1 ? "Couldn't delete the screen" : "Couldn't delete the screens"
-    if (await applyHere(title, operations)) closeScreen()
+    if (!(await applyHere(title, operations))) return
+    editor.discard(screenIds)
+    closeScreen()
   }
   const openPageHere = (pageId: DesignPageId) => {
     select(null)
@@ -172,14 +171,26 @@ function OpenDesign({
           event.preventDefault()
         }}
       >
-        <Pages pages={pages} active={page} disabled={applying} onOpen={openPageHere} onApply={applyHere}>
-          {selected && !preview && (
-            <section aria-label="Layers" className="flex min-h-0 flex-1 flex-col overflow-y-auto border-t p-2">
-              <h2 className="text-muted-foreground truncate px-2 py-1 text-xs">Layers of {selected.name}</h2>
-              <Layers key={selected.id} place={{ designId: design.id, pageId: page.id }} screen={selected} />
-            </section>
-          )}
-        </Pages>
+        <Pages
+          pages={pages}
+          active={page}
+          disabled={applying}
+          onOpen={openPageHere}
+          onApply={applyHere}
+          layers={
+            selected && !preview ? (
+              <section aria-label="Layers" className="flex min-h-0 flex-1 flex-col overflow-y-auto border-t p-2">
+                <h2 className="text-muted-foreground truncate px-2 py-1 text-xs">Layers of {selected.name}</h2>
+                <ContextMenu>
+                  <ContextMenuTrigger render={<div />}>
+                    <Layers key={selected.id} place={place} screen={selected} />
+                  </ContextMenuTrigger>
+                  <CanvasMenu place={place} onDeleteScreens={askToDelete} />
+                </ContextMenu>
+              </section>
+            ) : null
+          }
+        />
         <DesignCanvas
           ref={canvas}
           key={page.id}
@@ -209,13 +220,11 @@ function OpenDesign({
           {selected && (
             <ScreenPanel
               key={selected.id}
-              place={{ designId: design.id, pageId: page.id }}
+              place={place}
               selectedKey={selection.keys[0] ?? null}
               screen={selected}
               previewed={preview?.version ?? selected.version}
-              onPreview={version =>
-                setShownVersion(version === null ? null : { screenId: selected.id, version, revision })
-              }
+              onPreview={version => showVersion(selected.id, version)}
               onApply={applyHere}
               onClose={closeScreen}
             />

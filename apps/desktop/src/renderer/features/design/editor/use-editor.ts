@@ -11,21 +11,24 @@ import { useCallback, useContext } from 'react'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
 import { blankScreen } from '../new-screen.js'
-import { addScreen, attachCanvasTools, editorOf, targetOf, travel } from './canvas-tools.js'
-import type { DesignStep, ScreenCopy } from './design-editor.js'
+import { addScreen, type CanvasPlace, duplicateScreen, editorOf, revealScreen, travel } from './canvas-commands.js'
+import { attachCanvasTools } from './canvas-tools.js'
+import type { ScreenCopy } from './design-editor.js'
 import {
   designEditorAtom,
   editorStateAtom,
+  finishTyping,
   type Overlay,
   overlayAtom,
   pageScreensAtom,
+  previewAtom,
   type Selection,
   selectionAtom,
+  shownVersionAtom,
   textEditingAtom,
   toolAtom,
 } from './editor-atoms.js'
 import { pickImageFile, readImage } from './image-file.js'
-import type { Target } from './layer-commands.js'
 
 /** Listens on the canvas for the current tool. */
 export function useCanvasTools(
@@ -45,6 +48,7 @@ export function useCanvasTools(
             y: box.y,
           }),
         deleteScreens: onDeleteScreens,
+        duplicateScreen: () => duplicateScreen(registry, place),
         pickImage: async () => {
           const file = await pickImageFile()
           if (!file) return null
@@ -68,11 +72,34 @@ export function useSelection(designId: DesignId) {
   }
 }
 
-/** Changes with every edit of the screen. */
-export const useScreenRevision = (designId: DesignId, screenId: DesignScreenId | null): number | null =>
-  useAtomValue(editorStateAtom(designId), ({ screens }) =>
-    screenId === null ? null : (screens.get(screenId)?.revision ?? null),
-  )
+/** The older version of the selected screen on the canvas, or null for the newest. */
+export function usePreview(designId: DesignId) {
+  const registry = useContext(RegistryContext)
+  return {
+    preview: useAtomValue(previewAtom(designId)),
+    /** Layers of the newest version mean nothing on an older one, so none stays selected. */
+    show: (screenId: DesignScreenId, version: number | null) => {
+      const revision = registry.get(editorStateAtom(designId)).screens.get(screenId)?.revision ?? null
+      registry.set(shownVersionAtom(designId), version === null ? null : { screenId, version, revision })
+      if (version !== null) registry.set(selectionAtom(designId), { screenIds: [screenId], keys: [] })
+    },
+  }
+}
+
+/** Why the panels of a screen cannot show it yet. */
+export function useScreenOpening(place: CanvasPlace, screen: DesignScreen) {
+  const registry = useContext(RegistryContext)
+  const state = useAtomValue(editorStateAtom(place.designId), ({ screens }) => {
+    const open = screens.get(screen.id)
+    if (open?.status === 'failed') return 'failed'
+    return open?.status === 'ready' && !open.mounted ? 'hidden' : 'opening'
+  })
+  return {
+    state,
+    retry: () => editorOf(registry, place.designId)?.open(screen),
+    reveal: () => revealScreen(registry, place, screen.id),
+  }
+}
 
 export const usePageScreens = (designId: DesignId, pageId: DesignPageId): readonly DesignScreen[] =>
   useAtomValue(pageScreensAtom({ designId, pageId }))
@@ -90,15 +117,27 @@ export function useScreenCopy(designId: DesignId, screenId: DesignScreenId) {
   const open = useAtomValue(editorStateAtom(designId), ({ screens }) => screens.get(screenId))
   const typing = useAtomValue(textEditingAtom, editing => editing?.screenId === screenId)
   const attach = useCallback(
-    (copy: ScreenCopy, document: Document | null) => {
+    (copy: ScreenCopy, document: Document) => {
       // A link in the page would otherwise open inside it.
-      document?.addEventListener('click', event => event.preventDefault())
+      document.addEventListener('click', event => event.preventDefault())
       editorOf(registry, designId)?.attach(screenId, copy, document)
     },
     [registry, designId, screenId],
   )
-  const copy = open?.status === 'ready' ? (editorOf(registry, designId)?.copyOf(screenId) ?? null) : null
-  return { copy, live: open?.live === true, typing, attach }
+  /** For as long as the page is on the canvas. */
+  const mount = useCallback(
+    (copy: ScreenCopy) => {
+      editorOf(registry, designId)?.mount(screenId, copy, true)
+      return () => {
+        // The page takes what is being typed away with it.
+        const editing = registry.get(textEditingAtom)
+        if (editing?.screenId === screenId && !editing.type) finishTyping(registry)
+        editorOf(registry, designId)?.mount(screenId, copy, false)
+      }
+    },
+    [registry, designId, screenId],
+  )
+  return { copy: open?.copy ?? null, live: open?.live === true, typing, attach, mount }
 }
 
 /** Keeps the editor of an open design alive. */
@@ -111,9 +150,11 @@ export function useEditorActions(designId: DesignId, pageId: DesignPageId) {
     undoLabel,
     redoLabel,
     saving,
-    undo: () => travel(registry, designId, 'undo'),
-    redo: () => travel(registry, designId, 'redo'),
-    changeDesign: (step: DesignStep) => editorOf(registry, designId)?.changeDesign(step),
+    undo: () => travel(registry, { designId, pageId }, 'undo'),
+    redo: () => travel(registry, { designId, pageId }, 'redo'),
+    /** Saves again what failed. */
+    save: () => void editorOf(registry, designId)?.flush(),
+    discard: (screenIds: readonly DesignScreenId[]) => editorOf(registry, designId)?.discard(screenIds),
     /**
      * Saves what is pending, then names the versions that saving wrote in operations made for the ones before. Null when
      * the user must look again first.
@@ -121,22 +162,28 @@ export function useEditorActions(designId: DesignId, pageId: DesignPageId) {
     settle: async (operations: readonly DesignOperation[]): Promise<readonly DesignOperation[] | null> => {
       const editor = editorOf(registry, designId)
       if (!editor) return operations
-      const saved = await editor.flush()
-      if (saved !== 'saved') {
-        showErrorToast(
-          `design:apply:${designId}`,
-          saved === 'changed' ? 'An agent changed this screen meanwhile' : "Couldn't save your last changes",
-          saved === 'changed' ? 'Your changes are in its new version. Look at it and try again.' : 'Try again.',
-        )
+      finishTyping(registry)
+      // Only these depend on what a screen holds.
+      const versioned = operations.filter(operation => 'baseVersion' in operation)
+      const refuse = (title: string, message: string) => {
+        showErrorToast(`design:apply:${designId}`, title, message)
         return null
       }
+      if (!(await editor.flush(versioned.map(({ screenId }) => screenId))))
+        return refuse("Couldn't save your last changes", 'Try again.')
+      const unseen = versioned.some(
+        ({ screenId, baseVersion }) => (editor.versionsOf(screenId)?.foreign ?? 0) > baseVersion,
+      )
+      if (unseen)
+        return refuse(
+          'An agent changed this screen meanwhile',
+          'Your changes are in its new version. Look at it and try again.',
+        )
       return operations.map(operation =>
         'baseVersion' in operation
-          ? { ...operation, baseVersion: editor.versionOf(operation.screenId) ?? operation.baseVersion }
+          ? { ...operation, baseVersion: editor.versionsOf(operation.screenId)?.saved ?? operation.baseVersion }
           : operation,
       )
     },
-    /** What the layer commands act on right now. */
-    target: (): Target | null => targetOf(registry, { designId, pageId }),
   }
 }

@@ -115,28 +115,33 @@ adds a blank phone, tablet or desktop screen. Select a screen, then click inside
 ### Edit a screen
 
 The toolbar holds the tools: **Select** (`V`), **Hand** (`H`), **Frame** (`F`), **Rectangle** (`R`), **Ellipse** (`O`),
-**Pen** (`P`), **Text** (`T`) and **Image** (`I`). Drawing a frame outside the screens adds a screen of that size.
+**Pen** (`P`), **Text** (`T`) and **Image** (`I`). Drawing a frame outside the screens adds a screen of that size. On a
+screen, a frame holds what you draw or drop on it. With the pen, click for corners and drag for curves; `Enter` or a
+click on the first point ends the path. Drag a screen by its name to move it.
 
-| With layers                         | Action                                           |
-| ----------------------------------- | ------------------------------------------------ |
-| Click, or `Mod` and click           | Select the layer, or the innermost one           |
-| Double-click, or `Enter`            | Go inside a layer, or type in a text             |
-| `Esc`                               | Go back to what holds the layer                  |
-| `Shift` and click, or drag a box    | Select several                                   |
-| Drag                                | Move the layer, or change its order in a layout  |
-| `Mod` and drag                      | Move it out of the layout, without snapping      |
-| `Alt` and drag                      | Copy it                                          |
-| `Alt` over another layer            | Show the distances                               |
-| Arrow keys, ten times with `Shift`  | Move by a pixel, or change the order in a layout |
-| `Mod+D`, `Mod+G`, `Mod+Shift+G`     | Duplicate, group, ungroup                        |
-| `Mod+C`, `Mod+X`, `Mod+V`, `Delete` | Copy, cut, paste, delete                         |
-| `Mod+Z`, `Mod+Shift+Z`              | Undo, redo                                       |
+| With layers                             | Action                                           |
+| --------------------------------------- | ------------------------------------------------ |
+| Click, or `Mod` and click               | Select the layer, or the innermost one           |
+| Double-click, or `Enter`                | Go inside a layer, or type in a text             |
+| `Esc`                                   | Go back to what holds the layer                  |
+| `Shift` and click, or drag a box        | Select several                                   |
+| Drag                                    | Move the layer, or change its order in a layout  |
+| `Mod` and drag                          | Move it out of the layout, without snapping      |
+| `Alt` and drag                          | Copy it                                          |
+| `Alt` over another layer                | Show the distances                               |
+| Arrow keys, ten times with `Shift`      | Move by a pixel, or change the order in a layout |
+| `Mod+A`                                 | Select every layer beside it                     |
+| `Mod+D`, `Mod+G`, `Mod+Shift+G`         | Duplicate, group, ungroup                        |
+| `Mod+]`, `Mod+[`                        | Move later or earlier in the order               |
+| `Alt` with `A`, `H`, `D`, `W`, `V`, `S` | Align left, center, right, top, middle, bottom   |
+| `Mod+C`, `Mod+X`, `Mod+V`, `Delete`     | Copy, cut, paste, delete                         |
+| `Mod+Z`, `Mod+Shift+Z`                  | Undo, redo                                       |
 
 - **Layers** lists what the selected screen holds. Drag to reorder, double-click to rename, and hide or lock a layer.
 - **Style** changes size, layout, fill, stroke, shadow and text. Drag a field's label to change its number, or type a
   sum such as `100/3`. **HTML** shows the same layer as code, which you can edit and apply.
 - **Rulers** (`Shift+R`) measure the page. Drag from a ruler to add a guide that layers snap to, and back to remove it.
-- **Saving** is automatic. If an agent changes the screen while you edit it, your changes are applied to its version.
+- **Saving** is automatic, and what a closing window could not save returns when the design opens again. If an agent changes the screen while you edit it, your changes are applied to its version.
 
 ### Versions and statuses
 

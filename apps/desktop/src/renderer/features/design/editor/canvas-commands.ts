@@ -1,0 +1,125 @@
+import {
+  DESIGN_NAME_MAX_CHARS,
+  type DesignId,
+  type DesignPageId,
+  type DesignScreen,
+  type DesignScreenId,
+} from '@watchtower/shared/schemas/design'
+import * as Option from 'effect/Option'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import type { AtomRegistry } from 'effect/reactivity/AtomRegistry'
+
+import { boundsOf, type Camera, fitCamera, revealCamera } from '../camera.js'
+import { canvasSizeAtom, pageCameraAtom } from '../canvas-atoms.js'
+import { addScreenOperation, copyName, type NewScreen } from '../new-screen.js'
+import type { DesignEditor } from './design-editor.js'
+import { KEY, keyOf, layerOf, serializeDocument } from './document.js'
+import {
+  designEditorAtom,
+  finishTyping,
+  hoveredAtom,
+  pageScreensAtom,
+  previewAtom,
+  type Selection,
+  selectionAtom,
+} from './editor-atoms.js'
+import type { ScreenEdit } from './edits.js'
+import type { Point } from './geometry.js'
+import type { Target } from './layer-commands.js'
+import { outermostLayers } from './picking.js'
+
+export interface CanvasPlace {
+  readonly designId: DesignId
+  readonly pageId: DesignPageId
+}
+
+export const editorOf = (registry: AtomRegistry, designId: DesignId): DesignEditor | null =>
+  Option.getOrNull(AsyncResult.value(registry.get(designEditorAtom(designId))))
+
+export function selectOn(registry: AtomRegistry, { designId }: CanvasPlace, selection: Selection): void {
+  registry.set(selectionAtom(designId), selection)
+  registry.set(hoveredAtom, null)
+}
+
+/** What the layer commands act on. Null without one selected screen, or while it shows an older version. */
+export function targetOf(registry: AtomRegistry, place: CanvasPlace): Target | null {
+  const editor = editorOf(registry, place.designId)
+  const { screenIds, keys } = registry.get(selectionAtom(place.designId))
+  const screen = registry.get(pageScreensAtom(place)).find(({ id }) => id === screenIds[0])
+  if (!editor || !screen || screenIds.length !== 1 || registry.get(previewAtom(place.designId))) return null
+  return { editor, screen, keys }
+}
+
+export const cameraOf = (registry: AtomRegistry, place: CanvasPlace): Camera =>
+  registry.get(pageCameraAtom(place.pageId)) ??
+  fitCamera(boundsOf(registry.get(pageScreensAtom(place))), registry.get(canvasSizeAtom))
+
+/** Brings a screen into view, moving as little as it takes. */
+export function revealScreen(registry: AtomRegistry, place: CanvasPlace, screenId: DesignScreenId): void {
+  const screen = registry.get(pageScreensAtom(place)).find(({ id }) => id === screenId)
+  if (!screen) return
+  registry.set(
+    pageCameraAtom(place.pageId),
+    revealCamera(screen, cameraOf(registry, place), registry.get(canvasSizeAtom)),
+  )
+}
+
+export const zoomToScreen = (registry: AtomRegistry, { pageId }: CanvasPlace, screen: DesignScreen): void =>
+  registry.set(pageCameraAtom(pageId), fitCamera(screen, registry.get(canvasSizeAtom)))
+
+/** Adds a screen in a step the user can undo, and selects it. */
+export function addScreen(registry: AtomRegistry, place: CanvasPlace, label: string, screen: NewScreen, at?: Point) {
+  const operation = { ...addScreenOperation(place.pageId, registry.get(pageScreensAtom(place)), screen), ...at }
+  editorOf(registry, place.designId)?.changeDesign({
+    label,
+    operations: [operation],
+    undo: [{ _tag: 'removeScreen', screenId: operation.screenId }],
+  })
+  selectOn(registry, place, { screenIds: [operation.screenId], keys: [] })
+  registry.set(
+    pageCameraAtom(place.pageId),
+    revealCamera(operation, cameraOf(registry, place), registry.get(canvasSizeAtom)),
+  )
+}
+
+/** Copies the selected screen as it is now, once it can be edited. */
+export function duplicateScreen(registry: AtomRegistry, place: CanvasPlace): void {
+  const target = targetOf(registry, place)
+  const document = target?.editor.documentOf(target.screen.id)
+  if (!target || !document) return
+  const { name, width, height } = target.screen
+  addScreen(registry, place, 'Duplicated a screen', {
+    name: copyName(name),
+    width,
+    height,
+    html: serializeDocument(document),
+    summary: `Copied from ${name}`.slice(0, DESIGN_NAME_MAX_CHARS),
+  })
+}
+
+const insertedKey = (html: string): string | null =>
+  new DOMParser().parseFromString(html, 'text/html').body.firstElementChild?.getAttribute(KEY) ?? null
+
+const keyIn = (edit: ScreenEdit): string | null =>
+  edit._tag === 'insert' ? insertedKey(edit.html) : edit._tag === 'setDocument' ? null : edit.key
+
+/** Goes back or forward one step, and selects and shows what it changed. */
+export function travel(registry: AtomRegistry, place: CanvasPlace, direction: 'undo' | 'redo'): void {
+  finishTyping(registry)
+  const editor = editorOf(registry, place.designId)
+  const travelled = editor?.[direction]()
+  if (!editor) return
+  const { screenIds, keys } = registry.get(selectionAtom(place.designId))
+  const screenId = travelled?.screenId ?? screenIds[0]
+  if (screenId === undefined) return
+  const document = editor.documentOf(screenId)
+  const touched = travelled?.edits.map(keyIn).filter(key => key !== null) ?? []
+  const present = document ? outermostLayers(document, touched) : []
+  const kept = document && screenIds[0] === screenId ? keys.filter(key => layerOf(document, key)) : []
+  if (travelled || kept.length !== keys.length)
+    selectOn(registry, place, {
+      screenIds: travelled ? [screenId] : screenIds,
+      keys: present.length > 0 ? [...new Set(present.map(keyOf))].filter(key => key !== 'body') : kept,
+    })
+  if (travelled) revealScreen(registry, place, screenId)
+}

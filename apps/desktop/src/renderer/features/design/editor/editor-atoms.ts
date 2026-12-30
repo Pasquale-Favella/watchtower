@@ -1,10 +1,17 @@
 import { DesignRpcError } from '@watchtower/shared/rpc/design'
-import type { DesignId, DesignPageId, DesignScreen, DesignScreenId } from '@watchtower/shared/schemas/design'
+import {
+  designHtmlFits,
+  type DesignId,
+  type DesignPageId,
+  type DesignScreen,
+  type DesignScreenId,
+} from '@watchtower/shared/schemas/design'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
+import type { AtomRegistry } from 'effect/reactivity/AtomRegistry'
 
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
 import { errorMessage } from '@/renderer/platform/lib/error-message.js'
@@ -19,6 +26,7 @@ import { type Guide, type Handle, HANDLES, type Point, shift } from './geometry.
 import { boxOf, displayOf, isFree, isRotated } from './picking.js'
 import { ScreenFiles, ScreenWriteError } from './screen-session.js'
 import type { ToolId } from './tools/registry.js'
+import { keepUnsaved, takeUnsaved } from './unsaved-changes.js'
 
 const REASON = {
   conflict: 'conflict',
@@ -38,6 +46,15 @@ const toWriteError = (cause: unknown): ScreenWriteError => {
   })
 }
 
+const tooLarge = Effect.fail(new ScreenWriteError({ reason: 'too-large', message: TOO_LARGE }))
+
+/** The client refuses a request that breaks a rule of the schema with a defect, which nobody would hear of. */
+const asWriteError = <Success, Failure, Services>(request: Effect.Effect<Success, Failure, Services>) =>
+  request.pipe(
+    Effect.catchDefect(cause => Effect.fail(cause)),
+    Effect.mapError(toWriteError),
+  )
+
 const filesOf = (designId: DesignId) =>
   Layer.effect(
     ScreenFiles,
@@ -55,15 +72,17 @@ const filesOf = (designId: DesignId) =>
       return ScreenFiles.of({
         newestVersion: screenId =>
           rpc('design:read', { designId }).pipe(
-            Effect.mapError(toWriteError),
+            asWriteError,
             Effect.flatMap(({ screens }) => versionIn(screens, screenId)),
           ),
-        html: (screenId, version) => rpc('design:html', { screenId, version }).pipe(Effect.mapError(toWriteError)),
+        html: (screenId, version) => rpc('design:html', { screenId, version }).pipe(asWriteError),
         write: write =>
-          rpc('design:apply', { designId, operations: [{ _tag: 'writeScreen', ...write }] }).pipe(
-            Effect.mapError(toWriteError),
-            Effect.flatMap(({ screens }) => versionIn(screens, write.screenId)),
-          ),
+          designHtmlFits(write.html)
+            ? rpc('design:apply', { designId, operations: [{ _tag: 'writeScreen', ...write }] }).pipe(
+                asWriteError,
+                Effect.flatMap(({ screens }) => versionIn(screens, write.screenId)),
+              )
+            : tooLarge,
       })
     }),
   )
@@ -83,8 +102,10 @@ export const designEditorAtom = Atom.family((designId: DesignId) =>
         const editor = yield* makeDesignEditor({
           publish: state => get.set(stateAtom, state),
           applyOperations: operations =>
-            rpc('design:apply', { designId, operations }).pipe(Effect.mapError(toWriteError), Effect.asVoid),
-          report: (title, error) => showErrorToast(`design:apply:${designId}`, title, error.message),
+            rpc('design:apply', { designId, operations }).pipe(asWriteError, Effect.asVoid),
+          report: (title, message) => showErrorToast(`design:apply:${designId}`, title, message),
+          restored: takeUnsaved(designId),
+          keep: unsaved => keepUnsaved(designId, unsaved),
         })
         /** The selected screen is read at once, so its layers are ready. */
         const openSelected = () => {
@@ -120,6 +141,26 @@ export const selectionAtom = Atom.family((designId: DesignId) =>
   Atom.make<Selection>(NOTHING).pipe(Atom.keepAlive, Atom.withLabel(`design-selection:${designId}`)),
 )
 
+export interface ShownVersion {
+  readonly screenId: DesignScreenId
+  readonly version: number
+  /** Of the screen when the user chose the version. */
+  readonly revision: number | null
+}
+export const shownVersionAtom = Atom.family((designId: DesignId) =>
+  Atom.make<ShownVersion | null>(null).pipe(Atom.keepAlive, Atom.withLabel(`design-shown-version:${designId}`)),
+)
+/** The older version on the canvas. Selecting something else or editing goes back to the newest. */
+export const previewAtom = Atom.family((designId: DesignId) =>
+  Atom.make((get): ShownVersion | null => {
+    const shown = get(shownVersionAtom(designId))
+    const { screenIds } = get(selectionAtom(designId))
+    if (!shown || screenIds.length !== 1 || screenIds[0] !== shown.screenId) return null
+    const revision = get(editorStateAtom(designId)).screens.get(shown.screenId)?.revision ?? null
+    return revision === shown.revision ? shown : null
+  }),
+)
+
 const zoomAtom = Atom.family((pageId: DesignPageId) => Atom.map(settledCameraAtom(pageId), camera => camera?.zoom ?? 1))
 
 export const toolAtom = Atom.keepAlive(Atom.make<ToolId>('select'))
@@ -127,8 +168,23 @@ export const toolAtom = Atom.keepAlive(Atom.make<ToolId>('select'))
 export interface TextEditing {
   readonly screenId: DesignScreenId
   readonly key: string
+  /** Ends the typing and keeps the words. */
+  readonly finish: () => void
+  /** Takes the keys while the page is still opening; afterwards the page gets them itself. */
+  readonly type: ((key: string) => void) | null
 }
 export const textEditingAtom = Atom.keepAlive(Atom.make<TextEditing | null>(null))
+/** Ends what is being typed and keeps it. */
+export const finishTyping = (registry: AtomRegistry): void => registry.get(textEditingAtom)?.finish()
+
+/** What the canvas does with the keyboard and the clipboard, for the panels that act on the same selection. */
+export interface CanvasInput {
+  /** True when the key did something. */
+  readonly key: (event: KeyboardEvent) => boolean
+  readonly copy: (event: ClipboardEvent) => void
+  readonly paste: (event: ClipboardEvent) => void
+}
+export const canvasInputAtom = Atom.keepAlive(Atom.make<CanvasInput | null>(null))
 
 /** What the canvas draws over the screens during a gesture, in page units. */
 export interface Feedback {
@@ -139,6 +195,8 @@ export interface Feedback {
   readonly distances?: readonly Guide[]
   readonly marquee?: Box
   readonly drop?: Box
+  /** The box that would take in what is dragged. */
+  readonly into?: Box
   readonly label?: string
   /** An SVG path, and the points to show on it. */
   readonly path?: { readonly d: string; readonly points: readonly Point[] }

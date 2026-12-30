@@ -43,7 +43,7 @@ and a design can hold hundreds of screens that must all stay visible at once.
    to the user: the edits are applied again to the newer one, and those whose element is gone are dropped. A user's
    write replaces the version of the same stretch, unless it was approved.
 10. **Gestures preview outside React.** A tool turns pointer events into previews on the page and hands over one edit
-    when it ends. Tools are listed in a registry, which gives each its button, key and place in the history.
+    when it ends. Tools are listed in a registry, which gives each its button, key and pointer.
 
 ## Consequences
 

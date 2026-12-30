@@ -2,6 +2,8 @@
 export const KEY = 'data-el'
 export const NAME = 'data-name'
 export const LOCKED = 'data-locked'
+/** Marks a box that takes in what is drawn or dropped on it. */
+export const FRAME = 'data-frame'
 /** Holds the inline `display` a hidden element had. */
 export const HIDDEN = 'data-hidden'
 
@@ -17,8 +19,15 @@ export const tagOf = (element: Element): string => element.localName
 
 export const isLayer = (element: Element): element is LayerElement => !NOT_LAYERS.has(tagOf(element))
 
+/** Not `children`, which an input of that name hides in a form. */
+function childElements(element: Element): readonly Element[] {
+  const children: Element[] = []
+  for (let child = element.firstElementChild; child; child = child.nextElementSibling) children.push(child)
+  return children
+}
+
 export const childLayers = (element: Element): readonly LayerElement[] =>
-  WHOLE.has(tagOf(element)) ? [] : [...element.children].filter(isLayer)
+  WHOLE.has(tagOf(element)) ? [] : childElements(element).filter(isLayer)
 
 /** Names the page itself, for changes to what surrounds its layers. */
 export const BODY = 'body'
@@ -31,18 +40,24 @@ export const newKey = (): string => crypto.randomUUID().slice(0, 8)
  */
 export function ensureKeys(root: Element): void {
   const used = new Set([BODY])
+  const nameless: { readonly element: Element; readonly name: string }[] = []
   const visit = (parent: Element, path: string) => {
     for (const [index, element] of childLayers(parent).entries()) {
       const place = `${path}${path ? '-' : ''}${index}`
       const own = element.getAttribute(KEY)
-      let key = own && !used.has(own) ? own : `${tagOf(element)}-${place}`
-      while (used.has(key)) key = newKey()
-      used.add(key)
-      if (key !== own) element.setAttribute(KEY, key)
+      if (own && !used.has(own)) used.add(own)
+      else nameless.push({ element, name: `${tagOf(element)}-${place}` })
       visit(element, place)
     }
   }
   visit(root, '')
+  // After the keys that exist, so none of those has to change.
+  for (const { element, name } of nameless) {
+    let key = name
+    for (let count = 2; used.has(key); count += 1) key = `${name}_${count}`
+    used.add(key)
+    element.setAttribute(KEY, key)
+  }
 }
 
 /** The parsed copy runs nothing and loads nothing. */
@@ -140,9 +155,65 @@ export function layerName(element: Element): string {
   if (isText(element)) return words(element.textContent ?? '').slice(0, NAME_MAX_CHARS)
   const known = TAG_NAMES[tagOf(element)]
   if (known) return known
-  const label = words(element.id || (element.getAttribute('class') ?? '').split(/\s/)[0] || '')
+  const label = words(element.getAttribute('id') || (element.getAttribute('class') ?? '').split(/\s/)[0] || '')
   // One or two letters are a shorthand of whoever wrote the page.
-  return label.length > 2 ? label.charAt(0).toUpperCase() + label.slice(1) : 'Box'
+  if (label.length > 2) return label.charAt(0).toUpperCase() + label.slice(1)
+  return firstWords(element) || 'Box'
+}
+
+const TEXT_NODES = 4
+
+function firstWords(element: Element): string {
+  const texts = element.ownerDocument.createTreeWalker(element, TEXT_NODES)
+  while (texts.nextNode()) {
+    const text = words(texts.currentNode.textContent ?? '')
+    if (text && isLayer(texts.currentNode.parentElement ?? element)) return text.slice(0, NAME_MAX_CHARS)
+  }
+  return ''
+}
+
+/** The inline styles. Not `element.style`, which an input of that name hides in a form. */
+export function inlineStyle(element: Element): CSSStyleDeclaration {
+  const { style } = element.ownerDocument.createElement('div')
+  style.cssText = element.getAttribute('style') ?? ''
+  return style
+}
+
+const tagsOnly = (document: Document, element: Element): Element => {
+  const copy = document.createElement(tagOf(element))
+  if (tagOf(element) !== 'svg') copy.append(...childElements(element).map(child => tagsOnly(document, child)))
+  return copy
+}
+
+/** Whether HTML can hold the layers in a place: a link in a link, for one, would leave it when the page loads again. */
+export function nestingOf(layers: readonly Element[]): (parent: Element) => boolean {
+  const known = new Map<Element, boolean>()
+  return parent => {
+    const answer = known.get(parent)
+    if (answer !== undefined) return answer
+    const document = new DOMParser().parseFromString('', 'text/html')
+    let tree: readonly Element[] = layers.map(layer => tagsOnly(document, layer))
+    for (let at: Element | null = parent; at && tagOf(at) !== BODY; at = at.parentElement) {
+      const holder = document.createElement(tagOf(at))
+      holder.append(...tree)
+      tree = [holder]
+    }
+    document.body.append(...tree)
+    const html = document.body.innerHTML
+    const fits = new DOMParser().parseFromString(html, 'text/html').body.innerHTML === html
+    known.set(parent, fits)
+    return fits
+  }
+}
+
+/** Whether HTML is one element, with nothing beside it. */
+export function hasOneRoot(html: string): boolean {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  const [root, ...others] = [...template.content.childNodes].filter(
+    node => node.nodeType !== 3 || (node.textContent ?? '').trim() !== '',
+  )
+  return others.length === 0 && root?.nodeType === 1
 }
 
 /** The HTML of a layer, or of the whole screen, as a person would write it. */

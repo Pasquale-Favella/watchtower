@@ -103,5 +103,16 @@ export const htmlAtom = Atom.family((key: ScreenKey) =>
   }),
 )
 
+interface HtmlDraft {
+  /** The HTML it started from. */
+  readonly from: string
+  readonly text: string
+}
+/** What the user typed and has not applied. It waits while other layers are selected. */
+export const htmlDraftAtom = Atom.family(
+  ({ screenId, layer }: { readonly screenId: DesignScreenId; readonly layer: string | null }) =>
+    Atom.make<HtmlDraft | null>(null).pipe(Atom.keepAlive, Atom.withLabel(`design-html-draft:${screenId}:${layer}`)),
+)
+
 export type PanelTab = 'style' | 'html' | 'versions'
 export const panelTabAtom = Atom.keepAlive(Atom.make<PanelTab>('style'))
