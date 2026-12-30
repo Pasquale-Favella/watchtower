@@ -362,9 +362,16 @@ describe('DirectorService', () => {
           expect(delivered.prompt).toContain('on behalf of the user')
           yield* h.complete(delivered.runId, 'Go on?')
         })
-        for (const _ of [1, 2, 3]) {
+        for (const turn of [1, 2, 3]) {
           expect(yield* answer).toMatchObject({ status: 'sent' })
           yield* deliver
+          // An automation in the chat is not the user taking part.
+          if (turn === 1) {
+            const run = 'automation-run-1'
+            yield* h.start({ run, task: 't-1', conversation: 'c-1', checkout: 'co-1', prompt: 'Nightly check' })
+            yield* h.nextSubmitted
+            yield* h.complete(run, 'Go on?')
+          }
         }
         expect(yield* answer).toMatchObject({ status: 'waiting' })
 
