@@ -8,7 +8,7 @@ import {
   runResult,
   soonestStart,
 } from '../src/renderer/features/automations/automation-status'
-import { fieldAt, fieldRange, pastedCron } from '../src/renderer/features/automations/cron-field'
+import { fieldAt, fieldRange, isUnfinished, pastedCron } from '../src/renderer/features/automations/cron-field'
 import {
   newTimingDraft,
   readTiming,
@@ -51,9 +51,34 @@ describe('cron field', () => {
     ['# every morning\n0 9 * * MON-FRI /usr/bin/backup --all', '0 9 * * MON-FRI'],
     ['0 0 9 * * *', '0 0 9 * * *'],
     ['@daily', '@daily'],
-    ['0 9', '0 9'],
+    ["schedule:\n  - cron: '30 5 * * 1,3'", '30 5 * * 1,3'],
+    ['SHELL=/bin/bash\nMAILTO=me\n0 9 * * * npm run report', '0 9 * * *'],
+    ['{ "schedule": "*/5 * * * *", "path": "/api" }', '*/5 * * * *'],
+    ['cron = 0 9 1 JAN *', '0 9 1 JAN *'],
+    ['0 9', null],
+    ['Check the open pull requests', null],
+    ['12 of the 30 tests', null],
   ])('reads the pasted %j', (pasted, expression) => {
     expect(pastedCron(pasted)).toBe(expression)
+  })
+})
+
+describe('an expression still being typed', () => {
+  const typed = (value: string) => isUnfinished(value, fieldAt(value, value.length))
+
+  it.each(['', '0', '0 9 ', '0 9 * *', '0 9-', '0 9 * * 1,', '*/', '0 9 * * M', '0 9 * * MON-F'])(
+    'waits for the rest of %j',
+    value => {
+      expect(typed(value)).toBe(true)
+    },
+  )
+
+  it.each(['0 25', '0 9 * * 1-5', '60', '0 9 * * MOX'])('judges %j at once', value => {
+    expect(typed(value)).toBe(false)
+  })
+
+  it('does not wait for a field the caret has left', () => {
+    expect(isUnfinished('0 9- * * *', 'day')).toBe(false)
   })
 })
 
@@ -108,6 +133,15 @@ describe('timing form', () => {
   it('carries Daily over to Cron, and keeps a typed expression otherwise', () => {
     expect(withTimingMode({ ...draft, time: '08:15', weekdays: [0, 6] }, 'cron').cron).toBe('15 8 * * 0,6')
     expect(withTimingMode({ ...draft, mode: 'once', cron: '*/5 * * * *' }, 'cron').cron).toBe('*/5 * * * *')
+    const typed = { ...draft, mode: 'cron', cron: '*/7 9-17 * * 1-5' } as const
+    expect(withTimingMode(withTimingMode(typed, 'daily'), 'cron')).toEqual(typed)
+  })
+
+  it('carries Cron over to Daily when Daily can say it', () => {
+    expect(withTimingMode({ ...draft, mode: 'cron', cron: '45 7 * * 6' }, 'daily')).toMatchObject({
+      time: '07:45',
+      weekdays: [6],
+    })
   })
 })
 

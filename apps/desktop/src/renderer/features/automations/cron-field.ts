@@ -22,28 +22,47 @@ export function fieldRange(text: string, field: CronField): TextRange {
   return tokenRanges(text)[CRON_FIELDS.indexOf(field)] ?? end
 }
 
-/** What people copy along with an expression: quotes, line breaks, and the command of a crontab line. */
-export function pastedCron(pasted: string): string {
-  const [line = ''] = pasted
-    .split(/\r?\n/)
-    .map(text => text.trim())
-    .filter(text => text !== '' && !text.startsWith('#'))
-  const parts = line
-    .replace(/^[-\s]*(?:cron|schedule)\s*[:=]\s*/i, '')
-    .replace(/^["'`]+/, '')
-    .replace(/["'`]+(?:\s+#.*)?$/, '')
-    .split(/\s+/)
-  const [first = ''] = parts
-  if (first.startsWith('@')) return first
-  const looksLikeField = (part: string) => /^[\d*][\d*,/?LW#-]*$|^[a-z]{3}(?:[-,][a-z]{3})*$/i.test(part)
-  const command = parts.findIndex((part, index) => index >= CRON_FIELDS.length && !looksLikeField(part))
-  return (command < 0 ? parts : parts.slice(0, CRON_FIELDS.length)).join(' ')
+const FIRST_FIELDS = /^[\d*][\d*,/?-]*$/
+const NAMED_FIELDS =
+  /^(?:[\d*?][\d*,/?LW#-]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|sun|mon|tue|wed|thu|fri|sat)\b.*)$/i
+
+/** The fields a text starts with, up to six so that one with seconds is explained instead of cut. */
+function leadingFields(text: string): ReadonlyArray<string> {
+  const parts = cronParts(text)
+  const end = parts.findIndex((part, index) => !(index < 2 ? FIRST_FIELDS : NAMED_FIELDS).test(part))
+  return (end < 0 ? parts : parts.slice(0, end)).slice(0, CRON_FIELDS.length + 1)
 }
 
-/** Fields are still missing and those written so far are right, as while typing. */
-export function isUnfinished(value: string): boolean {
-  const written = cronParts(value).length
-  if (written >= CRON_FIELDS.length) return false
+/** The expression in a crontab line, a YAML or JSON setting or plain text. Null when there is none. */
+export function pastedCron(pasted: string): string | null {
+  for (const line of pasted.split(/\r?\n/)) {
+    if (/^\s*#/.test(line)) continue
+    const quoted = [...line.matchAll(/(["'`])(.*?)\1/g)].map(match => match[2] ?? '')
+    for (const text of [...quoted, line.replace(/^[-\s]*\w+\s*[:=]\s*/, ''), line]) {
+      const [first = ''] = cronParts(text)
+      if (/^@[a-z]+$/i.test(first)) return first
+      const fields = leadingFields(text)
+      if (fields.length >= CRON_FIELDS.length) return fields.join(' ')
+    }
+  }
+  return null
+}
+
+/** Types like the user, so Undo brings back what was there. */
+export function typeOver(input: HTMLInputElement | null, text: string): void {
+  if (!input) return
+  input.focus()
+  input.select()
+  document.execCommand('insertText', false, text)
+}
+
+/** A range, list, step or name that is still being written. */
+const isPartial = (token: string) => /[-/,]$/.test(token) || /(?:^|[-,])[a-z]{1,2}$/i.test(token)
+
+/** Nothing typed so far is wrong: fields are missing at the end, or the one under the caret is not complete. */
+export function isUnfinished(value: string, active: CronField | null): boolean {
+  const parts = cronParts(value)
   const field = cronProblem(value)?.field ?? null
-  return written === 0 || field === CRON_FIELDS[written]
+  if (parts.length === 0 || field === CRON_FIELDS[parts.length]) return true
+  return field !== null && field === active && isPartial(parts[CRON_FIELDS.indexOf(field)] ?? '')
 }

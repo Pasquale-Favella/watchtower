@@ -1,8 +1,7 @@
-import { timingInWords, upcomingTimes } from '@watchtower/shared/schedule-words'
+import { timingInWords } from '@watchtower/shared/schedule-words'
 import type { AutomationView } from '@watchtower/shared/schemas/automation'
 import type { AgentRunId } from '@watchtower/shared/schemas/workspace'
 import { CalendarClock, Pause, Pencil, Play } from 'lucide-react'
-import { useState } from 'react'
 
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
@@ -14,27 +13,33 @@ import { remoteData } from '@/renderer/platform/lib/remote'
 import { nearTimes, nextRunText } from './automation-status.js'
 import { AutomationEditorDialog } from './AutomationEditorDialog.js'
 import { useAutomationActions, useAutomations } from './automations-hooks.js'
-
-const RUNS_SHOWN = 3
+import { nextStarts } from './timing-draft.js'
+import { useAutomationEditor } from './use-automation-editor.js'
 
 /** The automations Director wrote or changed in one turn, as they are now. */
 export function AutomationTurnCards({ runId }: { readonly runId: AgentRunId }) {
   const automations = remoteData(useAutomations())?.filter(automation => automation.directorRunId === runId) ?? []
-  return automations.map(automation => <AutomationCard key={automation.id} automation={automation} />)
+  const editor = useAutomationEditor()
+  return (
+    <>
+      {automations.map(automation => (
+        <AutomationCard key={automation.id} automation={automation} onEdit={() => editor.open(automation)} />
+      ))}
+      <AutomationEditorDialog {...editor.dialog} />
+    </>
+  )
 }
 
 function nextRuns(automation: AutomationView, now: number): string {
   const { nextDueAt, timing } = automation
   if (nextDueAt === null || timing._tag === 'once') return nextRunText(automation, now)
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  const starts = [nextDueAt, ...upcomingTimes(timing, { now: nextDueAt, timeZone }, RUNS_SHOWN - 1)]
+  const starts = nextStarts(timing, now, nextDueAt)
   return `Next runs: ${nearTimes(starts, now)}`
 }
 
-function AutomationCard({ automation }: { readonly automation: AutomationView }) {
+function AutomationCard({ automation, onEdit }: { readonly automation: AutomationView; readonly onEdit: () => void }) {
   const { setEnabled, runNow, starting } = useAutomationActions()
   const now = useTick(30_000)
-  const [editing, setEditing] = useState(false)
   const { id, name, enabled, projectId, timing, lastRun, accessMode } = automation
   const done = timing._tag === 'once' && timing.at <= now
   return (
@@ -76,12 +81,11 @@ function AutomationCard({ automation }: { readonly automation: AutomationView })
             {enabled ? 'Pause' : 'Resume'}
           </Button>
         )}
-        <Button variant="ghost" size="xs" onClick={() => setEditing(true)}>
+        <Button variant="ghost" size="xs" onClick={onEdit}>
           <Pencil />
           Edit
         </Button>
       </div>
-      <AutomationEditorDialog open={editing} automation={automation} onClose={() => setEditing(false)} />
     </article>
   )
 }

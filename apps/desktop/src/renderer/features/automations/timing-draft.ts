@@ -1,5 +1,5 @@
-import { cronProblem } from '@watchtower/shared/cron-expression'
-import { dailyCron, readDailyCron } from '@watchtower/shared/schedule-words'
+import { cronParts, cronProblem } from '@watchtower/shared/cron-expression'
+import { dailyCron, type DailyTime, readDailyCron, upcomingTimes } from '@watchtower/shared/schedule-words'
 import { SCHEDULE_INTERVAL_MAX_MINUTES, type ScheduleTiming } from '@watchtower/shared/schemas/schedule'
 
 export type TimingMode = 'interval' | 'daily' | 'once' | 'cron'
@@ -24,6 +24,8 @@ export interface TimingDraft {
 const two = (value: number) => String(value).padStart(2, '0')
 export const localDateKey = (at: Date) => `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`
 const localTime = (at: Date) => `${two(at.getHours())}:${two(at.getMinutes())}`
+
+const dailyDraft = ({ hour, minute, weekdays }: DailyTime) => ({ time: `${two(hour)}:${two(minute)}`, weekdays })
 
 export function newTimingDraft(now: number): TimingDraft {
   const tomorrow = new Date(now)
@@ -55,24 +57,30 @@ export function timingDraftOf(timing: ScheduleTiming, now: number): TimingDraft 
     case 'cron': {
       const daily = readDailyCron(timing.expression)
       if (!daily) return { ...draft, mode: 'cron', cron: timing.expression }
-      const time = `${two(daily.hour)}:${two(daily.minute)}`
-      return { ...draft, mode: 'daily', time, weekdays: daily.weekdays, cron: timing.expression }
+      return { ...draft, mode: 'daily', ...dailyDraft(daily), cron: timing.expression }
     }
   }
 }
 
-/** Cron opens on what Daily says, which shows how the two relate. */
+/** Daily and Cron show the same times where both can say them. An expression Daily cannot show stays as it is. */
 export function withTimingMode(draft: TimingDraft, mode: TimingMode): TimingDraft {
-  if (draft.mode !== 'daily' || mode !== 'cron') return { ...draft, mode }
-  const daily = readTiming({ ...draft, mode: 'daily' })
-  return { ...draft, mode, cron: daily._tag === 'cron' ? daily.expression : draft.cron }
+  const daily = readDailyCron(draft.cron)
+  if (!daily) return { ...draft, mode }
+  if (draft.mode === 'cron' && mode === 'daily') return { ...draft, mode, ...dailyDraft(daily) }
+  const written = draft.mode === 'daily' && mode === 'cron' ? readTiming(draft) : null
+  return { ...draft, mode, cron: written?._tag === 'cron' ? written.expression : draft.cron }
 }
 
 const problem = (message: string) => ({ _tag: 'problem' as const, message })
 
-export function readTiming(
-  draft: TimingDraft,
-): ScheduleTiming | { readonly _tag: 'problem'; readonly message: string } {
+export type ReadTiming = ScheduleTiming | { readonly _tag: 'problem'; readonly message: string }
+
+export function readCron(text: string): ReadTiming {
+  const found = cronProblem(text)
+  return found ? problem(found.message) : { _tag: 'cron', expression: cronParts(text).join(' ') }
+}
+
+export function readTiming(draft: TimingDraft): ReadTiming {
   switch (draft.mode) {
     case 'interval': {
       const minutes = Number(draft.every) * UNIT_MINUTES[draft.unit]
@@ -91,13 +99,19 @@ export function readTiming(
       const at = new Date(`${draft.date}T${draft.onceTime}`).getTime()
       return Number.isNaN(at) ? problem('Choose a date and a time.') : { _tag: 'once', at }
     }
-    case 'cron': {
-      const found = cronProblem(draft.cron)
-      return found ? problem(found.message) : { _tag: 'cron', expression: draft.cron.trim().split(/\s+/).join(' ') }
-    }
+    case 'cron':
+      return readCron(draft.cron)
   }
 }
 
 /** A single start in the past would never come. */
-export const isStartable = (timing: ReturnType<typeof readTiming>, now: number): boolean =>
+export const isStartable = (timing: ReadTiming, now: number): boolean =>
   timing._tag !== 'problem' && (timing._tag !== 'once' || timing.at > now)
+
+/** The next starts. An interval keeps its rhythm, so it continues from the start already planned. */
+export function nextStarts(timing: ScheduleTiming, now: number, plannedAt: number | null, count = 3) {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  return timing._tag === 'interval' && plannedAt !== null
+    ? [plannedAt, ...upcomingTimes(timing, { now: plannedAt, timeZone }, count - 1)]
+    : upcomingTimes(timing, { now, timeZone }, count)
+}
