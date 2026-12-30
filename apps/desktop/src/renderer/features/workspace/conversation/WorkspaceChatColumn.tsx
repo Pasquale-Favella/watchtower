@@ -26,6 +26,7 @@ import {
   useWorkspaceTaskSnapshot,
 } from '../hooks.js'
 import { ChatPaletteCommands } from '../palette/ChatPaletteCommands.js'
+import { isChatArchiveBlocked } from '../palette/palette-state.js'
 import { useTaskPanelResourceKey } from '../panel-host/use-workspace-panel-context.js'
 import { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
 import { WorkspacePanelHost } from '../panel-host/WorkspacePanelHost.js'
@@ -35,7 +36,6 @@ import { checkoutScope, surfaceKind, surfaceResource } from '../right-panel/righ
 import { useCheckoutRunRefresh } from '../right-panel/use-checkout-refresh.js'
 import { type RightPanelControls, useRightPanel } from '../right-panel/use-right-panel.js'
 import { useSideChatTabs } from '../side-chat/hooks.js'
-import { isUnresolvedRunStatus } from '../sidebar/sidebar-task-menu.js'
 import { queueTerminalCommand } from '../terminal/terminal-command-queue.js'
 import { useRetainedTaskTerminalTarget } from '../terminal/use-terminal-adoption.js'
 import { useTerminalDrawer } from '../terminal/use-terminal-drawer.js'
@@ -207,16 +207,11 @@ export function WorkspaceChatColumn({
         isRunActive,
       )
     : false
-  // Archiving stops at any live Run of the chat or of its Delegated Tasks, whichever Conversation is on screen.
-  const taskRuns = snapshotData?.runs ?? []
-  const newestRun = taskRuns.reduce<(typeof taskRuns)[number] | undefined>(
-    (newest, run) => (newest && newest.submittedAt >= run.submittedAt ? newest : run),
-    undefined,
-  )
-  const archiveBlocked =
-    taskRuns.some(isRunActive) ||
-    isUnresolvedRunStatus(newestRun?.status) ||
-    delegations.items.some(item => item.settledAt === null)
+  const archiveBlocked = isChatArchiveBlocked({
+    archived: task.status === 'archived',
+    runs: snapshotData?.runs ?? [],
+    delegations: delegations.items,
+  })
   const addToChat = conversation
     ? (excerpt: {
         readonly label: string
