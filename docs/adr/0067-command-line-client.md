@@ -27,6 +27,14 @@ no way to start a chat, see what an agent needs or answer it.
    `approve` allows one action, once, and refuses when that would mean choosing between several requests or a wider
    grant.
 6. **Leaving is not stopping.** Interrupting `run` or `watch` only stops following. `stop` stops the agent.
+7. **Another machine is reached over SSH.** `--on <host>` runs the same command there through the user's `ssh`, so names,
+   keys and known hosts are the ones they already have. The other machine's own version parses the command and talks to
+   its own server, and no Watchtower port is opened.
+8. **The service belongs to the user.** `service install` writes a systemd user unit or a launchd agent, and the command
+   in `~/.local/bin`, a fixed place because an SSH command does not read the profile that extends PATH. The service
+   keeps the PATH of the terminal that installed it, which is where the coding agents were found. Windows has none yet.
+9. **A lock from before a restart is void.** `server.lock` also records the boot id on Linux, because after a power cut
+   its process id may belong to another program and the service would never start.
 
 Exit codes: 1 failure, 3 the agent needs an answer, 4 no server is running.
 
@@ -36,5 +44,8 @@ Exit codes: 1 failure, 3 the agent needs an answer, 4 no server is running.
   already read the data directory and run the agents itself.
 - The desktop app and `watchtower serve` cannot share a data directory at the same time, and the command cannot reach a
   server that the desktop app started.
-- The server still listens on loopback only. Reaching another machine needs a separate decision.
-- The command runs from the repository. It is not part of the installers.
+- The server still listens on loopback only. Whoever can sign in to a machine over SSH can use its agents, as before.
+- Each command to another machine opens an SSH connection. Showing several machines in the app needs a lasting one, and
+  a separate decision.
+- The command runs from the repository. It is not part of the installers. The service runs that build, so moving the
+  repository or the Node installation needs a new `service install`.

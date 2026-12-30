@@ -4,8 +4,9 @@ import * as Prompt from 'effect/cli/Prompt'
 import * as Effect from 'effect/Effect'
 import * as Redacted from 'effect/Redacted'
 
-import type { Chat } from './chats.js'
+import { type Chat, displayId } from './chats.js'
 import { newCommandId } from './command-id.js'
+import { commandName } from './command-name.js'
 import { CliFailure } from './failure.js'
 import { plainText } from './plain-text.js'
 import { WorkspaceClient } from './workspace-client.js'
@@ -107,7 +108,7 @@ export const answerApproval = Effect.fn('Requests.answerApproval')(function* (ch
   const decision = others.length === 0 ? simpleDecision(request, answer) : null
   if (!decision)
     return yield* new CliFailure({
-      message: 'This chat needs a choice this command cannot make. Answer it with "watchtower watch".',
+      message: `This chat needs a choice this command cannot make. Answer it with "${yield* commandName} watch ${displayId(chat.id)}".`,
       exit: 'needsInput',
     })
   yield* respond(request, decision)

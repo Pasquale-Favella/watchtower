@@ -111,6 +111,26 @@ pnpm cli run --continue "Now add a test"
 output for scripts. Chats are shared with the desktop app, but only one of the
 two can be open on the same data: close the app first, or pass `--data-dir`.
 
+To keep a machine always ready (Linux and macOS), install the service there once,
+from a terminal where your coding agents work:
+
+```bash
+pnpm cli service install
+```
+
+It also installs the `watchtower` command in `~/.local/bin`. Every command then
+works from another computer that can reach it over SSH, with the name you use for
+`ssh`:
+
+```bash
+pnpm cli --on homeserver run "Fix the login test" --dir shop
+pnpm cli --on homeserver chats
+```
+
+A relative `--dir` starts from the home folder of that machine. On Linux the
+service may need `sudo loginctl enable-linger $USER` to start before you sign in,
+and `service install` says so. On macOS it starts when you sign in.
+
 ## Updates
 
 The sidebar footer has two icon buttons. **Settings** opens Settings (`Mod+,`).

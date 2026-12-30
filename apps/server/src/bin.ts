@@ -1,4 +1,4 @@
-import { mkdir, open, readFile, rm } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -16,6 +16,7 @@ import {
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
+import { lockDataDirectory, readBootId } from './data-directory-lock.js'
 import { startServer } from './server.js'
 import { publishEndpoint, withdrawEndpoint } from './transport/endpoint-file.js'
 import { generateServerTokens } from './transport/tokens.js'
@@ -96,34 +97,6 @@ async function loadBootstrap(): Promise<{ readonly bootstrap: ServerBootstrap; r
  * One server per data directory because the ledger has a single writer (ADR 0023). A lock left by a
  * dead process is taken over.
  */
-async function lockDataDirectory(dataDir: string): Promise<() => Promise<void>> {
-  const path = join(dataDir, 'server.lock')
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const handle = await open(path, 'wx')
-      await handle.writeFile(String(process.pid))
-      await handle.close()
-      return () => rm(path, { force: true })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      const owner = Number.parseInt(await readFile(path, 'utf8').catch(() => ''), 10)
-      if (Number.isSafeInteger(owner) && owner > 0 && owner !== process.pid && isAlive(owner))
-        throw new ServerStartFailure('data-dir-locked')
-      await rm(path, { force: true })
-    }
-  }
-  throw new ServerStartFailure('data-dir-locked')
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
 async function main(): Promise<void> {
   // The shell sets this to start us; a child must not inherit it, or an Electron app opened from a
   // terminal would run as Node.
@@ -134,7 +107,8 @@ async function main(): Promise<void> {
   )
   const { bootstrap, fromShell } = await loadBootstrap()
   await mkdir(bootstrap.dataDir, { recursive: true })
-  const unlock = await lockDataDirectory(bootstrap.dataDir)
+  const unlock = await lockDataDirectory(bootstrap.dataDir, await readBootId())
+  if (!unlock) throw new ServerStartFailure('data-dir-locked')
   let listeningPort = 0
   const server = await startServer({
     bootstrap,
