@@ -168,8 +168,8 @@ export class DirectorService extends Context.Service<
     readonly openChat: (fresh: boolean) => Effect.Effect<DirectorChat, DirectorError>
     /** The user asked, so it does not wait `idleMinutes`. */
     readonly checkNow: Effect.Effect<DirectorCheckResult, DirectorError>
-    /** An automatic check. A repeated call for the same start changes nothing. */
     readonly findScheduledCheck: (startId: ScheduleRunId) => Effect.Effect<AgentRunId | null, DirectorError>
+    /** An automatic check. Ask `findScheduledCheck` first: a start that already has its Run must not check again. */
     readonly scheduledCheck: (startId: ScheduleRunId) => Effect.Effect<ScheduleActionResult, DirectorError>
     readonly approve: (
       proposalId: DirectorProposalId,
