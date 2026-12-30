@@ -29,8 +29,9 @@ worth moving on.
    - Its Run uses the access mode the target chat last had, not the narrower of two (ADR 0051 §5). It cannot be
      broader, because the store reads it from the last Run when it queues the message.
    - It continues a chat whose last Run is `failed` (ADR 0044, ADR 0051 §4). An `interrupted`, `uncertain` or
-     `recoveryRequired` Run still waits for the user: the first is the user's own stop, and the others may have work
-     that nobody confirmed. A turn that completed or failed after the user pressed Stop counts as stopped by the user.
+     `recoveryRequired` Run still waits for the user: the first was cut short by a stop or by the app closing, and the
+     others may have work that nobody confirmed. A turn that completed or failed after the user pressed Stop counts as
+     stopped by the user. One that did so while the app was closing does not.
 7. **Lessons stay local.** Lessons, proposals and settings live in the Workspace store and reach a provider only inside
    Director's own prompt.
 8. **Limits on risky actions are instructions, not code.** Director is told not to approve deploys, merges, deletions

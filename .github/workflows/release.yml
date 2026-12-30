@@ -38,6 +38,9 @@ jobs:
             os: ubuntu-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # electron-vite build passes Node's default ~2 GB heap and aborts on the macOS runners.
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup

@@ -161,6 +161,8 @@ export class WorkspaceStore extends Context.Service<
       runId: AgentRunId,
       ownerEpoch: number,
       requestedAt: string,
+      /** The app is closing, so the user did not ask this Run to stop. */
+      shutdown?: boolean,
     ) => Effect.Effect<void, WorkspaceStoreError>
     readonly recordRequestResponse: (
       command: RecordRequestResponseCommand,

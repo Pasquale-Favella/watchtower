@@ -566,8 +566,8 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
             client['workspace-worker:failDispatch'](payload),
           )
         },
-        requestInterrupt: (runId, ownerEpoch, requestedAt) => {
-          const payload = { runId, ownerEpoch, requestedAt }
+        requestInterrupt: (runId, ownerEpoch, requestedAt, shutdown) => {
+          const payload = { runId, ownerEpoch, requestedAt, ...(shutdown ? { shutdown } : {}) }
           return invoke('workspace-worker:requestInterrupt', payload, client =>
             client['workspace-worker:requestInterrupt'](payload),
           )

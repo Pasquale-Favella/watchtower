@@ -96,6 +96,7 @@ export function makeDirector(
   /** The final status does not say it: a turn can complete or fail after the user pressed Stop. */
   const stoppedByUser = (runId: Fragment) => sql`EXISTS (
     SELECT 1 FROM workspace_execution_event e WHERE e.run_id = ${runId} AND e.kind = 'runInterruptRequested'
+      AND json_extract(e.payload, '$.shutdown') IS NULL
   )`
 
   const findDirectorChat = SqlSchema.findOneOption({

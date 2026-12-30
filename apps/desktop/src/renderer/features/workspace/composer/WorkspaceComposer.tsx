@@ -240,7 +240,9 @@ function WorkspaceComposerContent({
   const { access, busy, initialChoice, choosingInitialCheckout, steerAvailable, stopPrimary } = controls
   const promptHistory = [...(remoteData(conversationHistory)?.items ?? [])]
     .reverse()
-    .flatMap(item => (item.userMessage ? [item.userMessage.content] : []))
+    .flatMap(({ userMessage }) =>
+      userMessage && (userMessage.origin ?? 'user') === 'user' ? [userMessage.content] : [],
+    )
   const changeAccessMode = (mode: AgentAccessMode) => setPreferences({ accessMode: mode })
 
   const clearDraft = () => {

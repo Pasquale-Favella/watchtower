@@ -122,7 +122,13 @@ export function makeFollowUps(
         ORDER BY latest_run.rowid DESC LIMIT 1
       )
       LEFT JOIN workspace_agent_run run ON run.id = intent.run_id
-      LEFT JOIN workspace_agent_session session ON session.id = run.session_id
+      -- A Run whose launch failed was never bound, so the session it asked to resume is still the chat's own.
+      LEFT JOIN workspace_agent_session session ON session.id = COALESCE(run.session_id, (
+        SELECT requested.id FROM workspace_agent_session requested
+        WHERE requested.driver_id = intent.driver_id AND requested.connection_id = intent.connection_id
+          AND requested.native_session_id = intent.requested_native_session_id
+          AND requested.conversation_id = head.conversation_id
+      ))
       WHERE head.position > ${afterPosition}
         AND head.position = (
           SELECT MIN(candidate.position) FROM workspace_follow_up_queue candidate

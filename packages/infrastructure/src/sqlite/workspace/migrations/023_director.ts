@@ -55,6 +55,8 @@ export const migration: SqliteMigration = {
       );
       CREATE INDEX IF NOT EXISTS index_director_proposal_by_status
         ON workspace_director_proposal (status, created_at);
+      CREATE INDEX IF NOT EXISTS index_dispatch_intent_by_conversation
+        ON workspace_dispatch_intent (conversation_id);
     `)
   }),
 }
