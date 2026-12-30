@@ -6,18 +6,33 @@ import { compactElapsedTime } from '@/renderer/features/workspace/public.js'
 
 const two = (value: number) => String(value).padStart(2, '0')
 
-/** `today 15:00`, `tomorrow 09:00`, `Fri 09:00`, `Jan 5 09:00`. */
-export function nearTime(at: number, now: number): string {
+function clockTime(at: number): string {
   const date = new Date(at)
-  const time = `${two(date.getHours())}:${two(date.getMinutes())}`
-  const days = differenceInCalendarDays(date, now)
-  if (days === 0) return `today ${time}`
-  if (days === 1) return `tomorrow ${time}`
-  if (days === -1) return `yesterday ${time}`
-  if (days > 1 && days < 7) return `${date.toLocaleDateString('en-US', { weekday: 'short' })} ${time}`
-  const year = date.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' as const }
-  return `${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...year })} ${time}`
+  return `${two(date.getHours())}:${two(date.getMinutes())}`
 }
+
+function nearDay(at: number, now: number): string {
+  const date = new Date(at)
+  const days = differenceInCalendarDays(date, now)
+  if (days === 0) return 'today'
+  if (days === 1) return 'tomorrow'
+  if (days === -1) return 'yesterday'
+  if (days > 1 && days < 7) return date.toLocaleDateString('en-US', { weekday: 'short' })
+  const year = date.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' as const }
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...year })
+}
+
+/** `today 15:00`, `tomorrow 09:00`, `Fri 09:00`, `Jan 5 09:00`. */
+export const nearTime = (at: number, now: number): string => `${nearDay(at, now)} ${clockTime(at)}`
+
+/** Names each day once: `today 09:00, 11:00, tomorrow 09:00`. */
+export const nearTimes = (times: ReadonlyArray<number>, now: number): string =>
+  times
+    .map((at, index) => {
+      const before = times[index - 1]
+      return before !== undefined && nearDay(before, now) === nearDay(at, now) ? clockTime(at) : nearTime(at, now)
+    })
+    .join(', ')
 
 export type RunTone = 'success' | 'warning' | 'destructive' | 'running' | 'muted'
 export interface RunResult {

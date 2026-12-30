@@ -10,7 +10,7 @@ import { ProjectLabel } from '@/renderer/features/workspace/public-ui'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 import { remoteData } from '@/renderer/platform/lib/remote'
 
-import { nearTime, nextRunText } from './automation-status.js'
+import { nearTimes, nextRunText } from './automation-status.js'
 import { AutomationEditorDialog } from './AutomationEditorDialog.js'
 import { useAutomationActions, useAutomations } from './automations-hooks.js'
 
@@ -27,7 +27,7 @@ function nextRuns(automation: AutomationView, now: number): string {
   if (nextDueAt === null || timing._tag === 'once') return nextRunText(automation, now)
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const starts = [nextDueAt, ...upcomingTimes(timing, { now: nextDueAt, timeZone }, RUNS_SHOWN - 1)]
-  return `Next runs: ${starts.map(at => nearTime(at, now)).join(', ')}`
+  return `Next runs: ${nearTimes(starts, now)}`
 }
 
 function AutomationCard({ automation }: { readonly automation: AutomationView }) {

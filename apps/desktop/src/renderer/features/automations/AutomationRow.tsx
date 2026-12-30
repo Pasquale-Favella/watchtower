@@ -62,8 +62,8 @@ export function AutomationRow({
           </p>
           <div className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
             <ProjectLabel projectId={projectId} />
-            <span className="inline-flex min-w-0 items-center gap-1.5">
-              <Clock aria-hidden className="size-3 shrink-0" />
+            <span className="inline-flex min-w-0 items-start gap-1.5">
+              <Clock aria-hidden className="mt-0.5 size-3 shrink-0" />
               {timingInWords(timing)}
             </span>
           </div>

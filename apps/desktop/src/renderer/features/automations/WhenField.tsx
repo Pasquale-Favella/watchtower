@@ -12,7 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/renderer/components/ui/toggle-group'
 
-import { nearTime } from './automation-status.js'
+import { nearTimes } from './automation-status.js'
 import { isUnfinished } from './cron-field.js'
 import { CronField } from './CronField.js'
 import {
@@ -131,7 +131,7 @@ function DailyField({ draft, onChange }: TimingFieldProps) {
         type="time"
         aria-label="Time"
         aria-describedby={PREVIEW_ID}
-        className="w-28 tabular-nums"
+        className="w-32 tabular-nums"
         value={draft.time}
         onChange={event => onChange({ time: event.target.value })}
       />
@@ -197,7 +197,7 @@ function OnceField({ draft, onChange }: TimingFieldProps) {
         type="time"
         aria-label="Time"
         aria-describedby={PREVIEW_ID}
-        className="w-28 tabular-nums"
+        className="w-32 tabular-nums"
         value={draft.onceTime}
         onChange={event => onChange({ onceTime: event.target.value })}
       />
@@ -256,7 +256,7 @@ function TimingPreview({
       </div>
       {runs.length > 0 && (
         <p className="text-muted-foreground text-xs tabular-nums">
-          {runs.length === 1 ? 'Runs' : 'Next runs:'} {runs.map(at => nearTime(at, now)).join(', ')}
+          {runs.length === 1 ? 'Runs' : 'Next runs:'} {nearTimes(runs, now)}
         </p>
       )}
     </div>

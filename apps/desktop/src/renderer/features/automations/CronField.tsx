@@ -45,6 +45,7 @@ export function CronField({
   const unfinished = isUnfinished(value)
   const invalid = problem !== null && !(focused && unfinished)
   const active = focused ? fieldAt(value, caret) : null
+  const explained = (invalid ? problem.field : null) ?? active
 
   /** Renders the text first, or the selection would apply to the old one. */
   const replace = (next: string) => {
@@ -129,10 +130,10 @@ export function CronField({
         ))}
       </div>
       <p aria-hidden className="text-muted-foreground min-h-4 text-xs">
-        {active ? (
+        {explained ? (
           <>
-            <span className="text-foreground capitalize">{active}</span>: {FIELD_HELP[active]}. Also * any, 1,3 a list,
-            1-5 a range, */2 a step.
+            <span className="text-foreground capitalize">{explained}</span>: {FIELD_HELP[explained]}. Also * any, 1,3 a
+            list, 1-5 a range, */2 a step.
           </>
         ) : (
           'Five fields. Use * for any value, 1,3 for a list, 1-5 for a range and */2 for a step.'

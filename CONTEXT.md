@@ -137,6 +137,11 @@ The record of one due time: started, skipped or failed, with the reason. It is n
 started, if any.
 _Avoid_: execution, job
 
+**Automation**:
+A prompt the user, or Director for the user, put on a schedule, with its Project, agent, access mode and place to run
+(ADR 0065). Each start is a normal Agent run in a chat the user can open.
+_Avoid_: scheduled task, loop, routine
+
 **Task**:
 The user's objective and its delivery lifecycle, independent of any one agent
 attempt. Completing an attempt does not complete the Task.

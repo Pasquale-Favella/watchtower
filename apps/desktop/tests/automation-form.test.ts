@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   lastRunText,
   nearTime,
+  nearTimes,
   nextRunText,
   runResult,
   soonestStart,
@@ -122,6 +123,11 @@ describe('automation status', () => {
     expect(local(2026, 11, 31, 9)).toBe('tomorrow 09:00')
     expect(local(2027, 0, 1, 9)).toBe('Fri 09:00')
     expect(local(2027, 0, 11, 9)).toBe('Jan 11, 2027 09:00')
+  })
+
+  it('names each day once', () => {
+    const hours = [11, 13, 33, 35].map(hour => new Date(2026, 11, 30, hour).getTime())
+    expect(nearTimes(hours, NOW)).toBe('today 11:00, 13:00, tomorrow 09:00, 11:00')
   })
 
   it('says how the last start went', () => {
