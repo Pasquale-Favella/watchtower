@@ -12,12 +12,14 @@ import { remoteData } from '@/renderer/platform/lib/remote'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { clockTime } from './check-status.js'
-import { useDirectorSpend, useOpenProposalChat } from './director-hooks.js'
+import { useDirectorProject, useDirectorSpend, useOpenProposalChat } from './director-hooks.js'
 import { LessonForm } from './LessonForm.js'
 import { ProjectLabel } from './LessonScope.js'
+import { NothingInProject, ProjectFilter } from './ProjectFilter.js'
 import {
   activityDays,
   type ActivityFilter,
+  inProject,
   matchesFilter,
   proposalLabel,
   type ProposalTone,
@@ -44,10 +46,9 @@ export function ActivityTab({ overview }: { readonly overview: DirectorOverview 
   const now = useTick(60_000)
   const cost = useDirectorSpend(overview.chatSessionId)
   const spend = remoteData(cost)
-  const days = activityDays(
-    overview.recent.filter(proposal => matchesFilter(proposal, filter)),
-    now,
-  )
+  const [project] = useDirectorProject()
+  const matching = overview.recent.filter(proposal => matchesFilter(proposal, filter))
+  const days = activityDays(inProject(matching, project), now)
   return (
     <div className="flex flex-col gap-4">
       <RemoteNotice remote={cost} />
@@ -58,6 +59,7 @@ export function ActivityTab({ overview }: { readonly overview: DirectorOverview 
           value={filter}
           onChange={value => setFilter(value as ActivityFilter)}
         />
+        <ProjectFilter proposals={overview.recent} shown={matching} />
         {spend && (
           <p className="text-muted-foreground ml-auto text-xs tabular-nums">
             Director’s current session has cost {spend}
@@ -76,7 +78,10 @@ export function ActivityTab({ overview }: { readonly overview: DirectorOverview 
           </ul>
         </section>
       ))}
-      {days.length === 0 && (
+      {days.length === 0 && matching.length > 0 && (
+        <NothingInProject title="Nothing here" elsewhere="Other projects have activity." />
+      )}
+      {matching.length === 0 && (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>{overview.recent.length === 0 ? 'No activity yet' : 'Nothing here'}</EmptyTitle>
