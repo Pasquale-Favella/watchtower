@@ -47,7 +47,7 @@ export function nextName(kind: string, used: readonly { readonly name: string }[
   return `${kind} ${number}`
 }
 
-export function blankScreen(device: (typeof DEVICES)[number], pageScreens: readonly DesignScreen[]): NewScreen {
+export function blankScreen(device: Size, pageScreens: readonly DesignScreen[]): NewScreen {
   return {
     name: nextName('Screen', pageScreens),
     width: device.width,

@@ -59,6 +59,13 @@ const POLICY =
 export const editableHtml = (document: Document): string =>
   `<!doctype html><meta http-equiv="content-security-policy" content="${POLICY}">${document.documentElement.outerHTML}`
 
+/** The HTML of a copy, which gets keys of its own. */
+export function copyHtml(element: Element): { readonly key: string; readonly html: string } {
+  const copy = element.cloneNode(true) as Element
+  for (const item of [copy, ...copy.querySelectorAll(`[${KEY}]`)]) item.setAttribute(KEY, newKey())
+  return { key: keyOf(copy), html: copy.outerHTML }
+}
+
 export const layerOf = (document: Document, key: string): LayerElement | null =>
   document.body.querySelector<LayerElement>(`[${KEY}="${CSS.escape(key)}"]`)
 

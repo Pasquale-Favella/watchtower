@@ -1,4 +1,4 @@
-import type { DesignPageId, DesignScreen, DesignScreenId } from '@watchtower/shared/schemas/design'
+import type { DesignId, DesignPageId, DesignScreen, DesignScreenId } from '@watchtower/shared/schemas/design'
 import { Maximize, Minus, Plus } from 'lucide-react'
 import { memo, type Ref, useDeferredValue, useImperativeHandle, useMemo } from 'react'
 
@@ -8,6 +8,10 @@ import { cn } from '@/renderer/platform/lib/utils'
 
 import { type Box, type Camera, type Direction, gapAbove, LABEL_HEIGHT, screenToward } from './camera.js'
 import { screenStatus } from './design-text'
+import { CanvasOverlay } from './editor/CanvasOverlay'
+import { EditableScreen } from './editor/EditableScreen'
+import { Toolbar } from './editor/Toolbar'
+import { useCanvasTools, useScreenCopy } from './editor/use-editor'
 import { ScreenFrame, ScreenImage } from './ScreenFrame'
 import { StatusBadge } from './StatusBadge'
 import { useCanvasCamera, useZoomPercent, ZOOM_STEP } from './use-canvas-camera'
@@ -36,30 +40,37 @@ const elementId = (screenId: DesignScreenId) => `design-screen-${screenId}`
 
 export function DesignCanvas({
   ref,
+  designId,
   pageId,
   screens,
   screensUrl,
-  selectedId,
+  selectedIds,
   preview,
   onSelect,
   onMissingImages,
 }: {
   readonly ref?: Ref<CanvasHandle>
+  readonly designId: DesignId
   readonly pageId: DesignPageId
   readonly screens: readonly DesignScreen[]
   readonly screensUrl: string
-  readonly selectedId: DesignScreenId | null
+  readonly selectedIds: readonly DesignScreenId[]
   readonly preview: VersionPreview | null
   readonly onSelect: (screenId: DesignScreenId | null) => void
   readonly onMissingImages: (screenIds: readonly DesignScreenId[]) => void
 }) {
-  const canvas = useCanvasCamera({ pageId, screens, onMissingImages })
+  const canvas = useCanvasCamera({
+    pageId,
+    screens,
+    onMissingImages,
+    attachTools: useCanvasTools(designId, pageId),
+  })
   const { attachCanvas, attachWorld, bounds, liveIds, zoomBy, frame, focus } = canvas
   // Zooming out can bring hundreds of screens in at once, and the camera must not wait for them.
   const nearIds = useDeferredValue(canvas.nearIds)
   useImperativeHandle(ref, () => ({ pageId, focus, frame }), [pageId, focus, frame])
   const gaps = useMemo(() => new Map(screens.map(screen => [screen.id, gapAbove(screen, screens)])), [screens])
-  const selected = screens.find(screen => screen.id === selectedId)
+  const selected = selectedIds.length === 1 ? screens.find(({ id }) => id === selectedIds[0]) : undefined
   const zoomIn = () => zoomBy(ZOOM_STEP)
   const zoomOut = () => zoomBy(1 / ZOOM_STEP)
 
@@ -83,7 +94,7 @@ export function DesignCanvas({
     else if (event.key === '0' && command) canvas.zoomToActual()
     else if (event.code === 'Digit1' && event.shiftKey) canvas.fit()
     else if (event.key === 'Enter' && selected) frame(selected)
-    else if (event.key === 'Escape' && selected) onSelect(null)
+    else if (event.key === 'Escape' && selectedIds.length > 0) onSelect(null)
     else return
     event.preventDefault()
   }
@@ -110,18 +121,20 @@ export function DesignCanvas({
             .map(screen => (
               <CanvasScreen
                 key={screen.id}
+                designId={designId}
                 screen={screen}
                 screensUrl={screensUrl}
                 gap={gaps.get(screen.id) ?? Infinity}
                 previewVersion={preview?.screenId === screen.id ? preview.version : null}
                 live={liveIds.has(screen.id)}
-                selected={screen.id === selectedId}
+                selected={selectedIds.includes(screen.id)}
                 onSelect={onSelect}
-                onOpen={frame}
               />
             ))}
+          <CanvasOverlay designId={designId} pageId={pageId} />
         </div>
       </div>
+      <Toolbar onChosen={focus} />
       <div
         // A mouse click gives the keyboard back to the canvas, so its keys and Space keep working.
         onClick={event => {
@@ -217,6 +230,7 @@ function CanvasButton({
 }
 
 const CanvasScreen = memo(function CanvasScreen({
+  designId,
   screen,
   screensUrl,
   gap,
@@ -224,8 +238,8 @@ const CanvasScreen = memo(function CanvasScreen({
   live,
   selected,
   onSelect,
-  onOpen,
 }: {
+  readonly designId: DesignId
   readonly screen: DesignScreen
   readonly screensUrl: string
   /** Free space above the screen, in page units. */
@@ -234,8 +248,9 @@ const CanvasScreen = memo(function CanvasScreen({
   readonly live: boolean
   readonly selected: boolean
   readonly onSelect: (screenId: DesignScreenId) => void
-  readonly onOpen: (screen: DesignScreen) => void
 }) {
+  const { copy, live: editable, typing, attach } = useScreenCopy(designId, screen.id)
+  const edited = previewVersion === null ? copy : null
   return (
     <div
       data-screen={screen.id}
@@ -254,32 +269,29 @@ const CanvasScreen = memo(function CanvasScreen({
         }}
       >
         <div className="hidden min-w-0 items-center gap-2 pb-1 [@container(min-width:3rem)_and_(min-height:19.5px)]:flex">
-          <button
-            type="button"
-            // The button over the screen does the same and carries the name for assistive technology.
+          <span
+            // The button over the screen carries the name for assistive technology.
             aria-hidden
-            tabIndex={-1}
-            onMouseDown={event => event.preventDefault()}
+            data-screen-name
             className={cn(
               'pointer-events-auto min-w-0 cursor-default truncate text-xs outline-none',
               selected ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
             )}
-            onClick={() => onSelect(screen.id)}
-            onDoubleClick={() => onOpen(screen)}
           >
             {screen.name}
-          </button>
+          </span>
           <StatusBadge status={screenStatus(screen)} className="hidden shrink-0 @min-[9rem]:inline-flex" />
         </div>
       </div>
       <div className="relative size-full bg-white shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_12%,transparent)]">
         {/* Stays under the page, which is transparent until it has loaded. */}
         <ScreenImage screensUrl={screensUrl} screen={screen} />
-        {(live || previewVersion !== null) && (
+        {(live || previewVersion !== null) && !(edited && editable) && (
           <div className="absolute inset-0">
             <ScreenFrame screensUrl={screensUrl} screen={screen} version={previewVersion ?? screen.version} />
           </div>
         )}
+        {edited && <EditableScreen screen={screen} copy={edited} live={editable} typing={typing} onAttach={attach} />}
       </div>
       <button
         id={elementId(screen.id)}
@@ -289,10 +301,9 @@ const CanvasScreen = memo(function CanvasScreen({
         onMouseDown={event => event.preventDefault()}
         aria-label={`Select ${screen.name}`}
         aria-pressed={selected}
-        className="pointer-events-auto absolute inset-0 cursor-default outline-none"
-        style={{ boxShadow: selected ? '0 0 0 calc(2px * var(--canvas-unit)) var(--primary)' : undefined }}
+        className={cn('absolute inset-0 outline-none', !typing && 'pointer-events-auto')}
+        style={{ cursor: 'inherit' }}
         onClick={() => onSelect(screen.id)}
-        onDoubleClick={() => onOpen(screen)}
       />
     </div>
   )

@@ -26,6 +26,9 @@ import { showErrorToast } from '@/renderer/platform/lib/error-toast'
 import { DeleteDialog } from './DeleteDialog'
 import { type CanvasHandle, DesignCanvas, type VersionPreview } from './DesignCanvas'
 import { DesignHeader } from './DesignHeader'
+import { History } from './editor/History'
+import { onHistoryKey } from './editor/history-key'
+import { useEditorActions, useKeepEditor, usePageScreens, useSelection } from './editor/use-editor'
 import { addScreenOperation, blankScreen, DEVICES, type NewScreen, readHtmlScreen } from './new-screen'
 import { PagePanel } from './PagePanel'
 import { Pages } from './Pages'
@@ -74,23 +77,29 @@ function OpenDesign({
   readonly data: DesignData
   readonly back: React.ReactNode
 }) {
-  const { design, pages, screens, screensUrl } = data
+  const { design, pages, screensUrl } = data
   const { navigation, openPage } = useDesignNavigation()
   const { apply, applying, remove } = useDesignCommands()
   const drawFirst = useDrawFirst(design.id)
-  const [selectedId, setSelectedId] = useState<DesignScreenId | null>(null)
+  useKeepEditor(design.id)
+  const { selection, select: setSelection } = useSelection(design.id)
   const [preview, setPreview] = useState<VersionPreview | null>(null)
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
   const page = pages.find(item => item.id === navigation.pageId) ?? pages[0]
   const canvas = useRef<CanvasHandle>(null)
 
-  const pageScreens = screens.filter(screen => screen.pageId === page.id)
-  const selected = pageScreens.find(screen => screen.id === selectedId)
+  const editor = useEditorActions(design.id, page.id)
+  const pageScreens = usePageScreens(design.id, page.id)
+  const selected =
+    selection.screenIds.length === 1 ? pageScreens.find(({ id }) => id === selection.screenIds[0]) : undefined
   const select = (screenId: DesignScreenId | null) => {
-    setSelectedId(screenId)
+    setSelection({ screenIds: screenId === null ? [] : [screenId], keys: [] })
     setPreview(null)
   }
-  const applyHere = (title: string, operations: readonly DesignOperation[]) => apply(design.id, title, operations)
+  const applyHere = async (title: string, operations: readonly DesignOperation[]) => {
+    const settled = await editor.settle(operations)
+    return settled !== null && (await apply(design.id, title, settled))
+  }
   const addScreen = async (screen: NewScreen) => {
     const operation = addScreenOperation(page.id, pageScreens, screen)
     if (!(await applyHere("Couldn't add the screen", [operation]))) return
@@ -139,17 +148,25 @@ function OpenDesign({
           </DropdownMenuContent>
         </DropdownMenu>
         <span className="flex-1" />
+        <History editor={editor} />
         <AddScreenMenu pageScreens={pageScreens} disabled={applying} onAdd={addScreen} />
       </DesignHeader>
-      <div className="@container/editor relative flex min-h-0 flex-1">
+      <div
+        className="@container/editor relative flex min-h-0 flex-1"
+        onKeyDown={event => {
+          if (!onHistoryKey(event, editor)) return
+          event.preventDefault()
+        }}
+      >
         <Pages pages={pages} active={page} disabled={applying} onOpen={openPageHere} onApply={applyHere} />
         <DesignCanvas
           ref={canvas}
           key={page.id}
+          designId={design.id}
           pageId={page.id}
           screens={pageScreens}
           screensUrl={screensUrl}
-          selectedId={selected?.id ?? null}
+          selectedIds={selection.screenIds}
           preview={preview}
           onSelect={select}
           onMissingImages={drawFirst}

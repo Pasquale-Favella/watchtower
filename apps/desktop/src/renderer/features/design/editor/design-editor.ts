@@ -4,6 +4,7 @@ import * as FiberMap from 'effect/FiberMap'
 import * as Semaphore from 'effect/Semaphore'
 
 import type { Box } from '../camera.js'
+import { editableHtml } from './document.js'
 import { applyEdits, type ScreenEdit } from './edits.js'
 import {
   type AppliedChange,
@@ -25,6 +26,15 @@ export interface OpenScreen {
   readonly revision: number
   /** Rises when the copy on the canvas must load again. */
   readonly load: number
+  /** The canvas shows the copy that is edited. */
+  readonly live: boolean
+}
+
+/** The page that shows a screen while it is edited. */
+export interface ScreenCopy {
+  readonly load: number
+  readonly revision: number
+  readonly html: string
 }
 
 export interface EditorState {
@@ -78,6 +88,9 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
   const sessions = new Map<DesignScreenId, ScreenSession>()
   /** The copies on the canvas. They take previews too, which the sessions never see. */
   const live = new Map<DesignScreenId, Document>()
+  const copies = new Map<DesignScreenId, ScreenCopy>()
+  /** Edits made while a screen is still being read. */
+  const early = new Map<DesignScreenId, readonly ScreenChange[]>()
   let previewed: { readonly screenId: DesignScreenId; readonly undo: readonly ScreenEdit[] } | null = null
   let screens: readonly DesignScreen[] = []
   let done: readonly Step[] = []
@@ -98,12 +111,13 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     set({
       screens: new Map(state.screens).set(
         screenId,
-        change(state.screens.get(screenId) ?? { status: 'opening', revision: 0, load: 0 }),
+        change(state.screens.get(screenId) ?? { status: 'opening', revision: 0, load: 0, live: false }),
       ),
     })
   const close = (screenId: DesignScreenId) => {
     sessions.delete(screenId)
     live.delete(screenId)
+    copies.delete(screenId)
     const open = new Map(state.screens)
     open.delete(screenId)
     const belongs = (step: Step) => step._tag === 'screen' && step.screenId === screenId
@@ -118,7 +132,8 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     undone = undone.filter(others)
     merge = null
     if (previewed?.screenId === screenId) previewed = null
-    setScreen(screenId, screen => ({ ...screen, revision: screen.revision + 1, load: screen.load + 1 }))
+    live.delete(screenId)
+    setScreen(screenId, screen => ({ ...screen, revision: screen.revision + 1, load: screen.load + 1, live: false }))
   }
 
   const settleSaving = () => {
@@ -227,6 +242,40 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     return step._tag === 'screen' ? step.screenId : null
   }
 
+  /** `kind` joins steps that follow each other quickly, such as nudges. */
+  const edit = (screenId: DesignScreenId, change: ScreenChange, kind?: string) => {
+    const session = sessions.get(screenId)
+    if (!session) {
+      if (state.screens.get(screenId)?.status === 'opening')
+        early.set(screenId, [...(early.get(screenId) ?? []), change])
+      return
+    }
+    const applied = applyChange(session, change)
+    if (applied.undo.length === 0) return
+    const last = done.at(-1)
+    const now = Date.now()
+    const joins =
+      kind !== undefined &&
+      merge?.kind === kind &&
+      now - merge.at < MERGE_MS &&
+      last?._tag === 'screen' &&
+      last.screenId === screenId
+    if (joins) done = done.slice(0, -1)
+    record({
+      _tag: 'screen',
+      screenId,
+      change: joins
+        ? {
+            label: change.label,
+            edits: [...last.change.edits, ...change.edits],
+            undo: [...applied.undo, ...last.change.undo],
+          }
+        : applied,
+    })
+    merge = kind === undefined ? null : { kind, at: now }
+    set({})
+  }
+
   return {
     /** Reads the screen once, so its elements can be selected and edited. */
     open: ({ id, version }: Pick<DesignScreen, 'id' | 'version'>) => {
@@ -239,6 +288,9 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
             Effect.sync(() => {
               sessions.set(id, session)
               setScreen(id, screen => ({ ...screen, status: 'ready' }))
+              const waiting = early.get(id) ?? []
+              early.delete(id)
+              for (const change of waiting) edit(id, change)
             }),
           ),
           Effect.tapError(() => Effect.sync(() => setScreen(id, screen => ({ ...screen, status: 'failed' })))),
@@ -247,17 +299,29 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     },
     /** The copy that is saved. */
     documentOf: (screenId: DesignScreenId): Document | null => sessions.get(screenId)?.document ?? null,
+    /** The same one until the screen must load again. */
+    copyOf: (screenId: DesignScreenId): ScreenCopy | null => {
+      const session = sessions.get(screenId)
+      const screen = state.screens.get(screenId)
+      if (!session || !screen) return null
+      const known = copies.get(screenId)
+      if (known?.load === screen.load) return known
+      const copy = { load: screen.load, revision: screen.revision, html: editableHtml(session.document) }
+      copies.set(screenId, copy)
+      return copy
+    },
     liveOf: (screenId: DesignScreenId): Document | null => live.get(screenId) ?? null,
-    attach: (screenId: DesignScreenId, document: Document | null, revision: number) => {
-      if (document === null) {
-        live.delete(screenId)
-        return
-      }
-      live.set(screenId, document)
+    /** Takes the page the canvas loaded, or null when it is gone. */
+    attach: (screenId: DesignScreenId, copy: ScreenCopy, document: Document | null) => {
+      const screen = state.screens.get(screenId)
+      if (!screen || screen.load !== copy.load) return
       // Edited while its page loaded, so it must load again.
-      setScreen(screenId, screen =>
-        screen.revision === revision ? { ...screen } : { ...screen, load: screen.load + 1 },
-      )
+      const late = document !== null && screen.revision !== copy.revision
+      if (document && !late) live.set(screenId, document)
+      else live.delete(screenId)
+      if (late) setScreen(screenId, current => ({ ...current, load: current.load + 1, live: false }))
+      else if (screen.live !== (document !== null))
+        setScreen(screenId, current => ({ ...current, live: document !== null }))
     },
     /** Shows edits on the canvas without keeping them. Replaces the last preview; null only ends it. */
     preview: (screenId: DesignScreenId, edits: readonly ScreenEdit[] | null) => {
@@ -265,35 +329,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
       const document = live.get(screenId)
       if (edits && document) previewed = { screenId, undo: applyEdits(document, edits) }
     },
-    /** `kind` joins steps that follow each other quickly, such as nudges. */
-    edit: (screenId: DesignScreenId, change: ScreenChange, kind?: string) => {
-      const session = sessions.get(screenId)
-      if (!session) return
-      const applied = applyChange(session, change)
-      if (applied.undo.length === 0) return
-      const last = done.at(-1)
-      const now = Date.now()
-      const joins =
-        kind !== undefined &&
-        merge?.kind === kind &&
-        now - merge.at < MERGE_MS &&
-        last?._tag === 'screen' &&
-        last.screenId === screenId
-      if (joins) done = done.slice(0, -1)
-      record({
-        _tag: 'screen',
-        screenId,
-        change: joins
-          ? {
-              label: change.label,
-              edits: [...last.change.edits, ...change.edits],
-              undo: [...applied.undo, ...last.change.undo],
-            }
-          : applied,
-      })
-      merge = kind === undefined ? null : { kind, at: now }
-      set({})
-    },
+    edit,
     changeDesign: (step: DesignStep) => {
       const recorded: Step = { _tag: 'design', step }
       record(recorded)
@@ -305,14 +341,17 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     /** Returns the screen it changed, for the canvas to show. */
     undo: () => travel('undo'),
     redo: () => travel('redo'),
-    /** Resolves to false when an edit could not be saved. */
-    flush: async (): Promise<boolean> => {
+    /** The version the edited copy was last saved as. */
+    versionOf: (screenId: DesignScreenId): number | null => sessions.get(screenId)?.version ?? null,
+    /** Saves now. `changed` means that an agent wrote first, so the user has yet to see the result. */
+    flush: async (): Promise<'saved' | 'changed' | 'failed'> => {
       const results = await Promise.allSettled(
         [...sessions.values()]
           .filter(session => session.hasUnsaved)
           .map(session => run(`save:${session.screenId}`, save(session))),
       )
-      return results.every(({ status }) => status === 'fulfilled')
+      if (results.some(({ status }) => status === 'rejected')) return 'failed'
+      return results.some(result => result.status === 'fulfilled' && result.value !== null) ? 'changed' : 'saved'
     },
     /** Takes in what was read from the server, where an agent may have written meanwhile. */
     follow: (read: readonly DesignScreen[]) => {

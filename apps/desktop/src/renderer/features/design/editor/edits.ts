@@ -1,13 +1,8 @@
-import { KEY, layerOf } from './document.js'
+import { ensureKeys, KEY, layerOf } from './document.js'
 
 /** The closed list of changes to the inside of a screen. Both copies of a screen change only through these. */
 export type ScreenEdit =
-  | {
-      readonly _tag: 'setStyle'
-      readonly key: string
-      /** By CSS property name; null removes it. */
-      readonly styles: Readonly<Record<string, string | null>>
-    }
+  | StyleEdit
   | {
       readonly _tag: 'setAttribute'
       readonly key: string
@@ -21,13 +16,20 @@ export type ScreenEdit =
   | { readonly _tag: 'move'; readonly key: string; readonly at: Place }
   | { readonly _tag: 'remove'; readonly key: string }
 
+export interface StyleEdit {
+  readonly _tag: 'setStyle'
+  readonly key: string
+  /** By CSS property name; null removes it. */
+  readonly styles: Readonly<Record<string, string | null>>
+}
+
 /** Null means the top of the screen, and the end of the parent. */
 export interface Place {
   readonly parentKey: string | null
   readonly beforeKey: string | null
 }
 
-const placeOf = (element: Element): Place => {
+export const placeOf = (element: Element): Place => {
   let next = element.nextElementSibling
   while (next && !next.hasAttribute(KEY)) next = next.nextElementSibling
   const parent = element.parentElement
@@ -110,7 +112,10 @@ export function applyEdits(document: Document, edits: readonly ScreenEdit[]): re
   const undo: ScreenEdit[] = []
   for (const edit of edits) {
     const inverse = applyEdit(document, edit)
-    if (inverse) undo.unshift(inverse)
+    if (!inverse) continue
+    undo.unshift(inverse)
+    // New HTML may hold layers without a key. They get the same one in every copy.
+    if (edit._tag === 'insert' || edit._tag === 'replace' || edit._tag === 'setContent') ensureKeys(document.body)
   }
   return undo
 }

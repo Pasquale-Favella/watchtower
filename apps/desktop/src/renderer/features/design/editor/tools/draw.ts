@@ -1,0 +1,114 @@
+import type { DesignScreen } from '@watchtower/shared/schemas/design'
+import { Circle, Frame, type LucideIcon, Square } from 'lucide-react'
+
+import type { Box } from '../../camera.js'
+import { KEY, NAME, newKey } from '../document.js'
+import { boxBetween, type Point, roundBox, shift } from '../geometry.js'
+import { placedAt } from '../layout-edits.js'
+import { type At, type Gesture, type Tool, type Workbench } from './tool.js'
+
+/** The box between two points: Shift makes it square, Alt grows it from the first point. */
+function drawnBox(start: Point, { point, shift: square, alt }: At): Box {
+  let [dx, dy] = [point.x - start.x, point.y - start.y]
+  if (square) {
+    const side = Math.max(Math.abs(dx), Math.abs(dy))
+    dx = dx < 0 ? -side : side
+    dy = dy < 0 ? -side : side
+  }
+  const end = { x: start.x + dx, y: start.y + dy }
+  return roundBox(boxBetween(alt ? { x: start.x - dx, y: start.y - dy } : start, end))
+}
+
+export const sizeLabel = ({ width, height }: Box): string => `${Math.round(width)} × ${Math.round(height)}`
+
+export function drawGesture(bench: Workbench, start: Point, finish: (box: Box | null) => void): Gesture {
+  return {
+    move: at => {
+      const box = drawnBox(start, at)
+      bench.show({ boxes: [box], label: sizeLabel(box) })
+    },
+    end: (at, moved) => {
+      bench.show(null)
+      finish(moved ? drawnBox(start, at) : null)
+    },
+    cancel: () => bench.show(null),
+  }
+}
+
+/** Puts a new element on a screen, on top of the others, and selects it. */
+export function insertLayer(
+  bench: Workbench,
+  screen: DesignScreen,
+  label: string,
+  html: (style: string, key: string) => string,
+  at: Point,
+): string | null {
+  const document = bench.editor.liveOf(screen.id) ?? bench.editor.documentOf(screen.id)
+  const key = newKey()
+  bench.editor.edit(screen.id, {
+    label,
+    edits: [
+      {
+        _tag: 'insert',
+        at: { parentKey: null, beforeKey: null },
+        html: html(document ? placedAt(document, at) : `position:absolute;left:${at.x}px;top:${at.y}px`, key),
+      },
+    ],
+  })
+  bench.select({ screenIds: [screen.id], keys: [key] })
+  return key
+}
+
+function shapeTool<Id extends string>(
+  id: Id,
+  label: string,
+  icon: LucideIcon,
+  shortcut: string,
+  { size, style }: { readonly size: number; readonly style: string },
+): Tool<Id> {
+  return {
+    id,
+    label,
+    icon,
+    shortcut,
+    cursor: 'crosshair',
+    start: bench => ({
+      press: ({ screen, point }) => {
+        if (!screen) return id === 'frame' ? newScreenGesture(bench, point) : null
+        bench.editor.open(screen)
+        return drawGesture(bench, point, drawn => {
+          const box = drawn ?? { ...point, width: size, height: size }
+          const { x, y } = shift(box, -screen.x, -screen.y)
+          insertLayer(
+            bench,
+            screen,
+            `Drew a ${label.toLowerCase()}`,
+            (place, key) =>
+              `<div ${KEY}="${key}" ${NAME}="${label}" style="${place};width:${box.width}px;height:${box.height}px;box-sizing:border-box;${style}"></div>`,
+            { x: Math.round(x), y: Math.round(y) },
+          )
+          bench.use('select')
+        })
+      },
+    }),
+  }
+}
+
+const SCREEN_MIN = 40
+
+function newScreenGesture(bench: Workbench, start: Point): Gesture {
+  return drawGesture(bench, start, box => {
+    if (box && box.width >= SCREEN_MIN && box.height >= SCREEN_MIN) bench.addScreen(box)
+    bench.use('select')
+  })
+}
+
+export const frameTool = shapeTool('frame', 'Frame', Frame, 'F', { size: 160, style: 'background:#fff' })
+export const rectangleTool = shapeTool('rectangle', 'Rectangle', Square, 'R', {
+  size: 100,
+  style: 'background:#d4d4d8',
+})
+export const ellipseTool = shapeTool('ellipse', 'Ellipse', Circle, 'O', {
+  size: 100,
+  style: 'background:#d4d4d8;border-radius:50%',
+})

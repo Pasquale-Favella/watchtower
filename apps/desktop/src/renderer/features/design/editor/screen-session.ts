@@ -112,6 +112,9 @@ export const makeScreenSession = Effect.fn('ScreenSession.make')(function* (scre
     get document() {
       return document
     },
+    get version() {
+      return base
+    },
     get hasUnsaved() {
       return unsaved.length > 0
     },
