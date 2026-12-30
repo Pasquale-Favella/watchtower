@@ -14,7 +14,6 @@ import {
   questionDraftKey,
 } from '../src/renderer/features/workspace/requests/question-draft-atoms.js'
 import {
-  approvalActions,
   chooseQuestionOption,
   digitShortcutIndex,
   orderRequestsForDrawer,
@@ -22,6 +21,7 @@ import {
   questionProgress,
   setQuestionCustomAnswer,
 } from '../src/renderer/features/workspace/requests/request-drawer-state.js'
+import { approvalActions } from '../src/renderer/platform/lib/agent-request-answers.js'
 
 const RUN = 'run-a' as AgentRequest['runId']
 

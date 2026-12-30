@@ -1,5 +1,6 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 
+import { orbItemsAtom, panelViewAtom, readyChatsAtom } from '@/renderer/orb/chats-atoms.js'
 import { orbControls } from '@/renderer/orb/native-shell.js'
 import {
   orbRecentSlot,
@@ -22,6 +23,10 @@ export function useOrbPanelStore() {
   const scanPending = useAtomValue(scanStartPendingAtom)
   const scanCommandError = useAtomValue(scanStartErrorAtom)
   const startScan = useAtomSet(startScanAtom)
+  const view = useAtomValue(panelViewAtom)
+  const showView = useAtomSet(panelViewAtom)
+  const waiting = useAtomValue(orbItemsAtom).length
+  const ready = useAtomValue(readyChatsAtom)
 
   return {
     currency,
@@ -34,5 +39,9 @@ export function useOrbPanelStore() {
     scanCommandError,
     startScan,
     orbControls,
+    view,
+    showView,
+    waiting,
+    ready,
   }
 }

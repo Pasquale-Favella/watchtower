@@ -21,6 +21,7 @@ import {
 import { Markdown } from '@/renderer/components/markdown/Markdown'
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
+import { questionDecision } from '@/renderer/platform/lib/agent-request-answers'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import {
@@ -29,7 +30,7 @@ import {
   useQuestionDraft,
   useQuestionDraftMemory,
 } from './question-form-hooks.js'
-import { questionAnswerLabels, questionDecision, type ResponseDeliveryState } from './request-controls.js'
+import { questionAnswerLabels, type ResponseDeliveryState } from './request-controls.js'
 import {
   chooseQuestionOption,
   questionCustomAnswer,

@@ -6,7 +6,7 @@ const writable = Schema.mutableKey
 export const ORB_SIZE = 64
 
 /** In DIPs. */
-export const ORB_PANEL_SIZE = { width: 360, height: 320 } as const
+export const ORB_PANEL_SIZE = { width: 360, height: 480 } as const
 
 /** Which side of the panel the orb sits on: the panel always opens toward the display's centre. */
 export const orbPlacementSchema = Schema.Struct({
@@ -15,6 +15,8 @@ export const orbPlacementSchema = Schema.Struct({
   peek: writable(Schema.Boolean),
   horizontal: writable(Schema.Literals(['left', 'right'])),
   vertical: writable(Schema.Literals(['top', 'bottom'])),
+  /** When the user left the app window, in epoch milliseconds; null while it is on screen. */
+  awaySince: writable(Schema.NullOr(Schema.Finite)),
 })
 export type OrbPlacement = Schema.Schema.Type<typeof orbPlacementSchema>
 

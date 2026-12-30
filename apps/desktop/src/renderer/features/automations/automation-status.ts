@@ -2,7 +2,7 @@ import type { AutomationView } from '@watchtower/shared/schemas/automation'
 import type { ScheduleRun } from '@watchtower/shared/schemas/schedule'
 import { differenceInCalendarDays } from 'date-fns'
 
-import { compactElapsedTime } from '@/renderer/features/workspace/public.js'
+import { compactElapsedTime } from '@/renderer/platform/lib/elapsed-time.js'
 
 const two = (value: number) => String(value).padStart(2, '0')
 

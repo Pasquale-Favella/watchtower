@@ -5,9 +5,9 @@ import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 
+import { applyPanelChats, applyPanelPlacement } from '@/renderer/orb/chats-atoms.js'
 import { orbRecentSlot, orbTodaySlot } from '@/renderer/orb/panel-atoms.js'
 import { PanelRoleClient } from '@/renderer/orb/panel-role-client.js'
-import { placementAtom } from '@/renderer/orb/placement-atoms.js'
 import { configInvalidationRevisionAtom } from '@/renderer/platform/atoms/config-change-atoms'
 import { restartRpcQuery } from '@/renderer/platform/atoms/rpc-query'
 import { scanStateAtom } from '@/renderer/platform/atoms/scan-atoms'
@@ -154,9 +154,23 @@ const placementEventsAtom = panelRuntime.atom(get =>
     apply: event =>
       Effect.sync(() => {
         if (event._tag === 'Ready') {
-          if (event.placement) get.registry.set(placementAtom, event.placement)
+          if (event.placement) applyPanelPlacement(get.registry, event.placement)
           get.registry.set(shellEventsReadyAtom, 'ready')
-        } else if (event._tag === 'Placement') get.registry.set(placementAtom, event.placement)
+        } else if (event._tag === 'Placement') applyPanelPlacement(get.registry, event.placement)
+        return true
+      }),
+  }),
+)
+
+const chatsReadyAtom = Atom.keepAlive(Atom.make<RoleConnectionReadiness>('inactive'))
+const chatsEventsAtom = panelRuntime.atom(get =>
+  runRoleLifecycle(get, {
+    readinessAtom: chatsReadyAtom,
+    events: () => Effect.map(PanelRoleClient, rpc => rpc('orb-chats:list', undefined)),
+    apply: chats =>
+      Effect.sync(() => {
+        applyPanelChats(get.registry, chats)
+        get.registry.set(chatsReadyAtom, 'ready')
         return true
       }),
   }),
@@ -165,10 +179,12 @@ const placementEventsAtom = panelRuntime.atom(get =>
 export function subscribeToOrbPanel(owner: AtomRegistry.AtomRegistry = registry): () => void {
   const stopLifecycle = owner.mount(panelLifecycleAtom)
   const stopPlacement = owner.mount(placementEventsAtom)
+  const stopChats = owner.mount(chatsEventsAtom)
   let mounted = true
   return () => {
     if (!mounted) return
     mounted = false
+    stopChats()
     stopPlacement()
     stopLifecycle()
   }

@@ -1,4 +1,5 @@
-import { type ShellEvent, ShellRpcError } from '@watchtower/shared/rpc/shell'
+import { type ShellEvent, ShellRpcError, type OrbCommand } from '@watchtower/shared/rpc/shell'
+import type { ConversationId, ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
@@ -256,6 +257,36 @@ describe('main-scoped background shell', () => {
     await shellEvents.stop()
   })
 
+  it('says since when the user has been away, and opens the chat they ask for', async () => {
+    const { shell, runtime, main, advance } = await startShell()
+    const mainEvents = captureShellEvents(runtime, shell, main.webContents)
+    main.close()
+    await advance(150)
+    const [orb] = surfaces.windows.slice(1)
+    const orbEvents = captureShellEvents(runtime, shell, orb.webContents)
+    await vi.waitFor(() =>
+      expect(orbEvents.events[0]).toEqual({
+        _tag: 'Ready',
+        placement: expect.objectContaining({ awaySince: expect.any(Number) }),
+      }),
+    )
+    const openChat: OrbCommand = {
+      _tag: 'OpenChat',
+      chat: { projectId: 'project' as ProjectId, taskId: 'task' as TaskId, conversationId: 'chat' as ConversationId },
+    }
+    shell.command(orb.webContents, openChat)
+    await vi.waitFor(() => expect(mainEvents.events).toContainEqual(openChat))
+    await advance(150)
+    await vi.waitFor(() =>
+      expect(orbEvents.events).toContainEqual({
+        _tag: 'Placement',
+        placement: expect.objectContaining({ awaySince: null }),
+      }),
+    )
+    await mainEvents.stop()
+    await orbEvents.stop()
+  })
+
   it('holds a hovered peek, then folds it on the next clock-controlled recheck', async () => {
     const { shell, main, advance } = await startShell()
     main.close()
@@ -377,7 +408,7 @@ describe('main-scoped background shell', () => {
     const shellEvents = captureShellEvents(runtime, shell, main.webContents)
     await vi.waitFor(() => expect(shellEvents.events[0]).toEqual({ _tag: 'Ready', placement: null }))
 
-    shell.showMainWindow('models')
+    shell.showMainWindow({ _tag: 'Navigate', section: 'models' })
     await vi.waitFor(() => expect(shellEvents.events[1]).toEqual({ _tag: 'Navigate', section: 'models' }))
     expect(shellEvents.events.slice(0, 2)).toEqual([
       { _tag: 'Ready', placement: null },
@@ -386,7 +417,7 @@ describe('main-scoped background shell', () => {
 
     const countBeforeInterruption = shellEvents.events.length
     await shellEvents.stop()
-    shell.showMainWindow('sessions')
+    shell.showMainWindow({ _tag: 'Navigate', section: 'sessions' })
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(shellEvents.events).toHaveLength(countBeforeInterruption)
   })
@@ -409,7 +440,7 @@ describe('main-scoped background shell', () => {
     )
     const collecting = runtime.runPromise(Stream.runCollect(events))
     await ready
-    for (let index = 0; index < 300; index++) shell.showMainWindow('models')
+    for (let index = 0; index < 300; index++) shell.showMainWindow({ _tag: 'Navigate', section: 'models' })
     releaseReady()
 
     await expect(collecting).rejects.toMatchObject(

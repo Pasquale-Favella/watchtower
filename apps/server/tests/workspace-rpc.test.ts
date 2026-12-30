@@ -57,6 +57,7 @@ const failingHost = (mode: 'typed' | 'failure' | 'defect' | 'throw') =>
       } as unknown as WorkspaceHost['Service']['store'],
       withExecution: () => Effect.fail(failure),
       eventHighWatermark: yield* SubscriptionRef.make(0),
+      chatActivity: yield* SubscriptionRef.make(0),
       finishedRuns: yield* SubscriptionRef.make(0),
       deadOutboxEntries: yield* SubscriptionRef.make(0),
       status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'unavailable', ownerEpoch: undefined }),
@@ -447,6 +448,7 @@ function makeWorkspace(
         store,
         ensureOpen: Effect.void,
         eventHighWatermark: highWatermark,
+        chatActivity: yield* SubscriptionRef.make(0),
         finishedRuns: yield* SubscriptionRef.make(0),
         deadOutboxEntries: yield* SubscriptionRef.make(0),
         status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'ready', ownerEpoch: 1 }),
@@ -761,6 +763,7 @@ it.each(['slow', 'oversized', 'bytes'] as const)(
         withExecution: () => Effect.die('subscriptions cannot acquire execution'),
         status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'ready', ownerEpoch: 1 }),
         eventHighWatermark: yield* SubscriptionRef.make(total),
+        chatActivity: yield* SubscriptionRef.make(0),
         finishedRuns: yield* SubscriptionRef.make(0),
         deadOutboxEntries: yield* SubscriptionRef.make(0),
         store: {

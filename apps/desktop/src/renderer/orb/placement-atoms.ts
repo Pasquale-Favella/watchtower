@@ -5,7 +5,13 @@ import * as Atom from 'effect/reactivity/Atom'
 import { BeaconRoleClient } from '@/renderer/orb/beacon-role-client.js'
 import { PanelRoleClient } from '@/renderer/orb/panel-role-client.js'
 
-const initialPlacement: OrbPlacement = { expanded: false, peek: false, horizontal: 'right', vertical: 'bottom' }
+const initialPlacement: OrbPlacement = {
+  expanded: false,
+  peek: false,
+  horizontal: 'right',
+  vertical: 'bottom',
+  awaySince: null,
+}
 
 export function createPlacementAtoms<R, E>(
   remote: Atom.AtomRuntime<R>,

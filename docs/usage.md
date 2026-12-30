@@ -32,7 +32,7 @@ macOS and `Ctrl` on Windows and Linux.
 
 **Summon Watchtower** is the one OS-wide shortcut: the main process registers
 it, so it works while Watchtower lives in the tray. With the app window on
-screen it focuses the window; otherwise it floats the orb and unfolds its spend
+screen it focuses the window; otherwise it floats the orb and unfolds its
 panel (turning _Show floating orb_ back on if it was off); pressed again with
 the panel open, it opens the full app.
 

@@ -18,6 +18,7 @@ import { named, RpcInstrumentation } from './instrumentation.js'
 import { LedgerRpcGroup } from './ledger.js'
 import { LifecycleRpcGroup } from './lifecycle.js'
 import { NativeRpcGroup, StartScan } from './native.js'
+import { OrbChatsRpcGroup } from './orb-chats.js'
 import { DESKTOP_APPLICATION_TAGS, DESKTOP_ORB_TAGS } from './routing.js'
 import { OrbShellRpcGroup, ShellRpcGroup } from './shell.js'
 import { SourceControlRpcGroup } from './source-control.js'
@@ -56,15 +57,6 @@ export const ApplicationRpcGroup = named('analytics', AnalyticsRpcGroup)
   .merge(named('harness-auth', HarnessAuthRpcGroup))
   .merge(named('lifecycle', LifecycleRpcGroup.omit('panel:events', 'beacon:events')))
   .middleware(RpcInstrumentation)
-export const PanelRpcGroup = named('analytics', RpcGroup.make(GetOverview))
-  .merge(named('native', RpcGroup.make(StartScan)))
-  .merge(named('lifecycle', LifecycleRpcGroup.omit('app:events', 'beacon:events')))
-  .merge(named('orb-shell', OrbShellRpcGroup))
-  .middleware(RpcInstrumentation)
-export const BeaconRpcGroup = named('lifecycle', LifecycleRpcGroup.omit('app:events', 'panel:events'))
-  .merge(named('orb-shell', OrbShellRpcGroup))
-  .middleware(RpcInstrumentation)
-
 /** RpcGroup offers only `omit`, so everything else is omitted. */
 const pick = <R extends Rpc.Any, const Tags extends ReadonlyArray<R['_tag']>>(
   group: RpcGroup.RpcGroup<R>,
@@ -77,6 +69,19 @@ const pick = <R extends Rpc.Any, const Tags extends ReadonlyArray<R['_tag']>>(
     Extract<R, { readonly _tag: Tags[number] }>
   >
 }
+
+export const PanelRpcGroup = named('analytics', RpcGroup.make(GetOverview))
+  .merge(named('native', RpcGroup.make(StartScan)))
+  .merge(named('orb-chats', OrbChatsRpcGroup.omit('orb-chats:summary')))
+  .merge(named('workspace', pick(WorkspaceRpcGroup, ['workspace:respond'])))
+  .merge(named('director', pick(DirectorRpcGroup, ['director:approve', 'director:dismiss'])))
+  .merge(named('lifecycle', LifecycleRpcGroup.omit('app:events', 'beacon:events')))
+  .merge(named('orb-shell', OrbShellRpcGroup))
+  .middleware(RpcInstrumentation)
+export const BeaconRpcGroup = named('lifecycle', LifecycleRpcGroup.omit('app:events', 'panel:events'))
+  .merge(named('orb-chats', OrbChatsRpcGroup.omit('orb-chats:list')))
+  .merge(named('orb-shell', OrbShellRpcGroup))
+  .middleware(RpcInstrumentation)
 
 // The desktop shell serves the tags in routing.ts and the Watchtower server the rest (ADR 0060).
 export const DesktopApplicationRpcGroup = pick(ApplicationRpcGroup, DESKTOP_APPLICATION_TAGS)

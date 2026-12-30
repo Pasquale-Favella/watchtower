@@ -47,6 +47,7 @@ export function panelLayout(
   anchor: Point,
   expanded: boolean,
   peek = false,
+  awaySince: number | null = null,
 ): { bounds: Electron.Rectangle; placement: OrbPlacement } {
   const area = workAreaAround(anchor)
   const onRight = anchor.x + ORB_SIZE / 2 > area.x + area.width / 2
@@ -68,6 +69,7 @@ export function panelLayout(
       peek: expanded && peek,
       horizontal: onRight ? 'right' : 'left',
       vertical: onBottom ? 'bottom' : 'top',
+      awaySince,
     },
   }
 }

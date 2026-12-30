@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { approvalActions } from '@/renderer/platform/lib/agent-request-answers.js'
 import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
@@ -34,12 +35,7 @@ import {
 } from './request-card.js'
 import { useRequestCard } from './request-card-context.js'
 import { requestIsCurrent, requestResponseState, type ResponseDeliveryState } from './request-controls.js'
-import {
-  approvalActions,
-  firstPendingRequest,
-  orderRequestsForDrawer,
-  PENDING_REQUEST_PAGE_SIZE,
-} from './request-drawer-state.js'
+import { firstPendingRequest, orderRequestsForDrawer, PENDING_REQUEST_PAGE_SIZE } from './request-drawer-state.js'
 import { RequestToolDetails } from './request-tool-details.js'
 
 const PAGE_SIZE = PENDING_REQUEST_PAGE_SIZE

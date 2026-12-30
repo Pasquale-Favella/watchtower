@@ -26,7 +26,13 @@ afterEach(() => {
   for (const registry of registries.splice(0)) registry.dispose()
 })
 
-const expanded = { expanded: true, peek: false, horizontal: 'right', vertical: 'bottom' } satisfies OrbPlacement
+const expanded = {
+  expanded: true,
+  peek: false,
+  horizontal: 'right',
+  vertical: 'bottom',
+  awaySince: null,
+} satisfies OrbPlacement
 const collapsed = { ...expanded, expanded: false } satisfies OrbPlacement
 
 const payload: OverviewPayload = {
@@ -95,6 +101,10 @@ function panelClient(
       'shell:notice': () => Effect.void,
       'shell:open-external': () => Effect.void,
       'shell:open-settings': () => Effect.succeed(false),
+      'orb-chats:list': () => Stream.empty,
+      'workspace:respond': () => Effect.die('not used'),
+      'director:approve': () => Effect.die('not used'),
+      'director:dismiss': () => Effect.die('not used'),
       'orb:placement': () => Effect.succeed(collapsed),
       'orb:command': command =>
         Effect.succeed(command._tag === 'Panel' ? (command.request === 'fold' ? collapsed : expanded) : null),

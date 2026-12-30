@@ -6,7 +6,7 @@ import { useMotionEnabled } from '@/renderer/platform/lib/motion'
 import { dressedMascotArt, mascotArt, mascotViewBox, staticMascotArt } from './mascot-art.js'
 import { type MascotCharacter, MascotCharacterContext } from './mascot-character.js'
 import { Headset, HeadsetMask } from './mascot-headset.js'
-import { useMascotMotion } from './use-mascot-motion.js'
+import { useActPlayed, useMascotMotion } from './use-mascot-motion.js'
 
 /** Sidebar rows map Task runtime state to a mood; the timeline uses `thinking` and `working` for live activity. */
 export type MascotMood =
@@ -29,6 +29,8 @@ export interface WatchtowerMascotProps extends Omit<IconBaseProps, 'title'> {
   readonly mood: MascotMood
   /** Defaults to the one of `MascotCharacterContext`. */
   readonly character?: MascotCharacter | undefined
+  /** `once` plays the act for a moment, then holds its pose: for a mascot that is always on screen. */
+  readonly motion?: 'loop' | 'once' | 'still'
   /** Accessible name; omit for decoration (aria-hidden). */
   readonly title?: string
 }
@@ -92,10 +94,12 @@ export function WatchtowerMascot({
   mood,
   character,
   title,
+  motion = 'loop',
   size = '1em',
   ...props
 }: WatchtowerMascotProps): React.JSX.Element {
-  const animated = useMotionEnabled()
+  const played = useActPlayed(mood, motion === 'once')
+  const animated = useMotionEnabled() && motion !== 'still' && !played
   const inherited = use(MascotCharacterContext)
   const director = (character ?? inherited) === 'director'
   const root = useMascotMotion<SVGSVGElement>(mood, animated)

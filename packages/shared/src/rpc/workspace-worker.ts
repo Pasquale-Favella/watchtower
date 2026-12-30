@@ -8,6 +8,7 @@ import {
   createConversationForkCommandSchema,
 } from '../schemas/conversation-forks.js'
 import { delegationListSchema, delegationRecordSchema } from '../schemas/delegation.js'
+import { chatActivityQuerySchema, chatActivitySchema } from '../schemas/orb-chats.js'
 import { promptConversationMatchesSchema, promptConversationSearchSchema } from '../schemas/prompt-context.js'
 import { agentRunIdSchema, conversationIdSchema, projectIdSchema, taskIdSchema } from '../schemas/workspace.js'
 import {
@@ -292,6 +293,11 @@ export const WorkspaceWorkerRpcGroup = RpcGroup.make(
   Rpc.make('workspace-worker:searchPromptConversations', {
     payload: promptConversationSearchSchema,
     success: promptConversationMatchesSchema,
+    error,
+  }),
+  Rpc.make('workspace-worker:listChatActivity', {
+    payload: chatActivityQuerySchema,
+    success: Schema.Array(chatActivitySchema),
     error,
   }),
   Rpc.make('workspace-worker:readTaskDetail', {

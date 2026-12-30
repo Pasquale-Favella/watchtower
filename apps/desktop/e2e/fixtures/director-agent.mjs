@@ -72,7 +72,39 @@ const direct = (endpoint, text) =>
     return `Sent to ${item.link}.`
   })
 
-const work = text => (text.includes('Fix the parser') ? 'The parser is fixed. Shall I update the docs too?' : 'Done.')
+/** Requests for permission still open, by their frame id. */
+const asked = new Map()
+const migrate = sessionId =>
+  new Promise(resolve => {
+    const id = `permission-${randomUUID()}`
+    asked.set(id, outcome => resolve(outcome.optionId === 'once' ? 'Migrated.' : 'Left as it was.'))
+    send({
+      id,
+      method: 'session/request_permission',
+      params: {
+        sessionId,
+        toolCall: {
+          toolCallId: `tool-${id}`,
+          title: 'pnpm db:migrate --env staging',
+          kind: 'execute',
+          status: 'pending',
+          rawInput: { command: 'pnpm db:migrate --env staging' },
+        },
+        options: [
+          { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+        ],
+      },
+    })
+  })
+
+const work = (sessionId, text) => {
+  if (text.includes('Migrate the database')) return migrate(sessionId)
+  if (text.includes('Watch the queue')) return new Promise(() => {})
+  return reply(text)
+}
+
+const reply = text => (text.includes('Fix the parser') ? 'The parser is fixed. Shall I update the docs too?' : 'Done.')
 
 async function answer({ id, params: { sessionId, prompt } }) {
   const text = prompt
@@ -81,13 +113,16 @@ async function answer({ id, params: { sessionId, prompt } }) {
     .join('\n')
   const endpoint = sessions.get(sessionId)
   log({ kind: 'prompt', director: endpoint !== undefined, text })
-  say(sessionId, endpoint ? await direct(endpoint, text) : work(text))
+  say(sessionId, endpoint ? await direct(endpoint, text) : await work(sessionId, text))
   send({ id, result: { stopReason: 'end_turn' } })
 }
 
 createInterface({ input: process.stdin }).on('line', line => {
   const frame = JSON.parse(line)
-  if (frame.method === 'initialize') {
+  if (asked.has(frame.id)) {
+    asked.get(frame.id)(frame.result.outcome)
+    asked.delete(frame.id)
+  } else if (frame.method === 'initialize') {
     send({
       id: frame.id,
       result: {

@@ -1,4 +1,5 @@
-import { ProjectAvatar } from './ProjectAvatar.js'
+import { ProjectAvatar } from '@/renderer/components/blocks/ProjectAvatar'
+
 import { useProjectName } from './use-all-projects.js'
 
 export function ProjectLabel({ projectId }: { readonly projectId: string }) {

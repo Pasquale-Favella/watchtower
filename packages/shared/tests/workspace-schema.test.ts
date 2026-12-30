@@ -512,6 +512,7 @@ describe('agent workspace domain schemas', () => {
         'workspace-worker:deleteDirectorLesson',
         'workspace-worker:listDirectorChats',
         'workspace-worker:recordDirectorCheck',
+        'workspace-worker:listChatActivity',
         'workspace-worker:listDirectorProposals',
         'workspace-worker:createDirectorProposal',
         'workspace-worker:approveDirectorProposal',

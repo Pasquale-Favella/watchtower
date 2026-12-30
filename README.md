@@ -127,7 +127,7 @@ The same chat writes skills for you. Suggested-skill chips show the patterns Wat
 
 ### Always one shortcut away
 
-Watchtower can live in the system tray. `Mod+Alt+O` works system-wide: it brings the window forward, or, when the window is hidden, floats a small **orb** with a spend panel. Press it again to open the full app.
+Watchtower can live in the system tray. `Mod+Alt+O` works system-wide: it brings the window forward, or, when the window is hidden, floats a small **orb**. The orb shows how many chats need you; its panel lets you answer them and shows your spend. Press it again to open the full app.
 
 ## Install
 

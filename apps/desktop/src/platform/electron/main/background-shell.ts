@@ -82,7 +82,7 @@ export interface BackgroundShellOptions {
 
 export interface BackgroundShellHandle {
   attachMainWindow: (win: BrowserWindow) => void
-  showMainWindow: (section?: Section) => void
+  showMainWindow: (destination?: ShellEvent) => void
   /** Called from `before-quit`: from then on, closing a window really closes it. */
   markQuitting: () => void
   keepsRunning: () => boolean
@@ -159,6 +159,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
   const heldOpen = createHeldRequest<PanelMode>(HELD_OPEN_TTL_MS, () => clock.currentTimeMillisUnsafe())
   /** Keeps the orb hidden during boot, before the main window has been on screen once. */
   let mainWindowShown = false
+  let awaySince: number | null = null
   /** The panel is shown but still transparent (see revealPanel). */
   let revealing = false
   const eventListeners = new Set<{ sender: Electron.WebContents; receive: (event: ShellEvent) => void }>()
@@ -214,7 +215,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
   }
 
   function currentPlacement(): OrbPlacement {
-    return panelLayout(anchor, expanded, peeking).placement
+    return panelLayout(anchor, expanded, peeking, awaySince).placement
   }
 
   function broadcastPlacement(): OrbPlacement {
@@ -421,7 +422,12 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
   }
 
   function updateOrbVisibility(): void {
-    if (orbWanted()) {
+    const wanted = orbWanted()
+    if (wanted !== (awaySince !== null)) {
+      awaySince = wanted ? clock.currentTimeMillisUnsafe() : null
+      broadcastPlacement()
+    }
+    if (wanted) {
       cancel('release')
       const orb = ensureSurfaces()
       if (orb.isVisible()) {
@@ -451,7 +457,7 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
    * The window is hidden, never destroyed, while the app runs: recreating it is a crash fallback that does not replay
    * the requested section.
    */
-  function showMainWindow(section?: Section): void {
+  function showMainWindow(destination?: ShellEvent): void {
     if (quitting) return
     if (!mainWindow || mainWindow.isDestroyed()) {
       options.createMainWindow()
@@ -460,9 +466,9 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()
-    if (section)
+    if (destination)
       for (const listener of eventListeners)
-        if (listener.sender === mainWindow.webContents) listener.receive({ _tag: 'Navigate', section })
+        if (listener.sender === mainWindow.webContents) listener.receive(destination)
   }
 
   function setOrbEnabled(enabled: boolean): void {
@@ -598,7 +604,11 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
         break
       case 'OpenApp':
         if (expanded) applyPanel(false)
-        showMainWindow(input.section)
+        showMainWindow(input.section && { _tag: 'Navigate', section: input.section })
+        break
+      case 'OpenChat':
+        if (expanded) applyPanel(false)
+        showMainWindow(input)
         break
       case 'Hide':
         setOrbEnabled(false)
