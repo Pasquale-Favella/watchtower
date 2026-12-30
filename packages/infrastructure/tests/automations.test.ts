@@ -41,7 +41,7 @@ const automationHarness = Effect.gen(function* () {
     timeZone: () => 'Europe/Rome',
   })
   const run = makeScheduleRunner(h.store, {
-    'director.check': () => Effect.die('Not a check.'),
+    'director.check': { findStarted: () => Effect.die('Not a check.'), start: () => Effect.die('Not a check.') },
     'automation.run': makeAutomationRunner({ store: h.store, execution: h.execution }),
   })
   const latest = (id: ScheduleId) => Effect.map(commands.runs(id), ([first]) => first)
@@ -149,8 +149,9 @@ describe('automation runs', () => {
           chat: { projectId: 'p-1', title: daily.name },
         })
         const runner = makeAutomationRunner({ store: h.store, execution: h.execution })
-        const again = yield* runner({ _tag: 'automation.run', automationId: id }, first.id)
-        expect(again).toMatchObject({ status: 'started', agentRunId: first.agentRunId })
+        const action = { _tag: 'automation.run', automationId: id } as const
+        expect(yield* runner.findStarted(action, first.id)).toBe(first.agentRunId)
+        expect(yield* runner.findStarted(action, 'schedule-run-other' as ScheduleRunId)).toBeNull()
         expect((yield* h.store.listTasks('p-1' as never, { limit: 50 })).items).toHaveLength(1)
 
         expect(yield* h.startNow(id)).toMatchObject({ status: 'skipped', reason: 'busy', chat: null })
@@ -202,6 +203,71 @@ describe('automation runs', () => {
     ),
   )
 
+  it.effect('forgets an archived chat, and never returns to an older one', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* automationHarness
+        const { id } = yield* h.commands.save(daily)
+        for (const _ of [1, 2]) {
+          yield* h.startNow(id)
+          yield* h.complete((yield* h.nextSubmitted).runId, 'Done.')
+          yield* TestClock.adjust('1 minute')
+        }
+        const { lastChat } = yield* h.commands.find(id)
+        yield* h.store.setTaskArchived({
+          commandId: 'archive',
+          taskId: lastChat?.taskId as never,
+          archived: true,
+          updatedAt: DateTime.formatIso(yield* DateTime.now),
+        })
+        expect((yield* h.commands.find(id)).lastChat).toBeNull()
+      }),
+    ),
+  )
+
+  it.effect('starts a fresh session once the old one keeps failing to load', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* automationHarness
+        const { id } = yield* h.commands.save({ ...daily, destination: 'sameChat' })
+        yield* h.startNow(id)
+        yield* h.complete((yield* h.nextSubmitted).runId, 'Done.')
+        h.loseSessions()
+        for (const _ of [1, 2]) {
+          yield* TestClock.adjust('1 minute')
+          yield* h.startNow(id)
+          while ((yield* h.commands.find(id)).lastRun?.agentRunStatus !== 'failed') yield* Effect.yieldNow
+        }
+        yield* TestClock.adjust('1 minute')
+        const third = yield* h.startNow(id)
+        const { runId } = yield* h.nextSubmitted
+        expect(runId).toBe(third.agentRunId)
+        expect(h.loaded).toHaveLength(2)
+        yield* h.complete(runId, 'Done.')
+      }),
+    ),
+  )
+
+  it.effect('edits the text of one whose only time has passed, and a new time starts it again', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { commands } = yield* automationHarness
+        const draft: AutomationDraft = { ...daily, timing: { _tag: 'once', at: START + MINUTE } }
+        const { id } = yield* commands.save(draft)
+        yield* TestClock.adjust('5 minutes')
+        expect(yield* commands.save({ ...draft, name: 'Renamed' }, { id })).toMatchObject({
+          name: 'Renamed',
+          enabled: false,
+        })
+        const timing = { _tag: 'once', at: START + 60 * MINUTE } as const
+        expect(yield* commands.save({ ...draft, timing }, { id })).toMatchObject({
+          enabled: true,
+          nextDueAt: timing.at,
+        })
+      }),
+    ),
+  )
+
   it.effect('leaves no empty chat behind when the agent cannot start', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -242,7 +308,7 @@ describe('automations in the chat with Director', () => {
         const caller = yield* h.userTurn('order-1', 'Every weekday at nine check the dependencies of Storefront')
         const { automations } = h.director
         expect(yield* automations.list(caller, undefined)).toMatchObject({
-          now: 'Wed, Dec 30, 11:00',
+          now: 'Wed, Dec 30, 2026, 11:00',
           timeZone: 'Europe/Rome',
           projects: ['Storefront'],
           items: [],
@@ -257,11 +323,14 @@ describe('automations in the chat with Director', () => {
         expect(created).toMatchObject({
           project: 'Storefront',
           schedule: 'At 09:00, Monday to Friday',
-          nextStarts: ['Thu, Dec 31, 09:00', 'Fri, Jan 1, 09:00', 'Mon, Jan 4, 09:00'],
+          nextStarts: ['Thu, Dec 31, 2026, 09:00', 'Fri, Jan 1, 2027, 09:00', 'Mon, Jan 4, 2027, 09:00'],
           paused: false,
           agent: 'Claude Code',
         })
         expect((yield* automations.save(caller, input)).automation).toBe(created.automation)
+        const evening = yield* automations.save(caller, { ...input, schedule: { cron: '0 18 * * 1-5' } })
+        expect(evening.automation).not.toBe(created.automation)
+        yield* automations.remove(caller, evening.automation)
         const [stored, ...others] = yield* h.commands.list
         expect(others).toEqual([])
         expect(stored).toMatchObject({ directorRunId: 'order-1', accessMode: 'approval-required' })
@@ -275,8 +344,8 @@ describe('automations in the chat with Director', () => {
         expect(changed).toMatchObject({
           prompt: 'Look for outdated packages.',
           agent: 'Codex',
-          schedule: 'Once, Sat, Jan 2, 17:30',
-          nextStarts: ['Sat, Jan 2, 17:30'],
+          schedule: 'Once, Sat, Jan 2, 2027, 17:30',
+          nextStarts: ['Sat, Jan 2, 2027, 17:30'],
         })
         expect(yield* automations.pause(caller, automation, true)).toMatchObject({ paused: true, nextStarts: [] })
         yield* automations.remove(caller, automation)
@@ -310,6 +379,7 @@ describe('automations in the chat with Director', () => {
           'Use five fields: there is no field for seconds. Try `0 9 * * *`.',
         )
         expect(yield* refusal({ schedule: { at: '2026-12-30T10:59' } })).toContain('already passed')
+        expect(yield* refusal({ schedule: { at: '2027-02-31T09:00' } })).toBe('That date does not exist.')
         expect(yield* refusal({ project: 'Backoffice' })).toContain('Storefront')
         expect(yield* refusal({ connection: 'gemini' })).toContain('Codex')
         expect(yield* refusal({ project: undefined })).toContain('`project`')

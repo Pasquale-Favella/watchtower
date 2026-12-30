@@ -3,7 +3,7 @@ import * as NodePath from '@effect/platform-node/NodePath'
 import type { DelegationCallerScope } from '@watchtower/core/application/commands/delegation-service'
 import { DirectorService } from '@watchtower/core/application/commands/director-service'
 import { ExecutionService } from '@watchtower/core/application/commands/execution-service'
-import { AgentDriver, type AgentDriverSession } from '@watchtower/core/ports/agent-driver'
+import { AgentDriver, type AgentDriverSession, ProtocolError } from '@watchtower/core/ports/agent-driver'
 import { AgentDriverRegistry } from '@watchtower/core/ports/agent-driver-registry'
 import { CheckoutResolver } from '@watchtower/core/ports/checkout-resolver'
 import { HarnessConnectionResolver } from '@watchtower/core/ports/harness-connections'
@@ -75,6 +75,7 @@ export const harness = Effect.gen(function* () {
     respond: () => Effect.succeed({ outcome: 'accepted' as const }),
     reconcile: () => Stream.empty,
   })
+  let sessionsLost = false
   const driver = AgentDriver.of({
     driverId: AGENT.driverId,
     connect: ({ connectionId }) =>
@@ -83,9 +84,11 @@ export const harness = Effect.gen(function* () {
         discover: () => Effect.succeed(capabilities),
         openSession: context => Effect.succeed(sessionFor(context.runId ?? 'unknown')),
         loadSession: (context, request) =>
-          Effect.sync(() => {
+          Effect.suspend(() => {
             loaded.push(request.nativeSessionId)
-            return sessionFor(context.runId ?? 'unknown', request.nativeSessionId)
+            return sessionsLost
+              ? Effect.fail(new ProtocolError({ driver: AGENT.driverId, operation: 'loadSession' }))
+              : Effect.succeed(sessionFor(context.runId ?? 'unknown', request.nativeSessionId))
           }),
         close: () => Effect.void,
       }),
@@ -252,6 +255,9 @@ export const harness = Effect.gen(function* () {
     director,
     nextSubmitted,
     loaded,
+    loseSessions: () => {
+      sessionsLost = true
+    },
     work,
     start,
     complete,

@@ -1,6 +1,3 @@
-import { cronProblem } from '@watchtower/shared/cron-expression'
-import { timingInWords, upcomingTimes } from '@watchtower/shared/schedule-words'
-import type { ScheduleTiming } from '@watchtower/shared/schemas/schedule'
 import { CalendarIcon } from 'lucide-react'
 import { useState } from 'react'
 
@@ -12,8 +9,6 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/renderer/components/ui/toggle-group'
 
-import { nearTimes } from './automation-status.js'
-import { isUnfinished } from './cron-field.js'
 import { CronField } from './CronField.js'
 import {
   type IntervalUnit,
@@ -24,6 +19,7 @@ import {
   UNIT_MINUTES,
   withTimingMode,
 } from './timing-draft.js'
+import { type PreviewContext, TimingPreview } from './TimingPreview.js'
 
 const MODES: ReadonlyArray<{ readonly value: TimingMode; readonly label: string }> = [
   { value: 'interval', label: 'Interval' },
@@ -41,7 +37,6 @@ const WEEKDAYS = [
   { day: 0, name: 'Sunday' },
 ]
 const PREVIEW_ID = 'automation-when-preview'
-const RUNS_SHOWN = 3
 
 interface TimingFieldProps {
   readonly draft: TimingDraft
@@ -51,14 +46,11 @@ interface TimingFieldProps {
 export function WhenField({
   draft,
   onChange,
-  now,
-  nextDueAt,
+  preview,
 }: {
   readonly draft: TimingDraft
   readonly onChange: (draft: TimingDraft) => void
-  readonly now: number
-  /** The next start already planned, when the timing is still the saved one. */
-  readonly nextDueAt: number | null
+  readonly preview: PreviewContext
 }) {
   const change = (values: Partial<TimingDraft>) => onChange({ ...draft, ...values })
   return (
@@ -69,30 +61,18 @@ export function WhenField({
         value={draft.mode}
         onChange={mode => onChange(withTimingMode(draft, mode as TimingMode))}
       />
-      <TimingControls draft={draft} onChange={change} />
-      <TimingPreview draft={draft} now={now} nextDueAt={nextDueAt} onUseCron={cron => change({ cron })} />
+      {draft.mode === 'cron' ? (
+        <CronField value={draft.cron} preview={preview} onChange={cron => change({ cron })} />
+      ) : (
+        <>
+          {draft.mode === 'interval' && <IntervalField draft={draft} onChange={change} />}
+          {draft.mode === 'daily' && <DailyField draft={draft} onChange={change} />}
+          {draft.mode === 'once' && <OnceField draft={draft} now={preview.now} onChange={change} />}
+          <TimingPreview id={PREVIEW_ID} timing={readTiming(draft)} context={preview} />
+        </>
+      )}
     </div>
   )
-}
-
-function TimingControls({ draft, onChange }: TimingFieldProps) {
-  switch (draft.mode) {
-    case 'interval':
-      return <IntervalField draft={draft} onChange={onChange} />
-    case 'daily':
-      return <DailyField draft={draft} onChange={onChange} />
-    case 'once':
-      return <OnceField draft={draft} onChange={onChange} />
-    case 'cron':
-      return (
-        <CronField
-          id="automation-cron"
-          value={draft.cron}
-          describedBy={PREVIEW_ID}
-          onChange={cron => onChange({ cron })}
-        />
-      )
-  }
 }
 
 function IntervalField({ draft, onChange }: TimingFieldProps) {
@@ -159,7 +139,7 @@ function DailyField({ draft, onChange }: TimingFieldProps) {
   )
 }
 
-function OnceField({ draft, onChange }: TimingFieldProps) {
+function OnceField({ draft, now, onChange }: TimingFieldProps & { readonly now: number }) {
   const [open, setOpen] = useState(false)
   const date = draft.date ? new Date(`${draft.date}T00:00`) : undefined
   return (
@@ -185,7 +165,7 @@ function OnceField({ draft, onChange }: TimingFieldProps) {
             autoFocus
             selected={date}
             defaultMonth={date}
-            disabled={{ before: new Date() }}
+            disabled={{ before: new Date(now) }}
             onSelect={chosen => {
               onChange({ date: localDateKey(chosen) })
               setOpen(false)
@@ -207,58 +187,3 @@ function OnceField({ draft, onChange }: TimingFieldProps) {
 
 const longDate = (date: Date) =>
   date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
-
-/** An interval keeps its rhythm, so its preview continues from the start already planned. */
-const nextRuns = (timing: ScheduleTiming, now: number, nextDueAt: number | null) => {
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  return timing._tag === 'interval' && nextDueAt !== null
-    ? [nextDueAt, ...upcomingTimes(timing, { now: nextDueAt, timeZone }, RUNS_SHOWN - 1)]
-    : upcomingTimes(timing, { now, timeZone }, RUNS_SHOWN)
-}
-
-function TimingPreview({
-  draft,
-  now,
-  nextDueAt,
-  onUseCron,
-}: {
-  readonly draft: TimingDraft
-  readonly now: number
-  readonly nextDueAt: number | null
-  readonly onUseCron: (cron: string) => void
-}) {
-  const timing = readTiming(draft)
-  const typing = draft.mode === 'cron' && isUnfinished(draft.cron)
-  const suggestion = draft.mode === 'cron' ? cronProblem(draft.cron)?.suggestion : undefined
-  const runs = timing._tag === 'problem' ? [] : nextRuns(timing, now, nextDueAt)
-  const passed = timing._tag === 'once' && runs.length === 0
-  return (
-    <div className="bg-muted/40 flex min-h-15 flex-col justify-center gap-1 rounded-lg border px-3 py-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <p
-          id={PREVIEW_ID}
-          role="status"
-          className={
-            timing._tag !== 'problem' && !passed ? 'font-medium' : typing ? 'text-muted-foreground' : 'text-destructive'
-          }
-        >
-          {timing._tag === 'problem'
-            ? timing.message
-            : passed
-              ? 'That time has already passed. Pick a later one.'
-              : timingInWords(timing)}
-        </p>
-        {suggestion !== undefined && (
-          <Button type="button" variant="outline" size="xs" onClick={() => onUseCron(suggestion)}>
-            Use <code>{suggestion}</code>
-          </Button>
-        )}
-      </div>
-      {runs.length > 0 && (
-        <p className="text-muted-foreground text-xs tabular-nums">
-          {runs.length === 1 ? 'Runs' : 'Next runs:'} {nearTimes(runs, now)}
-        </p>
-      )}
-    </div>
-  )
-}

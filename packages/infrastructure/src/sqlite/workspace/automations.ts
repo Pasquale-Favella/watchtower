@@ -61,11 +61,13 @@ export function makeAutomations(
     execute: id => sql`
       SELECT t.id AS "taskId", d.conversation_id AS "conversationId", t.project_id AS "projectId", ${title} AS "title",
         a.status AS "runStatus"
-      FROM workspace_schedule_run r
+      FROM (
+        SELECT agent_run_id FROM workspace_schedule_run
+        WHERE schedule_id = ${id} AND agent_run_id IS NOT NULL ORDER BY rowid DESC LIMIT 1
+      ) r
       JOIN workspace_agent_run a ON a.id = r.agent_run_id
       JOIN workspace_dispatch_intent d ON d.run_id = a.id
       JOIN workspace_task t ON t.id = a.task_id AND t.archived = 0
-      WHERE r.schedule_id = ${id} ORDER BY r.rowid DESC LIMIT 1
     `,
   })
 

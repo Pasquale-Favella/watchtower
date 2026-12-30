@@ -5,6 +5,7 @@ import { IdGenerator } from '@watchtower/core/ports/id-generator'
 import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import { DEFAULT_DIRECTOR_SETTINGS, type DirectorSettings } from '@watchtower/shared/schemas/director'
 import type { ScheduleRunId } from '@watchtower/shared/schemas/schedule'
+import type { AgentRunId } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceOutboxEffect } from '@watchtower/shared/schemas/workspace-outbox'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Clock from 'effect/Clock'
@@ -55,9 +56,16 @@ const harness = Effect.gen(function* () {
   const schedule = Effect.map(store.listSchedules(), ([item]) => item)
   const claim = Effect.flatMap(Clock.currentTimeMillis, now => store.claimOutboxEffects({ ownerEpoch, now, limit: 10 }))
   const owed = Effect.map(claim, ({ entries }) => entries.map(entry => entry.effect))
-  const run = (effect: WorkspaceOutboxEffect | undefined, action: Effect.Effect<ScheduleActionResult, unknown>) =>
+  const run = (
+    effect: WorkspaceOutboxEffect | undefined,
+    action: Effect.Effect<ScheduleActionResult, unknown>,
+    found: AgentRunId | null = null,
+  ) =>
     effect?._tag === 'schedule.run'
-      ? makeScheduleRunner(store, { 'director.check': () => action, 'automation.run': () => action })(effect.runId)
+      ? makeScheduleRunner(store, {
+          'director.check': { findStarted: () => Effect.succeed(found), start: () => action },
+          'automation.run': { findStarted: () => Effect.succeed(found), start: () => action },
+        })(effect.runId)
       : Effect.die('No start was owed.')
   return {
     store,
@@ -156,6 +164,18 @@ describe('schedules', () => {
       yield* TestClock.setTime(START + 9 * 60 * MINUTE)
       yield* h.run(effect, Effect.die('A chosen hour must not start hours later.'))
       expect((yield* h.schedule)?.lastRun).toMatchObject({ status: 'skipped', reason: 'missed' })
+    }),
+  )
+
+  it.effect('records an agent that started just before the app quit, even after an edit', () =>
+    Effect.gen(function* () {
+      const h = yield* harness
+      yield* h.save(learning)
+      yield* h.pass(30)
+      const [effect] = yield* h.owed
+      yield* h.save({ ...learning, mode: 'off' })
+      yield* h.run(effect, Effect.die('It must not start twice.'), 'run-before-quit' as AgentRunId)
+      expect((yield* h.schedule)?.lastRun).toMatchObject({ status: 'started', agentRunId: 'run-before-quit' })
     }),
   )
 

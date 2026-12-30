@@ -21,7 +21,7 @@ export interface AutomationRunnerOptions {
   readonly execution: Pick<ExecutionService['Service'], 'start'>
 }
 
-/** Starts the agent of an automation. Every id comes from the start, so running it twice starts one agent. */
+/** Starts the agent of an automation. Every id comes from the start, so a repeated one finds the first agent. */
 export const makeAutomationRunner = ({ store, execution }: AutomationRunnerOptions) => {
   const orMissing = <A>(read: Effect.Effect<A, WorkspaceStoreError>) =>
     read.pipe(Effect.catch(error => (error.code === 'not-found' ? Effect.succeed(null) : Effect.fail(error))))
@@ -54,25 +54,42 @@ export const makeAutomationRunner = ({ store, execution }: AutomationRunnerOptio
       .pipe(Effect.ignore)
   })
 
-  return Effect.fn('AutomationRunner.run')(function* (
-    { automationId }: Extract<ScheduleAction, { readonly _tag: 'automation.run' }>,
+  type AutomationAction = Extract<ScheduleAction, { readonly _tag: 'automation.run' }>
+  const runIdOf = (startId: ScheduleRunId) => `${AUTOMATION_RUN_PREFIX}${startId}` as AgentRunId
+  const newChatOf = (startId: ScheduleRunId) => ({
+    taskId: `task-${startId}` as TaskId,
+    conversationId: `conv-${startId}` as ConversationId,
+  })
+  const findAutomation = Effect.fn('AutomationRunner.findAutomation')(function* ({ automationId }: AutomationAction) {
+    return (yield* store.listAutomations()).find(item => item.id === automationId)
+  })
+
+  const findStarted = Effect.fn('AutomationRunner.findStarted')(function* (
+    action: AutomationAction,
+    startId: ScheduleRunId,
+  ) {
+    const lastChat = (yield* findAutomation(action))?.lastChat
+    for (const taskId of [newChatOf(startId).taskId, ...(lastChat ? [lastChat.taskId] : [])])
+      if (hasRun(yield* orMissing(store.readTaskSnapshot(taskId, RUN_SCAN)), runIdOf(startId))) return runIdOf(startId)
+    return null
+  })
+
+  const start = Effect.fn('AutomationRunner.start')(function* (
+    action: AutomationAction,
     startId: ScheduleRunId,
   ): Effect.fn.Return<ScheduleActionResult, unknown> {
-    const runId = `${AUTOMATION_RUN_PREFIX}${startId}` as AgentRunId
+    const runId = runIdOf(startId)
     const started = { status: 'started' as const, reason: null, agentRunId: runId }
-    const newChat = { taskId: `task-${startId}` as TaskId, conversationId: `conv-${startId}` as ConversationId }
-    // The start can run again after a crash, when its chat or its agent is already there.
-    const created = yield* orMissing(store.readTaskSnapshot(newChat.taskId, RUN_SCAN))
-    if (hasRun(created, runId)) return started
-
-    const automation = (yield* store.listAutomations()).find(item => item.id === automationId)
+    const newChat = newChatOf(startId)
+    const automation = yield* findAutomation(action)
     if (!automation) return skippedAction('changed')
     const project = yield* orMissing(store.getProject(automation.projectId))
     if (!project || project.project.archivedAt) return skippedAction('not-set-up')
+    // The app can quit between creating the chat and starting its agent.
+    const created = yield* orMissing(store.readTaskSnapshot(newChat.taskId, RUN_SCAN))
 
     const { agent, destination, lastChat } = automation
     const previous = lastChat && (yield* store.readTaskSnapshot(lastChat.taskId, RUN_SCAN))
-    if (hasRun(previous, runId)) return started
     if (previous && chatActivity(previous, lastChat.conversationId) !== 'idle') return skippedAction('busy')
 
     const continued = destination !== 'newChat' && lastChat?.projectId === automation.projectId ? lastChat : null
@@ -80,7 +97,7 @@ export const makeAutomationRunner = ({ store, execution }: AutomationRunnerOptio
     const { taskId, conversationId } = continued ?? newChat
     const session =
       previous && continued && destination === 'sameChat'
-        ? resumableSession(yield* latestSession(store, continued, previous.runs), agent.connectionId)
+        ? resumableSession(yield* latestSession(store, continued, previous.runs), agent.connectionId, previous.runs)
         : undefined
 
     return yield* execution
@@ -118,4 +135,6 @@ export const makeAutomationRunner = ({ store, execution }: AutomationRunnerOptio
         ),
       )
   })
+
+  return { findStarted, start }
 }

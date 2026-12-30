@@ -1,10 +1,13 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { dismissOnboarding, launchApp, type LaunchedApp } from './app'
 import { addProjectAndSelectAgent, createSideChatFixture, removeSideChatFixture } from './side-chat-fixture'
 
 const shot = (window: Page, name: string) =>
   window.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' })
+
+/** The line on screen. The same text is repeated for screen readers once it settles. */
+const preview = (dialog: Locator, text: string) => dialog.getByText(text, { exact: true }).first()
 
 test('an automation is written, run, edited and deleted, and Director writes one in its chat', async () => {
   test.setTimeout(120_000)
@@ -31,19 +34,23 @@ test('an automation is written, run, edited and deleted, and Director writes one
     await editor.getByRole('textbox', { name: 'What should the agent do?', exact: true }).fill('Sort the new issues.')
     await editor.getByRole('combobox', { name: 'Project', exact: true }).click()
     await window.getByRole('option', { name: 'repository', exact: true }).click()
-    await expect(editor.getByText('At 09:00, Monday to Friday', { exact: true })).toBeVisible()
+    await expect(preview(editor, 'At 09:00, Monday to Friday')).toBeVisible()
     await shot(window, 'automation-daily')
 
     await editor.getByRole('tab', { name: 'Cron', exact: true }).click()
     const cron = editor.getByRole('textbox', { name: 'Cron expression', exact: true })
     await expect(cron).toHaveValue('0 9 * * 1-5')
     await cron.fill('0 9')
-    await expect(editor.getByText('Add day, month and weekday. Use * for any.', { exact: true })).toBeVisible()
+    await expect(preview(editor, 'Add day, month and weekday. Use * for any.')).toBeVisible()
     await expect(cron).toHaveAttribute('aria-invalid', 'false')
     await cron.blur()
     await expect(cron).toHaveAttribute('aria-invalid', 'true')
     await editor.getByRole('button', { name: 'Use 0 9 * * *', exact: true }).click()
-    await expect(editor.getByText('At 09:00, every day', { exact: true })).toBeVisible()
+    await expect(cron).toBeFocused()
+    await cron.press('ControlOrMeta+z')
+    await expect(cron).toHaveValue('0 9')
+    await editor.getByRole('button', { name: 'Use 0 9 * * *', exact: true }).click()
+    await expect(preview(editor, 'At 09:00, every day')).toBeVisible()
     await cron.fill('0 25 * * 1-5')
     await expect(cron).toHaveAttribute('aria-invalid', 'true')
     await expect(cron).toHaveAccessibleDescription(/Hour must be between 0 and 23\.$/)
@@ -56,9 +63,12 @@ test('an automation is written, run, edited and deleted, and Director writes one
       element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
     })
     await expect(cron).toHaveValue('0 9-17/2 * * 1-5')
-    await expect(
-      editor.getByText('Every 2 hours, from 09:00 to 17:00, Monday to Friday', { exact: true }),
-    ).toBeVisible()
+    await cron.press('ControlOrMeta+z')
+    await expect(cron).toHaveValue('0 25 * * 1-5')
+    await cron.press('ControlOrMeta+Shift+z')
+    await expect(cron).toHaveValue('0 9-17/2 * * 1-5')
+    await expect(editor.getByRole('status')).toHaveText('Every 2 hours, from 09:00 to 17:00, Monday to Friday')
+    await expect(preview(editor, 'Every 2 hours, from 09:00 to 17:00, Monday to Friday')).toBeVisible()
     await cron.press('Home')
     await cron.press('ArrowRight')
     await cron.press('ArrowRight')
@@ -123,7 +133,7 @@ test('an automation is written, run, edited and deleted, and Director writes one
     const edit = window.getByRole('dialog', { name: 'Edit automation', exact: true })
     await expect(edit.getByRole('tab', { name: 'Daily', exact: true })).toHaveAttribute('aria-selected', 'true')
     await edit.getByRole('button', { name: 'Friday', exact: true }).click()
-    await expect(edit.getByText('At 09:00, Monday to Thursday', { exact: true })).toBeVisible()
+    await expect(preview(edit, 'At 09:00, Monday to Thursday')).toBeVisible()
     await edit.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(edit).toHaveCount(0)
     await expect(row.getByText('At 09:00, Monday to Thursday', { exact: true })).toBeVisible()

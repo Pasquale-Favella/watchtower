@@ -296,10 +296,11 @@ describe('DirectorService', () => {
         const run = yield* h.nextSubmitted
         expect(run.runId).toBe(started.agentRunId)
         expect(isDirectorCheckRun(run.runId)).toBe(true)
-        expect(yield* start('s-3')).toEqual(started)
+        expect(yield* h.director.findScheduledCheck('s-3' as never)).toBe(started.agentRunId)
+        expect(yield* h.director.findScheduledCheck('s-4' as never)).toBeNull()
         expect(yield* start('s-4')).toMatchObject({ status: 'skipped', reason: 'busy' })
         yield* h.complete(run.runId, 'Nothing to propose.')
-        expect(yield* start('s-3')).toEqual(started)
+        expect(yield* h.director.findScheduledCheck('s-3' as never)).toBe(started.agentRunId)
 
         const byHand = yield* h.check
         yield* h.complete(byHand.runId, 'Nothing by hand.')

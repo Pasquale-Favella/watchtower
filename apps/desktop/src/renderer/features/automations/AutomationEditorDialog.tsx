@@ -93,6 +93,8 @@ function AutomationForm({
 }) {
   const now = useTick(15_000)
   const { save, saving } = useAutomationActions()
+  // The form stays on screen while the dialog closes, where a second click must not save again.
+  const [saved, setSaved] = useState(false)
   const preferences = useWorkspaceAgentPreferences()
   const defaultAgent = useDefaultAgent()
   const [name, setName] = useState(automation?.name ?? '')
@@ -108,11 +110,13 @@ function AutomationForm({
   const access = resolveAccessMode(accessMode, inspection?.accessModes)
   const timing = readTiming(when)
   const sameTiming = automation !== undefined && JSON.stringify(automation.timing) === JSON.stringify(timing)
-  const ready =
-    name.trim() !== '' && prompt.trim() !== '' && projectId !== null && agent !== null && isStartable(timing, now)
+  // A finished single start turns on again with a new time, as the server does.
+  const finished = automation?.timing._tag === 'once' && automation.timing.at <= now
+  const startable = isStartable(timing, now) || (finished && sameTiming)
+  const ready = name.trim() !== '' && prompt.trim() !== '' && projectId !== null && agent !== null && startable
 
   const submit = () => {
-    if (!ready || saving || timing._tag === 'problem') return
+    if (!ready || saving || saved || timing._tag === 'problem') return
     const draft = {
       name: name.trim(),
       prompt: prompt.trim(),
@@ -123,7 +127,9 @@ function AutomationForm({
       timing,
     }
     void save({ id: automation?.id, draft }).then(ok => {
-      if (ok) onClose()
+      if (!ok) return
+      setSaved(true)
+      onClose()
     })
   }
   return (
@@ -159,7 +165,15 @@ function AutomationForm({
         </Field>
         <Field>
           <FieldTitle>When</FieldTitle>
-          <WhenField draft={when} now={now} nextDueAt={sameTiming ? automation.nextDueAt : null} onChange={setWhen} />
+          <WhenField
+            draft={when}
+            onChange={setWhen}
+            preview={{
+              now,
+              plannedAt: sameTiming ? automation.nextDueAt : null,
+              paused: automation !== undefined && !automation.enabled && (!finished || sameTiming),
+            }}
+          />
         </Field>
         <Field>
           <FieldLabel htmlFor="automation-project">Project</FieldLabel>
@@ -206,7 +220,7 @@ function AutomationForm({
         <Button type="button" variant="outline" onClick={onClose}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!ready || saving}>
+        <Button type="submit" disabled={!ready || saving || saved}>
           {automation ? 'Save' : 'Create automation'}
         </Button>
       </DialogFooter>

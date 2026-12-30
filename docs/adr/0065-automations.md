@@ -16,11 +16,12 @@ Director.
 3. **It never waits for a second turn.** While the chat of its last start is still at work or waits for the user, the
    next due time is skipped and recorded. Work cannot pile up while the user is away.
 4. **Three places to run.** A new chat each time, one chat that remembers, or one chat where the agent starts without the
-   earlier messages. A new chat that got no agent is archived.
+   earlier messages. The chat that remembers starts a fresh session after two launches in a row failed, because a session
+   that no longer loads would fail at every start. A new chat that got no agent is archived.
 5. **It has its own access mode**, chosen in the form and never raised by itself. An agent that asks for permission waits
    in its chat.
 6. **Director writes only when the user asks.** Its automation tools refuse an automatic check, so the text of another
-   chat cannot schedule work. A repeated call in one turn changes the same automation. One written by Director takes
+   chat cannot schedule work. The same call repeated in one turn adds nothing. One written by Director takes
    Director's agent and the safest access mode, and the chat shows it as a card.
 7. **Fixed times are cron.** The Daily form writes a cron expression, and the form opens as Daily when an expression says
    no more than a time and some weekdays.

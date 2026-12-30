@@ -46,9 +46,9 @@ function skippedResult(reason: ScheduleRun['reason']): RunResult {
     case 'overlap':
       return { text: 'Skipped: previous run still open', tone: 'warning' }
     case 'missed':
-      return { text: 'Missed: Watchtower was closed', tone: 'warning' }
+      return { text: 'Missed: Watchtower was closed or asleep', tone: 'warning' }
     case 'not-set-up':
-      return { text: 'Skipped: its project is gone', tone: 'destructive' }
+      return { text: 'Skipped: its project is not available', tone: 'destructive' }
     case 'changed':
       return { text: 'Skipped: it was edited', tone: 'muted' }
     case 'nothing-to-do':

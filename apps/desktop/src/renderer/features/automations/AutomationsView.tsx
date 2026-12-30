@@ -1,8 +1,6 @@
 import { timingInWords } from '@watchtower/shared/schedule-words'
 import type { AutomationView } from '@watchtower/shared/schemas/automation'
-import type { ScheduleId } from '@watchtower/shared/schemas/schedule'
 import { CalendarClock, Clock, Plus } from 'lucide-react'
-import { useState } from 'react'
 
 import { DamagedDatabasePanel } from '@/renderer/components/blocks/DamagedDatabasePanel'
 import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
@@ -21,13 +19,14 @@ import { nearTime } from './automation-status.js'
 import { AutomationEditorDialog } from './AutomationEditorDialog.js'
 import { AutomationRow } from './AutomationRow.js'
 import { useAutomations } from './automations-hooks.js'
+import { useAutomationEditor } from './use-automation-editor.js'
 
 export function AutomationsView() {
   useWorkspaceHotkeys()
   const automations = useAutomations()
   const damaged = useWorkspaceDamage()
   const now = useTick(30_000)
-  const [creating, setCreating] = useState(false)
+  const editor = useAutomationEditor()
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label="Automations">
       <WorkspaceProjectDialog />
@@ -35,7 +34,7 @@ export function AutomationsView() {
         <SidebarTrigger aria-label="Toggle workspace navigation" />
         <CalendarClock aria-hidden className="text-muted-foreground size-4 shrink-0" />
         <h1 className="truncate text-sm font-medium">Automations</h1>
-        <Button size="sm" className="ml-auto" disabled={damaged !== null} onClick={() => setCreating(true)}>
+        <Button size="sm" className="ml-auto" disabled={damaged !== null} onClick={() => editor.open()}>
           <Plus />
           New automation
         </Button>
@@ -49,9 +48,9 @@ export function AutomationsView() {
             <RemoteBoundary remote={automations} loadingLabel="Loading automations…">
               {items =>
                 items.length > 0 ? (
-                  <AutomationList automations={items} now={now} />
+                  <AutomationList automations={items} now={now} onEdit={editor.open} />
                 ) : (
-                  <NoAutomations onCreate={() => setCreating(true)} />
+                  <NoAutomations onCreate={() => editor.open()} />
                 )
               }
             </RemoteBoundary>
@@ -61,7 +60,7 @@ export function AutomationsView() {
           </div>
         </div>
       )}
-      <AutomationEditorDialog open={creating} onClose={() => setCreating(false)} />
+      <AutomationEditorDialog {...editor.dialog} />
     </main>
   )
 }
@@ -69,29 +68,18 @@ export function AutomationsView() {
 function AutomationList({
   automations,
   now,
+  onEdit,
 }: {
   readonly automations: readonly AutomationView[]
   readonly now: number
+  readonly onEdit: (automation: AutomationView) => void
 }) {
-  const [editing, setEditing] = useState<ScheduleId | null>(null)
   return (
-    <>
-      <ul className="bg-card divide-y rounded-lg border" aria-label="Your automations">
-        {automations.map(automation => (
-          <AutomationRow
-            key={automation.id}
-            automation={automation}
-            now={now}
-            onEdit={() => setEditing(automation.id)}
-          />
-        ))}
-      </ul>
-      <AutomationEditorDialog
-        open={editing !== null}
-        automation={automations.find(automation => automation.id === editing)}
-        onClose={() => setEditing(null)}
-      />
-    </>
+    <ul className="bg-card divide-y rounded-lg border" aria-label="Your automations">
+      {automations.map(automation => (
+        <AutomationRow key={automation.id} automation={automation} now={now} onEdit={() => onEdit(automation)} />
+      ))}
+    </ul>
   )
 }
 
