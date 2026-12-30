@@ -27,6 +27,7 @@ describe('hasNoUserProjects', () => {
       hasNoUserProjects([
         project({ id: 'scratch' as ProjectId, isScratch: true }),
         project({ id: 'coach' as ProjectId, isCoach: true }),
+        project({ id: 'director' as ProjectId, isDirector: true }),
         project({ id: 'old' as ProjectId, archivedAt: '2026-11-23T11:00:00Z' }),
       ]),
     ).toBe(true)

@@ -29,6 +29,7 @@ describe('Initialize Git in conversation details', () => {
   it('stays hidden for managed projects, Git checkouts, other checkouts, and missing project data', () => {
     expect(shouldShowInitializeGit({ ...directory, project: { isScratch: true } }, checkoutId)).toBe(false)
     expect(shouldShowInitializeGit({ ...directory, project: { isCoach: true } }, checkoutId)).toBe(false)
+    expect(shouldShowInitializeGit({ ...directory, project: { isDirector: true } }, checkoutId)).toBe(false)
     expect(shouldShowInitializeGit({ ...directory, mainCheckout: { id: checkoutId, kind: 'main' } })).toBe(false)
     expect(shouldShowInitializeGit(directory, Schema.decodeUnknownSync(workspaceCheckoutIdSchema)('other'))).toBe(false)
     expect(shouldShowInitializeGit(null)).toBe(false)

@@ -1,5 +1,5 @@
 import type { CheckoutScope } from '@watchtower/shared/schemas/checkout-inspection'
-import type { ProjectId, WorkspaceCheckoutId } from '@watchtower/shared/schemas/workspace'
+import { isHiddenProject, type ProjectId, type WorkspaceCheckoutId } from '@watchtower/shared/schemas/workspace'
 import {
   ArrowUpRight,
   FileDiff,
@@ -105,8 +105,8 @@ export function ConversationDetailsWorkspace(): React.JSX.Element | null {
 
 export function ConversationDetailsVersionControl(): React.JSX.Element | null {
   const { target, visible, scope, activeRun, announce } = useConversationDetails()
-  const project = useWorkspaceProject(openProjectRequest(target.projectId))
-  const initializeGit = shouldShowInitializeGit(remoteData(project), target.checkoutId)
+  const detail = remoteData(useWorkspaceProject(openProjectRequest(target.projectId)))
+  const initializeGit = shouldShowInitializeGit(detail, target.checkoutId)
   const headingId = useId()
   // The Initialize Git row unmounts once the project refreshes, so focus moves to the heading that stays. The heading
   // can lag by a render, so the focus waits for it.
@@ -114,7 +114,7 @@ export function ConversationDetailsVersionControl(): React.JSX.Element | null {
   if (
     !scope ||
     target.isScratch ||
-    remoteData(project)?.project.isCoach ||
+    (detail && isHiddenProject(detail.project)) ||
     !(initializeGit || target.taskId || target.checkoutControls || target.onOpenDiff) ||
     !(visible.branch || visible.changes || visible.pullRequests)
   )
