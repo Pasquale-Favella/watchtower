@@ -39,8 +39,11 @@ export interface TranscriptMessage {
 }
 
 /** A message the user wrote or approved stays theirs when it starts again. */
-const sentByDirector = (director: DirectorMessage | undefined) =>
-  director && (director.retry ? director.author : director.approvedBy) === 'director' ? { from: 'Director' } : {}
+function writtenByAgent(origin: string | undefined, director: DirectorMessage | undefined) {
+  const author = director?.retry ? director.author : director?.approvedBy
+  if (author === 'director') return { from: 'Director' }
+  return origin === 'delegation' || author === 'delegation' ? { from: 'Delegated task' } : {}
+}
 
 function transcriptMessages(
   items: ReadonlyArray<{
@@ -69,7 +72,7 @@ function transcriptMessages(
       messages.push({
         role: 'user',
         runId: null,
-        ...(sender ? { from: sender.title, senderTaskId: sender.taskId } : sentByDirector(director)),
+        ...(sender ? { from: sender.title, senderTaskId: sender.taskId } : writtenByAgent(origin, director)),
         text: sender || director ? chatMessageBody(item.userMessage.content) : item.userMessage.content,
         sequence: item.event.sequence,
       })
