@@ -6,6 +6,18 @@ import type {
 } from '@watchtower/shared/schemas/conversation-forks'
 import type { DelegationList, DelegationRecord } from '@watchtower/shared/schemas/delegation'
 import type {
+  ApproveDirectorProposalCommand,
+  CreateDirectorProposalCommand,
+  DirectorChatFacts,
+  DirectorChatQuery,
+  DirectorLesson,
+  DirectorLessonId,
+  DirectorProposalQuery,
+  DirectorProposalView,
+  DirectorSettings,
+  DismissDirectorProposalCommand,
+} from '@watchtower/shared/schemas/director'
+import type {
   promptConversationMatchesSchema,
   promptConversationSearchSchema,
 } from '@watchtower/shared/schemas/prompt-context'
@@ -304,6 +316,29 @@ export class WorkspaceStore extends Context.Service<
     readonly readOutboxDueAt: () => Effect.Effect<number | null, WorkspaceStoreError>
     /** Dead rows are kept, so this counts every entry ever given up. */
     readonly countDeadOutboxEffects: () => Effect.Effect<number, WorkspaceStoreError>
+    readonly getDirectorChat: () => Effect.Effect<CoachChat | null, WorkspaceStoreError>
+    readonly readDirectorSettings: () => Effect.Effect<DirectorSettings, WorkspaceStoreError>
+    readonly saveDirectorSettings: (settings: DirectorSettings) => Effect.Effect<void, WorkspaceStoreError>
+    readonly listDirectorLessons: () => Effect.Effect<ReadonlyArray<DirectorLesson>, WorkspaceStoreError>
+    readonly saveDirectorLesson: (lesson: DirectorLesson) => Effect.Effect<void, WorkspaceStoreError>
+    readonly deleteDirectorLesson: (lessonId: DirectorLessonId) => Effect.Effect<void, WorkspaceStoreError>
+    /** Unfiltered facts; `directorSkip` decides which chats Director may look at. */
+    readonly listDirectorChats: (
+      query: DirectorChatQuery,
+    ) => Effect.Effect<ReadonlyArray<DirectorChatFacts>, WorkspaceStoreError>
+    readonly listDirectorProposals: (
+      query: DirectorProposalQuery,
+    ) => Effect.Effect<ReadonlyArray<DirectorProposalView>, WorkspaceStoreError>
+    readonly createDirectorProposal: (
+      command: CreateDirectorProposalCommand,
+    ) => Effect.Effect<DirectorProposalView, WorkspaceStoreError>
+    /** Returns the proposal as `expired`, unsent, when its chat moved on. */
+    readonly approveDirectorProposal: (
+      command: ApproveDirectorProposalCommand,
+    ) => Effect.Effect<DirectorProposalView, WorkspaceStoreError>
+    readonly dismissDirectorProposal: (
+      command: DismissDirectorProposalCommand,
+    ) => Effect.Effect<DirectorProposalView, WorkspaceStoreError>
   }
 >()('watchtower/core/WorkspaceStore') {}
 

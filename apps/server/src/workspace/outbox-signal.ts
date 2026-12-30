@@ -11,6 +11,7 @@ export const OUTBOX_WRITES = [
   'settleDelegation',
   'failDispatch',
   'releaseGitInitialization',
+  'approveDirectorProposal',
 ] as const satisfies ReadonlyArray<keyof WorkspaceStore['Service']>
 
 const outboxWrites: ReadonlySet<string> = new Set(OUTBOX_WRITES)

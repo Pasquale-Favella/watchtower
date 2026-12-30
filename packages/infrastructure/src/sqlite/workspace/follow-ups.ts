@@ -322,6 +322,9 @@ export function makeFollowUps(
               ...(followUp.origin === 'chat' && followUp.chatSender
                 ? { origin: 'chat' as const, chatSender: followUp.chatSender }
                 : {}),
+              ...(followUp.origin === 'director' && followUp.director
+                ? { origin: 'director' as const, director: followUp.director }
+                : {}),
             })
             if (receipt.replayed)
               return yield* Effect.fail(safeError('command-conflict', 'Promotion requires a new Run command'))

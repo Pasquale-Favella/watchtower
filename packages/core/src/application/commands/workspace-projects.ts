@@ -1,4 +1,5 @@
 import { CheckoutResolverError } from '@watchtower/shared/schemas/checkout'
+import { isHiddenProject } from '@watchtower/shared/schemas/workspace'
 import {
   CHOOSE_LOCAL_PROJECT_FOLDER,
   MANAGED_PROJECT_FOLDER,
@@ -118,7 +119,7 @@ export const WorkspaceProjectsLive = Layer.effect(
         Effect.catch(error => (error.code === 'not-found' ? Effect.succeed(null) : Effect.fail(error))),
       )
       if (replay) return replay
-      if (project.isScratch || project.isCoach)
+      if (project.isScratch || isHiddenProject(project))
         return yield* new WorkspaceStoreError({ code: 'membership-conflict', message: MANAGED_PROJECT_FOLDER })
       if (project.archivedAt || mainCheckout.archivedAt)
         return yield* new WorkspaceStoreError({ code: 'membership-conflict', message: 'This project is archived.' })

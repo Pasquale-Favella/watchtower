@@ -15,6 +15,7 @@ const projects = [
   { id: 'p-2', name: 'Other project' },
   { id: 'p-scratch', name: 'internal', isScratch: true },
   { id: 'p-coach', name: 'Coach', isCoach: true },
+  { id: 'p-director', name: 'Director', isDirector: true },
   { id: 'p-old', name: 'Old', archivedAt: '2026-01-01T00:00:00Z' },
 ]
 
@@ -226,5 +227,9 @@ describe('the queued head of a conversation', () => {
     expect(queuedHeadDisposition('interruptRequested')).toBe('wait')
     expect(queuedHeadDisposition('completed')).toBe('promote')
     for (const status of ['failed', 'interrupted', 'uncertain']) expect(queuedHeadDisposition(status)).toBe('hold')
+    expect(queuedHeadDisposition('failed', 'director')).toBe('promote')
+    expect(queuedHeadDisposition('failed', 'chat')).toBe('hold')
+    for (const status of ['interrupted', 'uncertain', 'recoveryRequired'])
+      expect(queuedHeadDisposition(status, 'director')).toBe('hold')
   })
 })

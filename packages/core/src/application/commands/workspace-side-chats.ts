@@ -3,6 +3,7 @@ import { agentDriverEventSchema, type AgentRun } from '@watchtower/shared/schema
 import {
   type ConversationId,
   conversationIdSchema,
+  isHiddenProject,
   type TaskId,
   taskIdSchema,
 } from '@watchtower/shared/schemas/workspace'
@@ -452,10 +453,10 @@ export const WorkspaceSideChatsLive = Layer.effect(
                   : { checkoutId: inheritedCheckoutId },
               )
               .pipe(Effect.mapError(unavailable))
-            if (project.project.isCoach)
+            if (isHiddenProject(project.project))
               return yield* new SideChatError({
                 code: 'invalid-request',
-                message: 'Coach chats cannot have side chats.',
+                message: 'This chat cannot have side chats.',
               })
             // A stale root Run can predate the parent's per-chat registration.
             const ownedCheckout = lookupByOwner && project.project.isScratch ? project.otherCheckouts[0] : undefined
@@ -594,7 +595,7 @@ export const WorkspaceSideChatsLive = Layer.effect(
           const first = bindings[0]
           if (!first) return []
           const project = yield* store.getProject(first.projectId).pipe(Effect.mapError(unavailable))
-          if (project.project.isCoach) return []
+          if (isHiddenProject(project.project)) return []
           return bindings.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         }),
       bringBack,

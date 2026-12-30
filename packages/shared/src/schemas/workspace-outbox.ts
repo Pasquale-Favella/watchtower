@@ -24,7 +24,7 @@ export const delegationWakeEffectSchema = Schema.TaggedStruct('delegation.wake',
 
 /** Queued follow-ups may have become promotable. */
 export const followUpPumpEffectSchema = Schema.TaggedStruct('followUp.pump', {
-  reason: Schema.Literals(['git-initialized', 'bring-back-released']),
+  reason: Schema.Literals(['git-initialized', 'bring-back-released', 'director-message']),
 })
 
 export const workspaceOutboxEffectSchema = Schema.Union([delegationWakeEffectSchema, followUpPumpEffectSchema])

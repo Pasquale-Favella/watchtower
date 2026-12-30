@@ -12,6 +12,7 @@ import {
   delegationWakeSchema,
   delegationWakeStateSchema,
 } from './delegation.js'
+import { directorMessageSchema } from './director-message.js'
 import {
   agentAccessModeSchema,
   agentCapabilitiesSchema,
@@ -42,6 +43,7 @@ const timestamp = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/),
 )
 const optionalText = Schema.optional(Schema.String)
+const messageOriginSchema = Schema.Literals(['user', 'delegation', 'chat', 'director'])
 
 export const workspaceStoreErrorCodeSchema = Schema.Literals([
   'not-found',
@@ -131,6 +133,7 @@ const projectRegistrationCommandSchema = Schema.Struct({
     repositoryIdentity: optionalText,
     isScratch: Schema.optional(Schema.Boolean),
     isCoach: Schema.optional(Schema.Boolean),
+    isDirector: Schema.optional(Schema.Boolean),
     createdAt: timestamp,
     updatedAt: timestamp,
   }),
@@ -335,10 +338,12 @@ export const beginRunCommandSchema = Schema.Struct({
   nativeSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   retryOfRunId: Schema.optional(Schema.NullOr(agentRunIdSchema)),
   /** Recorded on this Run's user message. */
-  origin: Schema.optional(Schema.Literals(['user', 'delegation', 'chat'])),
+  origin: Schema.optional(messageOriginSchema),
   delegationId: Schema.optional(delegationIdSchema),
   /** Present exactly when the origin is `chat`. */
   chatSender: Schema.optional(chatMessageSenderSchema),
+  /** Present exactly when the origin is `director`. */
+  director: Schema.optional(directorMessageSchema),
 })
 export type BeginRunCommand = Schema.Schema.Type<typeof beginRunCommandSchema>
 
@@ -491,10 +496,12 @@ export const enqueueFollowUpCommandSchema = Schema.Struct({
   modeId: beginRunCommandSchema.fields.modeId,
   configValues: beginRunCommandSchema.fields.configValues,
   accessMode: beginRunCommandSchema.fields.accessMode,
-  origin: Schema.optional(Schema.Literals(['user', 'delegation', 'chat'])),
+  origin: Schema.optional(messageOriginSchema),
   delegationId: Schema.optional(delegationIdSchema),
   /** Present exactly when the origin is `chat`. */
   chatSender: Schema.optional(chatMessageSenderSchema),
+  /** Present exactly when the origin is `director`. */
+  director: Schema.optional(directorMessageSchema),
 })
 export type EnqueueFollowUpCommand = Schema.Schema.Type<typeof enqueueFollowUpCommandSchema>
 
@@ -853,9 +860,10 @@ export const workspaceConversationMessageSchema = Schema.Struct({
   content: Schema.String,
   attachments: Schema.optional(promptAttachmentsSchema),
   createdAt: timestamp,
-  origin: Schema.optional(Schema.Literals(['user', 'delegation', 'chat'])),
+  origin: Schema.optional(messageOriginSchema),
   delegation: Schema.optional(delegationWakeMessageSchema),
   chatSender: Schema.optional(chatMessageSenderSchema),
+  director: Schema.optional(directorMessageSchema),
 })
 export const workspaceConversationPageItemSchema = Schema.Struct({
   event: workspaceExecutionEventSchema,

@@ -10,6 +10,7 @@ import {
   agentRunIdSchema,
   type ConversationId,
   conversationIdSchema,
+  isHiddenProject,
   taskIdSchema,
 } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
@@ -146,8 +147,8 @@ export const WorkspaceConversationForksLive = Layer.effect(
           lookupByOwner ? { scratchConversationId: request.sourceConversationId } : { checkoutId: inheritedCheckoutId },
         )
         .pipe(Effect.mapError(fromStore))
-      if (project.project.isCoach)
-        return yield* new ConversationForkError({ code: 'unsupported', message: 'The Coach chat cannot be forked.' })
+      if (isHiddenProject(project.project))
+        return yield* new ConversationForkError({ code: 'unsupported', message: 'This chat cannot be forked.' })
       const ownedCheckout = lookupByOwner && project.project.isScratch ? project.otherCheckouts[0] : undefined
       const checkoutId = ownedCheckout?.id ?? inheritedCheckoutId
       if (![project.mainCheckout, ...project.otherCheckouts].some(item => item.id === checkoutId && !item.archivedAt))

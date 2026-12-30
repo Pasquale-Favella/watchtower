@@ -94,6 +94,32 @@ has a managed checkout under the app profile: a plain directory without Git (a l
 tolerated, never used). It never appears in Project pickers, listings, search, delegation or side chats.
 _Avoid_: coach workspace, temp workspace
 
+**Director**:
+An agent that looks at stopped chats and moves them on for the user: it answers, or says why it did not (ADR 0062).
+It runs in one persistent chat under the hidden **Director project**. Unlike the Coach chat, that chat survives a
+restart.
+_Avoid_: supervisor, autopilot, doctor
+
+**Director project**:
+The hidden internal Project of the Director chat. Like the **Coach project**, it has a managed checkout without Git and
+never appears in Project pickers, listings, search, delegation, side chats, forks or chat tools.
+_Avoid_: director workspace
+
+**Stopped chat**:
+A top-level chat in a Project chosen for Director whose last Run completed or failed at least 3 minutes and at most
+7 days ago, with no open request, queued message or active Delegated Task, and no Director proposal for that Run.
+_Avoid_: blocked chat, stuck chat
+
+**Director proposal**:
+What Director concluded about one stopped chat: an outcome (message, retry, needs the user, finished, skipped), a
+reason and, for a message, a draft. There is at most one per Run a chat stopped on, and it expires when the chat moves
+on.
+_Avoid_: suggestion, action
+
+**Director lesson**:
+A rule the user taught Director, for one chat, one Project or everywhere. It is stored on this computer only.
+_Avoid_: memory, preference
+
 **Task**:
 The user's objective and its delivery lifecycle, independent of any one agent
 attempt. Completing an attempt does not complete the Task.
@@ -299,6 +325,7 @@ _Avoid_: realized savings, guaranteed savings
 - A parent Run can start any number of Delegated Tasks. Each starts in its own Conversation. Delegation depth is limited to 1.
 - A Delegated Task's Runs never exceed the access mode of the Run that started them.
 - A chat message's Run never exceeds the sender's access mode nor the target chat's last one. A chain of chat messages stops after 4 hops, including the messages between a parent chat and its Delegated Task.
+- A Director message carries the user's authority: its Run uses the access mode the target chat last had, and it continues a chat whose last Run failed. It never continues an interrupted, uncertain or recovery-required Run.
 - An opened chat runs no broader than its opener. A Run opens at most 4 chats, and a chat opened by an opened chat cannot open more.
 - Delegated Tasks are not listed in the sidebar; their parent's row stands for them. Archiving or restoring a Task does the same to its Delegated Tasks.
 - The README's platform claim (Windows | macOS | Linux) is the product

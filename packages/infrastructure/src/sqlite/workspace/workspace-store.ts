@@ -14,6 +14,7 @@ import { makeCoachChats } from './coach-chats.js'
 import { makeConversationForks } from './conversation-forks.js'
 import { makeConversationReads } from './conversation-reads.js'
 import { makeDelegations } from './delegations.js'
+import { makeDirector } from './director.js'
 import { makeDispatch } from './dispatch.js'
 import { makeDispatchOwnership } from './dispatch-ownership.js'
 import { makeFollowUpRows } from './follow-up-rows.js'
@@ -65,6 +66,7 @@ const makeService = Effect.gen(function* () {
   const workerRecovery = makeWorkerRecovery(ctx, { ...delegations, ...sideChats, ...outbox })
   const runtimeIntents = makeRuntimeIntents(ctx, { ...receipts, ...dispatchOwnership })
   const followUps = makeFollowUps(ctx, { ...receipts, ...followUpRows, ...dispatch, ...delegations })
+  const director = makeDirector(ctx, { ...followUps, ...outbox })
   const promptConversationSearch = makePromptConversationSearch(ctx)
 
   return WorkspaceStore.of({
@@ -137,6 +139,17 @@ const makeService = Effect.gen(function* () {
     settleOutboxEffect: outbox.settleOutboxEffect,
     readOutboxDueAt: outbox.readOutboxDueAt,
     countDeadOutboxEffects: outbox.countDeadOutboxEffects,
+    getDirectorChat: director.getDirectorChat,
+    readDirectorSettings: director.readDirectorSettings,
+    saveDirectorSettings: director.saveDirectorSettings,
+    listDirectorLessons: director.listDirectorLessons,
+    saveDirectorLesson: director.saveDirectorLesson,
+    deleteDirectorLesson: director.deleteDirectorLesson,
+    listDirectorChats: director.listDirectorChats,
+    listDirectorProposals: director.listDirectorProposals,
+    createDirectorProposal: director.createDirectorProposal,
+    approveDirectorProposal: director.approveDirectorProposal,
+    dismissDirectorProposal: director.dismissDirectorProposal,
   })
 })
 

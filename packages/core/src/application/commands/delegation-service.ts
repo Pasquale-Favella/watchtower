@@ -16,13 +16,14 @@ import {
 } from '@watchtower/shared/schemas/delegation'
 import type { AgentAccessMode, AgentRunStatus } from '@watchtower/shared/schemas/execution'
 import { agentDriverEventSchema, DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
-import type {
-  AgentRunId,
-  ConversationId,
-  ProjectId,
-  TaskId,
-  WorkspaceCheckout,
-  WorkspaceCheckoutId,
+import {
+  type AgentRunId,
+  type ConversationId,
+  isHiddenProject,
+  type ProjectId,
+  type TaskId,
+  type WorkspaceCheckout,
+  type WorkspaceCheckoutId,
 } from '@watchtower/shared/schemas/workspace'
 import { type DelegationCursor, WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
 import * as Context from 'effect/Context'
@@ -308,7 +309,7 @@ export class DelegationService extends Context.Service<
           if (!parentRun || !parentContext || !LIVE_PARENT_STATUSES.includes(parentRun.status))
             return yield* new DelegationError({ code: 'parent-not-active', message: 'This run is not active.' })
           const project = yield* store.getProject(snapshot.task.projectId).pipe(Effect.mapError(storeFailure))
-          if (project.project.isCoach)
+          if (isHiddenProject(project.project))
             return yield* new DelegationError({ code: 'parent-not-active', message: 'This run cannot delegate.' })
           return parentContext
         })
@@ -318,7 +319,7 @@ export class DelegationService extends Context.Service<
           search?: string,
         ) {
           const project = yield* store.getProject(caller.projectId).pipe(Effect.mapError(storeFailure))
-          if (project.project.isCoach)
+          if (isHiddenProject(project.project))
             return {
               parentAccessMode: caller.accessMode,
               depth: 0,

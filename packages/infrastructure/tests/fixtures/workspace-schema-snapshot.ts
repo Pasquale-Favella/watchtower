@@ -9,6 +9,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'index_director_proposal_by_status',
+    tbl_name: 'workspace_director_proposal',
+    sql: 'CREATE INDEX index_director_proposal_by_status\n        ON workspace_director_proposal (status, created_at)',
+  },
+  {
+    type: 'index',
     name: 'index_side_chat_bring_back_pending',
     tbl_name: 'workspace_side_chat_bring_back',
     sql: "CREATE UNIQUE INDEX index_side_chat_bring_back_pending\n        ON workspace_side_chat_bring_back (parent_conversation_id) WHERE status = 'pending'",
@@ -89,6 +95,24 @@ export const workspaceSchemaSnapshot = [
     type: 'index',
     name: 'sqlite_autoindex_workspace_delegation_3',
     tbl_name: 'workspace_delegation',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_director_lesson_1',
+    tbl_name: 'workspace_director_lesson',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_director_proposal_1',
+    tbl_name: 'workspace_director_proposal',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_director_proposal_2',
+    tbl_name: 'workspace_director_proposal',
     sql: null,
   },
   {
@@ -309,6 +333,24 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'table',
+    name: 'workspace_director_lesson',
+    tbl_name: 'workspace_director_lesson',
+    sql: 'CREATE TABLE workspace_director_lesson (\n        id TEXT PRIMARY KEY,\n        payload TEXT NOT NULL,\n        created_at TEXT NOT NULL\n      )',
+  },
+  {
+    type: 'table',
+    name: 'workspace_director_proposal',
+    tbl_name: 'workspace_director_proposal',
+    sql: "CREATE TABLE workspace_director_proposal (\n        id TEXT PRIMARY KEY,\n        task_id TEXT NOT NULL REFERENCES workspace_task(id) ON DELETE CASCADE,\n        conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id) ON DELETE CASCADE,\n        after_run_id TEXT NOT NULL REFERENCES workspace_agent_run(id) ON DELETE CASCADE,\n        status TEXT NOT NULL CHECK (status IN ('waiting', 'sent', 'dismissed', 'noted')),\n        payload TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        UNIQUE (conversation_id, after_run_id)\n      )",
+  },
+  {
+    type: 'table',
+    name: 'workspace_director_settings',
+    tbl_name: 'workspace_director_settings',
+    sql: 'CREATE TABLE workspace_director_settings (\n        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),\n        payload TEXT NOT NULL\n      )',
+  },
+  {
+    type: 'table',
     name: 'workspace_dispatch_intent',
     tbl_name: 'workspace_dispatch_intent',
     sql: "CREATE TABLE workspace_dispatch_intent (run_id TEXT PRIMARY KEY REFERENCES workspace_agent_run(id), task_id TEXT NOT NULL, provisional_session_id TEXT NOT NULL, conversation_id TEXT NOT NULL, driver_id TEXT NOT NULL, connection_id TEXT NOT NULL, checkout_id TEXT NOT NULL, generation INTEGER NOT NULL, prompt TEXT NOT NULL, model_id TEXT, mode_id TEXT, requested_native_session_id TEXT, state TEXT NOT NULL, owner_epoch INTEGER, native_session_id TEXT, native_turn_id TEXT, attachments TEXT NOT NULL DEFAULT '[]', access_mode TEXT NOT NULL DEFAULT 'approval-required', config_values TEXT NOT NULL DEFAULT '{}')",
@@ -347,7 +389,7 @@ export const workspaceSchemaSnapshot = [
     type: 'table',
     name: 'workspace_message',
     tbl_name: 'workspace_message',
-    sql: "CREATE TABLE \"workspace_message\" (\n        id TEXT PRIMARY KEY,\n        run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        role TEXT NOT NULL,\n        content TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        attachments TEXT NOT NULL DEFAULT '[]',\n        origin TEXT NOT NULL DEFAULT 'user' CHECK (origin IN ('user', 'delegation', 'chat')),\n        delegation_id TEXT,\n        chat_sender TEXT\n      )",
+    sql: "CREATE TABLE \"workspace_message\" (\n        id TEXT PRIMARY KEY,\n        run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        role TEXT NOT NULL,\n        content TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        attachments TEXT NOT NULL DEFAULT '[]',\n        origin TEXT NOT NULL DEFAULT 'user' CHECK (origin IN ('user', 'delegation', 'chat', 'director')),\n        delegation_id TEXT,\n        chat_sender TEXT,\n        director TEXT\n      )",
   },
   {
     type: 'table',
@@ -475,5 +517,9 @@ export const workspaceMigrationJournalSnapshot = [
   {
     migration_id: 22,
     name: 'conversation_forks',
+  },
+  {
+    migration_id: 23,
+    name: 'director',
   },
 ]

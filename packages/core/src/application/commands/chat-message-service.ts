@@ -17,7 +17,13 @@ import {
 import type { DelegationRecord } from '@watchtower/shared/schemas/delegation'
 import type { AgentAccessMode, AgentRunStatus } from '@watchtower/shared/schemas/execution'
 import { agentDriverEventSchema, DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
-import type { AgentRunId, ConversationId, ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
+import {
+  type AgentRunId,
+  type ConversationId,
+  isHiddenProject,
+  type ProjectId,
+  type TaskId,
+} from '@watchtower/shared/schemas/workspace'
 import type {
   WorkspaceExecutionEvent,
   WorkspaceSnapshot,
@@ -262,7 +268,10 @@ function transcriptMessages(
         role: 'user',
         runId: null,
         ...(sender ? { from: sender.title, senderTaskId: sender.taskId } : {}),
-        text: sender ? chatMessageBody(item.userMessage.content) : item.userMessage.content,
+        text:
+          sender || item.userMessage.origin === 'director'
+            ? chatMessageBody(item.userMessage.content)
+            : item.userMessage.content,
         sequence: item.event.sequence,
       })
       continue
@@ -375,9 +384,9 @@ export class ChatMessageService extends Context.Service<
             Effect.catch(() => Effect.succeed([DEFAULT_AGENT_ACCESS_MODE])),
           )
 
-        const isCoachProject = (projectId: ProjectId) =>
+        const inHiddenProject = (projectId: ProjectId) =>
           store.getProject(projectId).pipe(
-            Effect.map(detail => detail.project.isCoach === true),
+            Effect.map(detail => isHiddenProject(detail.project)),
             Effect.mapError(storeFailure),
           )
 
@@ -387,7 +396,7 @@ export class ChatMessageService extends Context.Service<
           const run = snapshot.runs.find(item => item.id === caller.runId)
           if (!run || !LIVE_CALLER_STATUSES.includes(run.status))
             return yield* new ChatMessageError({ code: 'caller-not-active', message: 'This run is not active.' })
-          if (yield* isCoachProject(snapshot.task.projectId))
+          if (yield* inHiddenProject(snapshot.task.projectId))
             return yield* new ChatMessageError({ code: 'caller-not-active', message: 'This run cannot message chats.' })
           const delegation = yield* store.getDelegationByChildTask(caller.taskId).pipe(Effect.mapError(storeFailure))
           return { snapshot, delegation }
@@ -471,7 +480,7 @@ export class ChatMessageService extends Context.Service<
           const taskId = address.chat.trim() as TaskId
           if (!taskId) return yield* notFound()
           const detail = yield* readDetail(taskId)
-          if (yield* isCoachProject(detail.task.projectId)) return yield* notFound()
+          if (yield* inHiddenProject(detail.task.projectId)) return yield* notFound()
           const snapshot = yield* store.readTaskSnapshot(taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
           if (purpose === 'send' && !toParent) {
             if (snapshot.task.sideChat)
@@ -548,7 +557,8 @@ export class ChatMessageService extends Context.Service<
                 .listProjects({ limit: 50, ...(cursor ? { afterId: cursor } : {}) })
                 .pipe(Effect.mapError(storeFailure))
               for (const project of page.items)
-                if (!project.archivedAt && !project.isCoach) projects.push({ id: project.id, name: project.name })
+                if (!project.archivedAt && !isHiddenProject(project))
+                  projects.push({ id: project.id, name: project.name })
               cursor = page.nextAfterId ?? undefined
             } while (cursor)
           } else {
@@ -1044,7 +1054,7 @@ export class ChatMessageService extends Context.Service<
             const page = yield* store
               .listProjects({ limit: 50, ...(cursor ? { afterId: cursor } : {}) })
               .pipe(Effect.mapError(storeFailure))
-            for (const project of page.items) if (!project.isCoach) projects.push(project)
+            for (const project of page.items) if (!isHiddenProject(project)) projects.push(project)
             cursor = page.nextAfterId ?? undefined
           } while (cursor && projects.length < PROJECT_SCAN_MAX)
           return projects

@@ -72,6 +72,8 @@ describe('workspace outbox signal', () => {
     expect(callSites).toEqual({
       // settleDelegation; enqueueWake itself calls enqueueOutboxEffect.
       'delegations.ts': 2,
+      // approveDirectorProposal.
+      'director.ts': 1,
       // enqueueFollowUpPump calls enqueueOutboxEffect.
       'outbox.ts': 1,
       // releaseGitInitialization.
@@ -81,6 +83,11 @@ describe('workspace outbox signal', () => {
       // acquireOwnerEpoch: a promoted wake that never launched.
       'worker-recovery.ts': 1,
     })
-    expect([...OUTBOX_WRITES].sort()).toEqual(['failDispatch', 'releaseGitInitialization', 'settleDelegation'])
+    expect([...OUTBOX_WRITES].sort()).toEqual([
+      'approveDirectorProposal',
+      'failDispatch',
+      'releaseGitInitialization',
+      'settleDelegation',
+    ])
   })
 })

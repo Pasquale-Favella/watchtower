@@ -2,6 +2,7 @@ import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import { OPENED_CHATS_LISTED_MAX } from '@watchtower/shared/schemas/chat-messages'
 import type { AgentRun } from '@watchtower/shared/schemas/execution'
 import {
+  isHiddenProject,
   projectIdSchema,
   projectSchema,
   type Task,
@@ -141,7 +142,8 @@ const snapshotRunRow = Schema.Struct({
 const deliveryCountsRow = Schema.Struct({ total: Schema.Number, pending: Schema.Number, uncertain: Schema.Number })
 
 const listedProject = (sql: WorkspaceStoreContext['sql']) =>
-  sql`COALESCE(json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.isCoach'), 0) = 0`
+  sql`COALESCE(json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.isCoach'), 0) = 0
+    AND COALESCE(json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.isDirector'), 0) = 0`
 
 export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUpRows, 'queuedFollowUpFromRow'>) {
   const { sql, guard } = ctx
@@ -702,7 +704,7 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
             const project = projectRow.value.payload
             if (project.id !== projectId)
               return yield* Effect.fail(safeError('invalid-data', 'Stored Project identity failed validation'))
-            if (project.isCoach) return { items: [], total: 0, nextAfterId: null }
+            if (isHiddenProject(project)) return { items: [], total: 0, nextAfterId: null }
             const { total } = yield* countTasks(filter)
             const items: Array<Task> = []
             let cursor = afterId

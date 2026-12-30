@@ -34,6 +34,7 @@ export function makePromptConversationSearch(ctx: WorkspaceStoreContext) {
       JOIN workspace_project p ON p.id = t.project_id
       WHERE t.archived = 0 AND json_extract(p.payload, '$.archivedAt') IS NULL
         AND COALESCE(json_extract(p.payload, '$.isCoach'), 0) = 0
+        AND COALESCE(json_extract(p.payload, '$.isDirector'), 0) = 0
         AND t.side_chat = 0
         AND NOT EXISTS (SELECT 1 FROM workspace_delegation d WHERE d.child_task_id = t.id)
         AND c.id != ${excludeConversationId}

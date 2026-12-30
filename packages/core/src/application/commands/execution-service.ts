@@ -8,7 +8,7 @@ import {
 } from '@watchtower/shared/schemas/execution'
 import type { HarnessKind } from '@watchtower/shared/schemas/harness-settings'
 import type { PromptAttachment, ResolvedPromptAttachment } from '@watchtower/shared/schemas/prompt-context'
-import type { AgentRunId } from '@watchtower/shared/schemas/workspace'
+import { type AgentRunId,isHiddenProject } from '@watchtower/shared/schemas/workspace'
 import {
   type BeginRunCommand,
   type CommandReceipt,
@@ -328,7 +328,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
             reason: 'background-failure',
             message: 'Registered checkout could not be verified for execution.',
           })
-        const directory = registered.kind === 'directory' || detail.project.isScratch || detail.project.isCoach
+        const directory = registered.kind === 'directory' || detail.project.isScratch || isHiddenProject(detail.project)
         if (detail.project.isScratch) yield* verifyScratchCheckoutPath(checkouts, detail, claim.workspacePath)
         const resolved = yield* checkouts
           .resolve(claim.workspacePath, directory ? 'directory' : undefined)
@@ -1017,7 +1017,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
           afterPosition = head.position
           if (head.held || !canPumpFollowUps(yield* Ref.get(lifecycle))) continue
           if (Array.from(workers.values()).some(state => state.claim.conversationId === head.conversationId)) continue
-          const disposition = queuedHeadDisposition(head.context?.runStatus)
+          const disposition = queuedHeadDisposition(head.context?.runStatus, head.origin)
           // A follow-up can be queued while the first Run is still claiming its folder.
           if (disposition === 'awaitFirstRun' || disposition === 'wait') continue
           if (disposition === 'hold') {

@@ -33,7 +33,8 @@ const decodeSetTaskArchived = decodeInput(setTaskArchivedCommandSchema, 'Task ar
 const decodeTask = Schema.decodeEffect(taskSchema)
 
 // `json_extract` yields whatever the payload holds; only the number 1 marks Coach.
-const projectCoachRow = Schema.Struct({ coach: Schema.NullOr(Schema.Union([Schema.Number, Schema.String])) })
+const hiddenFlag = Schema.NullOr(Schema.Union([Schema.Number, Schema.String]))
+const projectKindRow = Schema.Struct({ coach: hiddenFlag, director: hiddenFlag })
 // `archived` has no CHECK constraint, so it is read as the stored number and compared, never coerced.
 const archivableTaskRow = Schema.Struct({ archived: Schema.Number, payload: Schema.fromJsonString(taskSchema) })
 // Descendant payloads are decoded only for the rows that change, so a stored row this command skips cannot fail it.
@@ -54,11 +55,11 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
   const { sql, guard } = ctx
   const { lookupReceipt } = deps
 
-  const findProjectCoach = SqlSchema.findOneOption({
+  const findProjectKind = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: projectCoachRow,
+    Result: projectKindRow,
     execute: projectId => sql`
-      SELECT json_extract(payload, '$.isCoach') AS coach
+      SELECT json_extract(payload, '$.isCoach') AS coach, json_extract(payload, '$.isDirector') AS director
       FROM workspace_project WHERE id = ${projectId}
     `,
   })
@@ -152,14 +153,27 @@ export function makeTasks(ctx: WorkspaceStoreContext, deps: Pick<Receipts, 'look
                 return yield* safeError('command-conflict', 'Command ID was already used with different input')
               return { ...(yield* decodeJson(taskCreationReceiptSchema)(prior[0].payload)), replayed: true }
             }
-            const project = yield* findProjectCoach(command.task.projectId)
+            const project = yield* findProjectKind(command.task.projectId)
             if (Option.isNone(project)) return yield* safeError('not-found', 'Project does not exist')
             const { sideChat, ...task } = command.task
             const { openedBy } = command
             if (openedBy) {
-              if (sideChat || project.value.coach === 1)
-                return yield* safeError('membership-conflict', 'An opened chat is a top-level chat outside Coach')
+              if (sideChat || project.value.coach === 1 || project.value.director === 1)
+                return yield* safeError(
+                  'membership-conflict',
+                  'An opened chat is a top-level chat outside Coach and Director',
+                )
               yield* admitOpening(openedBy)
+            }
+            if (project.value.director === 1) {
+              if (sideChat) return yield* safeError('membership-conflict', 'Director chats cannot have side chats')
+              const existing =
+                yield* sql`SELECT 1 FROM workspace_task WHERE project_id = ${task.projectId} AND archived = 0 LIMIT 1`
+              if (existing.length > 0)
+                return yield* safeError(
+                  'admission-conflict',
+                  'Archive the current Director chat before creating another',
+                )
             }
             if (project.value.coach === 1) {
               if (sideChat) return yield* safeError('membership-conflict', 'Coach chats cannot have side chats')

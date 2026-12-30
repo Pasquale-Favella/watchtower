@@ -32,11 +32,18 @@ export const projectSchema = Schema.Struct({
   repositoryIdentity: Schema.optional(nonBlank),
   isScratch: Schema.optional(Schema.Boolean),
   isCoach: Schema.optional(Schema.Boolean),
+  isDirector: Schema.optional(Schema.Boolean),
   createdAt: timestamp,
   updatedAt: timestamp,
   archivedAt: optionalTimestamp,
 })
 export type Project = Schema.Schema.Type<typeof projectSchema>
+
+/** Coach and Director Projects stay out of listings, search, delegation, side chats, forks and chat tools. */
+export const isHiddenProject = (project: {
+  readonly isCoach?: boolean | undefined
+  readonly isDirector?: boolean | undefined
+}): boolean => project.isCoach === true || project.isDirector === true
 
 export const workspaceCheckoutSchema = Schema.Struct({
   id: workspaceCheckoutIdSchema,

@@ -1,5 +1,6 @@
 import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import {
+  isHiddenProject,
   type Project,
   projectSchema,
   type WorkspaceCheckout,
@@ -151,7 +152,12 @@ export function makeProjects(
 
   const checkProjectPathMembership = Effect.fnUntraced(function* (
     path: string,
-    membership?: { readonly scratch: boolean; readonly coach: boolean; readonly projectId: string },
+    membership?: {
+      readonly scratch: boolean
+      readonly coach: boolean
+      readonly director: boolean
+      readonly projectId: string
+    },
   ) {
     const conflictingPath = yield* sql`
       SELECT 1 FROM workspace_checkout c JOIN workspace_project p ON p.id = c.project_id
@@ -159,6 +165,7 @@ export function makeProjects(
         AND (
           COALESCE(json_extract(p.payload, '$.isScratch'), 0) <> ${Number(membership?.scratch ?? false)}
           OR COALESCE(json_extract(p.payload, '$.isCoach'), 0) <> ${Number(membership?.coach ?? false)}
+          OR COALESCE(json_extract(p.payload, '$.isDirector'), 0) <> ${Number(membership?.director ?? false)}
           OR (${membership?.projectId ?? null} IS NOT NULL AND p.id <> ${membership?.projectId ?? null})
         )
       LIMIT 1`
@@ -174,7 +181,8 @@ export function makeProjects(
     mainCheckout: WorkspaceCheckout,
     repository: Omit<NonNullable<ConvertDirectoryProjectCommand['repository']>, 'checkoutId'>,
   ) {
-    if (project.isScratch || project.isCoach) return yield* safeError('membership-conflict', MANAGED_PROJECT_FOLDER)
+    if (project.isScratch || isHiddenProject(project))
+      return yield* safeError('membership-conflict', MANAGED_PROJECT_FOLDER)
     if (project.archivedAt || mainCheckout.archivedAt)
       return yield* safeError('membership-conflict', 'Archived projects cannot be converted')
     if (mainCheckout.path !== repository.path)
@@ -234,7 +242,8 @@ export function makeProjects(
         const { project: requestedProject } = registration
         const scratch = requestedProject.isScratch || requestedProject.id === 'workspace-scratch-project'
         const coach = requestedProject.isCoach || requestedProject.id === 'workspace-coach-project'
-        const managed = scratch || coach
+        const director = requestedProject.isDirector || requestedProject.id === 'workspace-director-project'
+        const managed = scratch || coach || director
         const membershipConflict = safeError(
           'membership-conflict',
           managed ? 'Chat checkout identity is invalid.' : MANAGED_PROJECT_FOLDER,
@@ -242,6 +251,7 @@ export function makeProjects(
         const matchesMembership = (project: typeof requestedProject) =>
           Boolean(project.isScratch) === scratch &&
           Boolean(project.isCoach) === coach &&
+          Boolean(project.isDirector) === director &&
           (!managed || project.id === requestedProject.id)
 
         return yield* sql.withTransaction(
@@ -276,7 +286,7 @@ export function makeProjects(
               : registration
             yield* checkProjectPathMembership(
               command.mainCheckout.path,
-              managed ? { scratch, coach, projectId: requestedProject.id } : undefined,
+              managed ? { scratch, coach, director, projectId: requestedProject.id } : undefined,
             )
 
             // Decoded before the lookup so an invalid command fails first; both failures end as
