@@ -476,6 +476,38 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
           invoke('workspace-worker:dismissDirectorProposal', command, client =>
             client['workspace-worker:dismissDirectorProposal'](command),
           ),
+        listDesigns: projectId => {
+          const payload = { projectId }
+          return invoke('workspace-worker:listDesigns', payload, client =>
+            client['workspace-worker:listDesigns'](payload),
+          )
+        },
+        readDesign: designId => {
+          const payload = { designId }
+          return invoke('workspace-worker:readDesign', payload, client =>
+            client['workspace-worker:readDesign'](payload),
+          )
+        },
+        createDesign: command =>
+          invoke('workspace-worker:createDesign', command, client => client['workspace-worker:createDesign'](command)),
+        applyDesign: command =>
+          invoke('workspace-worker:applyDesign', command, client => client['workspace-worker:applyDesign'](command)),
+        deleteDesign: designId => {
+          const payload = { designId }
+          return invoke('workspace-worker:deleteDesign', payload, client =>
+            client['workspace-worker:deleteDesign'](payload),
+          )
+        },
+        listDesignScreenVersions: screenId => {
+          const payload = { screenId }
+          return invoke('workspace-worker:listDesignScreenVersions', payload, client =>
+            client['workspace-worker:listDesignScreenVersions'](payload),
+          )
+        },
+        readDesignScreenHtml: ref =>
+          invoke('workspace-worker:readDesignScreenHtml', ref, client =>
+            client['workspace-worker:readDesignScreenHtml'](ref),
+          ),
         renameTask: (command: RenameTaskCommand) =>
           invoke('workspace-worker:renameTask', command, client => client['workspace-worker:renameTask'](command)),
         setTaskArchived: (command: SetTaskArchivedCommand) =>

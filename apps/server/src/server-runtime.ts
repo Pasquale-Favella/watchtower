@@ -5,6 +5,7 @@ import {
   enrichForkedPrompt,
   WorkspaceConversationForksLive,
 } from '@watchtower/core/application/commands/conversation-forks'
+import { WorkspaceDesignsLive } from '@watchtower/core/application/commands/designs'
 import { WorkspaceCheckoutsLive } from '@watchtower/core/application/commands/workspace-checkouts'
 import { WorkspaceProjectSetupLive } from '@watchtower/core/application/commands/workspace-project-setup'
 import { WorkspaceProjectsLive } from '@watchtower/core/application/commands/workspace-projects'
@@ -74,6 +75,7 @@ import { checkoutActionsHandlers } from './rpc/checkout-actions-handlers.js'
 import { checkoutInspectionHandlers } from './rpc/checkout-inspection-handlers.js'
 import { checkoutNavigationHandlers } from './rpc/checkout-navigation-handlers.js'
 import { conversationForkHandlers } from './rpc/conversation-fork-handlers.js'
+import { designHandlers } from './rpc/design-handlers.js'
 import { externalEditorsHandlers } from './rpc/external-editors-handlers.js'
 import { harnessAuthHandlers } from './rpc/harness-auth-handlers.js'
 import { harnessMaintenanceHandlers } from './rpc/harness-maintenance-handlers.js'
@@ -92,6 +94,7 @@ import {
   sourceControlSettingsFilePersistence,
   sourceControlSettingsStoreLayer,
 } from './source-control-settings-store.js'
+import { DesignScreens } from './transport/design-screens.js'
 import { checkoutInspectionWorkerLayer } from './workers/checkout/client.js'
 import { DbWorkerClient } from './workers/client.js'
 import { type DbWorkerRpc } from './workers/db-worker.js'
@@ -327,6 +330,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
     Layer.provideMerge(WorkspaceProjectsLive),
     Layer.provideMerge(WorkspaceSideChatsLive.pipe(Layer.provide(sideChatStorageLayer))),
     Layer.provideMerge(WorkspaceConversationForksLive),
+    Layer.provideMerge(DesignScreens.layer.pipe(Layer.provideMerge(WorkspaceDesignsLive))),
     Layer.provideMerge(workspaceCheckoutsLayer),
     Layer.provideMerge(
       Layer.mergeAll(
@@ -432,6 +436,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
         }),
         workspaceSideChatHandlers,
         conversationForkHandlers,
+        designHandlers,
         workspaceDelegationHandlers,
         Layer.unwrap(
           Effect.map(

@@ -55,6 +55,7 @@ import { lifecycleHandlers, LifecycleHub } from './rpc/lifecycle.js'
 import { nativeHandlers } from './rpc/native-handlers.js'
 import { makeServerRuntime } from './server-runtime.js'
 import { ShutdownGate } from './shutdown-gate.js'
+import { DesignScreens } from './transport/design-screens.js'
 import { serveEndpoint } from './transport/endpoint.js'
 import type { ServerConnectionRole } from './transport/tokens.js'
 import { DbWorkerLive } from './workers/db-worker.js'
@@ -200,9 +201,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   /** Closing it closes every connection, the shell's capability connection included. */
   const endpointScope = Effect.runSync(Scope.make())
   const port = await runtime.runPromise(
-    serveEndpoint({ tokens: bootstrap.tokens, port: options.port, serve: serveConnection, attachHost }).pipe(
-      Scope.provide(endpointScope),
-    ),
+    Effect.flatMap(DesignScreens, screens =>
+      serveEndpoint({
+        tokens: bootstrap.tokens,
+        port: options.port,
+        serve: serveConnection,
+        attachHost,
+        page: screens.respond,
+      }).pipe(Effect.tap(screens.listening)),
+    ).pipe(Scope.provide(endpointScope)),
   )
   safeLogOperationalEvent('info', 'server.listening', {})
   options.onListening(port)

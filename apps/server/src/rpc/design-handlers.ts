@@ -1,0 +1,60 @@
+import { WorkspaceDesigns } from '@watchtower/core/application/commands/designs'
+import { rpcBoundary } from '@watchtower/infrastructure/rpc/rpc-boundary'
+import { type DesignChange, DesignRpcError, DesignRpcGroup } from '@watchtower/shared/rpc/design'
+import { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Schema from 'effect/Schema'
+import * as Stream from 'effect/Stream'
+
+import { DesignScreens } from '../transport/design-screens.js'
+import { WorkspaceHost } from '../workspace/host.js'
+
+const isStoreError = Schema.is(WorkspaceStoreError)
+const unavailable = () => DesignRpcError.of('unavailable')
+
+const fromStore = ({ code }: WorkspaceStoreError): DesignRpcError => {
+  switch (code) {
+    case 'not-found':
+      return DesignRpcError.of('not-found')
+    case 'stale-request':
+      return DesignRpcError.of('conflict')
+    case 'admission-conflict':
+    case 'command-conflict':
+    case 'invalid-transition':
+    case 'membership-conflict':
+      return DesignRpcError.of('invalid-request')
+    default:
+      return unavailable()
+  }
+}
+
+const boundary = rpcBoundary({
+  op: 'rpc.design',
+  expected: (error: unknown) => (isStoreError(error) ? fromStore(error) : undefined),
+  unexpected: unavailable,
+  interrupted: unavailable,
+})
+
+const REFRESH_ALL: DesignChange = { projectId: null, designId: null }
+
+export const designHandlers = Layer.unwrap(
+  Effect.gen(function* () {
+    const designs = yield* WorkspaceDesigns
+    const host = yield* WorkspaceHost
+    const screens = yield* DesignScreens
+    const ready = <A, E, R>(effect: Effect.Effect<A, E, R>) => boundary.effect(Effect.andThen(host.ensureOpen, effect))
+    const withScreens = <A extends object, E, R>(effect: Effect.Effect<A, E, R>) =>
+      ready(Effect.zipWith(screens.url, effect, (screensUrl, value) => ({ screensUrl, ...value })))
+    return DesignRpcGroup.toLayer({
+      'design:list': ({ projectId }) =>
+        withScreens(Effect.map(designs.list(projectId), summaries => ({ designs: summaries }))),
+      'design:read': ({ designId }) => withScreens(designs.read(designId)),
+      'design:create': request => withScreens(designs.create(request)),
+      'design:apply': request => withScreens(designs.apply({ ...request, author: { _tag: 'user' } })),
+      'design:delete': ({ designId }) => ready(designs.remove(designId)),
+      'design:versions': ({ screenId }) => ready(designs.versions(screenId)),
+      'design:changes': () => boundary.stream(Stream.concat(Stream.succeed(REFRESH_ALL), designs.changes)),
+    })
+  }),
+)

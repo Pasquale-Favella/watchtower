@@ -1,0 +1,46 @@
+import { Rpc } from 'effect/rpc'
+import * as Schema from 'effect/Schema'
+
+import * as Design from '../schemas/design.js'
+import { projectIdSchema } from '../schemas/workspace.js'
+import * as Store from '../schemas/workspace-store.js'
+
+const error = Store.WorkspaceStoreError
+
+export const workspaceDesignWorkerRpcs = [
+  Rpc.make('workspace-worker:listDesigns', {
+    payload: Schema.Struct({ projectId: projectIdSchema }),
+    success: Schema.Array(Design.designSummarySchema),
+    error,
+  }),
+  Rpc.make('workspace-worker:readDesign', {
+    payload: Schema.Struct({ designId: Design.designIdSchema }),
+    success: Design.designDetailSchema,
+    error,
+  }),
+  Rpc.make('workspace-worker:createDesign', {
+    payload: Design.createDesignCommandSchema,
+    success: Design.designDetailSchema,
+    error,
+  }),
+  Rpc.make('workspace-worker:applyDesign', {
+    payload: Design.applyDesignCommandSchema,
+    success: Design.designDetailSchema,
+    error,
+  }),
+  Rpc.make('workspace-worker:deleteDesign', {
+    payload: Schema.Struct({ designId: Design.designIdSchema }),
+    success: Schema.NullOr(projectIdSchema),
+    error,
+  }),
+  Rpc.make('workspace-worker:listDesignScreenVersions', {
+    payload: Schema.Struct({ screenId: Design.designScreenIdSchema }),
+    success: Schema.Array(Design.designScreenVersionSchema),
+    error,
+  }),
+  Rpc.make('workspace-worker:readDesignScreenHtml', {
+    payload: Design.designScreenVersionRefSchema,
+    success: Schema.String,
+    error,
+  }),
+] as const

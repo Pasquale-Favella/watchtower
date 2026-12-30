@@ -6,6 +6,16 @@ import type {
 } from '@watchtower/shared/schemas/conversation-forks'
 import type { DelegationList, DelegationRecord } from '@watchtower/shared/schemas/delegation'
 import type {
+  ApplyDesignCommand,
+  CreateDesignCommand,
+  DesignDetail,
+  DesignId,
+  DesignScreenId,
+  DesignScreenVersion,
+  DesignScreenVersionRef,
+  DesignSummary,
+} from '@watchtower/shared/schemas/design'
+import type {
   ApproveDirectorProposalCommand,
   CreateDirectorProposalCommand,
   DirectorChatFacts,
@@ -339,6 +349,19 @@ export class WorkspaceStore extends Context.Service<
     readonly dismissDirectorProposal: (
       command: DismissDirectorProposalCommand,
     ) => Effect.Effect<DirectorProposalView, WorkspaceStoreError>
+    /** Last changed first. */
+    readonly listDesigns: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<DesignSummary>, WorkspaceStoreError>
+    readonly readDesign: (designId: DesignId) => Effect.Effect<DesignDetail, WorkspaceStoreError>
+    readonly createDesign: (command: CreateDesignCommand) => Effect.Effect<DesignDetail, WorkspaceStoreError>
+    /** One transaction. Fails `stale-request` when a write starts from an older version of the screen. */
+    readonly applyDesign: (command: ApplyDesignCommand) => Effect.Effect<DesignDetail, WorkspaceStoreError>
+    /** The Project it belonged to; null when it was already gone. */
+    readonly deleteDesign: (designId: DesignId) => Effect.Effect<ProjectId | null, WorkspaceStoreError>
+    /** Newest first. */
+    readonly listDesignScreenVersions: (
+      screenId: DesignScreenId,
+    ) => Effect.Effect<ReadonlyArray<DesignScreenVersion>, WorkspaceStoreError>
+    readonly readDesignScreenHtml: (ref: DesignScreenVersionRef) => Effect.Effect<string, WorkspaceStoreError>
   }
 >()('watchtower/core/WorkspaceStore') {}
 
