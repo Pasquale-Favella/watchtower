@@ -4,6 +4,7 @@ import type {
   DirectorProposal,
   DirectorSettings,
 } from '@watchtower/shared/schemas/director'
+import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
 import * as Atom from 'effect/reactivity/Atom'
 
