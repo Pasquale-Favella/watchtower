@@ -154,6 +154,8 @@ export interface ConversationUserMessage {
   readonly kind: 'user'
   readonly id: string
   readonly sequence: number
+  /** Absent until the application accepts the message. */
+  readonly runId?: WorkspaceExecutionEvent['runId']
   readonly message: NonNullable<WorkspaceConversationPageItem['userMessage']>
 }
 
@@ -515,6 +517,7 @@ export function projectConversationView(
         kind: 'user',
         id: `message:${message.id}`,
         sequence: event.sequence,
+        runId: event.runId,
         message,
       }
       users.set(message.id, user)

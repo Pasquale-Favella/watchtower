@@ -12,6 +12,7 @@ import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import type { AccessModeOption } from '../model-picker/access-mode.js'
+import { useAgentScope } from '../model-picker/agent-scope.js'
 import { agentSetupState, agentTriggerFallbackLabel } from '../model-picker/agent-setup-state.js'
 import {
   connectionEffort,
@@ -89,6 +90,7 @@ function focusEffort(popup: HTMLElement | null) {
  */
 export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
   const { connectionId, onModelChange, onModeChange } = props
+  const scoped = useAgentScope() !== null
   const [open, setOpen] = useState(false)
   const [initialQuery, setInitialQuery] = useState('')
   const openTarget = useRef<'effort' | null>(null)
@@ -169,12 +171,19 @@ export function AgentPicker(props: AgentPickerProps): React.JSX.Element {
       chooseEffort(modeId)
       return
     }
-    remembered.remember(targetConnectionId, { modeId })
+    // A scope holds one agent, so a change on another one picks it.
+    if (scoped) commit(targetConnectionId, '', modeId)
+    else remembered.remember(targetConnectionId, { modeId })
   }
 
   function changePreviewConfigValue(targetConnectionId: string, id: string, value: string): void {
     if (targetConnectionId === connectionId) {
       chooseConfigValue(id, value)
+      return
+    }
+    if (scoped) {
+      commit(targetConnectionId, '', '')
+      props.onConfigValueChange?.(id, value)
       return
     }
     const rememberedConfigValues = remembered.choiceFor(targetConnectionId)?.configValues ?? {}

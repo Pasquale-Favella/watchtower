@@ -209,7 +209,7 @@ export interface AgentSessionContext {
 }
 
 export interface AgentMcpEndpoint {
-  readonly name: 'watchtower-browser' | 'watchtower-orchestrator' | 'watchtower-ledger'
+  readonly name: 'watchtower-browser' | 'watchtower-orchestrator' | 'watchtower-ledger' | 'watchtower-director'
   readonly url: string
   readonly token: string
   /** For harnesses that accept only stdio MCP servers. */

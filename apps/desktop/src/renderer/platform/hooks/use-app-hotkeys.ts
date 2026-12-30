@@ -37,6 +37,7 @@ export function useAppHotkeys(): void {
             case 'compare':
             case 'coachSkills':
             case 'workspace':
+            case 'director':
               navigateToSection(def.action)
               break
           }

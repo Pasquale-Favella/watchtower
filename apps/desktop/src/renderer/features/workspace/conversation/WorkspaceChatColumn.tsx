@@ -50,7 +50,7 @@ import { ChatHeaderDetailsToggle, ChatHeaderPanelToggle, ChatHeaderTerminalToggl
 import { ChatOpenings, ChatOpeningsFrom, ChatOpeningsOpened } from './chat-openings.js'
 import { isDiffAvailable } from './diff-availability.js'
 import { useConversationTurnActions } from './use-conversation-turn-actions.js'
-import { WorkspaceConversation } from './WorkspaceConversation.js'
+import { type ConversationExtras, WorkspaceConversation } from './WorkspaceConversation.js'
 
 export function WorkspaceChatColumn({
   taskId,
@@ -63,11 +63,7 @@ export function WorkspaceChatColumn({
   selectedConversationId: ConversationId | null
   onSelectTask?: (taskId: TaskId | null) => void
   onSelectConversation?: (conversationId: ConversationId | null) => void
-  coach?:
-    | {
-        readonly assistantAction: (markdown: string) => React.ReactNode
-      }
-    | undefined
+  coach?: (ConversationExtras & { readonly placeholder?: string | undefined }) | undefined
 }) {
   const [afterConversationId, setAfterConversationId] = useState<string | undefined>()
   const { measureContainer, mode: detailsMode } = useConversationDetailsLayout()
@@ -278,6 +274,7 @@ export function WorkspaceChatColumn({
                     conversationId={conversation.id}
                     onSideChatCreated={coach ? undefined : id => panel.addSurface('side-chat', id)}
                     coach={coach !== undefined}
+                    placeholder={coach?.placeholder}
                   />
                 </div>
               )}

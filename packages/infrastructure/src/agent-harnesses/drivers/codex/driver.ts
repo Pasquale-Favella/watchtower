@@ -44,10 +44,12 @@ import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 import * as Stream from 'effect/Stream'
 
+import { DIRECTOR_MCP_SERVER } from '../../director-instructions.js'
 import { endpointInstructions, LEDGER_MCP_SERVER } from '../../ledger-instructions.js'
 import { orchestrationAutoApproved, ORCHESTRATOR_MCP_SERVER } from '../../orchestration.js'
 import { harnessSpawnEnvironment, shimLaunchArgs } from '../../runtime-settings.js'
 import { driverFailures, unsupportedOperations } from '../driver-failure.js'
+import { effortLabel } from '../effort-label.js'
 import { JsonRpcClient, type JsonRpcEvent, JsonRpcFailure, spawnJsonRpcStdio } from '../json-rpc.js'
 import { attachmentText } from '../prompt-content.js'
 import {
@@ -57,7 +59,6 @@ import {
   runChannelEvents,
   type RunChannelLimits,
 } from '../run-channel.js'
-import { effortLabel } from '../effort-label.js'
 import { recordedTransport, type TranscriptFiles } from '../transcript-recording.js'
 import {
   type CodexGoalNotification,
@@ -644,6 +645,7 @@ function codexMcpConfig(
         url: endpoint.url,
         http_headers: { Authorization: `Bearer ${endpoint.token}` },
         ...(endpoint.name === LEDGER_MCP_SERVER ||
+        endpoint.name === DIRECTOR_MCP_SERVER ||
         (endpoint.name === ORCHESTRATOR_MCP_SERVER && orchestrationAutoApproved(accessMode))
           ? { default_tools_approval_mode: 'approve' as const }
           : {}),

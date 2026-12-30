@@ -1,9 +1,12 @@
 import type { ChatMessageSender } from '@watchtower/shared/schemas/chat-messages'
+import type { DirectorMessage } from '@watchtower/shared/schemas/director-message'
 import { MessagesSquare } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import { WatchtowerMascot } from '@/renderer/components/mascot/WatchtowerMascot'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/platform/lib/utils'
+import { navigateToSection } from '@/renderer/platform/navigation'
 
 import { useChatReference } from '../prompt/chat-reference-hooks.js'
 
@@ -17,8 +20,37 @@ function senderRole(sender: ChatMessageSender): string {
   return 'agent'
 }
 
-/** Mirrors the user's bubble on the other side; the avatar and name open the sending chat. */
-export function ChatMessageBubble({
+/** Mirrors the user's bubble on the other side. */
+function MessageBubble({
+  avatar,
+  name,
+  role,
+  action,
+  children,
+}: {
+  readonly avatar: ReactNode
+  readonly name: ReactNode
+  readonly role: string
+  readonly action?: ReactNode
+  readonly children: ReactNode
+}): React.JSX.Element {
+  return (
+    <div className="flex min-w-0 items-start gap-2.5">
+      {avatar}
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className="flex min-w-0 items-baseline gap-1.5 text-xs">
+          {name}
+          <span className="text-muted-foreground shrink-0">{role}</span>
+          {action}
+        </p>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/** The avatar and name open the sending chat. */
+function ChatMessageBubble({
   sender,
   children,
 }: {
@@ -31,47 +63,93 @@ export function ChatMessageBubble({
   const unavailable = chat.status === 'unavailable'
   const avatar = <MessagesSquare aria-hidden className="size-3.5" />
   return (
-    <div className="flex min-w-0 items-start gap-2.5">
-      {ready ? (
-        <TextTooltip
-          label={`Open chat: ${title}`}
-          trigger={
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-hidden
-              className={cn(AVATAR_CLASS, 'hover:ring-ring/30 transition-shadow hover:ring-2')}
-              onClick={chat.open}
-            >
-              {avatar}
-            </button>
-          }
-        />
-      ) : (
-        <span aria-hidden className={cn(AVATAR_CLASS, unavailable && 'opacity-60')}>
-          {avatar}
-        </span>
-      )}
-      <div className="min-w-0 flex-1 space-y-1">
-        <p className="flex min-w-0 items-baseline gap-1.5 text-xs">
-          {ready ? (
-            <button
-              type="button"
-              className="text-foreground focus-visible:ring-ring/50 min-w-0 truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-3"
-              aria-label={`Open chat ${title}`}
-              onClick={chat.open}
-            >
-              {title}
-            </button>
-          ) : (
-            <span className={cn('min-w-0 truncate font-medium', unavailable && 'text-muted-foreground')}>
-              {unavailable ? 'Chat no longer available' : title}
-            </span>
-          )}
-          <span className="text-muted-foreground shrink-0">{unavailable ? sender.title : senderRole(sender)}</span>
-        </p>
-        {children}
-      </div>
-    </div>
+    <MessageBubble
+      avatar={
+        ready ? (
+          <TextTooltip
+            label={`Open chat: ${title}`}
+            trigger={
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-hidden
+                className={cn(AVATAR_CLASS, 'hover:ring-ring/30 transition-shadow hover:ring-2')}
+                onClick={chat.open}
+              >
+                {avatar}
+              </button>
+            }
+          />
+        ) : (
+          <span aria-hidden className={cn(AVATAR_CLASS, unavailable && 'opacity-60')}>
+            {avatar}
+          </span>
+        )
+      }
+      name={
+        ready ? (
+          <button
+            type="button"
+            className="text-foreground focus-visible:ring-ring/50 min-w-0 truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-3"
+            aria-label={`Open chat ${title}`}
+            onClick={chat.open}
+          >
+            {title}
+          </button>
+        ) : (
+          <span className={cn('min-w-0 truncate font-medium', unavailable && 'text-muted-foreground')}>
+            {unavailable ? 'Chat no longer available' : title}
+          </span>
+        )
+      }
+      role={unavailable ? sender.title : senderRole(sender)}
+    >
+      {children}
+    </MessageBubble>
   )
+}
+
+function DirectorMessageBubble({
+  director,
+  children,
+}: {
+  readonly director: DirectorMessage
+  readonly children: ReactNode
+}): React.JSX.Element {
+  return (
+    <MessageBubble
+      avatar={
+        <span aria-hidden className={cn(AVATAR_CLASS, 'bg-primary/12 text-primary')}>
+          <WatchtowerMascot mood="idle" className="size-4" />
+        </span>
+      }
+      name={<span className="font-medium">Director</span>}
+      role={director.approvedBy === 'user' ? 'approved by you' : 'sent for you'}
+      action={
+        <button
+          type="button"
+          className="text-muted-foreground focus-visible:ring-ring/50 ml-auto shrink-0 rounded-sm outline-none hover:underline focus-visible:ring-3"
+          onClick={() => navigateToSection('director')}
+        >
+          View in Director
+        </button>
+      }
+    >
+      {children}
+    </MessageBubble>
+  )
+}
+
+export function AgentMessageBubble({
+  sender,
+  director,
+  children,
+}: {
+  readonly sender: ChatMessageSender | undefined
+  readonly director: DirectorMessage | undefined
+  readonly children: ReactNode
+}): ReactNode {
+  if (sender) return <ChatMessageBubble sender={sender}>{children}</ChatMessageBubble>
+  if (director) return <DirectorMessageBubble director={director}>{children}</DirectorMessageBubble>
+  return children
 }

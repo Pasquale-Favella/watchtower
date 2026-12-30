@@ -10,6 +10,7 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Schema from 'effect/Schema'
 import { useContext } from 'react'
 
+import { agentPreference, useAgentScope } from './agent-scope.js'
 import { withoutModelSpecificConfigValues } from './config-values.js'
 
 const STORAGE_KEY = 'watchtower.workspace.agent-preferences.v1'
@@ -121,9 +122,16 @@ export function useRememberedAgentChoices() {
   const registry = useContext(RegistryContext)
   hydrate(registry)
   const preferences = useAtomValue(preferencesAtom)
+  const scope = useAgentScope()
   return {
-    choiceFor: (connectionId: string): AgentChoice | undefined => rememberedChoice(preferences, connectionId),
-    remember: (connectionId: string, choice: Partial<AgentChoice>): void =>
-      save(registry, withRememberedChoice(registry.get(preferencesAtom), connectionId, choice)),
+    choiceFor: (connectionId: string): AgentChoice | undefined => {
+      if (!scope) return rememberedChoice(preferences, connectionId)
+      return scope.agent?.connectionId === connectionId ? agentPreference(scope.agent) : undefined
+    },
+    /** A scoped picker saves through its own callbacks. */
+    remember: (connectionId: string, choice: Partial<AgentChoice>): void => {
+      if (scope) return
+      save(registry, withRememberedChoice(registry.get(preferencesAtom), connectionId, choice))
+    },
   }
 }

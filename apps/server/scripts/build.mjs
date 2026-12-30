@@ -36,6 +36,7 @@ await build({
     'ledger-mcp-proxy': 'src/mcp/ledger-proxy-entry.ts',
     'browser-mcp-proxy': 'src/mcp/browser-proxy-entry.ts',
     'orchestrator-mcp-proxy': 'src/mcp/orchestrator-proxy-entry.ts',
+    'director-mcp-proxy': 'src/mcp/director-proxy-entry.ts',
   },
   outdir,
   bundle: true,

@@ -8,7 +8,7 @@ import * as Effect from 'effect/Effect'
 import { createBrowserMcpProxy } from './browser-proxy.js'
 
 export interface HttpMcpStdioProxyOptions {
-  readonly serverName: 'watchtower-browser' | 'watchtower-orchestrator' | 'watchtower-ledger'
+  readonly serverName: 'watchtower-browser' | 'watchtower-orchestrator' | 'watchtower-ledger' | 'watchtower-director'
   readonly urlVariable: string
   readonly tokenVariable: string
 }

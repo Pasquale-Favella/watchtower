@@ -4,12 +4,8 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import { useContext } from 'react'
 
-import {
-  selectSettingsGroupAtom,
-  selectSettingsPaneAtom,
-  setSettingsOpenAtom,
-} from '@/renderer/platform/atoms/settings-dialog-atoms.js'
 import { remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
+import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store.js'
 import { dismissErrorToast, reportOperation, showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { openExternalAtom } from '@/renderer/platform/lib/native-capabilities.js'
 import type { Remote } from '@/renderer/platform/lib/remote.js'
@@ -147,12 +143,6 @@ export function usePullRequestRefresh(scope: Pick<CheckoutScope, 'projectId' | '
 }
 
 export function useOpenSourceControlSettings() {
-  const setOpen = useAtomSet(setSettingsOpenAtom)
-  const selectGroup = useAtomSet(selectSettingsGroupAtom)
-  const selectPane = useAtomSet(selectSettingsPaneAtom)
-  return () => {
-    selectGroup('workspace')
-    selectPane('source-control')
-    setOpen(true)
-  }
+  const { showPane } = useSettingsDialogStore()
+  return () => showPane('workspace', 'source-control')
 }

@@ -54,6 +54,7 @@ import * as Stream from 'effect/Stream'
 
 import { optionalEnvSecret } from '../../../config/environment.js'
 import { executablePathEnv } from '../../../process/executable.js'
+import { DIRECTOR_MCP_SERVER, hasDirectorEndpoint } from '../../director-instructions.js'
 import { endpointInstructions, hasLedgerEndpoint, LEDGER_MCP_SERVER } from '../../ledger-instructions.js'
 import {
   isClaudeReadOnlyOrchestratorTool,
@@ -414,6 +415,7 @@ const modeOptions = (
       ? [`mcp__${ORCHESTRATOR_MCP_SERVER}`]
       : []),
     ...(hasLedgerEndpoint(context.mcpEndpoints) ? [`mcp__${LEDGER_MCP_SERVER}`] : []),
+    ...(hasDirectorEndpoint(context.mcpEndpoints) ? [`mcp__${DIRECTOR_MCP_SERVER}`] : []),
   ]
   return {
     cwd: context.workspacePath,
@@ -424,7 +426,8 @@ const modeOptions = (
       : {}),
     ...launch,
     ...claudePermissionOptions(context.accessMode ?? DEFAULT_AGENT_ACCESS_MODE),
-    // Delegation never widens a child's access and ledger tools only read, so neither needs a prompt here.
+    // None needs a prompt here: delegation never widens a child's access, ledger tools only read, and Director's service
+    // checks its own.
     ...(allowedTools.length > 0 ? { allowedTools } : {}),
     settingSources: ['user', 'project', 'local'],
     tools: { type: 'preset', preset: 'claude_code' },

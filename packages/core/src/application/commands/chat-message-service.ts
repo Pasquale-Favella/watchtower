@@ -1,11 +1,10 @@
-import { chatLinkHref, chatLinkLabel } from '@watchtower/shared/chat-links'
+import { chatLink } from '@watchtower/shared/chat-links'
 import { chatMessageBody, chatMessagePrompt, chatOpenPrompt } from '@watchtower/shared/chat-message-text'
 import { taskTitleFromPrompt } from '@watchtower/shared/lib/task-title'
 import {
   CHAT_MESSAGE_MAX_HOPS,
   CHAT_OPEN_MAX_DEPTH,
   CHAT_OPEN_MAX_PER_RUN,
-  CHAT_READ_MESSAGE_MAX_CHARS,
   CHAT_TITLE_MAX_CHARS,
   CHAT_WAIT_MAX_MS,
   type ChatActivity,
@@ -16,7 +15,7 @@ import {
 } from '@watchtower/shared/schemas/chat-messages'
 import type { DelegationRecord } from '@watchtower/shared/schemas/delegation'
 import type { AgentAccessMode, AgentRunStatus } from '@watchtower/shared/schemas/execution'
-import { agentDriverEventSchema, DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
+import { DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
 import {
   type AgentRunId,
   type ConversationId,
@@ -53,6 +52,7 @@ import { AgentDriverRegistry } from '../../ports/agent-driver-registry.js'
 import { IdGenerator } from '../../ports/id-generator.js'
 import { WorkspaceStore } from '../../ports/workspace-store.js'
 import { queuedHeadDisposition } from '../execution/queued-follow-up.js'
+import { boundedMessage, type ChatMessageView, readTranscript } from './chat-transcript.js'
 import { type DelegationCallerScope, matchesModelSearch } from './delegation-service.js'
 import { ExecutionService } from './execution-service.js'
 import {
@@ -62,7 +62,6 @@ import {
   openedChatRefusal,
 } from './first-run-refusal.js'
 
-const decodeAgentDriverEvent = Schema.decodeUnknownOption(agentDriverEventSchema)
 const decodeSteerSender = Schema.decodeUnknownOption(
   Schema.Struct({ chatSender: chatMessageSenderSchema, message: Schema.String }),
 )
@@ -86,13 +85,6 @@ export interface ChatSummary {
 
 export interface ChatListing {
   readonly items: ReadonlyArray<Omit<ChatSummary, 'conversation'> & { readonly updatedAt: string }>
-  readonly truncated: boolean
-}
-
-export interface ChatMessageView {
-  readonly role: 'user' | 'agent'
-  readonly from?: string | undefined
-  readonly text: string
   readonly truncated: boolean
 }
 
@@ -182,10 +174,12 @@ export interface ChatMessageServiceOptions {
   readonly loadConnections?: (() => Effect.Effect<ReadonlyArray<OpenTargetConnection>>) | undefined
 }
 
-const LIVE_CALLER_STATUSES: ReadonlyArray<AgentRunStatus> = ['starting', 'running', 'awaitingInput']
+export const LIVE_CALLER_STATUSES: ReadonlyArray<AgentRunStatus> = ['starting', 'running', 'awaitingInput']
 const RUNNING_STATUSES: ReadonlyArray<AgentRunStatus> = ['starting', 'running', 'interruptRequested']
 const RUN_SCAN = 200
 const READ_PAGE = 200
+/** Latest messages searched for the answer to a message. */
+const ANSWER_SCAN = 50
 const LIST_SCAN_MAX = 500
 
 const NEXT_SENT =
@@ -208,9 +202,6 @@ const storeFailure = (error: WorkspaceStoreError) =>
 const notFound = () =>
   new ChatMessageError({ code: 'not-found', message: 'That chat was not found. Use chat_list to find chats.' })
 
-const chatLink = (title: string, taskId: string, conversationId: string) =>
-  `[${chatLinkLabel(title)}](${chatLinkHref({ taskId, conversationId })})`
-
 export function chatActivity(snapshot: WorkspaceSnapshot, conversationId: ConversationId): ChatActivity {
   const contexts = new Map((snapshot.runContexts ?? []).map(context => [context.runId, context]))
   const latest = snapshot.runs
@@ -231,71 +222,6 @@ export function latestRunStatus(
   return snapshot.runs
     .filter(run => contexts.get(run.id)?.conversationId === conversationId)
     .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt))[0]?.status
-}
-
-interface TranscriptMessage {
-  role: 'user' | 'agent'
-  runId: string | null
-  from?: string
-  senderTaskId?: string
-  text: string
-  sequence: number
-}
-
-function transcriptMessages(
-  items: ReadonlyArray<{
-    readonly event: {
-      readonly sequence: number
-      readonly kind: string
-      readonly runId: string
-      readonly payloadTruncated?: boolean | undefined
-      readonly data: Record<string, unknown>
-    }
-    readonly userMessage?:
-      | {
-          readonly content: string
-          readonly origin?: string | undefined
-          readonly chatSender?: ChatMessageSender | undefined
-        }
-      | undefined
-  }>,
-): Array<TranscriptMessage> {
-  const messages: Array<TranscriptMessage> = []
-  for (const item of [...items].sort((left, right) => left.event.sequence - right.event.sequence)) {
-    if (item.userMessage) {
-      const sender = item.userMessage.origin === 'chat' ? item.userMessage.chatSender : undefined
-      messages.push({
-        role: 'user',
-        runId: null,
-        ...(sender ? { from: sender.title, senderTaskId: sender.taskId } : {}),
-        text:
-          sender || item.userMessage.origin === 'director'
-            ? chatMessageBody(item.userMessage.content)
-            : item.userMessage.content,
-        sequence: item.event.sequence,
-      })
-      continue
-    }
-    const event = item.event
-    if (event.kind !== 'driverEvent' || event.payloadTruncated) continue
-    const decoded = decodeAgentDriverEvent(event.data['event'])
-    if (Option.isNone(decoded) || decoded.value.kind !== 'textDelta') continue
-    const last = messages.at(-1)
-    if (last?.role === 'agent' && last.runId === event.runId) last.text += decoded.value.text
-    else messages.push({ role: 'agent', runId: event.runId, text: decoded.value.text, sequence: event.sequence })
-  }
-  return messages.filter(message => message.text.trim().length > 0)
-}
-
-/** A long agent message keeps its end, where the answer is; a long user message keeps its start. */
-function boundedMessage(message: { role: 'user' | 'agent'; from?: string; text: string }): ChatMessageView {
-  const truncated = message.text.length > CHAT_READ_MESSAGE_MAX_CHARS
-  const text = !truncated
-    ? message.text
-    : message.role === 'agent'
-      ? message.text.slice(-CHAT_READ_MESSAGE_MAX_CHARS)
-      : message.text.slice(0, CHAT_READ_MESSAGE_MAX_CHARS)
-  return { role: message.role, ...(message.from ? { from: message.from } : {}), text, truncated }
 }
 
 /**
@@ -520,23 +446,10 @@ export class ChatMessageService extends Context.Service<
               conversation: conversationId,
               title,
               project: project.project.name,
-              link: chatLink(title, detail.task.id, conversationId),
+              link: chatLink(title, { taskId: detail.task.id, conversationId: conversationId }),
               activity: chatActivity(snapshot, conversationId),
             } satisfies ChatSummary,
           }
-        })
-
-        const messagesOf = Effect.fn('ChatMessageService.messagesOf')(function* (
-          conversationId: ConversationId,
-          before?: number,
-        ) {
-          const page = yield* store
-            .readConversationPage(conversationId, 0, READ_PAGE, undefined, {
-              direction: 'backward',
-              ...(before !== undefined ? { beforeSequence: before } : {}),
-            })
-            .pipe(Effect.mapError(storeFailure))
-          return { messages: transcriptMessages(page.items), more: page.hasMore }
         })
 
         const list = Effect.fn('ChatMessageService.list')(function* (
@@ -586,7 +499,7 @@ export class ChatMessageService extends Context.Service<
                   chat: task.id,
                   title: task.title,
                   project: project.name,
-                  link: `[${chatLinkLabel(task.title)}](${chatLinkHref({ taskId: task.id })})`,
+                  link: chatLink(task.title, { taskId: task.id }),
                   activity:
                     status === null
                       ? 'idle'
@@ -616,13 +529,13 @@ export class ChatMessageService extends Context.Service<
         ) {
           const { delegation } = yield* liveCaller(caller)
           const target = yield* resolve((yield* addressFor(query, delegation)).address, 'read')
-          const { messages, more } = yield* messagesOf(target.summary.conversation, query.before)
-          const kept = messages.slice(-query.limit)
-          const oldest = kept[0]
+          const { messages, before } = yield* readTranscript(store, target.summary.conversation, query).pipe(
+            Effect.mapError(storeFailure),
+          )
           return {
             ...target.summary,
-            messages: kept.map(boundedMessage),
-            ...(oldest && (kept.length < messages.length || more) ? { before: oldest.sequence } : {}),
+            messages: messages.map(boundedMessage),
+            ...(before !== undefined ? { before } : {}),
           } satisfies ChatTranscript
         })
 
@@ -1031,7 +944,9 @@ export class ChatMessageService extends Context.Service<
             } satisfies ChatWaitResult
           }
           const timedOut = activity === 'running' || activity === 'queued'
-          const { messages } = yield* messagesOf(conversationId)
+          const { messages } = yield* readTranscript(store, conversationId, { limit: ANSWER_SCAN }).pipe(
+            Effect.mapError(storeFailure),
+          )
           // Only what the chat said after the caller's latest message is an answer to the caller.
           const askedIndex = messages.findLastIndex(
             message => message.role === 'user' && message.senderTaskId === caller.taskId,
@@ -1245,7 +1160,7 @@ export class ChatMessageService extends Context.Service<
             title: senderTitle.slice(0, 200),
             hop,
           }
-          const link = chatLink(title, taskId, conversationId)
+          const link = chatLink(title, { taskId: taskId, conversationId: conversationId })
           yield* execution
             .start({
               commandId: `chat-open-run:${key}`,

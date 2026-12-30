@@ -4,7 +4,12 @@ import { join } from 'node:path'
 
 import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import { chatMessageBody } from '@watchtower/shared/chat-message-text'
-import type { CreateDirectorProposalCommand, DirectorLesson } from '@watchtower/shared/schemas/director'
+import {
+  type CreateDirectorProposalCommand,
+  DEFAULT_DIRECTOR_SETTINGS,
+  DIRECTOR_LESSONS_MAX,
+  type DirectorLesson,
+} from '@watchtower/shared/schemas/director'
 import type { AgentAccessMode } from '@watchtower/shared/schemas/execution'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
@@ -97,6 +102,7 @@ describe('Director storage', () => {
       const directory = mkdtempSync(join(tmpdir(), 'watchtower-director-'))
       const filename = join(directory, 'workspace.db')
       const settings = {
+        ...DEFAULT_DIRECTOR_SETTINGS,
         mode: 'learning' as const,
         projectIds: [project.id],
         agent: { driverId: 'codex-app-server', connectionId: 'codex-1', modelId: 'model-a', modeId: null },
@@ -105,7 +111,7 @@ describe('Director storage', () => {
         yield* withStore(
           store =>
             Effect.gen(function* () {
-              expect(yield* store.readDirectorSettings()).toEqual({ mode: 'off', projectIds: [], agent: null })
+              expect(yield* store.readDirectorSettings()).toEqual(DEFAULT_DIRECTOR_SETTINGS)
               expect(yield* store.getDirectorChat()).toBeNull()
               yield* store.saveDirectorSettings(settings)
               yield* store.registerProject({
@@ -247,6 +253,35 @@ describe('Director storage', () => {
     ),
   )
 
+  it.effect('keeps the lesson of an approval only when the message leaves', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        const lesson = (id: string): DirectorLesson => ({
+          id: id as never,
+          text: `Rule ${id}`,
+          scope: { _tag: 'everywhere' },
+          paused: false,
+          createdAt: ts,
+          updatedAt: ts,
+        })
+        yield* openChat(store)
+        yield* runOnce(store, 'run-1', 'failed')
+        yield* store.createDirectorProposal(proposal)
+        for (let index = 0; index < DIRECTOR_LESSONS_MAX; index++) yield* store.saveDirectorLesson(lesson(`l-${index}`))
+        const full = yield* Effect.flip(store.approveDirectorProposal({ ...approval, lesson: lesson('new') }))
+        expect(full.code).toBe('admission-conflict')
+        expect((yield* store.listQueuedFollowUps(conversationId)).items).toEqual([])
+        yield* store.deleteDirectorLesson('l-0' as never)
+        const taught = { ...approval, lesson: lesson('new') }
+        expect(yield* store.approveDirectorProposal(taught)).toMatchObject({ status: 'sent' })
+        yield* store.approveDirectorProposal({ ...approval, lesson: lesson('again') })
+        const ids = (yield* store.listDirectorLessons()).map(item => item.id)
+        expect(ids).toContain('new')
+        expect(ids).not.toContain('again')
+      }),
+    ),
+  )
+
   it.effect('continues the session a failed launch asked for', () =>
     withStore(store =>
       Effect.gen(function* () {
@@ -362,9 +397,11 @@ describe('Director storage', () => {
         const dismissal = { proposalId: proposal.id, dismissedAt: later }
         expect(yield* store.dismissDirectorProposal(dismissal)).toMatchObject({ status: 'dismissed' })
         yield* store.dismissDirectorProposal(dismissal)
-        expect(yield* Effect.flip(store.approveDirectorProposal(approval))).toMatchObject({
-          code: 'invalid-transition',
-        })
+        expect(
+          yield* Effect.flip(store.approveDirectorProposal({ ...approval, approvedBy: 'director' })),
+        ).toMatchObject({ code: 'invalid-transition' })
+        // The user may change their mind.
+        expect(yield* store.approveDirectorProposal(approval)).toMatchObject({ status: 'sent' })
       }),
     ),
   )

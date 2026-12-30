@@ -451,7 +451,7 @@ function makeWorkspace(
         deadOutboxEntries: yield* SubscriptionRef.make(0),
         status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'ready', ownerEpoch: 1 }),
         withExecution: use =>
-          use(service, 1, null as never).pipe(
+          use(service, 1, null as never, null as never).pipe(
             Effect.tap(() =>
               store
                 .pageEvents(0, 1)

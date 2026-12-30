@@ -13,6 +13,8 @@ import {
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import { WatchtowerMascot } from '@/renderer/components/mascot/WatchtowerMascot'
+
 /** Leaf module, so headless tests can import it without the router-bound sidebar tree. */
 export const SECTION_ICONS: Record<Section, ReactNode> = {
   overview: <LayoutDashboard />,
@@ -24,5 +26,6 @@ export const SECTION_ICONS: Record<Section, ReactNode> = {
   models: <Layers />,
   compare: <ArrowLeftRight />,
   coachSkills: <Sparkles />,
+  director: <WatchtowerMascot mood="idle" />,
   settings: <Settings />,
 }

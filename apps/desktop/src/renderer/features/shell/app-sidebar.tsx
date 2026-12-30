@@ -27,6 +27,7 @@ import {
   useSidebar,
 } from '@/renderer/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
+import { DirectorSidebarItem } from '@/renderer/features/director/public-ui'
 import { SECTION_ICONS } from '@/renderer/features/shell/section-icons'
 import { SidebarUpdateButton, UpdateToasts } from '@/renderer/features/updates/public'
 import { WorkspaceSidebar } from '@/renderer/features/workspace/public-ui'
@@ -125,6 +126,11 @@ function AnalyticsNavigation() {
   )
 }
 
+function WorkspaceNavigation() {
+  const directorOpen = useRouterState({ select: state => sectionForPath(state.location.pathname) === 'director' })
+  return <WorkspaceSidebar pageOpen={directorOpen} pages={<DirectorSidebarItem active={directorOpen} />} />
+}
+
 function AnalyticsScopeCaption() {
   const { period, customRange, provider, detectedProviders } = useScopeStore()
   const providerLabel =
@@ -185,7 +191,7 @@ export function AppSidebar(props: ComponentProps<typeof Sidebar>) {
       >
         <VerticalSwitcher />
       </div>
-      <SidebarContent>{vertical === 'workspace' ? <WorkspaceSidebar /> : <AnalyticsNavigation />}</SidebarContent>
+      <SidebarContent>{vertical === 'workspace' ? <WorkspaceNavigation /> : <AnalyticsNavigation />}</SidebarContent>
       <SidebarFooter>
         {vertical === 'analytics' && <AnalyticsScopeCaption />}
         <SidebarUtilityRow />

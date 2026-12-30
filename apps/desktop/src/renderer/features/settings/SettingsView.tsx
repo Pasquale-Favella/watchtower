@@ -23,6 +23,7 @@ import {
 } from '../../platform/lib/settings-dialog-navigation'
 import { AliasesPane } from './aliases-pane'
 import { AnalyticsPane } from './analytics-pane'
+import { DirectorPane } from './director-pane'
 import { ExportPane } from './export-pane'
 import { GeneralPane } from './general-pane'
 import { HarnessesPane } from './harness-pane'
@@ -65,6 +66,8 @@ function SettingsPaneContent({ pane }: { readonly pane: SettingsPane }): React.J
       return <HarnessesPane />
     case 'source-control':
       return <SourceControlPane />
+    case 'director':
+      return <DirectorPane />
   }
 }
 

@@ -74,6 +74,7 @@ import { checkoutActionsHandlers } from './rpc/checkout-actions-handlers.js'
 import { checkoutInspectionHandlers } from './rpc/checkout-inspection-handlers.js'
 import { checkoutNavigationHandlers } from './rpc/checkout-navigation-handlers.js'
 import { conversationForkHandlers } from './rpc/conversation-fork-handlers.js'
+import { directorHandlers } from './rpc/director-handlers.js'
 import { externalEditorsHandlers } from './rpc/external-editors-handlers.js'
 import { harnessAuthHandlers } from './rpc/harness-auth-handlers.js'
 import { harnessMaintenanceHandlers } from './rpc/harness-maintenance-handlers.js'
@@ -98,6 +99,7 @@ import { type DbWorkerRpc } from './workers/db-worker.js'
 import { withChatReferences } from './workspace/chat-references.js'
 import { resolveCheckoutPath } from './workspace/checkout-paths.js'
 import { COACH_PROJECT_ID, ensureCoachProject } from './workspace/coach-project.js'
+import { DIRECTOR_PROJECT_ID } from './workspace/director-project.js'
 import { watchHarnessSettings } from './workspace/harness-refresh.js'
 import { WorkspaceConnections, WorkspaceHost, WorkspaceHostLive } from './workspace/host.js'
 import { withoutManagedProjectGit, withoutManagedRootGit } from './workspace/managed-roots.js'
@@ -124,6 +126,7 @@ export interface ServerRuntimeOptions {
 export function makeServerRuntime(options: ServerRuntimeOptions) {
   const { bootstrap } = options
   const dataDir = bootstrap.dataDir
+  const directorDirectory = join(dataDir, 'workspace', 'director')
   // Shared by reference: every layer below reads the one instance the endpoint attaches the shell to.
   const hostCapabilitiesLayer = HostCapabilitiesLive({ expectHost: options.expectHost })
   const secretCipherLayer = hostSecretCipherLayer.pipe(Layer.provide(hostCapabilitiesLayer))
@@ -249,6 +252,8 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
                       })),
                     ),
               )
+            // Director only answers other chats, so it gets no browser.
+            if (context.projectId === DIRECTOR_PROJECT_ID) return Effect.succeed(context)
             return browserEndpoint(hostCapabilities, context)
           },
           orchestratorStdio: endpoint => ({
@@ -260,6 +265,16 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
               { name: 'WATCHTOWER_ORCHESTRATOR_MCP_TOKEN', value: endpoint.token },
             ],
           }),
+          directorStdio: endpoint => ({
+            command: process.execPath,
+            args: [join(__dirname, 'director-mcp-proxy.js')],
+            env: [
+              { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+              { name: 'WATCHTOWER_DIRECTOR_MCP_URL', value: endpoint.url },
+              { name: 'WATCHTOWER_DIRECTOR_MCP_TOKEN', value: endpoint.token },
+            ],
+          }),
+          directorDirectory,
           runOrchestration: runPromise,
           // WorkspaceCheckouts is composed on the host's store, so it is read through a handle bound after the graph.
           createWorktree: (request): Effect.Effect<WorkspaceCheckout, unknown> => worktrees.createWorktree(request),
@@ -433,6 +448,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
         workspaceSideChatHandlers,
         conversationForkHandlers,
         workspaceDelegationHandlers,
+        directorHandlers,
         Layer.unwrap(
           Effect.map(
             Effect.flatMap(HarnessSettingsRefresh, installed => installed.current),

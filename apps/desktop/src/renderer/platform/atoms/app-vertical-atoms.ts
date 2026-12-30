@@ -55,10 +55,12 @@ export function hydrateAppVertical(registry: AtomRegistry.AtomRegistry, storage:
   registry.set(appVerticalAtom, readStoredAppVertical(storage))
 }
 
+const WORKSPACE_ROUTES: ReadonlySet<string> = new Set([ROUTES.workspace, ROUTES.director])
+
 export const syncAppVerticalFromRouteAtom = Atom.writable(
   get => get(appVerticalAtom),
   (context, route: ResolvedAppRoute) => {
-    const vertical: AppVertical = route.pathname === ROUTES.workspace ? 'workspace' : 'analytics'
+    const vertical: AppVertical = WORKSPACE_ROUTES.has(route.pathname) ? 'workspace' : 'analytics'
     if (context.get(appVerticalAtom) !== vertical) context.set(appVerticalAtom, vertical)
     writeStoredAppVertical(context.get(appVerticalStorageAtom), vertical)
     if (vertical === 'workspace') return

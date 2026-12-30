@@ -1,0 +1,75 @@
+import { expect, test } from '@playwright/test'
+
+import { dismissOnboarding, launchApp, type LaunchedApp } from './app'
+import { addProjectAndSelectAgent, createSideChatFixture, removeSideChatFixture } from './side-chat-fixture'
+
+test('Director drafts a reply for a stopped chat, and sends one the user orders', async () => {
+  const fixture = createSideChatFixture('e2e/fixtures/director-agent.mjs')
+  let launched: LaunchedApp | undefined
+  try {
+    launched = await launchApp(fixture.directory, undefined, fixture.harness)
+    const { window } = launched
+    await window.setViewportSize({ width: 1280, height: 800 })
+    await dismissOnboarding(window)
+    await addProjectAndSelectAgent(window, fixture.repository)
+    const newChat = window.getByRole('region', { name: 'New chat', exact: true })
+    await newChat.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Fix the parser')
+    await newChat.getByRole('textbox', { name: 'Prompt', exact: true }).press('Enter')
+    const chat = window.getByRole('region', { name: 'Main conversation', exact: true })
+    await expect(chat.getByText('Shall I update the docs too?')).toBeVisible()
+
+    const sidebar = window.getByRole('region', { name: 'Chats', exact: true })
+    await sidebar.getByRole('button', { name: 'Director', exact: true }).click()
+    const director = window.getByRole('main', { name: 'Director', exact: true })
+    await director.getByRole('button', { name: 'Set up Director', exact: true }).click()
+    const settings = window.getByRole('dialog', { name: 'Settings', exact: true })
+    await settings.getByRole('button', { name: 'Agent and model', exact: true }).click()
+    await window.getByRole('button', { name: 'Gemini CLI', exact: true }).click()
+    const model = window.getByRole('option', { name: /^Fixture model/ })
+    await model.click()
+    await expect(model).toHaveCount(0)
+    await settings.getByRole('button', { name: 'Choose projects', exact: true }).click()
+    await window.getByRole('menuitemcheckbox', { name: 'repository', exact: true }).click()
+    await window.keyboard.press('Escape')
+    await expect(settings.getByRole('button', { name: '1 project', exact: true })).toBeVisible()
+    await window.screenshot({ path: test.info().outputPath('director-settings.png') })
+    await window.keyboard.press('Escape')
+    await expect(settings).toHaveCount(0)
+
+    await director.getByRole('button', { name: 'Check now', exact: true }).click()
+    await expect(director.getByRole('tab', { name: 'Review 1', exact: true })).toBeVisible()
+    const proposal = director.getByRole('article', { name: 'Proposal for Fix the parser', exact: true })
+    await expect(proposal.getByText('Yes, update the docs too.', { exact: true })).toBeVisible()
+    await expect(director.getByText('One chat waits for you in Review.')).toBeVisible()
+    await window.screenshot({ path: test.info().outputPath('director-chat.png') })
+    await director.getByRole('tab', { name: 'Review 1', exact: true }).click()
+    await window.screenshot({ path: test.info().outputPath('director-review.png') })
+    await proposal.getByRole('button', { name: 'Approve and send', exact: true }).click()
+    await expect(director.getByText('Nothing to review', { exact: true })).toBeVisible()
+
+    await director.getByRole('tab', { name: 'Chat', exact: true }).click()
+    await expect(proposal.getByText('Sent', { exact: true })).toBeVisible()
+    const prompt = director.getByRole('textbox', { name: 'Prompt', exact: true })
+    await prompt.fill('Always ask for tests')
+    await prompt.press('Enter')
+    await expect(director.getByRole('tab', { name: 'Lessons 1', exact: true })).toBeVisible()
+    await expect(director.getByText('I will ask for tests from now on.', { exact: true })).toBeVisible()
+    await prompt.fill('Tell that chat to add a test')
+    await prompt.press('Enter')
+    await expect(director.getByText('Please add a test.', { exact: true })).toBeVisible()
+    await window.screenshot({ path: test.info().outputPath('director-order.png') })
+    await director.getByRole('tab', { name: 'Lessons 1', exact: true }).click()
+    await expect(director.getByText('Always ask for tests.', { exact: true })).toBeVisible()
+    await window.screenshot({ path: test.info().outputPath('director-lessons.png') })
+
+    await sidebar.getByRole('button', { name: /^Fix the parser, / }).click()
+    await expect(chat.getByText('Yes, update the docs too.', { exact: true })).toBeVisible()
+    await expect(chat.getByText('Please add a test.', { exact: true })).toBeVisible()
+    await expect(chat.getByText('Done.', { exact: true })).toHaveCount(2)
+    await window.screenshot({ path: test.info().outputPath('director-messages.png') })
+    expect(launched.pageErrors).toEqual([])
+  } finally {
+    await launched?.close()
+    removeSideChatFixture(fixture.directory)
+  }
+})

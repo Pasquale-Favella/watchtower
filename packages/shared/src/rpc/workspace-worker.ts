@@ -81,7 +81,7 @@ import {
 import { workspaceCoachWorkerRpcs } from './workspace.js'
 import { workspaceDirectorWorkerRpcs } from './workspace-director.js'
 
-export const WORKSPACE_WORKER_PROTOCOL_VERSION = 24
+export const WORKSPACE_WORKER_PROTOCOL_VERSION = 25
 export const WORKSPACE_WORKER_REQUEST_CAPACITY = 64
 export const WORKSPACE_WORKER_REQUEST_BYTE_CAPACITY = WORKSPACE_STORE_COMMAND_BYTE_CAPACITY
 export const WORKSPACE_WORKER_RESPONSE_BYTE_CAPACITY = 4 * 1024 * 1024

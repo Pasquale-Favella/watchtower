@@ -1,3 +1,4 @@
+import { directorInstructions, hasDirectorEndpoint } from './director-instructions.js'
 import {
   hasOrchestratorEndpoint,
   type OrchestrationHarness,
@@ -43,6 +44,7 @@ export function endpointInstructions(
   const blocks = [
     ...(hasLedgerEndpoint(endpoints) ? [ledgerInstructions(harness)] : []),
     ...(hasOrchestratorEndpoint(endpoints) ? [orchestratorGuidance(harness)] : []),
+    ...(hasDirectorEndpoint(endpoints) ? [directorInstructions(harness)] : []),
   ]
   return blocks.length > 0 ? blocks.join('\n\n') : undefined
 }

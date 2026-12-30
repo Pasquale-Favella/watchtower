@@ -3,6 +3,7 @@ import { CheckoutActionsRpcGroup } from '@watchtower/shared/rpc/checkout-actions
 import { CheckoutInspectionRpcGroup } from '@watchtower/shared/rpc/checkout-inspection'
 import { CheckoutNavigationRpcGroup } from '@watchtower/shared/rpc/checkout-navigation'
 import { ConversationForkRpcGroup } from '@watchtower/shared/rpc/conversation-forks'
+import { DirectorRpcGroup } from '@watchtower/shared/rpc/director'
 import { ExternalEditorsRpcGroup } from '@watchtower/shared/rpc/external-editors'
 import { HarnessAuthRpcGroup } from '@watchtower/shared/rpc/harness-auth'
 import { HarnessMaintenanceRpcGroup } from '@watchtower/shared/rpc/harness-maintenance'
@@ -172,6 +173,17 @@ const unexpectedWorkspaceDelegationRpcGroupHandlers = WorkspaceDelegationRpcGrou
   'delegation:cancel': unexpected,
 })
 
+const unexpectedDirectorRpcGroupHandlers = DirectorRpcGroup.toLayer({
+  'director:overview': unexpected,
+  'director:openChat': unexpected,
+  'director:saveSettings': unexpected,
+  'director:checkNow': unexpected,
+  'director:approve': unexpected,
+  'director:dismiss': unexpected,
+  'director:saveLesson': unexpected,
+  'director:deleteLesson': unexpected,
+})
+
 export const unexpectedWorkspacePanelHandlers = Layer.mergeAll(
   unexpectedCheckoutNavigationHandlers,
   unexpectedExternalEditorsHandlers,
@@ -182,6 +194,7 @@ export const unexpectedWorkspacePanelHandlers = Layer.mergeAll(
   unexpectedWorkspaceSideChatRpcGroupHandlers,
   unexpectedConversationForkRpcGroupHandlers,
   unexpectedWorkspaceDelegationRpcGroupHandlers,
+  unexpectedDirectorRpcGroupHandlers,
 )
 
 export const unexpectedWorkspaceHandlers = WorkspaceRpcGroup.toLayer({

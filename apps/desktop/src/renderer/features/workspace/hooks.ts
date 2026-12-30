@@ -74,7 +74,10 @@ function retainWorkspaceQueryWhenActive<Request, Value, Error>(
   return slot === null ? undefined : retainWorkspaceQuery(registry, slot)
 }
 
-function useWorkspaceQuery<Request, Value, Error>(slot: RpcQuerySlot<Request, Value, Error>, request: Request | null) {
+export function useWorkspaceQuery<Request, Value, Error>(
+  slot: RpcQuerySlot<Request, Value, Error>,
+  request: Request | null,
+) {
   useWorkspaceLifetime()
   const registry = useContext(RegistryContext)
   const overrides = useContext(WorkspaceQueryScopeContext)

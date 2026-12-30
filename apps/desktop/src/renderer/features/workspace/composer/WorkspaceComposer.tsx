@@ -1,3 +1,4 @@
+import { isDirectorCheckRun } from '@watchtower/shared/schemas/director'
 import type { AgentAccessMode } from '@watchtower/shared/schemas/execution'
 import type { ConversationId, Task, WorkspaceCheckoutId } from '@watchtower/shared/schemas/workspace'
 import type { QueuedFollowUp } from '@watchtower/shared/schemas/workspace-store'
@@ -28,6 +29,7 @@ import {
   useWorkspaceTaskSnapshot,
 } from '../hooks.js'
 import { useWorkspaceAgentPreferences } from '../model-picker/agent-preferences.js'
+import { agentPreference, scopedAgentChanges, useAgentScope } from '../model-picker/agent-scope.js'
 import { useAgentChoice } from '../model-picker/use-agent-choice.js'
 import { canClearCapturedDraft } from '../pending-start/pending-start-state.js'
 import { usePendingStart, useUncertainStartRecovery } from '../pending-start/use-pending-start.js'
@@ -87,6 +89,7 @@ type WorkspaceComposerProps = {
   readonly allowInitialCheckoutChoice?: boolean | undefined
   /** Hides folder-bound controls, side chats and delegations. */
   readonly coach?: boolean | undefined
+  readonly placeholder?: string | undefined
   readonly onSideChatCreated?: ((id: string) => void) | undefined
   /** A side chat's composer: it shares the parent's checkout, starts no side chat and takes no focus. */
   readonly embedded?: boolean | undefined
@@ -110,10 +113,17 @@ function WorkspaceComposerContent({
   onOpenFile,
   embedded = false,
   coach,
+  placeholder,
 }: WorkspaceComposerProps) {
   const isCoach = Boolean(coach)
   const scope = { taskId: task.id, conversationId }
-  const { draft, setDraft, preferences, setPreferences } = useWorkspaceDraft(conversationId)
+  const { draft, setDraft, preferences: savedPreferences, setPreferences } = useWorkspaceDraft(conversationId)
+  const agentScope = useAgentScope()
+  const connections = useWorkspaceConnections()
+  const connectionsData = remoteData(connections)
+  const preferences = agentScope?.agent
+    ? { ...savedPreferences, updatedAt: savedPreferences?.updatedAt ?? 0, ...agentPreference(agentScope.agent) }
+    : savedPreferences
   const { accessMode: defaultAccessMode } = useWorkspaceAgentPreferences()
   const attachments = usePromptAttachments(conversationId)
   const reviewComments = useReviewComments(conversationId)
@@ -142,8 +152,6 @@ function WorkspaceComposerContent({
   const sessionsData = remoteData(sessions)
   const followUps = useWorkspaceQueuedFollowUps({ conversationId, options: { limit: 50 } })
   const followUpsData = remoteData(followUps)
-  const connections = useWorkspaceConnections()
-  const connectionsData = remoteData(connections)
   const createSideChat = useCreateSideChat()
   const deleteSideChat = useDeleteSideChat()
   const interrupt = useInterruptRun()
@@ -179,11 +187,14 @@ function WorkspaceComposerContent({
     connections: connectionsData?.items ?? null,
     preferences,
     createdCheckout: initialCheckout.createdCheckout,
-    picked: {
-      connectionId: agentSelection.connectionId,
-      modelId: agentSelection.modelId,
-      modeId: agentSelection.modeId,
-    },
+    // A scoped agent can also change outside this composer, so the local copy of a pick must not win.
+    picked: agentScope
+      ? { connectionId: '', modelId: null, modeId: null }
+      : {
+          connectionId: agentSelection.connectionId,
+          modelId: agentSelection.modelId,
+          modeId: agentSelection.modeId,
+        },
   })
   const { activeRun, activeCheckout, checkoutId, connectionId, handoffTarget } = target
   const branches = useWorkspaceBranches(target.branchRequest)
@@ -240,8 +251,10 @@ function WorkspaceComposerContent({
   const { access, busy, initialChoice, choosingInitialCheckout, steerAvailable, stopPrimary } = controls
   const promptHistory = [...(remoteData(conversationHistory)?.items ?? [])]
     .reverse()
-    .flatMap(({ userMessage }) =>
-      userMessage && (userMessage.origin ?? 'user') === 'user' ? [userMessage.content] : [],
+    .flatMap(({ event, userMessage }) =>
+      userMessage && (userMessage.origin ?? 'user') === 'user' && !isDirectorCheckRun(event.runId)
+        ? [userMessage.content]
+        : [],
     )
   const changeAccessMode = (mode: AgentAccessMode) => setPreferences({ accessMode: mode })
 
@@ -477,6 +490,9 @@ function WorkspaceComposerContent({
       .execute({ projectId: task.projectId, checkoutId: activeCheckout.id, branch })
       .catch((cause: unknown) => setBranchError(errorMessage(cause, 'Could not switch branches.')))
   }
+  const scopedAgent =
+    agentScope &&
+    scopedAgentChanges(agentScope, connectionsData?.items ?? [], controls.declaredConfigOptions, connectionId)
   const changeConnection = (id: string) => {
     const locked = controls.lockedConnectionId
     if (!controls.canSwitchConnection || (locked && id !== locked)) return
@@ -489,11 +505,14 @@ function WorkspaceComposerContent({
       setError(unavailable)
       return
     }
+    scopedAgent?.connection(id)
     agentSelection.chooseConnection(id, checkoutId, target.continuation)
   }
   const keepCurrent = () => {
-    if (handoffTarget) agentSelection.keepConnection(handoffTarget.connectionId, checkoutId)
-    else setPreferences({ resumeNativeContext: true, resumeSessionId: '' })
+    if (handoffTarget) {
+      scopedAgent?.connection(handoffTarget.connectionId)
+      agentSelection.keepConnection(handoffTarget.connectionId, checkoutId)
+    } else setPreferences({ resumeNativeContext: true, resumeSessionId: '' })
   }
   const preparingCheckout = initialCheckout.preparing
   const lockedConnectionId = controls.lockedConnectionId
@@ -617,7 +636,7 @@ function WorkspaceComposerContent({
           reviewOwnerKey={coach ? undefined : conversationId}
           onOpenFile={onOpenFile}
           autoFocus={!embedded}
-          placeholder={controls.placeholder}
+          placeholder={(!busy && placeholder) || controls.placeholder}
         >
           <ComposerInput>
             <ComposerAgentPicker
@@ -635,11 +654,16 @@ function WorkspaceComposerContent({
               {...(lockedConnectionId ? { lockedConnectionId } : {})}
               access={{ ...access, onChange: changeAccessMode }}
               onConnectionChange={changeConnection}
-              onModelChange={id =>
+              onModelChange={id => {
+                scopedAgent?.model(id)
                 agentSelection.chooseModel(id, controls.configValues, controls.declaredConfigOptions)
-              }
-              onModeChange={agentSelection.chooseMode}
+              }}
+              onModeChange={(id, modelId) => {
+                scopedAgent?.mode(id, modelId)
+                agentSelection.chooseMode(id, modelId)
+              }}
               onConfigValueChange={(id, value) => {
+                scopedAgent?.configValue(id, value)
                 setPreferences({ configValues: { ...controls.configValues, [id]: value } })
               }}
             />

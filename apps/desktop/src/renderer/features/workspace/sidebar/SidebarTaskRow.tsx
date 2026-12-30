@@ -1,6 +1,5 @@
 import { CHAT_DRAG_TYPE, chatDragData, chatLinkToken } from '@watchtower/shared/chat-links'
 import type { ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
-import { differenceInMinutes } from 'date-fns'
 import { Archive, ArchiveRestore, Pencil } from 'lucide-react'
 import { memo, useCallback, useRef, useState } from 'react'
 
@@ -18,6 +17,7 @@ import { useRenameTask, useSetTaskArchived } from '../hooks.js'
 import { modelDisplayName } from '../model-picker/catalog.js'
 import { taskActivityAt } from '../projects/project-ui.js'
 import { ProjectAvatar } from '../projects/ProjectAvatar.js'
+import { compactElapsedTime } from './elapsed-time.js'
 import {
   SIDEBAR_TASK_COPY_NOTICE,
   sidebarTaskArchiveBlock,
@@ -53,16 +53,6 @@ function taskLifecycleLabel(status: SidebarTask['status']): string {
 function formatTaskUpdatedAt(value: string): string {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
-}
-
-function compactElapsedTime(value: string, nowMs: number): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  const minutes = Math.max(0, differenceInMinutes(nowMs, date))
-  if (minutes < 1) return 'now'
-  if (minutes < 60) return `${minutes}m`
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`
-  return `${Math.floor(minutes / 1440)}d`
 }
 
 export const SidebarTaskRow = memo(function SidebarTaskRow({

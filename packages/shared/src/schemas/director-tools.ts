@@ -1,0 +1,136 @@
+import * as Schema from 'effect/Schema'
+
+import { chatActivitySchema } from './chat-messages.js'
+import {
+  DIRECTOR_LESSON_MAX_CHARS,
+  DIRECTOR_MESSAGE_MAX_CHARS,
+  DIRECTOR_REASON_MAX_CHARS,
+  directorOutcomeSchema,
+  directorProposalStatusSchema,
+} from './director.js'
+import { agentRunStatusSchema } from './execution.js'
+
+/** Also the advertised JSON Schemas. Keep descriptions terse: the model reads them on every turn. */
+
+export const DIRECTOR_TOOL_READ_MAX = 50
+
+const idText = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(256))
+const bounded = (max: number) => Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(max))
+const chat = idText.annotate({ description: 'Chat id from director_chats, or the task id in a chat link.' })
+const message = bounded(DIRECTOR_MESSAGE_MAX_CHARS)
+const reason = bounded(DIRECTOR_REASON_MAX_CHARS)
+
+export const directorToolChatsInputSchema = Schema.Struct({
+  all: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: 'Every recent chat of the projects you follow, not only the ones waiting for a proposal.',
+    }),
+  ),
+})
+
+export const directorToolReadInputSchema = Schema.Struct({
+  chat,
+  limit: Schema.optionalKey(
+    Schema.Number.check(
+      Schema.isInt(),
+      Schema.isGreaterThanOrEqualTo(1),
+      Schema.isLessThanOrEqualTo(DIRECTOR_TOOL_READ_MAX),
+    ).annotate({ description: 'Latest messages to return. Default 10.' }),
+  ),
+  before: Schema.optionalKey(
+    Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)).annotate({
+      description: '`before` of the last read, for older messages.',
+    }),
+  ),
+})
+
+/** `retry` is not offered: a proposal cannot start a failed Run again yet. */
+const proposedOutcome = Schema.Literals(['message', 'needsUser', 'finished', 'skipped'])
+
+export const directorToolProposeInputSchema = Schema.Struct({
+  chat,
+  outcome: proposedOutcome.annotate({
+    description:
+      '`message`: a reply you would send. `needsUser`: only the user can answer. `finished`: the work is done. `skipped`: nothing useful to do.',
+  }),
+  reason: reason.annotate({ description: 'Why, in one or two sentences the user reads.' }),
+  message: Schema.optionalKey(
+    message.annotate({ description: 'The reply, written as the user would. Required for `message`, else omit.' }),
+  ),
+}).check(Schema.makeFilter(input => (input.outcome === 'message') === (input.message !== undefined)))
+
+export const directorToolSendInputSchema = Schema.Struct({
+  chat,
+  message: message.annotate({ description: 'The reply, written as the user would.' }),
+  reason: Schema.optionalKey(reason.annotate({ description: 'Why, in one sentence.' })),
+})
+
+export const directorToolDismissInputSchema = Schema.Struct({
+  proposal: idText.annotate({ description: 'Proposal id from director_context.' }),
+})
+
+export const directorToolContextInputSchema = Schema.Struct({})
+
+export const directorToolLessonInputSchema = Schema.Struct({
+  text: bounded(DIRECTOR_LESSON_MAX_CHARS).annotate({ description: 'One rule, in the words of the user.' }),
+  scope: Schema.Literals(['everywhere', 'project', 'chat']),
+  project: Schema.optionalKey(idText.annotate({ description: 'Project id. Required for scope `project`.' })),
+  chat: Schema.optionalKey(idText.annotate({ description: 'Chat id. Required for scope `chat`.' })),
+})
+
+const toolChatSchema = Schema.Struct({
+  chat: Schema.String,
+  title: Schema.String,
+  project: Schema.String,
+  projectId: Schema.String,
+  /** The agent repeats this Markdown link verbatim to name the chat in its reply. */
+  link: Schema.String,
+  lastRun: agentRunStatusSchema,
+  stoppedAt: Schema.String,
+  /** Absent when the chat is waiting for a proposal. */
+  skip: Schema.optionalKey(Schema.String),
+})
+
+export const directorToolChatsOutputSchema = Schema.Struct({ items: Schema.Array(toolChatSchema) })
+export type DirectorToolChats = Schema.Schema.Type<typeof directorToolChatsOutputSchema>
+
+export const directorToolReadOutputSchema = Schema.Struct({
+  chat: Schema.String,
+  title: Schema.String,
+  project: Schema.String,
+  link: Schema.String,
+  activity: chatActivitySchema,
+  messages: Schema.Array(
+    Schema.Struct({
+      role: Schema.Literals(['user', 'agent']),
+      from: Schema.optionalKey(Schema.String),
+      text: Schema.String,
+      truncated: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  before: Schema.optionalKey(Schema.Number),
+  lessons: Schema.Array(Schema.String),
+})
+export type DirectorToolTranscript = Schema.Schema.Type<typeof directorToolReadOutputSchema>
+
+export const directorToolProposalOutputSchema = Schema.Struct({
+  proposal: Schema.String,
+  chat: Schema.String,
+  link: Schema.String,
+  outcome: directorOutcomeSchema,
+  status: directorProposalStatusSchema,
+  message: Schema.optionalKey(Schema.String),
+  next: Schema.optionalKey(Schema.String),
+})
+export type DirectorToolProposal = Schema.Schema.Type<typeof directorToolProposalOutputSchema>
+
+export const directorToolContextOutputSchema = Schema.Struct({
+  mode: Schema.String,
+  instructions: Schema.String,
+  projects: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  waiting: Schema.Array(directorToolProposalOutputSchema),
+  lessons: Schema.Array(Schema.Struct({ scope: Schema.String, text: Schema.String })),
+})
+export type DirectorToolContext = Schema.Schema.Type<typeof directorToolContextOutputSchema>
+
+export const directorToolLessonOutputSchema = Schema.Struct({ lesson: Schema.String, saved: Schema.Literal(true) })
