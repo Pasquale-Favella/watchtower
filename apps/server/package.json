@@ -9,6 +9,7 @@
     "watchtower-server": "./dist/bin.js"
   },
   "exports": {
+    "./bin": "./dist/bin.js",
     "./testing/*": "./tests/*.ts",
     "./*": "./src/*.ts"
   },

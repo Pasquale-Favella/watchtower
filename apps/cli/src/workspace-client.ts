@@ -1,0 +1,48 @@
+import { SERVER_ENDPOINT_FILE, SERVER_RPC_PATH, serverEndpointFileSchema } from '@watchtower/shared/rpc/host'
+import { clientProtocolLayer } from '@watchtower/shared/rpc/port-protocol'
+import { openServerSocket } from '@watchtower/shared/rpc/server-socket'
+import { rpcMessagePortFromWebSocket } from '@watchtower/shared/rpc/websocket-port'
+import { WorkspaceRpcGroup } from '@watchtower/shared/rpc/workspace'
+import * as Context from 'effect/Context'
+import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
+import * as Layer from 'effect/Layer'
+import * as Path from 'effect/Path'
+import * as RpcClient from 'effect/rpc/RpcClient'
+import type { RpcClientError } from 'effect/rpc/RpcClientError'
+import * as Schema from 'effect/Schema'
+
+import { CliFailure } from './failure.js'
+
+/** The Workspace calls of a running server. */
+export class WorkspaceClient extends Context.Service<
+  WorkspaceClient,
+  RpcClient.FromGroup<typeof WorkspaceRpcGroup, RpcClientError>
+>()('watchtower/cli/WorkspaceClient') {}
+
+const decodeEndpointFile = Schema.decodeUnknownEffect(Schema.fromJsonString(serverEndpointFileSchema))
+
+const notRunning = new CliFailure({
+  message: 'No Watchtower server is running here. Start one with "watchtower serve".',
+  exit: 'notRunning',
+})
+
+/** Connects to the server whose endpoint file is in the data directory. */
+export const WorkspaceClientLive = (dataDir: string) =>
+  Layer.effect(
+    WorkspaceClient,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const endpoint = yield* fs.readFileString(path.join(dataDir, SERVER_ENDPOINT_FILE)).pipe(
+        Effect.flatMap(decodeEndpointFile),
+        Effect.mapError(() => notRunning),
+      )
+      // A crashed server leaves its file behind.
+      const socket = yield* openServerSocket(endpoint.port, SERVER_RPC_PATH, endpoint.token).pipe(
+        Effect.mapError(() => notRunning),
+      )
+      const protocol = yield* Layer.build(clientProtocolLayer(rpcMessagePortFromWebSocket(socket)))
+      return yield* RpcClient.make(WorkspaceRpcGroup, { disableTracing: true }).pipe(Effect.provideContext(protocol))
+    }),
+  )

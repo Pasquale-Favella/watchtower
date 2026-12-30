@@ -29,6 +29,7 @@ import {
   type ServerFatalCode,
 } from '@watchtower/shared/rpc/host'
 import { serverProtocolLayer } from '@watchtower/shared/rpc/port-protocol'
+import { ServerConnectionError } from '@watchtower/shared/rpc/server-socket'
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
@@ -65,7 +66,6 @@ import { shellHandlers } from '@/platform/electron/main/rpc/shell-handlers.js'
 import { updatesHandlers } from '@/platform/electron/main/rpc/updates-handlers.js'
 import { workspacePreviewHandlers } from '@/platform/electron/main/rpc/workspace-preview-handlers.js'
 import { hostCapabilityHandlers } from '@/platform/electron/main/server/host-capability-handlers.js'
-import { ServerConnectionError } from '@/platform/electron/main/server/server-host.js'
 import { serverLostCode, ServerProcessError } from '@/platform/electron/main/server/server-process.js'
 import {
   ServerSupervisor,

@@ -139,6 +139,20 @@ export const serverBootstrapSchema = Schema.Struct({
 })
 export type ServerBootstrap = Schema.Schema.Type<typeof serverBootstrapSchema>
 
+export const SERVER_ENDPOINT_FILE = 'server.json'
+
+/**
+ * Written to the data directory while a standalone server runs, readable by its user only, so the command line finds
+ * it. A server the shell launched writes none.
+ */
+export const serverEndpointFileSchema = Schema.Struct({
+  version: Schema.Literal(1),
+  pid: Schema.Int,
+  port: Schema.Int,
+  token: Schema.String,
+})
+export type ServerEndpointFile = Schema.Schema.Type<typeof serverEndpointFileSchema>
+
 export const serverFatalCodeSchema = Schema.Literals([
   'bootstrap-invalid',
   /** Another server owns the data directory; the ledger allows one writer (ADR 0023). */

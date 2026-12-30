@@ -90,6 +90,7 @@ Run them from the repository root; the app's own scripts are reachable with
 | `pnpm dev`                                           | Run the app in development (electron-vite)                                                                  |
 | `pnpm build`                                         | Compile main, preload, renderer and server bundles into `apps/desktop/out`                                  |
 | `pnpm server`                                        | Run a built server alone: `pnpm server -- --data-dir <dir>` (after `pnpm --filter watchtower-server build`) |
+| `pnpm cli`                                           | Build the server and the `watchtower` command, then run it: `pnpm cli serve`, `pnpm cli run "…"`            |
 | `pnpm preview`                                       | Preview a built app                                                                                         |
 | `pnpm typecheck`                                     | Type-check every TypeScript project of the workspace with TypeScript 7 (`scripts/typecheck.mjs`)            |
 | `pnpm lint:effect`                                   | Run Effect diagnostics for every package and app project, then check positive/negative fixtures             |
@@ -105,7 +106,7 @@ Run them from the repository root; the app's own scripts are reachable with
 | `pnpm pricing:bundle`                                | Regenerate the bundled LiteLLM pricing snapshot of `@watchtower/infrastructure`                             |
 
 Vitest runs one project per workspace package; `pnpm test --project core` (or
-`infrastructure`, `shared`, `test-support`, `desktop`, `tooling`) narrows a run to one.
+`infrastructure`, `shared`, `test-support`, `desktop`, `cli`, `tooling`) narrows a run to one.
 Each project runs from its package directory, so paths in a test are relative to
 its package.
 

@@ -239,7 +239,7 @@ pnpm lint
 
 Watchtower is an Electron 43 app written in TypeScript on [Effect](https://effect.website) 4. The engine runs in its own server process, started by the Electron shell: a dedicated db-worker owns scans and the SQLite ledger, and the server owns agent drivers, terminals (`node-pty`) and the loopback MCP endpoints. The shell owns windows, the tray, the browser and updates. The sandboxed React 19 renderer (Effect Atom, TanStack Router, Tailwind CSS 4, shadcn/ui) talks to both only through versioned, schema-validated Effect RPC, to the server over an authenticated loopback WebSocket. Installers for all three platforms are built in CI when a `v*` tag is pushed.
 
-The code is a pnpm workspace: the desktop shell in `apps/desktop`, the server in `apps/server`, the engine in `packages/` (shared contracts, core, infrastructure). See the [development guide](docs/development.md) for scripts and layout, and the [architecture](docs/architecture.md) and [ADRs](docs/adr) for the reasoning behind each boundary.
+The code is a pnpm workspace: the desktop shell in `apps/desktop`, the server in `apps/server`, its command line in `apps/cli`, the engine in `packages/` (shared contracts, core, infrastructure). See the [development guide](docs/development.md) for scripts and layout, and the [architecture](docs/architecture.md) and [ADRs](docs/adr) for the reasoning behind each boundary.
 
 ## Contributing
 

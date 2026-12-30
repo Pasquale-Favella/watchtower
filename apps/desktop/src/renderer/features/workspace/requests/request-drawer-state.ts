@@ -1,9 +1,10 @@
+import { approvalDecision, eligibleApprovalOptions } from '@watchtower/shared/lib/approval-decision'
 import type { AgentRequest, AgentRequestDecision } from '@watchtower/shared/schemas/execution'
 import type { TaskId } from '@watchtower/shared/schemas/workspace'
 import type { WorkspacePendingRuntimeRequest } from '@watchtower/shared/schemas/workspace-store'
 
 import type { WorkspaceRequest } from '../lib.js'
-import { approvalDecision, eligibleApprovalOptions, validatedQuestionAnswer } from './request-controls.js'
+import { validatedQuestionAnswer } from './request-controls.js'
 
 export const PENDING_REQUEST_PAGE_SIZE = 50
 
