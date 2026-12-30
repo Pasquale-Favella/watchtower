@@ -86,7 +86,7 @@ Register any local folder, create a new repository or clone one. Git projects su
 
 ### Know what your pull requests cost
 
-When an agent creates or mentions a pull request, Watchtower links that session's spend to it from that point on. You see the cost of each one and which models did the work. Spend from before the first mention is shown separately.
+When a pull request's link appears in an agent session, Watchtower links that session's spend to it from that point on. You see the cost of each one and which models did the work. Spend from before the link appears is shown separately.
 
 <p align="center">
 <picture>
