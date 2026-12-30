@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import type { DesignPageId, DesignScreen, DesignScreenId } from '@watchtower/shared/schemas/design'
-import { useCallback, useContext, useMemo } from 'react'
+import { useCallback, useContext, useMemo, useRef } from 'react'
 
 import {
   boundsOf,
@@ -32,20 +32,14 @@ const DRAG_MIN = 3
 
 const hasImage = (screen: DesignScreen) => screen.thumbnailVersion === screen.version
 
-/**
- * The camera moves the DOM directly. React renders again only when it changes which screens are near or open as pages,
- * or the zoom label.
- */
+/** The camera moves the DOM directly. React renders again only when it changes which screens are near or open as pages. */
 export function useCanvasCamera({
   pageId,
   screens,
-  covered,
   onMissingImages,
 }: {
   readonly pageId: DesignPageId
   readonly screens: readonly DesignScreen[]
-  /** Pixels at the right edge that a panel covers. */
-  readonly covered: number
   /** Called when the camera rests over screens without an image, nearest first. Keep it stable. */
   readonly onMissingImages: (screenIds: readonly DesignScreenId[]) => void
 }) {
@@ -56,13 +50,15 @@ export function useCanvasCamera({
   const bounds = useMemo(() => boundsOf(screens), [screens])
   const fitted = useMemo(() => fitCamera(bounds, size), [bounds, size])
   const measured = size.width > 0
-  const open = { width: Math.max(size.width - covered, 1), height: size.height }
+  const middle = { x: size.width / 2, y: size.height / 2 }
+  const element = useRef<HTMLElement>(null)
 
   const move = (change: (camera: Camera) => Camera) => registry.update(cameraAtom, camera => change(camera ?? fitted))
-  const zoomBy = (factor: number) => move(camera => zoomAt(camera, { x: open.width / 2, y: open.height / 2 }, factor))
+  const zoomBy = (factor: number) => move(camera => zoomAt(camera, middle, factor))
 
   const attachCanvas = useCallback(
     (canvas: HTMLElement | null) => {
+      element.current = canvas
       if (!canvas) return
 
       const observer = new ResizeObserver(([entry]) => {
@@ -75,7 +71,7 @@ export function useCanvasCamera({
       observer.observe(canvas)
 
       const moveCamera = (change: (camera: Camera) => Camera) =>
-        registry.update(cameraAtom, camera => (camera ? change(camera) : camera))
+        registry.update(cameraAtom, camera => change(camera ?? fitCamera(null, registry.get(canvasSizeAtom))))
 
       // React's wheel listener is passive, so it cannot stop the window from zooming.
       const onWheel = (event: WheelEvent) => {
@@ -92,10 +88,32 @@ export function useCanvasCamera({
         else moveCamera(camera => panBy(camera, -dx, -dy))
       }
 
+      let spaceHeld = false
+      const holdSpace = (held: boolean) => {
+        spaceHeld = held
+        canvas.toggleAttribute('data-grab', held)
+      }
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key !== ' ' || event.target !== canvas) return
+        event.preventDefault()
+        holdSpace(true)
+      }
+      const onKeyUp = (event: KeyboardEvent) => {
+        if (event.key === ' ') holdSpace(false)
+      }
+      const onBlur = () => holdSpace(false)
+
+      // Only a press that starts and ends on the background, without a drag, clears the selection.
+      let backgroundPress = false
+      const onClick = (event: MouseEvent) => {
+        if (event.target === canvas && !backgroundPress) event.stopPropagation()
+      }
+
       const onPointerDown = (event: PointerEvent) => {
         if (event.button === 0) canvas.focus({ preventScroll: true })
         const onScreen = event.target instanceof Element && event.target.closest('[data-screen]') !== null
-        if (event.button !== 1 && (event.button !== 0 || onScreen)) return
+        backgroundPress = event.button === 0 && !onScreen && !spaceHeld
+        if (event.button !== 1 && !spaceHeld && !backgroundPress) return
         event.preventDefault()
         canvas.setPointerCapture(event.pointerId)
         const start = { x: event.clientX, y: event.clientY }
@@ -104,31 +122,35 @@ export function useCanvasCamera({
         const onMove = (next: PointerEvent) => {
           if (Math.hypot(next.clientX - start.x, next.clientY - start.y) >= DRAG_MIN) dragged = true
           if (!dragged) return
+          backgroundPress = false
           const dx = next.clientX - last.x
           const dy = next.clientY - last.y
           last = { x: next.clientX, y: next.clientY }
           moveCamera(camera => panBy(camera, dx, dy))
         }
-        // The click that ends a drag must not clear the selection.
-        const onClick = (click: MouseEvent) => {
-          if (dragged) click.stopPropagation()
-        }
         const onEnd = () => {
           canvas.removeEventListener('pointermove', onMove)
           canvas.removeEventListener('lostpointercapture', onEnd)
-          window.setTimeout(() => canvas.removeEventListener('click', onClick, true))
         }
         canvas.addEventListener('pointermove', onMove)
         canvas.addEventListener('lostpointercapture', onEnd)
-        canvas.addEventListener('click', onClick, true)
       }
 
       canvas.addEventListener('wheel', onWheel, { passive: false })
       canvas.addEventListener('pointerdown', onPointerDown)
+      canvas.addEventListener('click', onClick, true)
+      canvas.addEventListener('keydown', onKeyDown)
+      canvas.addEventListener('keyup', onKeyUp)
+      canvas.addEventListener('blur', onBlur)
       return () => {
+        element.current = null
         observer.disconnect()
         canvas.removeEventListener('wheel', onWheel)
         canvas.removeEventListener('pointerdown', onPointerDown)
+        canvas.removeEventListener('click', onClick, true)
+        canvas.removeEventListener('keydown', onKeyDown)
+        canvas.removeEventListener('keyup', onKeyUp)
+        canvas.removeEventListener('blur', onBlur)
       }
     },
     [registry, cameraAtom],
@@ -198,22 +220,22 @@ export function useCanvasCamera({
         ).join(' ')
       : '',
   )
-  const zoomPercent = useAtomValue(cameraAtom, camera => Math.round((camera ?? fitted).zoom * 100))
 
   return {
     attachCanvas,
     attachWorld,
     bounds,
+    fitted,
     nearIds: useMemo(() => new Set(nearKey.split(' ')), [nearKey]),
     liveIds: useMemo(() => new Set(liveKey.split(' ')), [liveKey]),
-    zoomPercent,
     zoomBy,
-    zoomToActual: () => move(camera => zoomAt(camera, { x: open.width / 2, y: open.height / 2 }, 1 / camera.zoom)),
-    fit: () => registry.set(cameraAtom, fitCamera(bounds, open)),
-    frame: (box: Box) => registry.set(cameraAtom, fitCamera(box, open)),
-    reveal: (box: Box) => move(camera => revealCamera(box, camera, open)),
+    zoomToActual: () => move(camera => zoomAt(camera, middle, 1 / camera.zoom)),
+    fit: () => registry.set(cameraAtom, fitted),
+    frame: useCallback((box: Box) => registry.set(cameraAtom, fitCamera(box, size)), [registry, cameraAtom, size]),
+    reveal: (box: Box) => move(camera => revealCamera(box, camera, size)),
     pan: (dx: number, dy: number) => move(camera => panBy(camera, dx, dy)),
-    nearestToMiddle: (): DesignScreen | undefined => nearestFirst(screens, registry.get(cameraAtom) ?? fitted, open)[0],
+    nearestToMiddle: (): DesignScreen | undefined => nearestFirst(screens, registry.get(cameraAtom) ?? fitted, size)[0],
+    focus: () => element.current?.focus({ preventScroll: true }),
   }
 }
 
@@ -225,10 +247,6 @@ function gridStep(zoom: number): number {
   return step
 }
 
-export function useFrameScreen(pageId: DesignPageId): (box: Box, covered: number) => void {
-  const registry = useContext(RegistryContext)
-  return (box, covered) => {
-    const { width, height } = registry.get(canvasSizeAtom)
-    registry.set(pageCameraAtom(pageId), fitCamera(box, { width: Math.max(width - covered, 1), height }))
-  }
-}
+/** Apart from the canvas, so the label can change on every frame of a zoom without the screens rendering again. */
+export const useZoomPercent = (pageId: DesignPageId, fitted: Camera): number =>
+  useAtomValue(pageCameraAtom(pageId), camera => Math.round((camera ?? fitted).zoom * 100))

@@ -13,7 +13,7 @@ import {
   zoomAt,
 } from '../src/renderer/features/design/camera.js'
 import { designStatus, matchesFilter } from '../src/renderer/features/design/design-text.js'
-import { addScreenOperation, blankScreen, DEVICES } from '../src/renderer/features/design/new-screen.js'
+import { addScreenOperation, blankScreen, DEVICES, nextName } from '../src/renderer/features/design/new-screen.js'
 
 const viewport = { width: 1000, height: 600 }
 
@@ -49,6 +49,11 @@ describe('canvas camera', () => {
     expect(live).toHaveLength(LIVE_MAX)
     expect(live[0]).toBe('s-50')
     expect(liveScreens(row, { x: 0, y: 0, zoom: 30 }, viewport)).toEqual(['s-1', 's-2', 's-0', 's-3'])
+  })
+
+  it('leaves room for a screen on a narrow canvas', () => {
+    const phone = { x: 0, y: 0, width: 390, height: 844 }
+    expect(fitCamera(phone, { width: 120, height: 600 }).zoom).toBeCloseTo(96 / 390)
   })
 
   it('reveals a screen with the smallest move, and zooms out only when it does not fit', () => {
@@ -108,11 +113,15 @@ describe('design status', () => {
 })
 
 describe('adding screens', () => {
+  it('takes the first free name', () => {
+    expect(nextName('Screen', [{ name: 'Screen 1' }, { name: 'Screen 3' }])).toBe('Screen 2')
+  })
+
   it('places a new screen to the right, level with the top', () => {
-    const first = addScreenOperation('page-1' as never, [], blankScreen(DEVICES[0], 0))
+    const first = addScreenOperation('page-1' as never, [], blankScreen(DEVICES[0], []))
     expect(first).toMatchObject({ x: 0, y: 0, name: 'Screen 1', width: 390, height: 844 })
-    const existing = { ...first, y: 60, id: first.screenId } as never
-    expect(addScreenOperation('page-1' as never, [existing], blankScreen(DEVICES[2], 1))).toMatchObject({
+    const page = [{ ...first, y: 60 }] as never
+    expect(addScreenOperation('page-1' as never, page, blankScreen(DEVICES[2], page))).toMatchObject({
       x: 470,
       y: 60,
       name: 'Screen 2',

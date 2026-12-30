@@ -1,19 +1,25 @@
 import type { DesignPageId, DesignScreen, DesignScreenId } from '@watchtower/shared/schemas/design'
 import { Maximize, Minus, Plus } from 'lucide-react'
+import { memo, type Ref, useDeferredValue, useImperativeHandle } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/platform/lib/utils'
 
-import { type Box, type Direction, screenToward } from './camera.js'
+import { type Box, type Camera, type Direction, screenToward } from './camera.js'
 import { screenStatus } from './design-text'
 import { ScreenFrame, ScreenImage } from './ScreenFrame'
 import { StatusBadge } from './StatusBadge'
-import { useCanvasCamera, ZOOM_STEP } from './use-canvas-camera'
+import { useCanvasCamera, useZoomPercent, ZOOM_STEP } from './use-canvas-camera'
 
 export interface VersionPreview {
   readonly screenId: DesignScreenId
   readonly version: number
+}
+
+export interface CanvasHandle {
+  readonly focus: () => void
+  readonly frame: (box: Box) => void
 }
 
 const ARROWS: Readonly<Record<string, Direction>> = {
@@ -28,27 +34,29 @@ const PAN_STEP_FAST = 320
 const elementId = (screenId: DesignScreenId) => `design-screen-${screenId}`
 
 export function DesignCanvas({
+  ref,
   pageId,
   screens,
   screensUrl,
   selectedId,
   preview,
-  covered,
   onSelect,
   onMissingImages,
 }: {
+  readonly ref?: Ref<CanvasHandle>
   readonly pageId: DesignPageId
   readonly screens: readonly DesignScreen[]
   readonly screensUrl: string
   readonly selectedId: DesignScreenId | null
   readonly preview: VersionPreview | null
-  /** Pixels at the right edge that a panel covers. */
-  readonly covered: number
   readonly onSelect: (screenId: DesignScreenId | null) => void
   readonly onMissingImages: (screenIds: readonly DesignScreenId[]) => void
 }) {
-  const canvas = useCanvasCamera({ pageId, screens, covered, onMissingImages })
-  const { attachCanvas, attachWorld, bounds, nearIds, liveIds, zoomPercent, zoomBy } = canvas
+  const canvas = useCanvasCamera({ pageId, screens, onMissingImages })
+  const { attachCanvas, attachWorld, bounds, liveIds, zoomBy, frame, focus } = canvas
+  // Zooming out can bring hundreds of screens in at once, and the camera must not wait for them.
+  const nearIds = useDeferredValue(canvas.nearIds)
+  useImperativeHandle(ref, () => ({ focus, frame }), [focus, frame])
   const selected = screens.find(screen => screen.id === selectedId)
   const zoomIn = () => zoomBy(ZOOM_STEP)
   const zoomOut = () => zoomBy(1 / ZOOM_STEP)
@@ -72,7 +80,7 @@ export function DesignCanvas({
     else if (event.key === '-' || event.key === '_') zoomOut()
     else if (event.key === '0' && command) canvas.zoomToActual()
     else if (event.code === 'Digit1' && event.shiftKey) canvas.fit()
-    else if (event.key === 'Enter' && selected) canvas.frame(selected)
+    else if (event.key === 'Enter' && selected) frame(selected)
     else if (event.key === 'Escape' && selected) onSelect(null)
     else return
     event.preventDefault()
@@ -87,7 +95,7 @@ export function DesignCanvas({
         aria-label="Canvas"
         aria-activedescendant={selected && nearIds.has(selected.id) ? elementId(selected.id) : undefined}
         tabIndex={0}
-        className="bg-muted/30 focus-visible:ring-ring absolute inset-0 touch-none overflow-clip bg-[radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] outline-none focus-visible:ring-2 focus-visible:ring-inset"
+        className="bg-muted/30 focus-visible:ring-ring absolute inset-0 touch-none overflow-clip bg-[radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] outline-none focus-visible:ring-2 focus-visible:ring-inset data-grab:cursor-grab data-grab:**:cursor-grab"
         onKeyDown={onKeyDown}
         onClick={event => {
           if (event.target === event.currentTarget) onSelect(null)
@@ -105,8 +113,8 @@ export function DesignCanvas({
                 previewVersion={preview?.screenId === screen.id ? preview.version : null}
                 live={liveIds.has(screen.id)}
                 selected={screen.id === selectedId}
-                onSelect={() => onSelect(screen.id)}
-                onOpen={() => canvas.frame(screen)}
+                onSelect={onSelect}
+                onOpen={frame}
               />
             ))}
         </div>
@@ -115,23 +123,7 @@ export function DesignCanvas({
         <CanvasButton label="Zoom out" shortcut="-" onClick={zoomOut}>
           <Minus />
         </CanvasButton>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className="w-12 tabular-nums"
-                aria-label={`Zoom ${zoomPercent}%, show actual size`}
-                onClick={canvas.zoomToActual}
-              />
-            }
-          >
-            {zoomPercent}%
-          </TooltipTrigger>
-          <TooltipContent>Actual size</TooltipContent>
-        </Tooltip>
+        <ZoomLabel pageId={pageId} fitted={canvas.fitted} onClick={canvas.zoomToActual} />
         <CanvasButton label="Zoom in" shortcut="+" onClick={zoomIn}>
           <Plus />
         </CanvasButton>
@@ -140,6 +132,37 @@ export function DesignCanvas({
         </CanvasButton>
       </div>
     </div>
+  )
+}
+
+function ZoomLabel({
+  pageId,
+  fitted,
+  onClick,
+}: {
+  readonly pageId: DesignPageId
+  readonly fitted: Camera
+  readonly onClick: () => void
+}) {
+  const percent = useZoomPercent(pageId, fitted)
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="w-12 tabular-nums"
+            aria-label={`Zoom ${percent}%, show actual size`}
+            onClick={onClick}
+          />
+        }
+      >
+        {percent}%
+      </TooltipTrigger>
+      <TooltipContent>Actual size</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -184,7 +207,7 @@ function CanvasButton({
   )
 }
 
-function CanvasScreen({
+const CanvasScreen = memo(function CanvasScreen({
   screen,
   screensUrl,
   previewVersion,
@@ -198,13 +221,13 @@ function CanvasScreen({
   readonly previewVersion: number | null
   readonly live: boolean
   readonly selected: boolean
-  readonly onSelect: () => void
-  readonly onOpen: () => void
+  readonly onSelect: (screenId: DesignScreenId) => void
+  readonly onOpen: (screen: DesignScreen) => void
 }) {
   return (
     <div
       data-screen={screen.id}
-      className="pointer-events-auto absolute"
+      className="absolute"
       style={{ left: screen.x, top: screen.y, width: screen.width, height: screen.height }}
     >
       <div
@@ -212,9 +235,21 @@ function CanvasScreen({
         style={{ width: `calc(${screen.width}px / var(--canvas-unit))`, transform: 'scale(var(--canvas-unit))' }}
       >
         <div className="hidden items-center gap-2 pb-2 @min-[3rem]:flex">
-          <span className={cn('min-w-0 truncate text-xs', selected ? 'text-primary' : 'text-muted-foreground')}>
+          <button
+            type="button"
+            // The button over the screen does the same and carries the name for assistive technology.
+            aria-hidden
+            tabIndex={-1}
+            onMouseDown={event => event.preventDefault()}
+            className={cn(
+              'pointer-events-auto min-w-0 cursor-default truncate text-xs outline-none',
+              selected ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+            )}
+            onClick={() => onSelect(screen.id)}
+            onDoubleClick={() => onOpen(screen)}
+          >
             {screen.name}
-          </span>
+          </button>
           <StatusBadge status={screenStatus(screen)} className="hidden shrink-0 @min-[9rem]:inline-flex" />
         </div>
       </div>
@@ -234,11 +269,11 @@ function CanvasScreen({
         onMouseDown={event => event.preventDefault()}
         aria-label={`Select ${screen.name}`}
         aria-pressed={selected}
-        className="absolute inset-0 cursor-default outline-none"
+        className="pointer-events-auto absolute inset-0 cursor-default outline-none"
         style={{ boxShadow: selected ? '0 0 0 calc(2px * var(--canvas-unit)) var(--primary)' : undefined }}
-        onClick={onSelect}
-        onDoubleClick={onOpen}
+        onClick={() => onSelect(screen.id)}
+        onDoubleClick={() => onOpen(screen)}
       />
     </div>
   )
-}
+})

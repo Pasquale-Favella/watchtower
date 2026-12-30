@@ -3,10 +3,10 @@ import * as Schema from 'effect/Schema'
 import { projectIdSchema } from './workspace.js'
 
 export const DESIGN_NAME_MAX_CHARS = 120
-/** Of the HTML as JSON; the worker's requests hold up to 1 MiB. */
+/** Of all the HTML in one change, as JSON; the worker's requests hold up to 1 MiB. */
 export const DESIGN_HTML_MAX_BYTES = 900_000
-export const designHtmlFits = (value: string): boolean =>
-  new TextEncoder().encode(JSON.stringify(value)).length <= DESIGN_HTML_MAX_BYTES
+const encodedBytes = (value: string): number => new TextEncoder().encode(JSON.stringify(value)).length
+export const designHtmlFits = (value: string): boolean => encodedBytes(value) <= DESIGN_HTML_MAX_BYTES
 export const DESIGN_OPERATIONS_MAX = 100
 export const DESIGN_SCREENS_MAX = 1000
 export const DESIGN_PAGES_MAX = 50
@@ -43,7 +43,6 @@ export type DesignPageId = Schema.Schema.Type<typeof designPageIdSchema>
 export const designScreenIdSchema = id.pipe(Schema.brand('DesignScreenId'))
 export type DesignScreenId = Schema.Schema.Type<typeof designScreenIdSchema>
 
-/** 1 for the first version of a screen. */
 export const designVersionNumberSchema = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))
 
 export const designScreenStatusSchema = Schema.Literals(['draft', 'review', 'approved', 'implemented'])
@@ -166,8 +165,14 @@ export const designOperationSchema = Schema.Union([
     baseVersion,
     version: designVersionNumberSchema,
   }),
-  /** Approves `baseVersion`, so nobody approves a version they have not seen. */
-  Schema.TaggedStruct('setStatus', { screenId: designScreenIdSchema, baseVersion, status: designScreenStatusSchema }),
+  /** The size is the one the author saw, like `baseVersion`: nobody approves what they have not seen. */
+  Schema.TaggedStruct('setStatus', {
+    screenId: designScreenIdSchema,
+    baseVersion,
+    width: size,
+    height: size,
+    status: designScreenStatusSchema,
+  }),
 ])
 export type DesignOperation = Schema.Schema.Type<typeof designOperationSchema>
 
@@ -178,6 +183,11 @@ export const applyDesignCommandSchema = Schema.Struct({
   operations: Schema.Array(designOperationSchema).check(
     Schema.isMinLength(1),
     Schema.isMaxLength(DESIGN_OPERATIONS_MAX),
+    Schema.makeFilter(
+      operations =>
+        operations.reduce((total, operation) => total + ('html' in operation ? encodedBytes(operation.html) : 0), 0) <=
+        DESIGN_HTML_MAX_BYTES,
+    ),
   ),
   appliedAt: timestamp,
 })

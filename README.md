@@ -71,7 +71,7 @@ Register any local folder, browse to one, create a new repository or clone one. 
 
 ### Design next to the code
 
-Switch to **Design** to lay out a project's screens on a canvas that stays fluid with hundreds of them. Screens are plain HTML, the format your agents already write. Every change keeps a version, and you decide which one is approved. Imported pages run without script or network access. [More](docs/usage.md#design)
+Switch to **Design** to lay out a project's screens on a canvas that stays fluid with hundreds of them. Screens are plain HTML, the format your agents already write. Earlier versions of a screen are kept, and you decide which one is approved. Imported pages run without script or network access. [More](docs/usage.md#design)
 
 ### Agents that bring in other agents
 

@@ -96,23 +96,24 @@ and the agent's browser tools.
 
 ## Design
 
-Switch to **Design** in the sidebar to draw the screens of a project before an agent builds them. Each project has its
+Switch to **Design** in the sidebar to lay out the screens of a project before an agent builds them. Each project has its
 own library, and every worktree of the project shows the same designs. They are stored on your computer.
 
-A design has one or more pages, and each page is a canvas of screens. **Add screen** creates a blank phone, tablet or
-desktop screen, or imports an HTML file.
+A design has one or more pages, and each page is a canvas of screens. **Add screen** imports an HTML file, or
+adds a blank phone, tablet or desktop screen. The canvas cannot edit what a screen contains yet, so a blank one only
+holds a place.
 
-| On the canvas                     | Action                                      |
-| --------------------------------- | ------------------------------------------- |
-| Drag the background, or scroll    | Move around                                 |
-| Pinch, or `Mod` and scroll        | Zoom at the pointer                         |
-| Double-click a screen, or `Enter` | Zoom to the screen                          |
-| Arrow keys, faster with `Shift`   | Move around                                 |
-| `Alt` and an arrow key            | Select the next screen in that direction    |
-| `+`, `-`, `Mod+0`, `Shift+1`      | Zoom in, zoom out, actual size, show it all |
-| `Esc`                             | Clear the selection                         |
+| On the canvas                                    | Action                                      |
+| ------------------------------------------------ | ------------------------------------------- |
+| Drag the background, `Space` and drag, or scroll | Move around                                 |
+| Pinch, or `Mod` and scroll                       | Zoom at the pointer                         |
+| Double-click a screen, or `Enter`                | Zoom to the screen                          |
+| Arrow keys, faster with `Shift`                  | Move around                                 |
+| `Alt` and an arrow key                           | Select the next screen in that direction    |
+| `+`, `-`, `Mod+0`, `Shift+1`                     | Zoom in, zoom out, actual size, show it all |
+| `Esc`                                            | Clear the selection                         |
 
-- **Versions.** Every change to a screen adds a version. Select a screen to look at an earlier one or restore it.
+- **Versions.** Every change to what a screen contains adds a version. Select a screen to look at an earlier one or restore it.
 - **Statuses.** A screen is a draft, ready for review, approved or implemented. Only you can approve one, and approval
   holds for the version you saw. If the screen changes later, it reads **Changed since approval**.
 - **What a screen can show.** A screen runs no script and loads nothing from the internet, so remote images and fonts in

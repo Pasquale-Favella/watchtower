@@ -53,10 +53,16 @@ const write = (baseVersion: number, html: string): DesignOperation => ({
   html,
   summary: 'New copy',
 })
-const status = (next: 'draft' | 'review' | 'approved' | 'implemented', baseVersion = 1): DesignOperation => ({
+const status = (
+  next: 'draft' | 'review' | 'approved' | 'implemented',
+  baseVersion = 1,
+  width = 390,
+): DesignOperation => ({
   _tag: 'setStatus',
   screenId,
   baseVersion,
+  width,
+  height: 844,
   status: next,
 })
 
@@ -160,12 +166,25 @@ describe('designs store', () => {
     ),
   )
 
-  it.effect('takes HTML by its encoded size', () =>
+  it.effect('refuses an approval of a size the user has not seen', () =>
+    withDesign(store =>
+      Effect.gen(function* () {
+        yield* apply(store, [screen('s-1')])
+        yield* apply(store, [{ _tag: 'updateScreen', screenId, width: 1440 }], agent)
+        expect((yield* Effect.flip(apply(store, [status('approved')]))).code).toBe('stale-request')
+        expect((yield* apply(store, [status('approved', 1, 1440)])).screens[0]?.status).toBe('approved')
+      }),
+    ),
+  )
+
+  it.effect('takes the HTML of one change by its encoded size', () =>
     withDesign(store =>
       Effect.gen(function* () {
         yield* apply(store, [screen('s-1')])
         yield* apply(store, [write(1, 'a'.repeat(800_000))])
         expect((yield* Effect.flip(apply(store, [write(2, '画'.repeat(400_000))]))).code).toBe('invalid-data')
+        const half = 'a'.repeat(500_000)
+        expect((yield* Effect.flip(apply(store, [write(2, half), write(3, half)]))).code).toBe('invalid-data')
       }),
     ),
   )

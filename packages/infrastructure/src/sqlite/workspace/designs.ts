@@ -276,6 +276,8 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
           }
           case 'setStatus': {
             yield* refuseStale(screen, operation)
+            if (operation.width !== screen.width || operation.height !== screen.height)
+              return yield* safeError('stale-request', 'The screen has another size now')
             const moved = moveScreenStatus(screen, operation.status, command.author)
             if (moved === null) return yield* safeError('invalid-transition', 'An agent may not set this status')
             return yield* sql`

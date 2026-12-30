@@ -5,7 +5,7 @@ import {
   designScreenStatusSchema,
 } from '@watchtower/shared/schemas/design'
 import * as Schema from 'effect/Schema'
-import { Pencil, Trash2 } from 'lucide-react'
+import { Pencil, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 
 import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
@@ -19,9 +19,6 @@ import { authorLabel, editedLabel, screenStatus, STATUS_LABEL } from './design-t
 import { RenameDialog } from './RenameDialog'
 import { useScreenVersions } from './use-designs'
 
-/** It lies over the canvas, so opening it never moves the screens. */
-export const SCREEN_PANEL_WIDTH = 288
-
 const STATUSES = designScreenStatusSchema.literals
 const isStatus = Schema.is(designScreenStatusSchema)
 
@@ -31,6 +28,7 @@ export function ScreenPanel({
   previewed,
   onPreview,
   onApply,
+  onClose,
 }: {
   readonly designId: Parameters<typeof useScreenVersions>[0]
   readonly screen: DesignScreen
@@ -38,6 +36,7 @@ export function ScreenPanel({
   readonly previewed: number
   readonly onPreview: (version: number | null) => void
   readonly onApply: (title: string, operations: readonly DesignOperation[]) => Promise<boolean>
+  readonly onClose: () => void
 }) {
   const versions = useScreenVersions(designId, screen.id)
   const nowMs = useTick(60_000)
@@ -45,7 +44,14 @@ export function ScreenPanel({
   const close = () => setDialog(null)
   const setStatus = (status: DesignScreenStatus) =>
     onApply("Couldn't change the status", [
-      { _tag: 'setStatus', screenId: screen.id, baseVersion: screen.version, status },
+      {
+        _tag: 'setStatus',
+        screenId: screen.id,
+        baseVersion: screen.version,
+        width: screen.width,
+        height: screen.height,
+        status,
+      },
     ])
 
   const restore = async (version: number) => {
@@ -58,11 +64,19 @@ export function ScreenPanel({
     if (await onApply("Couldn't restore the version", [operation])) onPreview(null)
   }
 
+  const remove = async () => {
+    if (await onApply("Couldn't delete the screen", [{ _tag: 'removeScreen', screenId: screen.id }])) onClose()
+  }
+
   return (
     <aside
       aria-label={`Screen ${screen.name}`}
-      className="bg-background absolute inset-y-0 right-0 flex flex-col border-l"
-      style={{ width: SCREEN_PANEL_WIDTH }}
+      className="flex w-72 shrink-0 flex-col border-l"
+      onKeyDown={event => {
+        // Menus and dialogs opened from here close themselves.
+        if (event.key === 'Escape' && event.target instanceof Node && event.currentTarget.contains(event.target))
+          onClose()
+      }}
     >
       <div className="flex flex-col gap-3 border-b p-3">
         <div className="flex items-center gap-1">
@@ -84,6 +98,9 @@ export function ScreenPanel({
             onClick={() => setDialog('delete')}
           >
             <Trash2 />
+          </Button>
+          <Button type="button" variant="ghost" size="icon-xs" aria-label="Close screen details" onClick={onClose}>
+            <X />
           </Button>
         </div>
         <p className="text-muted-foreground text-xs tabular-nums">
@@ -172,7 +189,7 @@ export function ScreenPanel({
         <DeleteDialog
           title={`Delete ${screen.name}?`}
           description="All its versions are deleted too. This can't be undone."
-          onDelete={() => void onApply("Couldn't delete the screen", [{ _tag: 'removeScreen', screenId: screen.id }])}
+          onDelete={() => void remove()}
           onClose={close}
         />
       )}

@@ -8,24 +8,33 @@ import { useAppVerticalStore } from '@/renderer/platform/hooks/use-app-vertical-
 import { DesignEditor } from './DesignEditor'
 import { DesignHeader } from './DesignHeader'
 import { DesignLibrary } from './DesignLibrary'
-import { useDesignNavigation, useDesignProjects } from './use-designs'
+import { ReadFailure } from './ReadFailure'
+import { useDesignNavigation, useDesignProjects, useRetryDesignProjects } from './use-designs'
 
 export function DesignView() {
   const { navigation } = useDesignNavigation()
   const projects = useDesignProjects()
+  const retry = useRetryDesignProjects()
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label="Design">
-      <RemoteBoundary remote={projects} loading={<DesignHeader />}>
-        {items => {
-          // A remembered Project that is gone falls back to the first one.
-          const project = items.find(item => item.id === navigation.projectId)
-          if (project && navigation.designId)
-            return <DesignEditor key={navigation.designId} project={project} designId={navigation.designId} />
-          const shown = project ?? items[0]
-          return shown ? <DesignLibrary key={shown.id} project={shown} /> : <NoProjects />
-        }}
-      </RemoteBoundary>
+      {projects._tag === 'Failed' ? (
+        <>
+          <DesignHeader />
+          <ReadFailure message={projects.error.message} onRetry={retry} />
+        </>
+      ) : (
+        <RemoteBoundary remote={projects} loading={<DesignHeader />}>
+          {items => {
+            // A remembered Project that is gone falls back to the first one.
+            const project = items.find(item => item.id === navigation.projectId)
+            if (project && navigation.designId)
+              return <DesignEditor key={navigation.designId} project={project} designId={navigation.designId} />
+            const shown = project ?? items[0]
+            return shown ? <DesignLibrary key={shown.id} project={shown} /> : <NoProjects />
+          }}
+        </RemoteBoundary>
+      )}
     </main>
   )
 }

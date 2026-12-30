@@ -28,7 +28,8 @@ and a design can hold hundreds of screens that must all stay visible at once.
 6. **Distant screens are images.** Each iframe costs a document, and about a hundred of them make panning uneven. The
    shell draws each newest version once, in hidden windows without script, those in view first, and the store keeps the
    small image. The canvas opens a screen's page only when it shows at 240 pixels or more, or has no image yet, for at
-   most 40 at a time. An older version being looked at always opens its page.
+   most 40 at a time. An older version being looked at always opens its page, and
+   a design's cover in the library opens the pages of its screens that have no image yet.
 
 ## Consequences
 

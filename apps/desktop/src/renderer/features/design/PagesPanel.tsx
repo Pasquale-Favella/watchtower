@@ -4,7 +4,7 @@ import {
   type DesignPageId,
   designPageIdSchema,
 } from '@watchtower/shared/schemas/design'
-import { MoreHorizontal, Plus } from 'lucide-react'
+import { ChevronDown, MoreHorizontal, Plus } from 'lucide-react'
 import { useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
@@ -17,6 +17,7 @@ import {
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { DeleteDialog } from './DeleteDialog'
+import { nextName } from './new-screen'
 import { RenameDialog } from './RenameDialog'
 
 type PageDialog = { readonly kind: 'rename' | 'delete'; readonly page: DesignPage }
@@ -24,11 +25,13 @@ type PageDialog = { readonly kind: 'rename' | 'delete'; readonly page: DesignPag
 export function PagesPanel({
   pages,
   activeId,
+  disabled,
   onOpen,
   onApply,
 }: {
   readonly pages: readonly DesignPage[]
   readonly activeId: DesignPageId
+  readonly disabled: boolean
   readonly onOpen: (pageId: DesignPageId) => void
   readonly onApply: (title: string, operations: readonly DesignOperation[]) => Promise<boolean>
 }) {
@@ -36,15 +39,25 @@ export function PagesPanel({
   const close = () => setDialog(null)
   const addPage = async () => {
     const pageId = designPageIdSchema.make(crypto.randomUUID())
-    if (await onApply("Couldn't add the page", [{ _tag: 'addPage', pageId, name: `Page ${pages.length + 1}` }]))
+    if (await onApply("Couldn't add the page", [{ _tag: 'addPage', pageId, name: nextName('Page', pages) }]))
       onOpen(pageId)
   }
 
   return (
-    <nav aria-label="Pages" className="flex min-h-0 w-52 shrink-0 flex-col overflow-y-auto border-r p-2">
+    <nav
+      aria-label="Pages"
+      className="hidden min-h-0 w-52 shrink-0 flex-col overflow-y-auto border-r p-2 @4xl/editor:flex"
+    >
       <div className="text-muted-foreground flex items-center justify-between px-2 py-1 text-xs">
         Pages
-        <Button type="button" variant="ghost" size="icon-xs" aria-label="Add page" onClick={() => void addPage()}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Add page"
+          disabled={disabled}
+          onClick={() => void addPage()}
+        >
           <Plus />
         </Button>
       </div>
@@ -112,5 +125,42 @@ export function PagesPanel({
         />
       )}
     </nav>
+  )
+}
+
+/** Takes the panel's place over the canvas when the window is too narrow for both. */
+export function PagesMenu({
+  pages,
+  active,
+  onOpen,
+}: {
+  readonly pages: readonly DesignPage[]
+  readonly active: DesignPage
+  readonly onOpen: (pageId: DesignPageId) => void
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label="Pages"
+            className="absolute top-3 left-3 z-10 max-w-48 @4xl/editor:hidden"
+          />
+        }
+      >
+        <span className="truncate">{active.name}</span>
+        <ChevronDown />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        {pages.map(page => (
+          <DropdownMenuItem key={page.id} onClick={() => onOpen(page.id)}>
+            {page.name}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

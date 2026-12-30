@@ -4,6 +4,8 @@ import * as Effect from 'effect/Effect'
 import * as Pool from 'effect/Pool'
 import { BrowserWindow } from 'electron'
 
+import { designCaptureScale } from './design-capture-scale.js'
+
 const WINDOWS_MAX = 2
 /** Short, because an open window keeps the app from ending after the user closed the last one. */
 const IDLE = Duration.seconds(1)
@@ -31,6 +33,7 @@ const openWindow = async (): Promise<BrowserWindow> => {
   try {
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-frame-navigate', event => event.preventDefault())
+    window.webContents.on('render-process-gone', () => window.destroy())
     // Overriding the metrics of a page that never loaded crashes the renderer.
     await window.loadURL('about:blank')
     window.webContents.setFrameRate(FRAME_RATE)
@@ -47,11 +50,9 @@ const isScreenAddress = (value: string): boolean => {
   return url?.protocol === 'http:' && url.hostname === '127.0.0.1' && url.pathname.startsWith('/design/')
 }
 
-/** Both sides keep at least one pixel; a capture without any never ends. */
-const captureScale = ({ width, height, longSide }: HostDesignCapture): number =>
-  Math.min(1, Math.max(longSide / Math.max(width, height), 1 / Math.min(width, height)))
-
 async function capture(window: BrowserWindow, request: HostDesignCapture): Promise<string> {
+  // Sending a command to a page whose process is gone ends the whole app.
+  if (window.isDestroyed() || window.webContents.isCrashed()) throw new Error('The window is gone')
   const page = window.webContents
   // The load succeeds for an error page too.
   let status = 0
@@ -63,7 +64,7 @@ async function capture(window: BrowserWindow, request: HostDesignCapture): Promi
     await page.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
       width: request.width,
       height: request.height,
-      deviceScaleFactor: captureScale(request),
+      deviceScaleFactor: designCaptureScale(request),
       mobile: false,
     })
     await page.loadURL(request.url)
@@ -74,7 +75,7 @@ async function capture(window: BrowserWindow, request: HostDesignCapture): Promi
     })) as { readonly data: string }
     return shot.data
   } finally {
-    page.off('did-navigate', onNavigate)
+    if (!window.isDestroyed()) page.off('did-navigate', onNavigate)
   }
 }
 

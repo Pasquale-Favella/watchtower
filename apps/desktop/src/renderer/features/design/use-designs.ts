@@ -1,5 +1,5 @@
-import { RegistryContext, useAtom, useAtomValue } from '@effect/atom-react'
-import { DESIGN_DRAW_FIRST_MAX, type DesignList, DesignRpcError, type DesignView } from '@watchtower/shared/rpc/design'
+import { RegistryContext, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { DESIGN_DRAW_FIRST_MAX, type DesignList, type DesignView } from '@watchtower/shared/rpc/design'
 import type {
   DesignId,
   DesignOperation,
@@ -8,19 +8,10 @@ import type {
   DesignScreenVersion,
 } from '@watchtower/shared/schemas/design'
 import type { Project, ProjectId } from '@watchtower/shared/schemas/workspace'
-import * as Option from 'effect/Option'
-import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { useCallback, useContext, useEffect } from 'react'
 
 import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
-import {
-  pinWindowAtom,
-  type Remote,
-  type RemoteError,
-  remoteErrorOf,
-  remoteOf,
-  remoteOfWith,
-} from '@/renderer/platform/hooks/use-remote-query.js'
+import { pinWindowAtom, type Remote, remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
 import { errorMessage } from '@/renderer/platform/lib/error-message.js'
 import { reportOperation } from '@/renderer/platform/lib/error-toast.js'
 
@@ -34,6 +25,7 @@ import {
   designProjectsAtom,
   drawFirstAtom,
   screenVersionsAtom,
+  shownNavigationAtom,
 } from './design-atoms.js'
 import { designNavigationAtom } from './design-navigation-atoms.js'
 
@@ -45,7 +37,8 @@ function useDesignChanges(): void {
 }
 
 export function useDesignNavigation() {
-  const [navigation, setNavigation] = useAtom(designNavigationAtom)
+  const navigation = useAtomValue(shownNavigationAtom)
+  const setNavigation = useAtomSet(designNavigationAtom)
   return {
     navigation,
     openLibrary: (projectId: ProjectId) => setNavigation({ projectId, designId: null, pageId: null }),
@@ -60,23 +53,19 @@ export function useDesignProjects(): Remote<readonly Project[]> {
   return remoteOf(useAtomValue(designProjectsAtom))
 }
 
+export const useRetryDesignProjects = (): (() => void) => useAtomRefresh(designProjectsAtom)
+
 export function useDesignList(projectId: ProjectId): Remote<DesignList> {
   useDesignChanges()
   return remoteOf(useAtomValue(designListAtom(projectId)))
 }
 
-interface DesignReadError extends RemoteError {
-  /** The design was deleted. */
-  readonly gone: boolean
+export function useDesign(designId: DesignId): Remote<DesignView> {
+  useDesignChanges()
+  return remoteOf(useAtomValue(designAtom(designId)))
 }
 
-export function useDesign(designId: DesignId): Remote<DesignView, DesignReadError> {
-  useDesignChanges()
-  return remoteOfWith(useAtomValue(designAtom(designId)), failure => {
-    const error = Option.getOrNull(AsyncResult.error(failure))
-    return { ...remoteErrorOf(error), gone: error instanceof DesignRpcError && error.code === 'not-found' }
-  })
-}
+export const useRetryDesign = (designId: DesignId): (() => void) => useAtomRefresh(designAtom(designId))
 
 export function useScreenVersions(
   designId: DesignId,
@@ -108,7 +97,7 @@ export function useDesignCommands() {
   const registry = useContext(RegistryContext)
   const creating = useAtomValue(createDesign.inFlightAtom) > 0
   const applying = useAtomValue(applyDesign.inFlightAtom) > 0
-  const [, setNavigation] = useAtom(designNavigationAtom)
+  const setNavigation = useAtomSet(designNavigationAtom)
   return {
     creating,
     applying,

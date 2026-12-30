@@ -6,7 +6,9 @@ import {
   type DesignScreen,
   type DesignScreenId,
 } from '@watchtower/shared/schemas/design'
+import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Queue from 'effect/Queue'
@@ -19,6 +21,8 @@ import { DesignScreens } from '../transport/design-screens.js'
 const BATCH = 50
 /** The shell keeps this many windows to draw in. */
 const AT_ONCE = 2
+/** Doubled after each failure of the same version, so a short outage heals and a screen that never draws costs little. */
+const RETRY_AFTER = Duration.seconds(30)
 
 const attempt = ({ id, version, width, height }: DesignScreen) => `${id}/${version}/${width}x${height}`
 
@@ -42,8 +46,7 @@ export class DesignThumbnails extends Context.Service<
       const queue = yield* Queue.unbounded<DesignId>()
       const waiting = new Set<DesignId>()
       let wanted: { readonly designId: DesignId; readonly screenIds: ReadonlySet<DesignScreenId> } | null = null
-      /** What could not be drawn is not tried again until the next start. */
-      const failed = new Set<string>()
+      const failures = new Map<string, { readonly count: number; readonly retryAt: number }>()
 
       const request = (designId: DesignId, first?: readonly DesignScreenId[]) =>
         Effect.suspend(() => {
@@ -54,7 +57,10 @@ export class DesignThumbnails extends Context.Service<
         })
 
       const nextBatch = Effect.fnUntraced(function* (designId: DesignId) {
-        const missing = (yield* designs.missingThumbnails(designId)).filter(screen => !failed.has(attempt(screen)))
+        const now = yield* Clock.currentTimeMillis
+        const missing = (yield* designs.missingThumbnails(designId)).filter(
+          screen => (failures.get(attempt(screen))?.retryAt ?? 0) <= now,
+        )
         const first = wanted?.designId === designId ? wanted.screenIds : new Set<DesignScreenId>()
         return [
           ...missing.filter(screen => first.has(screen.id)),
@@ -73,19 +79,28 @@ export class DesignThumbnails extends Context.Service<
             const url = designScreenUrl(base, screenId, version)
             const webp = yield* host.captureDesignScreen({ url, width, height, longSide: DESIGN_THUMBNAIL_SIDE })
             yield* designs.saveThumbnail({ screenId, version, width, height, webp })
+            failures.delete(attempt(screen))
             saved += 1
           },
           (effect, screen) =>
-            Effect.catch(effect, error => {
-              if (error._tag === 'HostCapabilityError' && error.code === 'unavailable') return Effect.fail(error)
-              failed.add(attempt(screen))
-              return Effect.logWarning('design.thumbnail').pipe(Effect.annotateLogs({ code: error.code }))
-            }),
+            Effect.catch(
+              effect,
+              Effect.fnUntraced(function* (error) {
+                if (error._tag === 'HostCapabilityError' && error.code === 'unavailable') return yield* error
+                const count = (failures.get(attempt(screen))?.count ?? 0) + 1
+                const wait = Duration.toMillis(RETRY_AFTER) * 2 ** (count - 1)
+                failures.set(attempt(screen), { count, retryAt: (yield* Clock.currentTimeMillis) + wait })
+                yield* Effect.logWarning('design.thumbnail').pipe(Effect.annotateLogs({ code: error.code }))
+              }),
+            ),
         )
-        // Without a shell the rest of the batch would fail too; the next request tries again.
-        yield* Effect.ignore(Effect.forEach(batch, drawScreen, { concurrency: AT_ONCE, discard: true }))
-        // The change comes back here and asks for the next batch.
+        // Without a shell the rest would fail too, so nothing more is drawn until the next request.
+        const attached = yield* Effect.forEach(batch, drawScreen, { concurrency: AT_ONCE, discard: true }).pipe(
+          Effect.as(true),
+          Effect.catch(() => Effect.succeed(false)),
+        )
         if (saved > 0) yield* designs.announce(designId)
+        if (attached) yield* request(designId)
       })
 
       yield* designs.changes.pipe(

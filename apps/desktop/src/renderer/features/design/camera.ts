@@ -18,8 +18,12 @@ export interface Box extends Size {
 export const MIN_ZOOM = 0.02
 export const MAX_ZOOM = 16
 const FIT_PADDING = 72
+/** Of a side, so a narrow canvas still leaves room for the screens. */
+const FIT_PADDING_MAX = 0.1
 /** Fitting never enlarges a small design. */
 const FIT_MAX_ZOOM = 1
+
+const paddingOf = (side: number): number => Math.min(FIT_PADDING, side * FIT_PADDING_MAX)
 
 const clampZoom = (zoom: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
 
@@ -53,8 +57,8 @@ export function fitCamera(bounds: Box | null, viewport: Size): Camera {
   const zoom = clampZoom(
     Math.min(
       FIT_MAX_ZOOM,
-      (viewport.width - 2 * FIT_PADDING) / bounds.width,
-      (viewport.height - 2 * FIT_PADDING) / bounds.height,
+      (viewport.width - 2 * paddingOf(viewport.width)) / bounds.width,
+      (viewport.height - 2 * paddingOf(viewport.height)) / bounds.height,
     ),
   )
   return {
@@ -119,15 +123,17 @@ export const liveScreens = <Id extends string>(
 export function revealCamera(box: Box, camera: Camera, viewport: Size): Camera {
   const width = box.width * camera.zoom
   const height = box.height * camera.zoom
-  const roomX = viewport.width - 2 * FIT_PADDING
-  const roomY = viewport.height - 2 * FIT_PADDING
+  const paddingX = paddingOf(viewport.width)
+  const paddingY = paddingOf(viewport.height)
+  const roomX = viewport.width - 2 * paddingX
+  const roomY = viewport.height - 2 * paddingY
   if (width > roomX || height > roomY) return fitCamera(box, viewport)
   const left = box.x * camera.zoom + camera.x
   const top = box.y * camera.zoom + camera.y
   return panBy(
     camera,
-    Math.max(FIT_PADDING - left, 0) + Math.min(FIT_PADDING + roomX - left - width, 0),
-    Math.max(FIT_PADDING - top, 0) + Math.min(FIT_PADDING + roomY - top - height, 0),
+    Math.max(paddingX - left, 0) + Math.min(paddingX + roomX - left - width, 0),
+    Math.max(paddingY - top, 0) + Math.min(paddingY + roomY - top - height, 0),
   )
 }
 

@@ -10,6 +10,7 @@ import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Stream from 'effect/Stream'
+import { TestClock } from 'effect/testing'
 
 import { HostCapabilities } from '../src/host/host-capabilities.js'
 import { DesignScreens } from '../src/transport/design-screens.js'
@@ -101,6 +102,48 @@ describe('design thumbnails', () => {
             ? Effect.fail(new HostCapabilityError({ code: 'failed' }))
             : Effect.succeed('AAAA')
         }),
+      ),
+    )
+  })
+
+  it.live('goes on after a batch in which no screen could be drawn', () =>
+    Effect.gen(function* () {
+      const drawn = yield* whenDrawn(COUNT - 50)
+      yield* createDesign
+      yield* Fiber.join(drawn)
+    }).pipe(
+      Effect.provide(
+        withThumbnails(({ url }) =>
+          Number(url.split('/').at(-2)?.slice(2)) < 50
+            ? Effect.fail(new HostCapabilityError({ code: 'failed' }))
+            : Effect.succeed('AAAA'),
+        ),
+      ),
+    ),
+  )
+
+  it.effect('draws screens that failed for a while on a later request', () => {
+    let asked = 0
+    let broken = true
+    const allFailed = Deferred.makeUnsafe<boolean>()
+    return Effect.gen(function* () {
+      const { designId } = yield* createDesign
+      yield* Deferred.await(allFailed)
+      yield* TestClock.adjust('1 minute')
+      broken = false
+      const drawn = yield* whenDrawn(COUNT)
+      yield* (yield* DesignThumbnails).request(designId)
+      yield* Fiber.join(drawn)
+    }).pipe(
+      Effect.provide(
+        withThumbnails(() =>
+          Effect.suspend(() => {
+            if (!broken) return Effect.succeed('AAAA')
+            asked += 1
+            if (asked === COUNT) Deferred.doneUnsafe(allFailed, Effect.succeed(true))
+            return Effect.fail(new HostCapabilityError({ code: 'failed' }))
+          }),
+        ),
       ),
     )
   })

@@ -1,5 +1,4 @@
 import {
-  DESIGN_HTML_MAX_BYTES,
   DESIGN_NAME_MAX_CHARS,
   designHtmlFits,
   type DesignOperation,
@@ -39,9 +38,17 @@ export interface NewScreen extends Size {
   readonly summary: string
 }
 
-export function blankScreen(device: (typeof DEVICES)[number], existing: number): NewScreen {
+/** The first free of "Screen 1", "Screen 2" and so on. */
+export function nextName(kind: string, used: readonly { readonly name: string }[]): string {
+  const names = new Set(used.map(({ name }) => name))
+  let number = 1
+  while (names.has(`${kind} ${number}`)) number += 1
+  return `${kind} ${number}`
+}
+
+export function blankScreen(device: (typeof DEVICES)[number], pageScreens: readonly DesignScreen[]): NewScreen {
   return {
-    name: `Screen ${existing + 1}`,
+    name: nextName('Screen', pageScreens),
     width: device.width,
     height: device.height,
     html: BLANK_HTML,
@@ -72,7 +79,7 @@ const cleanName = (value: string): string => value.replace(/\s+/g, ' ').trim().s
 export async function readHtmlScreen(file: File, size: Size): Promise<NewScreen> {
   const html = await file.text()
   if (!designHtmlFits(html))
-    throw new Error(`${file.name} is too large. A screen holds up to ${DESIGN_HTML_MAX_BYTES / 1000} KB.`)
+    throw new Error(`${file.name} is too large for one screen. Shrink or remove its embedded images and try again.`)
   const title = new DOMParser().parseFromString(html, 'text/html').title
   return {
     name: cleanName(title) || cleanName(file.name.replace(/\.html?$/i, '')) || 'Imported screen',

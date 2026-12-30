@@ -1,14 +1,18 @@
-import type { applyDesignRequestSchema } from '@watchtower/shared/rpc/design'
+import { type applyDesignRequestSchema, DesignRpcError } from '@watchtower/shared/rpc/design'
 import type { DesignId, DesignScreenId } from '@watchtower/shared/schemas/design'
 import { isHiddenProject, type Project, type ProjectId } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 
 import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import { type RoleConnectionReadiness, runRoleLifecycle } from '@/renderer/platform/lib/rpc-events.js'
 import { runtime } from '@/renderer/platform/renderer-runtime.js'
+
+import { type DesignNavigation, designNavigationAtom } from './design-navigation-atoms.js'
 
 const designRuntime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
@@ -50,6 +54,16 @@ export const designAtom = Atom.family((designId: DesignId) =>
     { serializationKey: designKey(designId), reactivityKeys: [ALL_DESIGNS, designKey(designId)] },
   ),
 )
+
+/** A remembered design that was deleted meanwhile shows its Project's library. */
+export const shownNavigationAtom = Atom.make((get): DesignNavigation => {
+  const navigation = get(designNavigationAtom)
+  if (navigation.designId === null) return navigation
+  const error = Option.getOrNull(AsyncResult.error(get(designAtom(navigation.designId))))
+  return error instanceof DesignRpcError && error.code === 'not-found'
+    ? { ...navigation, designId: null, pageId: null }
+    : navigation
+})
 
 export const screenVersionsAtom = Atom.family(
   (key: { readonly designId: DesignId; readonly screenId: DesignScreenId }) =>
