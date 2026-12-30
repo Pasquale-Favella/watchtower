@@ -24,7 +24,7 @@ import { generateServerTokens } from './transport/tokens.js'
 /**
  * The desktop shell runs this with `--stdio-bootstrap`: the first stdin line is the bootstrap, and
  * the end of stdin shuts the server down. Standalone it takes `--data-dir`, `--port`, `--app-path`
- * and `--app-version`. Stdout carries only JSON lines for the launcher (ADR 0060).
+ * and `--app-version`, and `--stop-with-stdin` when its launcher holds stdin open. Stdout carries only JSON lines for the launcher (ADR 0060).
  */
 
 /** Cuts a longer shutdown short: it must fit the shell's quit budget. */
@@ -93,10 +93,6 @@ async function loadBootstrap(): Promise<{ readonly bootstrap: ServerBootstrap; r
   }
 }
 
-/**
- * One server per data directory because the ledger has a single writer (ADR 0023). A lock left by a
- * dead process is taken over.
- */
 async function main(): Promise<void> {
   // The shell sets this to start us; a child must not inherit it, or an Electron app opened from a
   // terminal would run as Node.
@@ -106,7 +102,7 @@ async function main(): Promise<void> {
     safeLogOperationalEvent('error', 'server.crash', { code: logCodeFor(error, 'uncaught') }),
   )
   const { bootstrap, fromShell } = await loadBootstrap()
-  await mkdir(bootstrap.dataDir, { recursive: true })
+  await mkdir(bootstrap.dataDir, { recursive: true, mode: 0o700 })
   const unlock = await lockDataDirectory(bootstrap.dataDir, await readBootId())
   if (!unlock) throw new ServerStartFailure('data-dir-locked')
   let listeningPort = 0
@@ -130,8 +126,8 @@ async function main(): Promise<void> {
   }
   process.once('SIGTERM', stop)
   process.once('SIGINT', stop)
-  // The shell closes stdin to ask for a shutdown, and an exiting shell closes it too.
-  if (fromShell) {
+  // The launcher closes stdin to ask for a shutdown, and an exiting launcher closes it too.
+  if (fromShell || process.argv.includes('--stop-with-stdin')) {
     process.stdin.once('end', () => stop('stdin-closed'))
     process.stdin.once('close', () => stop('stdin-closed'))
     process.stdin.resume()

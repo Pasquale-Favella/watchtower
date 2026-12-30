@@ -16,6 +16,7 @@ import {
   type ServiceSettings,
   systemdUnit,
 } from './service-definition.js'
+import { userPath } from './user-path.js'
 import { WorkspaceClient, WorkspaceClientLive } from './workspace-client.js'
 
 const SYSTEMD_UNIT = 'watchtower.service'
@@ -77,6 +78,7 @@ const systemd = Effect.gen(function* () {
       yield* systemctl('restart', SYSTEMD_UNIT)
     }),
     stop: systemctl('disable', '--now', SYSTEMD_UNIT),
+    forget: systemctl('daemon-reload'),
     isActive: Effect.map(
       run('systemctl', ['--user', 'is-active', SYSTEMD_UNIT], { quiet: true, env }),
       code => code === 0,
@@ -117,6 +119,7 @@ const launchd = Effect.gen(function* () {
       )
     }),
     stop,
+    forget: Effect.void,
     isActive,
     startsAt: Effect.succeed('It starts when you sign in to this Mac.'),
     logs: `launchctl print ${service}`,
@@ -179,7 +182,7 @@ export const installService = Effect.fn('Service.install')(function* (options: {
     node: process.execPath,
     entry: options.entry,
     dataDir: options.dataDir,
-    path: yield* Config.String('PATH'),
+    path: userPath(yield* Config.String('PATH')),
   }
   yield* write(launcher, launcherScript(settings), 0o755)
   yield* write(manager.file, manager.definition(settings), 0o600)
@@ -201,6 +204,7 @@ export const uninstallService = Effect.fn('Service.uninstall')(function* () {
   if (yield* fs.exists(manager.file)) {
     yield* manager.stop
     yield* fs.remove(manager.file)
+    yield* manager.forget
   }
   if (yield* isReplaceable(launcher)) yield* fs.remove(launcher, { force: true })
 })

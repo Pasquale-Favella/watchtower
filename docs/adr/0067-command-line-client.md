@@ -32,9 +32,13 @@ no way to start a chat, see what an agent needs or answer it.
    its own server, and no Watchtower port is opened.
 8. **The service belongs to the user.** `service install` writes a systemd user unit or a launchd agent, and the command
    in `~/.local/bin`, a fixed place because an SSH command does not read the profile that extends PATH. The service
-   keeps the PATH of the terminal that installed it, which is where the coding agents were found. Windows has none yet.
+   keeps the PATH of the terminal that installed it, which is where the coding agents were found,
+   without the folders pnpm adds: they hold this repository's own copies of some agents. Windows has none yet.
 9. **A lock from before a restart is void.** `server.lock` also records the boot id on Linux, because after a power cut
-   its process id may belong to another program and the service would never start.
+   its process id may belong to another program and the service would never start. macOS has no boot id, so there the
+   lock's age is compared with the time the machine started.
+10. **The server ends with the command that started it.** `serve` holds the server's stdin open, so closing the terminal
+    or killing the command stops the server too, and never leaves one that nothing can stop.
 
 Exit codes: 1 failure, 3 the agent needs an answer, 4 no server is running.
 
