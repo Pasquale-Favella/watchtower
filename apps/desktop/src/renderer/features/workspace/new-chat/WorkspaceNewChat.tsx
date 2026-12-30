@@ -6,6 +6,7 @@ import { Button } from '@/renderer/components/ui/button'
 import { Popover } from '@/renderer/components/ui/popover'
 import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
 import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
+import { isTouchOnly } from '@/renderer/platform/lib/touch.js'
 
 import type { AgentPickerControl } from '../composer/AgentPicker.js'
 import {
@@ -262,7 +263,15 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
           !projectData.project.archivedAt,
         )
   const keyDown = (event: globalThis.KeyboardEvent) => {
-    if (!shouldSubmitComposerKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.isComposing })) return
+    if (
+      !shouldSubmitComposerKey({
+        key: event.key,
+        shiftKey: event.shiftKey,
+        isComposing: event.isComposing,
+        touchOnly: isTouchOnly(),
+      })
+    )
+      return
     event.preventDefault()
     submit()
   }

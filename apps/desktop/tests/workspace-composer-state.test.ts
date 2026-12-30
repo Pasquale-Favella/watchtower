@@ -14,7 +14,6 @@ import {
   composerActionHintRows,
   connectionHandoffTarget,
   conversationAgentChoice,
-  sideChatAgentPreference,
   currentConversationRuns,
   isRunActive,
   latestConversationCheckoutId,
@@ -22,6 +21,7 @@ import {
   latestUnresolvedRun,
   pausedFollowUpHead,
   shouldSubmitComposerKey,
+  sideChatAgentPreference,
   targetSelectionError,
   validateResumeSelection,
 } from '@/renderer/features/workspace/composer/composer-state.js'
@@ -197,6 +197,7 @@ describe('workspace composer state', () => {
     expect(shouldSubmitComposerKey({ key: 'Enter', shiftKey: true, isComposing: false })).toBe(false)
     expect(shouldSubmitComposerKey({ key: 'Enter', shiftKey: false, isComposing: true })).toBe(false)
     expect(shouldSubmitComposerKey({ key: 'a', shiftKey: false, isComposing: false })).toBe(false)
+    expect(shouldSubmitComposerKey({ key: 'Enter', shiftKey: false, isComposing: false, touchOnly: true })).toBe(false)
   })
 
   it('classifies active Run states without treating completion as Task completion', () => {

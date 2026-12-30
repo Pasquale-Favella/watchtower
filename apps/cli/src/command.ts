@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
 
+import { PREFERRED_PORT } from '@watchtower/shared/rpc/web'
 import { agentAccessModeSchema } from '@watchtower/shared/schemas/execution'
 import type { ChatSummary } from '@watchtower/shared/schemas/machines'
 import * as Argument from 'effect/cli/Argument'
@@ -18,6 +19,7 @@ import { newCommandId } from './command-id.js'
 import { desktopDataDirectory } from './data-directory.js'
 import { CliFailure } from './failure.js'
 import { follow } from './follow.js'
+import { pair } from './pair.js'
 import { plainText } from './plain-text.js'
 import { answerApproval, requestSummary } from './requests.js'
 import { runHistory } from './run-events.js'
@@ -70,8 +72,8 @@ const serveCommand = Command.make(
   'serve',
   {
     port: Flag.Int('port').pipe(
-      Flag.withDescription('Loopback port. A free one is picked by default'),
-      Flag.withDefault(0),
+      Flag.withDescription(`Loopback port. ${PREFERRED_PORT} by default, or a free one when it is taken`),
+      Flag.optional,
     ),
   },
   Effect.fnUntraced(function* ({ port }) {
@@ -144,6 +146,43 @@ const agentsCommand = Command.make('agents', { json }, options =>
     }),
   ),
 ).pipe(Command.withDescription('List the coding agents this machine can run'))
+
+const pairCommand = Command.make('pair', {}, () =>
+  Effect.flatMap(dataDirectory, dataDir => Effect.provide(pair(dataDir), WorkspaceClientLive(dataDir))),
+).pipe(Command.withDescription('Connect a phone or a browser to the server on this machine'))
+
+const browsersCommand = Command.make('browsers', { json }, options =>
+  connected(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+      const browsers = yield* client['browsers:list']()
+      if (options.json) return yield* Effect.forEach(browsers, printJson, { discard: true })
+      if (browsers.length === 0) return yield* printLine('No browser is connected. Add one with "watchtower pair".')
+      yield* Effect.forEach(
+        browsers,
+        item => printLine(plainText(`${displayId(item.id)}  ${item.pairedAt.slice(0, 10)}  ${item.name}`)),
+        { discard: true },
+      )
+    }),
+  ),
+).pipe(
+  Command.withDescription('List the phones and browsers that may use this server'),
+  Command.withSubcommands([
+    Command.make('remove', { id: Argument.String('id') }, ({ id }) =>
+      connected(
+        Effect.gen(function* () {
+          const client = yield* WorkspaceClient
+          const matches = (yield* client['browsers:list']()).filter(item => item.id.startsWith(id))
+          const [browser] = matches
+          if (!browser || matches.length > 1)
+            return yield* CliFailure.failed('No single browser has this id. See "watchtower browsers".')
+          yield* client['browsers:remove']({ id: browser.id })
+          yield* printLine(plainText(`${browser.name} can no longer use this server.`))
+        }),
+      ),
+    ).pipe(Command.withDescription('Disconnect a phone or browser for good')),
+  ]),
+)
 
 const bridgeCommand = Command.make('bridge', {}, () => Effect.flatMap(dataDirectory, bridge)).pipe(
   Command.withDescription('Connect another Watchtower to the server on this machine. It starts this over SSH'),
@@ -325,6 +364,8 @@ export const cli = watchtower.pipe(
     answerCommand('approve', 'Allow, once, the action a chat waits for', 'Allowed'),
     answerCommand('deny', 'Refuse the action a chat waits for', 'Denied'),
     stopCommand,
+    pairCommand,
+    browsersCommand,
     bridgeCommand,
   ]),
 )

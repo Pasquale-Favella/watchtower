@@ -15,12 +15,12 @@ const SIDEBAR_TONE_CLASSES: Record<SidebarTaskTone, string> = {
   blue: 'text-blue-600 dark:text-blue-400',
 }
 
-/** Gives way to the row's hover/focus actions. */
+/** Gives way to the row's hover/focus actions, which touch reaches by holding the row. */
 const STATUS_SLOT_CLASS =
-  'flex shrink-0 items-center gap-1 text-xs tabular-nums group-hover/task:hidden group-has-[:focus-visible]/task:hidden pointer-coarse:hidden'
+  'flex shrink-0 items-center gap-1 text-xs tabular-nums group-hover/task:hidden group-has-[:focus-visible]/task:hidden pointer-coarse:flex'
 
 /** Keeps the text clear of the visible actions, so it truncates instead of sliding underneath. */
-const ACTIONS_CLEARANCE_CLASS = 'group-hover/task:pr-14 group-has-[:focus-visible]/task:pr-14 pointer-coarse:pr-14'
+const ACTIONS_CLEARANCE_CLASS = 'group-hover/task:pr-14 group-has-[:focus-visible]/task:pr-14 pointer-coarse:pr-0'
 
 /** One line has little room: what waits for the user is named, running work is told by the mascot alone. */
 const SLIM_STATUS_LABELS: Partial<Record<SidebarTaskMood, string>> = {

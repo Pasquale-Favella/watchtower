@@ -14,6 +14,7 @@ import { Splash } from '@/renderer/features/shell/splash/Splash'
 import { useShellStore } from '@/renderer/features/shell/use-shell-store'
 import { useSidebarWidth } from '@/renderer/features/shell/use-sidebar-width'
 import { useSyncAppVerticalFromRoute } from '@/renderer/platform/hooks/use-app-vertical-store'
+import { isBrowser } from '@/renderer/platform/lib/browser-api'
 
 export function AppRoot() {
   useAppBootstrap()
@@ -39,7 +40,7 @@ export function AppRoot() {
     <>
       <TooltipProvider delay={0}>
         <SettingsDialog />
-        <SidebarProvider className="h-screen" resize={sidebarWidth}>
+        <SidebarProvider className="h-dvh" resize={sidebarWidth} defaultOpenMobile={isBrowser()}>
           <SidebarToggleShortcut />
           <AppSidebar />
           <SidebarInset className="min-h-0 min-w-0 md:peer-data-[state=collapsed]:[--titlebar-row-start:var(--sidebar-width-icon)] md:peer-data-[state=expanded]:[--titlebar-row-start:var(--sidebar-width)]">

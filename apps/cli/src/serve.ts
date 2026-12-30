@@ -2,6 +2,9 @@ import { createRequire } from 'node:module'
 
 import { type ServerFatalCode, serverProcessLineSchema } from '@watchtower/shared/rpc/host'
 import * as Effect from 'effect/Effect'
+import * as FileSystem from 'effect/FileSystem'
+import * as Option from 'effect/Option'
+import * as Path from 'effect/Path'
 import * as ChildProcess from 'effect/process/ChildProcess'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
@@ -24,14 +27,30 @@ const FORCE_STOP_AFTER = '16 seconds'
 const decodeProcessLine = Schema.decodeUnknownEffect(Schema.fromJsonString(serverProcessLineSchema))
 
 /** Runs the server until it exits or this command is interrupted. */
-export const serve = Effect.fn('Serve.run')(function* (options: { readonly dataDir: string; readonly port: number }) {
+export const serve = Effect.fn('Serve.run')(function* (options: {
+  readonly dataDir: string
+  readonly port: Option.Option<number>
+}) {
   const entry = yield* Effect.try({
     try: () => createRequire(import.meta.url).resolve('watchtower-server/bin'),
     catch: () => CliFailure.failed('The Watchtower server is not installed next to this command.'),
   })
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  // The app's own interface, when it was built next to this command.
+  const webRoot = path.resolve(path.dirname(entry), '..', '..', 'desktop', 'out', 'renderer')
+  const hasWeb = yield* Effect.orElseSucceed(fs.exists(path.join(webRoot, 'index.html')), () => false)
   const server = yield* ChildProcess.make(
     process.execPath,
-    [entry, '--data-dir', options.dataDir, '--port', String(options.port), '--app-version', CLI_VERSION],
+    [
+      entry,
+      '--data-dir',
+      options.dataDir,
+      '--app-version',
+      CLI_VERSION,
+      ...Option.match(options.port, { onNone: () => [], onSome: port => ['--port', String(port)] }),
+      ...(hasWeb ? ['--web-root', webRoot] : []),
+    ],
     {
       extendEnv: true,
       stdin: 'ignore',

@@ -23,6 +23,7 @@
     "@watchtower/test-support": "workspace:*",
     "effect": "catalog:",
     "esbuild": "catalog:",
+    "uqr": "catalog:",
     "vitest": "catalog:"
   }
 }

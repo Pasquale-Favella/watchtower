@@ -1,4 +1,5 @@
 import { SERVER_ENDPOINT_FILE, SERVER_RPC_PATH, serverEndpointFileSchema } from '@watchtower/shared/rpc/host'
+import { PairedBrowsersRpcGroup } from '@watchtower/shared/rpc/paired-browsers'
 import { clientProtocolLayer } from '@watchtower/shared/rpc/port-protocol'
 import { openServerSocket } from '@watchtower/shared/rpc/server-socket'
 import { rpcMessagePortFromWebSocket } from '@watchtower/shared/rpc/websocket-port'
@@ -14,10 +15,12 @@ import * as Schema from 'effect/Schema'
 
 import { CliFailure } from './failure.js'
 
-/** The Workspace calls of a running server. */
+const ServerRpcGroup = WorkspaceRpcGroup.merge(PairedBrowsersRpcGroup)
+
+/** The calls this command makes to a running server. */
 export class WorkspaceClient extends Context.Service<
   WorkspaceClient,
-  RpcClient.FromGroup<typeof WorkspaceRpcGroup, RpcClientError>
+  RpcClient.FromGroup<typeof ServerRpcGroup, RpcClientError>
 >()('watchtower/cli/WorkspaceClient') {}
 
 const decodeEndpointFile = Schema.decodeUnknownEffect(Schema.fromJsonString(serverEndpointFileSchema))
@@ -27,14 +30,18 @@ const notRunning = new CliFailure({
   exit: 'notRunning',
 })
 
-/** Open for the lifetime of the scope. */
-export const connectToServer = Effect.fn('WorkspaceClient.connect')(function* (dataDir: string) {
+export const readEndpoint = Effect.fn('WorkspaceClient.readEndpoint')(function* (dataDir: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const endpoint = yield* fs.readFileString(path.join(dataDir, SERVER_ENDPOINT_FILE)).pipe(
+  return yield* fs.readFileString(path.join(dataDir, SERVER_ENDPOINT_FILE)).pipe(
     Effect.flatMap(decodeEndpointFile),
     Effect.mapError(() => notRunning),
   )
+})
+
+/** Open for the lifetime of the scope. */
+export const connectToServer = Effect.fn('WorkspaceClient.connect')(function* (dataDir: string) {
+  const endpoint = yield* readEndpoint(dataDir)
   // A crashed server leaves its file behind.
   const socket = yield* openServerSocket(endpoint.port, SERVER_RPC_PATH, endpoint.token).pipe(
     Effect.mapError(() => notRunning),
@@ -49,6 +56,6 @@ export const WorkspaceClientLive = (dataDir: string) =>
     Effect.gen(function* () {
       const { port } = yield* connectToServer(dataDir)
       const protocol = yield* Layer.build(clientProtocolLayer(port))
-      return yield* RpcClient.make(WorkspaceRpcGroup, { disableTracing: true }).pipe(Effect.provideContext(protocol))
+      return yield* RpcClient.make(ServerRpcGroup, { disableTracing: true }).pipe(Effect.provideContext(protocol))
     }),
   )

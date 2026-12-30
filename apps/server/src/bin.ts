@@ -13,6 +13,7 @@ import {
   type ServerProcessLine,
   serverProcessLineSchema,
 } from '@watchtower/shared/rpc/host'
+import { PREFERRED_PORT } from '@watchtower/shared/rpc/web'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
@@ -23,8 +24,8 @@ import { generateServerTokens } from './transport/tokens.js'
 
 /**
  * The desktop shell runs this with `--stdio-bootstrap`: the first stdin line is the bootstrap, and
- * the end of stdin shuts the server down. Standalone it takes `--data-dir`, `--port`, `--app-path`
- * and `--app-version`. Stdout carries only JSON lines for the launcher (ADR 0060).
+ * the end of stdin shuts the server down. Standalone it takes `--data-dir`, `--port`, `--app-path`,
+ * `--app-version` and `--web-root`. Stdout carries only JSON lines for the launcher (ADR 0060).
  */
 
 /** Cuts a longer shutdown short: it must fit the shell's quit budget. */
@@ -112,8 +113,10 @@ async function main(): Promise<void> {
   let listeningPort = 0
   const server = await startServer({
     bootstrap,
-    port: Number.parseInt(argument('--port') ?? '0', 10) || 0,
+    port: Number.parseInt(argument('--port') ?? '', 10) || (fromShell ? 0 : PREFERRED_PORT),
+    portIsPreference: !fromShell && argument('--port') === undefined,
     expectHost: fromShell,
+    webRoot: fromShell ? undefined : argument('--web-root'),
     onListening: port => {
       listeningPort = port
       if (fromShell) emit({ _tag: 'Listening', port })

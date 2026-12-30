@@ -1,0 +1,154 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { NodeServices } from '@effect/platform-node'
+import { SERVER_RPC_PROTOCOL } from '@watchtower/shared/rpc/host'
+import { describe, expect, it } from '@watchtower/test-support/effect'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import WebSocket from 'ws'
+
+import { serveEndpoint } from '../src/transport/endpoint.js'
+import { PairedBrowsers, PairedBrowsersLive } from '../src/web/paired-browsers.js'
+
+const tokens = { app: 'app-token', panel: 'panel-token', beacon: 'beacon-token', host: 'host-token' }
+
+/** 101 when the server accepts the connection. */
+const socketStatus = (url: string, headers: Record<string, string>) =>
+  Effect.callback<number>(resume => {
+    const socket = new WebSocket(url, [SERVER_RPC_PROTOCOL], { headers })
+    socket.on('open', () => {
+      socket.close()
+      resume(Effect.succeed(101))
+    })
+    socket.on('unexpected-response', (_request, response) => resume(Effect.succeed(response.statusCode ?? 0)))
+    socket.on('error', () => undefined)
+  })
+
+const withServer = <A, E>(
+  use: (server: { origin: string; port: number; directory: string }) => Effect.Effect<A, E, PairedBrowsers>,
+) => {
+  const directory = mkdtempSync(join(tmpdir(), 'watchtower-web-'))
+  const root = join(directory, 'web')
+  mkdirSync(join(root, 'assets'), { recursive: true })
+  writeFileSync(join(root, 'index.html'), 'the app')
+  writeFileSync(join(root, 'manifest.webmanifest'), '{}')
+  writeFileSync(join(root, 'assets', 'index-abc.js'), 'code')
+  writeFileSync(join(directory, 'secret.txt'), 'secret')
+  return Effect.gen(function* () {
+    const port = yield* serveEndpoint({
+      tokens,
+      port: 0,
+      serve: () => Effect.never,
+      attachHost: () => Effect.void,
+      serveMachine: () => Effect.void,
+      serveBrowser: () => Effect.never,
+      webRoot: root,
+    })
+    return yield* use({ origin: `http://127.0.0.1:${port}`, port, directory })
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.provideMerge(PairedBrowsersLive(join(directory, 'browsers.json')), NodeServices.layer)),
+    Effect.ensuring(Effect.sync(() => rmSync(directory, { recursive: true, force: true }))),
+  )
+}
+
+const get = (url: string, headers: Record<string, string> = {}) =>
+  Effect.promise(async () => {
+    const response = await fetch(url, { headers })
+    return { status: response.status, body: await response.text(), headers: response.headers }
+  })
+
+const redeem = (origin: string, code: string, from = origin) =>
+  Effect.promise(async () => {
+    const response = await fetch(`${origin}/pair`, {
+      method: 'POST',
+      headers: { origin: from },
+      body: JSON.stringify({ code, name: 'iPhone' }),
+    })
+    return { status: response.status, cookie: response.headers.get('set-cookie') ?? '' }
+  })
+
+describe('Watchtower in a browser (ADR 0069)', () => {
+  it.live('shows an unpaired browser the pairing page and nothing else', () =>
+    withServer(({ origin, port }) =>
+      Effect.gen(function* () {
+        const page = yield* get(origin)
+        expect(page.body).toContain('Connect to Watchtower')
+        expect(page.body).not.toContain('the app')
+        expect((yield* get(`${origin}/manifest.webmanifest`)).status).toBe(200)
+        expect((yield* get(`${origin}/index.html`)).status).toBe(401)
+        expect((yield* get(`${origin}/assets/index-abc.js`)).status).toBe(401)
+        expect(yield* socketStatus(`ws://127.0.0.1:${port}/rpc`, { origin })).toBe(401)
+      }),
+    ),
+  )
+
+  it.live('pairs a browser once per code and then serves the app and its connections', () =>
+    withServer(({ origin, port, directory }) =>
+      Effect.gen(function* () {
+        const browsers = yield* PairedBrowsers
+        const { code } = yield* browsers.pair
+        expect((yield* redeem(origin, 'WRONG234')).status).toBe(403)
+        const { status, cookie } = yield* redeem(origin, `${code.slice(0, 4)}-${code.slice(4).toLowerCase()}`)
+        expect(status).toBe(204)
+        expect(cookie).toMatch(/HttpOnly/)
+        expect(cookie).toMatch(/SameSite=Strict/)
+        expect((yield* redeem(origin, code)).status).toBe(403)
+
+        const signedIn = { cookie: cookie.split(';')[0] ?? '' }
+        const token = signedIn.cookie.split('=')[1] ?? ''
+        expect(readFileSync(join(directory, 'browsers.json'), 'utf8')).not.toContain(token)
+        expect((yield* get(origin, signedIn)).body).toBe('the app')
+        const asset = yield* get(`${origin}/assets/index-abc.js`, signedIn)
+        expect(asset.headers.get('content-type')).toContain('text/javascript')
+        expect((yield* get(`${origin}/..%2fsecret.txt`, signedIn)).body).not.toContain('secret')
+
+        const rpc = `ws://127.0.0.1:${port}/rpc`
+        expect(yield* socketStatus(rpc, { ...signedIn, origin })).toBe(101)
+        expect(yield* socketStatus(`ws://127.0.0.1:${port}/browser`, { ...signedIn, origin })).toBe(101)
+        expect(yield* socketStatus(`ws://127.0.0.1:${port}/capabilities`, { ...signedIn, origin })).toBe(401)
+        // Another site cannot use the browser's cookie.
+        expect(yield* socketStatus(rpc, { ...signedIn, origin: 'https://example.com' })).toBe(401)
+        expect(yield* socketStatus(rpc, signedIn)).toBe(401)
+      }),
+    ),
+  )
+
+  it.live('refuses a pairing sent by another site', () =>
+    withServer(({ origin }) =>
+      Effect.gen(function* () {
+        const { code } = yield* (yield* PairedBrowsers).pair
+        expect((yield* redeem(origin, code, 'https://example.com')).status).toBe(403)
+      }),
+    ),
+  )
+
+  it.live('voids a code after repeated wrong guesses', () =>
+    withServer(({ origin }) =>
+      Effect.gen(function* () {
+        const { code } = yield* (yield* PairedBrowsers).pair
+        for (let guess = 0; guess < 10; guess += 1) yield* redeem(origin, 'WRONG234')
+        expect((yield* redeem(origin, code)).status).toBe(403)
+      }),
+    ),
+  )
+
+  it.live('closes the connections of a browser that is removed', () =>
+    withServer(({ origin, port }) =>
+      Effect.gen(function* () {
+        const browsers = yield* PairedBrowsers
+        const { cookie } = yield* redeem(origin, (yield* browsers.pair).code)
+        const signedIn = { cookie: cookie.split(';')[0] ?? '', origin }
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/rpc`, [SERVER_RPC_PROTOCOL], { headers: signedIn })
+        yield* Effect.promise(() => new Promise(done => socket.on('open', done)))
+        const closed = new Promise(done => socket.on('close', done))
+        const [browser] = yield* browsers.list
+        yield* browsers.remove(browser?.id ?? '')
+        yield* Effect.promise(() => closed)
+        expect(yield* socketStatus(`ws://127.0.0.1:${port}/rpc`, signedIn)).toBe(401)
+      }),
+    ),
+  )
+})

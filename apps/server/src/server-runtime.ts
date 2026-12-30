@@ -93,6 +93,7 @@ import {
   sourceControlSettingsFilePersistence,
   sourceControlSettingsStoreLayer,
 } from './source-control-settings-store.js'
+import { PairedBrowsersLive } from './web/paired-browsers.js'
 import { checkoutInspectionWorkerLayer } from './workers/checkout/client.js'
 import { DbWorkerClient } from './workers/client.js'
 import { type DbWorkerRpc } from './workers/db-worker.js'
@@ -514,6 +515,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
           // The launch prewarms the ledger MCP endpoint; this prewarms it again after a rebuild.
           LedgerMcpPrewarmLive,
           hostCapabilitiesLayer,
+          PairedBrowsersLive(join(dataDir, 'browsers.json')),
           MachinesLive({ file: join(dataDir, 'machines.json'), appVersion: bootstrap.appVersion }),
         ),
       ),

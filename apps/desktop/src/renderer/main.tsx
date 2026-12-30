@@ -8,6 +8,9 @@ import ReactDOM from 'react-dom/client'
 import { initializeAppRoute } from '@/renderer/app/initialize-app-route'
 import { initializeRendererWindow, RendererRoot } from '@/renderer/app/renderer-root'
 import { router } from '@/renderer/app/router'
+import { installBrowserApi } from '@/renderer/platform/lib/browser-api'
+
+installBrowserApi()
 
 const reactRoot = ReactDOM.createRoot(document.getElementById('root') as HTMLElement)
 const disposeRenderer = initializeRendererWindow(window, { beforeDispose: () => reactRoot.unmount() })

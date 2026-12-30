@@ -1,8 +1,11 @@
 import type { RpcConnectionResult } from '@watchtower/shared/rpc/bridge'
+import {
+  createServerRoutedBridge,
+  type DesktopConnectionResult,
+  type DesktopRpcBridge,
+  type ServerSocket,
+} from '@watchtower/shared/rpc/server-route'
 import { describe, expect, it } from 'vitest'
-
-import type { DesktopConnectionResult, DesktopRpcBridge } from '../src/platform/electron/preload/rpc.js'
-import { createServerRoutedBridge, type ServerSocket } from '../src/platform/electron/preload/server-route.js'
 
 function fakeDesktop(result: DesktopConnectionResult) {
   const sent: string[] = []

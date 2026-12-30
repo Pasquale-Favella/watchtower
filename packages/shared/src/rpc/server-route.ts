@@ -1,8 +1,23 @@
-import type { RpcBridge, RpcConnectionResult } from '@watchtower/shared/rpc/bridge'
-import { SERVER_RPC_PROTOCOL } from '@watchtower/shared/rpc/host'
-import { rpcRouteFor, type RpcWindowRole } from '@watchtower/shared/rpc/routing'
+import type { RpcBridge, RpcConnectionResult } from './bridge.js'
+import { SERVER_RPC_PROTOCOL } from './host.js'
+import { rpcRouteFor, type RpcWindowRole } from './routing.js'
 
-import type { DesktopRpcBridge, DesktopServerEndpoint } from '@/platform/electron/preload/rpc.js'
+/** Stays out of the page's world: it holds the server token. */
+export interface DesktopServerEndpoint {
+  readonly url: string
+  readonly token: string
+}
+/** With a role, `server` is set once it listens. A shell that names no role serves every request itself. */
+export type DesktopConnectionResult =
+  | (Extract<RpcConnectionResult, { _tag: 'Connected' }> & {
+      readonly role?: RpcWindowRole
+      readonly server?: DesktopServerEndpoint
+    })
+  | Extract<RpcConnectionResult, { _tag: 'Failed' }>
+/** `connect` also yields the window's server endpoint. */
+export interface DesktopRpcBridge extends Omit<RpcBridge, 'connect'> {
+  readonly connect: () => Promise<DesktopConnectionResult>
+}
 
 /** The part of WebSocket the sandboxed preload uses. */
 export interface ServerSocket {

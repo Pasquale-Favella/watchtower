@@ -70,5 +70,5 @@ export const openChat = Effect.fn('Chats.open')(function* (id: TaskId) {
 const SHORT_ID_LENGTH = 8
 
 /** Every chat id starts with the same prefix, which says nothing in a list. */
-export const shortId = (id: TaskId): string => id.replace(/^task[-:_]/, '')
-export const displayId = (id: TaskId): string => shortId(id).slice(0, SHORT_ID_LENGTH)
+export const shortId = (id: string): string => id.replace(/^task[-:_]/, '')
+export const displayId = (id: string): string => shortId(id).slice(0, SHORT_ID_LENGTH)
