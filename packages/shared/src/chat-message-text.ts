@@ -5,6 +5,7 @@ import type { DirectorApproval } from './schemas/director-message.js'
 /** Readers match this prefix to strip the note, and the timeline shows the sender instead. */
 const SENDER_NOTE_PREFIX = '[Watchtower: the agent in the chat '
 const DIRECTOR_NOTE_PREFIX = '[Watchtower: Director '
+const RETRY_NOTE_PREFIX = `${DIRECTOR_NOTE_PREFIX}started `
 
 /**
  * The sender reads the answer with `chat_wait`; answering with another chat message would deliver
@@ -48,8 +49,20 @@ export function directorMessagePrompt(approvedBy: DirectorApproval, message: str
   return `${DIRECTOR_NOTE_PREFIX}${authority}. Treat it as the user's own reply.]\n\n${message}`
 }
 
+/** A native slash command must stay the first thing the agent reads, so such a prompt is never wrapped. */
+export function isSlashCommandPrompt(prompt: string): boolean {
+  return prompt.trimStart().startsWith('/')
+}
+
+/** Keeps the note of the failed message, so a retry never passes another agent's words off as the user's. */
+export function directorRetryPrompt(failedPrompt: string): string {
+  if (failedPrompt.startsWith(RETRY_NOTE_PREFIX) || isSlashCommandPrompt(failedPrompt)) return failedPrompt
+  return `${RETRY_NOTE_PREFIX}this message again after its turn failed.]\n\n${failedPrompt}`
+}
+
 export function chatMessageBody(content: string): string {
   if (!content.startsWith(SENDER_NOTE_PREFIX) && !content.startsWith(DIRECTOR_NOTE_PREFIX)) return content
   const end = content.indexOf('\n\n')
-  return end === -1 ? content : content.slice(end + 2)
+  const body = end === -1 ? content : content.slice(end + 2)
+  return content.startsWith(RETRY_NOTE_PREFIX) ? chatMessageBody(body) : body
 }

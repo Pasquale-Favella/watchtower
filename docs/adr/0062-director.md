@@ -3,6 +3,7 @@
 Status: accepted
 Amends: [ADR 0044](0044-agent-started-delegated-tasks.md) and [ADR 0051](0051-chat-references-and-chat-messages.md) (the
 hold rule and the access mode of a message between chats).
+Amended by: [ADR 0064](0064-director-answers-alone.md) (point 10, in Autonomous).
 Related: ADR 0045 (hidden Coach project), ADR 0052 (outbox).
 
 ## Context

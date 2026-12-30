@@ -3,6 +3,7 @@ import * as Schema from 'effect/Schema'
 
 import * as Director from '../schemas/director.js'
 import { directorProposalIdSchema } from '../schemas/director-message.js'
+import { projectIdSchema } from '../schemas/workspace.js'
 
 const error = Director.DirectorError
 
@@ -10,6 +11,11 @@ export const DirectorRpcGroup = RpcGroup.make(
   Rpc.make('director:overview', {
     payload: Schema.Struct({}),
     success: Director.directorOverviewSchema,
+    error,
+  }),
+  Rpc.make('director:activity', {
+    payload: Schema.Struct({ projectId: projectIdSchema }),
+    success: Schema.Array(Director.directorProposalViewSchema),
     error,
   }),
   /** Safe to repeat without `fresh`: it returns the chat that is open. */

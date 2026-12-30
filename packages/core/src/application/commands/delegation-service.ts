@@ -35,6 +35,7 @@ import * as Schema from 'effect/Schema'
 
 import { ACCESS_MODE_RANK, narrowChildAccessMode } from '../../domain/delegation/access-narrowing.js'
 import { delegationStatusFromRun, isSettledDelegationStatus } from '../../domain/delegation/status.js'
+import { queuedRunId } from '../../domain/execution/queued-run.js'
 import { agentDriverAccessModes, UnsupportedAgentOperation } from '../../ports/agent-driver.js'
 import { AgentDriverRegistry } from '../../ports/agent-driver-registry.js'
 import { IdGenerator } from '../../ports/id-generator.js'
@@ -818,7 +819,7 @@ export class DelegationService extends Context.Service<
             store.listRequestResponses(record.childTaskId, { limit: 50 }),
           ]).pipe(Effect.mapError(storeFailure))
           return (
-            snapshot.runs.some(run => run.id === `run-${key}` || run.id === `queued-run:delegation-message:${key}`) ||
+            snapshot.runs.some(run => run.id === `run-${key}` || run.id === queuedRunId(`delegation-message:${key}`)) ||
             (snapshot.queuedFollowUps ?? []).some(item => item.commandId === `delegation-message:${key}`) ||
             steers.items.some(item => item.commandId === `delegation-steer:${key}`) ||
             answers.items.some(item => item.commandId === `delegation-answer:${key}`)

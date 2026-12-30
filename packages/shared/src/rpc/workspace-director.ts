@@ -25,7 +25,7 @@ export const workspaceDirectorWorkerRpcs = [
   }),
   Rpc.make('workspace-worker:listDirectorLessons', {
     payload: Schema.Struct({}),
-    success: Schema.Array(Director.directorLessonSchema),
+    success: Schema.Array(Director.directorLessonViewSchema),
     error,
   }),
   Rpc.make('workspace-worker:saveDirectorLesson', {

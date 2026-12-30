@@ -6,6 +6,7 @@ import type {
   DirectorProposalView,
   DirectorSettings,
 } from '@watchtower/shared/schemas/director'
+import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import { useContext } from 'react'
 
 import {
@@ -16,10 +17,11 @@ import {
 } from '@/renderer/features/workspace/public.js'
 import type { IsolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import { restartRpcQuery } from '@/renderer/platform/atoms/rpc-query.js'
-import { remoteErrorOf } from '@/renderer/platform/hooks/use-remote-query.js'
+import { remoteErrorOf, useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
 import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store.js'
 import { reportOperation, showErrorToast, showSuccessToast } from '@/renderer/platform/lib/error-toast.js'
-import { remoteMap } from '@/renderer/platform/lib/remote.js'
+import { type Remote, remoteMap } from '@/renderer/platform/lib/remote.js'
+import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter.js'
 import { navigateToSection } from '@/renderer/platform/navigation.js'
 
 import {
@@ -27,21 +29,25 @@ import {
   chatRequest,
   checkCommand,
   deleteLessonCommand,
+  directorActivitySlot,
   directorChatSlot,
   type DirectorLessonEdit,
   directorOverviewSlot,
+  directorProjectAtom,
   directorProjectsSlot,
+  directorSpendSlot,
   directorTabAtom,
   dismissCommand,
   newChatCommand,
   overviewRequest,
   pendingSettingsAtom,
   projectsRequest,
+  proposalReplyAtom,
   saveLessonCommand,
 } from './director-atoms.js'
 import { changeDirectorSettings } from './director-settings.js'
 
-export type { DirectorTab } from './director-atoms.js'
+export type { DirectorTab, ProposalReplyDraft } from './director-atoms.js'
 
 export function useDirectorOverview() {
   const pending = useAtomValue(pendingSettingsAtom)
@@ -50,6 +56,12 @@ export function useDirectorOverview() {
 }
 
 export const useDirectorTab = () => useAtom(directorTabAtom)
+export const useProposalReply = (id: DirectorProposalView['id']) => useAtom(proposalReplyAtom(id))
+/** Null while all projects are shown. */
+export function useDirectorProjectActivity(projectId: ProjectId | null) {
+  return useWorkspaceQuery(directorActivitySlot, projectId === null ? null : { projectId })
+}
+export const useDirectorProject = () => useAtom(directorProjectAtom)
 
 export function useOpenDirector() {
   const setTab = useAtomSet(directorTabAtom)
@@ -71,6 +83,13 @@ export function useDirectorProjectName(projectId: string | undefined): string {
     case 'Ready':
       return projects.data.find(project => project.id === projectId)?.name ?? 'Unknown project'
   }
+}
+
+/** Null until the ledger has read the agent's session files. */
+export function useDirectorSpend(sessionId: string | null): Remote<string | null> {
+  const { formatUsd } = useCurrencyFormatter()
+  const session = useRemote(directorSpendSlot, sessionId === null ? null : { sessionId })
+  return remoteMap(session, value => (value ? formatUsd(value.totalCostUSD) : null))
 }
 
 export function useDirectorSettings() {
@@ -129,7 +148,10 @@ function useDirectorCommand<Arg, Value>(command: IsolatedCommand<Arg, Value>, na
     reportOperation(
       `director:${name}:${target}`,
       failure,
-      command.run(registry, arg).finally(() => registry.set(directorOverviewSlot.refreshAtom, undefined)),
+      command.run(registry, arg).finally(() => {
+        registry.set(directorOverviewSlot.refreshAtom, undefined)
+        registry.set(directorActivitySlot.refreshAtom, undefined)
+      }),
       cause => remoteErrorOf(cause).message,
     )
   return { run, running }
@@ -139,7 +161,7 @@ export function useProposalActions(proposalId: DirectorProposalView['id']) {
   const approve = useDirectorCommand(approveCommand, 'approve', "Couldn't send the reply")
   const dismiss = useDirectorCommand(dismissCommand, 'dismiss', "Couldn't skip the proposal")
   return {
-    approve: (message: string, lesson?: DirectorLessonDraft) =>
+    approve: (message: string | null, lesson?: DirectorLessonDraft) =>
       approve.run(proposalId, { proposalId, message, lesson }),
     dismiss: () => dismiss.run(proposalId, { proposalId }),
     settling: approve.running || dismiss.running,

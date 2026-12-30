@@ -5,8 +5,8 @@ import {
   type DirectorLessonScope,
   type DirectorProposalView,
 } from '@watchtower/shared/schemas/director'
-import { ArrowUp, ArrowUpRight, Check, Pencil, SkipForward } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { ArrowUp, ArrowUpRight, Check, Pencil, RotateCw, SkipForward } from 'lucide-react'
+import type { ReactNode } from 'react'
 
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
@@ -15,10 +15,11 @@ import { Textarea } from '@/renderer/components/ui/textarea'
 import { compactElapsedTime } from '@/renderer/features/workspace/public'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 
-import { useOpenProposalChat, useProposalActions } from './director-hooks.js'
+import { type ProposalReplyDraft, useOpenProposalChat, useProposalActions, useProposalReply } from './director-hooks.js'
 import { ProjectLabel } from './LessonScope.js'
+import { proposalLabel, shownMessage } from './proposal-view.js'
 
-type Remember = 'no' | DirectorLessonScope['_tag']
+type Remember = ProposalReplyDraft['remember']
 const REMEMBER_OPTIONS: ReadonlyArray<{ readonly value: Remember; readonly label: string }> = [
   { value: 'no', label: 'Do not remember' },
   { value: 'chat', label: 'This chat' },
@@ -39,21 +40,6 @@ function lessonScope(remember: Remember, proposal: DirectorProposalView): Direct
   }
 }
 
-function closedLabel(proposal: DirectorProposalView): string {
-  switch (proposal.status) {
-    case 'sent':
-      return proposal.sentMessage === proposal.message ? 'Sent' : 'Sent with your changes'
-    case 'dismissed':
-      return 'Skipped'
-    case 'expired':
-      return 'The chat moved on'
-    case 'noted':
-      return proposal.outcome === 'finished' ? 'Finished' : 'Nothing to do'
-    case 'waiting':
-      return 'Waiting for you'
-  }
-}
-
 function Label({ children }: { readonly children: ReactNode }) {
   return <span className="text-muted-foreground mb-1.5 block text-xs font-medium">{children}</span>
 }
@@ -62,7 +48,7 @@ export function ProposalCard({ proposal }: { readonly proposal: DirectorProposal
   const openChat = useOpenProposalChat()
   const now = useTick(60_000)
   const waiting = proposal.status === 'waiting'
-  const message = proposal.sentMessage ?? proposal.message
+  const message = shownMessage(proposal)
   const age = compactElapsedTime(proposal.createdAt, now)
   return (
     <article
@@ -73,7 +59,9 @@ export function ProposalCard({ proposal }: { readonly proposal: DirectorProposal
       <header className="flex min-w-0 items-center gap-2.5">
         <h3 className="min-w-0 truncate font-semibold">{proposal.chatTitle}</h3>
         <ProjectLabel projectId={proposal.projectId} />
-        <span className="text-muted-foreground ml-auto shrink-0 text-xs">{waiting ? age : closedLabel(proposal)}</span>
+        <span className="text-muted-foreground ml-auto shrink-0 text-xs">
+          {waiting ? age : proposalLabel(proposal).text}
+        </span>
         <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => openChat(proposal)}>
           Open chat
           <ArrowUpRight />
@@ -92,6 +80,7 @@ export function ProposalCard({ proposal }: { readonly proposal: DirectorProposal
           </p>
         </div>
       )}
+      {waiting && proposal.outcome === 'retry' && <Label>Director wants to start the failed turn again</Label>}
       <p className="text-muted-foreground text-xs">{proposal.reason}</p>
       {waiting && <ProposalAnswer proposal={proposal} />}
     </article>
@@ -100,33 +89,37 @@ export function ProposalCard({ proposal }: { readonly proposal: DirectorProposal
 
 function ProposalAnswer({ proposal }: { readonly proposal: DirectorProposalView }) {
   const { approve, dismiss, settling } = useProposalActions(proposal.id)
-  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useProposalReply(proposal.id)
   const { message } = proposal
-  if (editing)
+  const retry = proposal.outcome === 'retry'
+  const write = () => setDraft({ reply: message ?? '', remember: 'no', lesson: '' })
+  if (draft)
     return (
       <ProposalReply
         proposal={proposal}
+        draft={draft}
+        onChange={change => setDraft({ ...draft, ...change })}
         disabled={settling}
-        onCancel={() => setEditing(false)}
+        onCancel={() => setDraft(null)}
         onSend={(reply, lesson) => void approve(reply, lesson)}
       />
     )
   return (
     <div className="flex items-center gap-2">
-      {message === null ? (
-        <Button size="sm" disabled={settling} onClick={() => setEditing(true)}>
+      {message === null && !retry ? (
+        <Button size="sm" disabled={settling} onClick={write}>
           <Pencil />
           Reply
         </Button>
       ) : (
         <>
           <Button size="sm" disabled={settling} onClick={() => void approve(message)}>
-            <Check />
-            Approve and send
+            {retry ? <RotateCw /> : <Check />}
+            {retry ? 'Start again' : 'Approve and send'}
           </Button>
-          <Button size="sm" variant="outline" disabled={settling} onClick={() => setEditing(true)}>
+          <Button size="sm" variant="outline" disabled={settling} onClick={write}>
             <Pencil />
-            Correct
+            {retry ? 'Reply instead' : 'Correct'}
           </Button>
         </>
       )}
@@ -146,18 +139,19 @@ function ProposalAnswer({ proposal }: { readonly proposal: DirectorProposalView 
 
 function ProposalReply({
   proposal,
+  draft: { reply, remember, lesson },
+  onChange,
   disabled,
   onSend,
   onCancel,
 }: {
   readonly proposal: DirectorProposalView
+  readonly draft: ProposalReplyDraft
+  readonly onChange: (change: Partial<ProposalReplyDraft>) => void
   readonly disabled: boolean
   readonly onSend: (reply: string, lesson?: DirectorLessonDraft) => void
   readonly onCancel: () => void
 }) {
-  const [reply, setReply] = useState(proposal.message ?? '')
-  const [remember, setRemember] = useState<Remember>('no')
-  const [lesson, setLesson] = useState('')
   const scope = lessonScope(remember, proposal)
   const ready = reply.trim() !== '' && (scope === null || lesson.trim() !== '')
   return (
@@ -171,10 +165,11 @@ function ProposalReply({
       <label>
         <Label>Your reply</Label>
         <Textarea
-          autoFocus
+          // A draft that comes back with the filter must not take the focus from it.
+          autoFocus={reply === (proposal.message ?? '') && remember === 'no'}
           value={reply}
           maxLength={DIRECTOR_MESSAGE_MAX_CHARS}
-          onChange={event => setReply(event.target.value)}
+          onChange={event => onChange({ reply: event.target.value })}
         />
       </label>
       <div>
@@ -183,7 +178,7 @@ function ProposalReply({
           aria-label="Where the lesson applies"
           options={REMEMBER_OPTIONS}
           value={remember}
-          onChange={value => setRemember(value as Remember)}
+          onChange={value => onChange({ remember: value as Remember })}
         />
         {scope && (
           <Input
@@ -192,7 +187,7 @@ function ProposalReply({
             placeholder="For example: prefer the smallest fix, with a regression test."
             value={lesson}
             maxLength={DIRECTOR_LESSON_MAX_CHARS}
-            onChange={event => setLesson(event.target.value)}
+            onChange={event => onChange({ lesson: event.target.value })}
           />
         )}
       </div>

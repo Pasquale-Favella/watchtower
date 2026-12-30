@@ -26,6 +26,6 @@ export const SECTION_ICONS: Record<Section, ReactNode> = {
   models: <Layers />,
   compare: <ArrowLeftRight />,
   coachSkills: <Sparkles />,
-  director: <WatchtowerMascot mood="idle" />,
+  director: <WatchtowerMascot mood="idle" character="director" />,
   settings: <Settings />,
 }

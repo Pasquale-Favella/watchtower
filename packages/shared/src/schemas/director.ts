@@ -35,6 +35,8 @@ export const directorAgentSchema = Schema.Struct({
 })
 export type DirectorAgent = Schema.Schema.Type<typeof directorAgentSchema>
 
+/** Messages Director may send to a chat by itself before the user takes part in it again. */
+export const DIRECTOR_MESSAGES_IN_A_ROW = 3
 export const DIRECTOR_INSTRUCTIONS_MAX_CHARS = 2_000
 export const DIRECTOR_DEFAULT_IDLE_MINUTES = 3
 export const DIRECTOR_DEFAULT_CHECK_MINUTES = 30
@@ -94,6 +96,13 @@ export const directorLessonSchema = Schema.Struct({
 })
 export type DirectorLesson = Schema.Schema.Type<typeof directorLessonSchema>
 
+export const directorLessonViewSchema = Schema.Struct({
+  ...directorLessonSchema.fields,
+  /** Proposals it decided. */
+  uses: count,
+})
+export type DirectorLessonView = Schema.Schema.Type<typeof directorLessonViewSchema>
+
 export const directorOutcomeSchema = Schema.Literals(['message', 'retry', 'needsUser', 'finished', 'skipped'])
 export type DirectorOutcome = Schema.Schema.Type<typeof directorOutcomeSchema>
 
@@ -114,7 +123,10 @@ export const directorProposalSchema = Schema.Struct({
   reason: reasonText,
   /** The end of what the chat's agent last said, so the user can judge without opening the chat. */
   excerpt: Schema.optional(excerptText),
-  /** Director's draft; `sentMessage` holds the text that left, edited or not. */
+  /** The lesson Director followed, as it read then. */
+  lesson: Schema.optional(text.check(Schema.isMaxLength(DIRECTOR_LESSON_MAX_CHARS))),
+  lessonId: Schema.optional(directorLessonIdSchema),
+  /** Director's draft; `sentMessage` holds the text that left, edited or not. Both are null for a retry. */
   message: Schema.NullOr(messageText),
   sentMessage: Schema.NullOr(messageText),
   status: directorProposalStatusSchema,
@@ -130,6 +142,10 @@ export const directorProposalViewSchema = Schema.Struct({
   ...directorProposalSchema.fields,
   projectId: projectIdSchema,
   chatTitle: Schema.String,
+  /** Its message still waits in the queue of the chat. */
+  queued: Schema.Boolean,
+  /** The Run its message started; null until one did. */
+  result: Schema.NullOr(Schema.Struct({ status: agentRunStatusSchema, finishedAt: Schema.NullOr(timestamp) })),
 })
 export type DirectorProposalView = Schema.Schema.Type<typeof directorProposalViewSchema>
 
@@ -141,6 +157,8 @@ export const createDirectorProposalCommandSchema = Schema.Struct({
   outcome: directorOutcomeSchema,
   reason: reasonText,
   excerpt: Schema.optional(excerptText),
+  lesson: directorProposalSchema.fields.lesson,
+  lessonId: directorProposalSchema.fields.lessonId,
   message: Schema.NullOr(messageText),
   directorRunId: Schema.optional(agentRunIdSchema),
   createdAt: timestamp,
@@ -150,7 +168,8 @@ export type CreateDirectorProposalCommand = Schema.Schema.Type<typeof createDire
 export const approveDirectorProposalCommandSchema = Schema.Struct({
   proposalId: directorProposalIdSchema,
   approvedBy: directorApprovalSchema,
-  message: messageText,
+  /** Null starts the failed turn again; only a `retry` proposal, or the user, allows it. */
+  message: Schema.NullOr(messageText),
   approvedAt: timestamp,
   /** Saved only with the approval, so neither is kept without the other. */
   lesson: Schema.optional(directorLessonSchema),
@@ -165,6 +184,7 @@ export type DismissDirectorProposalCommand = Schema.Schema.Type<typeof dismissDi
 
 export const directorProposalQuerySchema = Schema.Struct({
   waitingOnly: Schema.Boolean,
+  projectId: Schema.optional(projectIdSchema),
   /** Only the proposal for this turn. */
   turn: Schema.optional(Schema.Struct({ conversationId: conversationIdSchema, afterRunId: agentRunIdSchema })),
   limit: count.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(DIRECTOR_PROPOSALS_PAGE_MAX)),
@@ -200,7 +220,7 @@ export const directorChatFactsSchema = Schema.Struct({
   checks: count,
   /** The failed ones too. */
   checkAttempts: count,
-  /** Director messages since the user last wrote in the chat. */
+  /** Messages Director sent by itself since the user last wrote in the chat or approved one. */
   directorMessages: count,
 })
 export type DirectorChatFacts = Schema.Schema.Type<typeof directorChatFactsSchema>
@@ -256,9 +276,11 @@ export const directorOverviewSchema = Schema.Struct({
   waiting: Schema.Array(directorProposalViewSchema),
   /** The latest proposals of any status, for the cards in Director's chat. */
   recent: Schema.Array(directorProposalViewSchema),
-  lessons: Schema.Array(directorLessonSchema),
+  lessons: Schema.Array(directorLessonViewSchema),
   /** Epoch milliseconds; null while no automatic check is due. */
   nextCheckAt: Schema.NullOr(Schema.Number),
+  /** The agent's own session of the open chat, to look its cost up in the ledger. */
+  chatSessionId: Schema.NullOr(Schema.String),
   /** Automatic checks only. */
   lastCheck: Schema.NullOr(scheduleRunSchema),
 })

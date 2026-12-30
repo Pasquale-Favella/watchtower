@@ -12,6 +12,7 @@ import {
   type DirectorLesson,
 } from '@watchtower/shared/schemas/director'
 import type { AgentAccessMode } from '@watchtower/shared/schemas/execution'
+import type { BeginRunCommand } from '@watchtower/shared/schemas/workspace-store'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 
@@ -40,7 +41,9 @@ const runOnce = Effect.fnUntraced(function* (
   runId: string,
   outcome: 'failed' | 'uncertain' | 'live',
   accessMode: AgentAccessMode = 'auto-accept-edits',
-  nativeSessionId: string | null = null,
+  message: Partial<
+    Pick<BeginRunCommand, 'origin' | 'chatSender' | 'director' | 'attachments' | 'nativeSessionId'>
+  > = {},
 ) {
   yield* store.beginRun({
     commandId: `cmd-${runId}`,
@@ -55,7 +58,7 @@ const runOnce = Effect.fnUntraced(function* (
     connectionId: 'claude-1',
     prompt: 'Fix the test',
     accessMode,
-    nativeSessionId,
+    ...message,
   })
   if (outcome === 'live') return
   yield* store.claimDispatch(runId as never, EPOCH, ts)
@@ -244,17 +247,82 @@ describe('Director storage', () => {
           undefined,
           'director',
         ])
-        expect((yield* chats(store))[0]).toMatchObject({ runId: 'run-2', directorMessages: 1 })
-        yield* store.claimDispatch('run-2' as never, EPOCH, later)
-        yield* store.recordSteer({
-          commandId: 'steer-1',
-          issuedAt: later,
-          runId: 'run-2' as never,
-          ownerEpoch: EPOCH,
-          generation: 1,
-          message: 'Leave the docs alone.',
+        expect((yield* chats(store))[0]).toMatchObject({ runId: 'run-2', directorMessages: 0 })
+      }),
+    ),
+  )
+
+  it.effect('starts a failed turn again with its own message, and only a failed one', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        yield* openChat(store)
+        yield* runOnce(store, 'run-1', 'failed')
+        const retry = { ...proposal, outcome: 'retry' as const, message: null }
+        yield* store.createDirectorProposal(retry)
+        const approveRetry = store.approveDirectorProposal({ ...approval, approvedBy: 'director', message: null })
+        expect(yield* approveRetry).toMatchObject({ status: 'sent', sentMessage: null, result: null })
+        yield* approveRetry
+        const queued = (yield* store.listQueuedFollowUps(conversationId)).items
+        expect(queued).toMatchObject([{ director: { proposalId: proposal.id, approvedBy: 'director', retry: true } }])
+        expect(chatMessageBody(queued[0]!.prompt)).toBe('Fix the test')
+      }),
+    ),
+  )
+
+  it.effect('keeps the sender and the attachments of the message it starts again', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        yield* openChat(store)
+        const sender = { taskId: 't-2', conversationId: 'c-2', runId: 'r-2', title: 'Release', hop: 1 } as never
+        const attachments = [
+          { id: 'a'.repeat(64), name: 'notes.md', mediaType: 'text/markdown', size: 1, source: 'file' as const },
+        ]
+        yield* runOnce(store, 'run-1', 'failed', undefined, { origin: 'chat', chatSender: sender, attachments })
+        yield* store.createDirectorProposal({ ...proposal, outcome: 'retry', message: null })
+        yield* store.approveDirectorProposal({ ...approval, message: null })
+        expect((yield* store.listQueuedFollowUps(conversationId)).items).toMatchObject([
+          { attachments, director: { retry: true, sender } },
+        ])
+        expect(yield* store.listDirectorProposals({ waitingOnly: false, limit: 1 })).toMatchObject([
+          { queued: true, result: null },
+        ])
+      }),
+    ),
+  )
+
+  it.effect.each([
+    [{ origin: 'user' }, {}],
+    [{ origin: 'delegation' }, { author: 'delegation' }],
+    [{ origin: 'director', approval: { approvedBy: 'user' } }, {}],
+    [{ origin: 'director', approval: { approvedBy: 'director' } }, { author: 'director' }],
+    [{ origin: 'director', approval: { approvedBy: 'user', retry: true, author: 'director' } }, { author: 'director' }],
+  ] as const)('keeps who wrote the message it starts again: %j', ([written, author]) =>
+    withStore(store =>
+      Effect.gen(function* () {
+        yield* openChat(store)
+        yield* runOnce(store, 'run-1', 'failed', undefined, {
+          origin: written.origin,
+          ...('approval' in written ? { director: { proposalId: 'proposal-0' as never, ...written.approval } } : {}),
         })
-        expect((yield* chats(store))[0]).toMatchObject({ directorMessages: 0 })
+        yield* store.createDirectorProposal({ ...proposal, outcome: 'retry', message: null })
+        yield* store.approveDirectorProposal({ ...approval, message: null })
+        const [queued] = (yield* store.listQueuedFollowUps(conversationId)).items
+        expect(queued?.director).toEqual({ proposalId: proposal.id, approvedBy: 'user', retry: true, ...author })
+      }),
+    ),
+  )
+
+  it.effect('refuses to approve a message proposal without a message', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        yield* openChat(store)
+        yield* runOnce(store, 'run-1', 'failed')
+        yield* store.createDirectorProposal(proposal)
+        expect(
+          yield* Effect.flip(store.approveDirectorProposal({ ...approval, approvedBy: 'director', message: null })),
+        ).toMatchObject({
+          code: 'invalid-transition',
+        })
       }),
     ),
   )
@@ -309,7 +377,7 @@ describe('Director storage', () => {
             event: { kind: 'turnCompleted' },
           } as never,
         )
-        yield* runOnce(store, 'run-1', 'failed', 'auto', 'native-1')
+        yield* runOnce(store, 'run-1', 'failed', 'auto', { nativeSessionId: 'native-1' })
         yield* store.createDirectorProposal(proposal)
         yield* store.approveDirectorProposal(approval)
         expect((yield* store.listQueuedFollowUpHeads()).items[0]?.context).toMatchObject({
@@ -335,6 +403,10 @@ describe('Director storage', () => {
         expect(yield* store.listDirectorProposals({ waitingOnly: false, limit: 10 })).toMatchObject([
           { id: proposal.id, status: 'expired', chatTitle: 'Fix the test', projectId: project.id },
         ])
+        const inProject = (projectId: string) =>
+          store.listDirectorProposals({ waitingOnly: false, projectId: projectId as never, limit: 10 })
+        expect(yield* inProject(project.id)).toHaveLength(1)
+        expect(yield* inProject('p-other')).toEqual([])
       }),
     ),
   )
@@ -425,7 +497,11 @@ describe('Director storage', () => {
         }
         yield* store.saveDirectorLesson(lesson)
         yield* store.saveDirectorLesson({ ...lesson, paused: true, updatedAt: later })
-        expect(yield* store.listDirectorLessons()).toEqual([{ ...lesson, paused: true, updatedAt: later }])
+        expect(yield* store.listDirectorLessons()).toEqual([{ ...lesson, paused: true, updatedAt: later, uses: 0 }])
+        yield* openChat(store)
+        yield* runOnce(store, 'run-1', 'failed')
+        yield* store.createDirectorProposal({ ...proposal, lesson: lesson.text, lessonId: lesson.id })
+        expect(yield* store.listDirectorLessons()).toMatchObject([{ id: lesson.id, uses: 1 }])
         yield* store.deleteDirectorLesson(lesson.id)
         expect(yield* store.listDirectorLessons()).toEqual([])
       }),

@@ -197,7 +197,7 @@ const performers: Record<MascotAct, Performer> = {
       .to(head, { y: 24, rotation: 4, duration: 0.6 }, 1.42),
   }),
 
-  approval: cast => {
+  approval: (cast, marks) => {
     const { head, eyes } = cast
     const t = loop(1.5)
     hop(t, cast, 0, 64)
@@ -207,6 +207,12 @@ const performers: Record<MascotAct, Performer> = {
       .to(head, { rotation: 6, y: 26, duration: 0.18 }, 1.56)
       .to(head, { rotation: 0, y: 0, duration: 0.42, ease: 'back.out(1.8)' }, 1.74)
       .to(eyes, { y: 0, duration: 0.3 }, 2.3)
+    if (marks.length > 0)
+      t.to(marks, { opacity: 1, scale: 1, duration: 0.25, stagger: 0.22, ease: 'power2.out' }, 0.7).to(
+        marks,
+        { ...hiddenMark, duration: 0.35, stagger: 0.12, ease: 'power2.in' },
+        2.1,
+      )
     blink(t, cast, 2.3)
     return { loops: [t] }
   },

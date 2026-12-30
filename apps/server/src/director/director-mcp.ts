@@ -11,6 +11,8 @@ import {
   directorToolContextInputSchema,
   directorToolContextOutputSchema,
   directorToolDismissInputSchema,
+  directorToolForgetInputSchema,
+  directorToolForgetOutputSchema,
   directorToolLessonInputSchema,
   directorToolLessonOutputSchema,
   directorToolProposalOutputSchema,
@@ -74,7 +76,7 @@ function tool<I, O>(definition: {
 const TOOLS: ReadonlyArray<Tool> = [
   tool({
     name: 'director_context',
-    description: 'Your mode, the projects you follow, the proposals waiting for the user and the active lessons.',
+    description: 'Your mode, the projects you follow, the proposals waiting for the user and the lessons.',
     readOnly: true,
     input: directorToolContextInputSchema,
     output: directorToolContextOutputSchema,
@@ -102,7 +104,7 @@ const TOOLS: ReadonlyArray<Tool> = [
   tool({
     name: 'director_propose',
     description:
-      'Record one outcome for the last turn of a chat. A `message` waits in Review until the user approves it; nothing is sent now.',
+      'Record one outcome for the last turn of a chat. In Learning a `message` or `retry` waits in Review until the user approves it. In Autonomous it goes to the chat at once. `status` in the result says which.',
     input: directorToolProposeInputSchema,
     output: directorToolProposalOutputSchema,
     run: ({ caller, director }, input) => director.toolPropose(caller, input),
@@ -110,7 +112,7 @@ const TOOLS: ReadonlyArray<Tool> = [
   tool({
     name: 'director_send',
     description:
-      'Send a message to a chat at once, with the authority of the user. Only when the user tells you to in this turn: an order, or a yes to a waiting proposal. It closes the proposal of that chat.',
+      'Send a message to a chat at once, with the authority of the user. Only when the user tells you to in this turn: an order, or a yes to a waiting proposal. Without `message` it starts the failed turn again. It closes the proposal of that chat.',
     input: directorToolSendInputSchema,
     output: directorToolProposalOutputSchema,
     run: ({ caller, director }, input) => director.toolSend(caller, input),
@@ -125,11 +127,19 @@ const TOOLS: ReadonlyArray<Tool> = [
   tool({
     name: 'director_lesson',
     description:
-      'Save a rule the user gives you for later: how to answer, or what to leave alone. Use the narrowest scope that fits their words.',
+      'Save a rule the user gives you for later, or change one with `lesson`: how to answer, or what to leave alone. Use the narrowest scope that fits their words. Only when the user says so in this turn.',
     input: directorToolLessonInputSchema,
     output: directorToolLessonOutputSchema,
     run: ({ caller, director }, input) =>
       Effect.map(director.toolLesson(caller, input), lesson => ({ lesson: lesson.id, saved: true as const })),
+  }),
+  tool({
+    name: 'director_forget_lesson',
+    description: 'Delete a lesson. Only when the user says so in this turn.',
+    input: directorToolForgetInputSchema,
+    output: directorToolForgetOutputSchema,
+    run: ({ caller, director }, { lesson }) =>
+      Effect.as(director.toolForgetLesson(caller, lesson), { lesson, forgotten: true as const }),
   }),
 ]
 

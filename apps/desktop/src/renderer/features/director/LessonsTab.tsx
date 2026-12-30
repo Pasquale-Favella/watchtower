@@ -1,24 +1,17 @@
-import {
-  DIRECTOR_LESSON_MAX_CHARS,
-  type DirectorLesson,
-  type DirectorLessonScope,
-} from '@watchtower/shared/schemas/director'
-import type { ProjectId } from '@watchtower/shared/schemas/workspace'
+import type { DirectorLessonView } from '@watchtower/shared/schemas/director'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
-import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/renderer/components/ui/empty'
 import { Input } from '@/renderer/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { remoteData } from '@/renderer/platform/lib/remote'
 import { cn } from '@/renderer/platform/lib/utils'
 
-import { useDirectorProjectName, useDirectorProjects, useLessonActions } from './director-hooks.js'
+import { useLessonActions } from './director-hooks.js'
+import { LessonForm } from './LessonForm.js'
 import { LessonScope } from './LessonScope.js'
 
 type Filter = 'all' | 'everywhere' | 'narrow'
@@ -27,12 +20,11 @@ const FILTERS: ReadonlyArray<{ readonly value: Filter; readonly label: string }>
   { value: 'everywhere', label: 'Everywhere' },
   { value: 'narrow', label: 'One project or chat' },
 ]
-const EVERYWHERE = 'everywhere'
 
-export function LessonsTab({ lessons }: { readonly lessons: readonly DirectorLesson[] }) {
+export function LessonsTab({ lessons }: { readonly lessons: readonly DirectorLessonView[] }) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
-  const [editing, setEditing] = useState<DirectorLesson['id'] | 'new' | null>(null)
+  const [editing, setEditing] = useState<DirectorLessonView['id'] | 'new' | null>(null)
   const needle = search.trim().toLocaleLowerCase()
   const shown = lessons.filter(
     lesson =>
@@ -93,7 +85,7 @@ export function LessonsTab({ lessons }: { readonly lessons: readonly DirectorLes
   )
 }
 
-function LessonRow({ lesson, onEdit }: { readonly lesson: DirectorLesson; readonly onEdit: () => void }) {
+function LessonRow({ lesson, onEdit }: { readonly lesson: DirectorLessonView; readonly onEdit: () => void }) {
   const { save, remove } = useLessonActions()
   return (
     <div className="flex min-w-0 items-center gap-3 text-sm">
@@ -106,6 +98,9 @@ function LessonRow({ lesson, onEdit }: { readonly lesson: DirectorLesson; readon
         }
       />
       <p className={cn('min-w-0 flex-1 break-words', lesson.paused && 'text-muted-foreground')}>{lesson.text}</p>
+      {lesson.uses > 0 && (
+        <span className="text-muted-foreground shrink-0 text-xs tabular-nums">Used {lesson.uses}×</span>
+      )}
       <LessonScope scope={lesson.scope} />
       <div className="flex shrink-0 items-center">
         <TextTooltip
@@ -131,80 +126,5 @@ function LessonRow({ lesson, onEdit }: { readonly lesson: DirectorLesson; readon
         />
       </div>
     </div>
-  )
-}
-
-function LessonForm({ lesson, onClose }: { readonly lesson?: DirectorLesson; readonly onClose: () => void }) {
-  const { save, saving } = useLessonActions()
-  const [text, setText] = useState(lesson?.text ?? '')
-  const [scope, setScope] = useState<DirectorLessonScope>(lesson?.scope ?? { _tag: 'everywhere' })
-  const trimmed = text.trim()
-  return (
-    <form
-      className="flex flex-wrap items-center gap-2"
-      onSubmit={event => {
-        event.preventDefault()
-        if (!trimmed) return
-        void save({ ...(lesson ? { id: lesson.id } : {}), text: trimmed, scope }).then(ok => {
-          if (ok) onClose()
-        })
-      }}
-    >
-      <Input
-        autoFocus
-        aria-label="Lesson"
-        placeholder="For example: run the tests before you say it is done."
-        className="h-8 min-w-64 flex-1 text-sm"
-        value={text}
-        maxLength={DIRECTOR_LESSON_MAX_CHARS}
-        onChange={event => setText(event.target.value)}
-      />
-      {scope._tag === 'chat' ? <LessonScope scope={scope} /> : <ScopeSelect scope={scope} onChange={setScope} />}
-      <Button type="submit" size="sm" disabled={saving || !trimmed}>
-        Save
-      </Button>
-      <Button type="button" size="sm" variant="ghost" onClick={onClose}>
-        Cancel
-      </Button>
-    </form>
-  )
-}
-
-function ScopeSelect({
-  scope,
-  onChange,
-}: {
-  readonly scope: DirectorLessonScope
-  readonly onChange: (scope: DirectorLessonScope) => void
-}) {
-  const projects = useDirectorProjects()
-  const selected = scope._tag === 'project' ? scope.projectId : undefined
-  const selectedName = useDirectorProjectName(selected)
-  return (
-    <Select
-      value={selected ?? EVERYWHERE}
-      onValueChange={value =>
-        onChange(
-          value === null || value === EVERYWHERE
-            ? { _tag: 'everywhere' }
-            : { _tag: 'project', projectId: value as ProjectId },
-        )
-      }
-    >
-      <SelectTrigger size="sm" aria-label="Where the lesson applies" className="w-44">
-        <SelectValue>{selected ? selectedName : 'Everywhere'}</SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={EVERYWHERE}>Everywhere</SelectItem>
-        <RemoteNotice remote={projects} />
-        {remoteData(projects)
-          ?.filter(project => !project.archivedAt || project.id === selected)
-          .map(project => (
-            <SelectItem key={project.id} value={project.id}>
-              {project.name}
-            </SelectItem>
-          ))}
-      </SelectContent>
-    </Select>
   )
 }

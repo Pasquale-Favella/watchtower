@@ -1,6 +1,7 @@
 import type {
   DirectorLesson,
   DirectorLessonDraft,
+  DirectorLessonScope,
   DirectorProposal,
   DirectorSettings,
 } from '@watchtower/shared/schemas/director'
@@ -13,6 +14,7 @@ import { registerScopedWorkspaceQueries } from '@/renderer/features/workspace/pu
 import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
+import { type SessionRequest, sessionRequestKey } from '@/renderer/platform/lib/query-keys.js'
 
 const PROJECTS_PAGE = 50
 
@@ -21,6 +23,12 @@ export const directorOverviewSlot = createRpcQuerySlot({
   key: () => 'director-overview',
   query: (_: typeof overviewRequest, serializationKey) =>
     ApplicationClient.query('director:overview', {}, { serializationKey }),
+})
+
+export const directorActivitySlot = createRpcQuerySlot({
+  key: ({ projectId }: { readonly projectId: ProjectId }) => `director-activity:${projectId}`,
+  query: (request: { readonly projectId: ProjectId }, serializationKey) =>
+    ApplicationClient.query('director:activity', request, { serializationKey }),
 })
 
 export const chatRequest = {}
@@ -50,19 +58,38 @@ export const directorProjectsSlot = createRpcQuerySlot({
   query: () => ApplicationClient.runtime.atom(listProjects),
 })
 
-registerScopedWorkspaceQueries([directorOverviewSlot, directorProjectsSlot])
+registerScopedWorkspaceQueries([directorOverviewSlot, directorActivitySlot, directorProjectsSlot])
 
-export type DirectorTab = 'chat' | 'review' | 'lessons'
+export type DirectorTab = 'chat' | 'review' | 'activity' | 'lessons'
 export const directorTabAtom = Atom.keepAlive(Atom.make<DirectorTab>('chat'))
+/** Review and Activity show the same project. Null shows all. */
+export const directorProjectAtom = Atom.keepAlive(Atom.make<ProjectId | null>(null))
+
+export interface ProposalReplyDraft {
+  readonly reply: string
+  readonly remember: 'no' | DirectorLessonScope['_tag']
+  readonly lesson: string
+}
+/** What the user is writing outlives the card, which a filter or another tab removes. Null while not writing. */
+export const proposalReplyAtom = Atom.family((_: DirectorProposal['id']) =>
+  Atom.keepAlive(Atom.make<ProposalReplyDraft | null>(null)),
+)
 
 /** Shown instead of the stored settings until they catch up. */
 export const pendingSettingsAtom = Atom.keepAlive(Atom.make<DirectorSettings | null>(null))
 /** Resolves to false when the save failed. Null while nothing is being saved. */
 export const savingSettingsAtom = Atom.keepAlive(Atom.make<Promise<boolean> | null>(null))
 
+export const directorSpendSlot = createRpcQuerySlot({
+  key: sessionRequestKey,
+  query: (request: SessionRequest, serializationKey) =>
+    ApplicationClient.query('store:session', request, { serializationKey, reactivityKeys: ['ledger', 'pricing'] }),
+})
+
 export interface DirectorApproval {
   readonly proposalId: DirectorProposal['id']
-  readonly message: string
+  /** Null starts the failed turn again. */
+  readonly message: string | null
   readonly lesson?: DirectorLessonDraft | undefined
 }
 export interface DirectorLessonEdit extends DirectorLessonDraft {

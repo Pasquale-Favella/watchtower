@@ -1,13 +1,13 @@
 import {
   DIRECTOR_DEFAULT_INSTRUCTIONS,
   DIRECTOR_INSTRUCTIONS_MAX_CHARS,
+  DIRECTOR_MESSAGES_IN_A_ROW,
   type DirectorSettings,
 } from '@watchtower/shared/schemas/director'
 import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 
 import { RemoteBoundary, RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
-import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import {
   DropdownMenu,
@@ -25,6 +25,7 @@ import {
   useDirectorProjects,
   useDirectorSettings,
 } from '@/renderer/features/director/public'
+import { DirectorModeControl } from '@/renderer/features/director/public-ui'
 import { ScopedAgentPicker } from '@/renderer/features/workspace/public-ui'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 import { remoteData } from '@/renderer/platform/lib/remote'
@@ -46,10 +47,6 @@ const minutes = (value: number) => {
   if (value < 60 || value % 60 !== 0) return value === 1 ? '1 minute' : `${value} minutes`
   return value === 60 ? '1 hour' : `${value / 60} hours`
 }
-const MODES = [
-  { value: 'off', label: 'Off' },
-  { value: 'learning', label: 'Learning' },
-]
 
 export function DirectorPane(): React.JSX.Element {
   const overview = useDirectorOverview()
@@ -90,16 +87,12 @@ function DirectorSettingsForm({
           <SettingsRowContent>
             <SettingsRowLabel>Mode</SettingsRowLabel>
             <SettingsRowDescription>
-              In Learning, Director reads your stopped chats by itself and drafts replies. You approve each one.
+              Learning drafts replies to your stopped chats and you approve each one. Autonomous sends them by itself,
+              at most {DIRECTOR_MESSAGES_IN_A_ROW} in a row to one chat, and still asks you when it is unsure.
             </SettingsRowDescription>
           </SettingsRowContent>
           <SettingsRowControl>
-            <SegTabs
-              aria-label="Director mode"
-              options={MODES}
-              value={settings.mode}
-              onChange={mode => void change({ mode: mode as DirectorSettings['mode'] })}
-            />
+            <DirectorModeControl mode={settings.mode} />
           </SettingsRowControl>
         </SettingsRow>
         <SettingsRow>

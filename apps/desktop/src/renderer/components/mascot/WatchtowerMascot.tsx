@@ -1,9 +1,11 @@
-import { Fragment } from 'react'
+import { Fragment, use, useId } from 'react'
 import type { IconBaseProps } from 'react-icons'
 
 import { useMotionEnabled } from '@/renderer/platform/lib/motion'
 
-import { mascotArt, mascotViewBox, staticMascotArt } from './mascot-art.js'
+import { dressedMascotArt, mascotArt, mascotViewBox, staticMascotArt } from './mascot-art.js'
+import { type MascotCharacter, MascotCharacterContext } from './mascot-character.js'
+import { Headset, HeadsetMask } from './mascot-headset.js'
 import { useMascotMotion } from './use-mascot-motion.js'
 
 /** Sidebar rows map Task runtime state to a mood; the timeline uses `thinking` and `working` for live activity. */
@@ -20,8 +22,13 @@ export type MascotMood =
   | 'delegating'
   | 'done'
 
+/** Below this many pixels the microphone is a smudge. */
+const MICROPHONE_MIN_SIZE = 19
+
 export interface WatchtowerMascotProps extends Omit<IconBaseProps, 'title'> {
   readonly mood: MascotMood
+  /** Defaults to the one of `MascotCharacterContext`. */
+  readonly character?: MascotCharacter | undefined
   /** Accessible name; omit for decoration (aria-hidden). */
   readonly title?: string
 }
@@ -57,8 +64,40 @@ function MoodMark({ mood }: { mood: MascotMood }): React.JSX.Element | null {
   }
 }
 
-export function WatchtowerMascot({ mood, title, size = '1em', ...props }: WatchtowerMascotProps): React.JSX.Element {
+function DirectorArt({
+  mood,
+  animated,
+  microphone,
+}: {
+  readonly mood: MascotMood
+  readonly animated: boolean
+  readonly microphone: boolean
+}): React.JSX.Element {
+  const mask = useId()
+  return (
+    // Leaves room above the head for the band.
+    <g transform="translate(94.5 143) scale(.86)">
+      {dressedMascotArt(animated ? null : mood, face => (
+        <>
+          <HeadsetMask id={mask} microphone={microphone} />
+          <g mask={`url(#${mask})`}>{face}</g>
+          <Headset microphone={microphone} calling={mood === 'approval'} />
+        </>
+      ))}
+    </g>
+  )
+}
+
+export function WatchtowerMascot({
+  mood,
+  character,
+  title,
+  size = '1em',
+  ...props
+}: WatchtowerMascotProps): React.JSX.Element {
   const animated = useMotionEnabled()
+  const inherited = use(MascotCharacterContext)
+  const director = (character ?? inherited) === 'director'
   const root = useMascotMotion<SVGSVGElement>(mood, animated)
   return (
     <svg
@@ -76,8 +115,21 @@ export function WatchtowerMascot({ mood, title, size = '1em', ...props }: Watcht
     >
       {/* GSAP writes to these nodes, so switching motion on or off needs fresh ones. */}
       <Fragment key={animated ? 'animated' : 'still'}>
-        {animated ? mascotArt : staticMascotArt[mood]}
-        <MoodMark key={mood} mood={mood} />
+        {director ? (
+          <DirectorArt
+            mood={mood}
+            animated={animated}
+            microphone={typeof size === 'number' && size >= MICROPHONE_MIN_SIZE}
+          />
+        ) : animated ? (
+          mascotArt
+        ) : (
+          staticMascotArt[mood]
+        )}
+        {/* The cups are wider than the head, so the mark moves aside. */}
+        <g transform={director ? 'translate(80 0)' : undefined}>
+          <MoodMark key={mood} mood={mood} />
+        </g>
       </Fragment>
     </svg>
   )

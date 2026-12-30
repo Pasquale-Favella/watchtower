@@ -13,6 +13,7 @@ import { WorkspaceProjectDialog } from '@/renderer/features/workspace/public-ui'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 import { remoteData } from '@/renderer/platform/lib/remote'
 
+import { ActivityTab } from './ActivityTab.js'
 import { nextCheckText } from './check-status.js'
 import {
   type DirectorTab,
@@ -24,8 +25,9 @@ import {
 } from './director-hooks.js'
 import { DirectorChatTab } from './DirectorChatTab.js'
 import { DirectorMascot } from './DirectorMascot.js'
+import { DirectorModeControl } from './DirectorModeControl.js'
 import { LessonsTab } from './LessonsTab.js'
-import { ProposalCard } from './ProposalCard.js'
+import { ReviewTab } from './ReviewTab.js'
 
 const COLUMN = 'mx-auto w-full max-w-[780px] px-6'
 
@@ -37,21 +39,23 @@ export function DirectorView() {
   const damaged = useWorkspaceDamage()
   const { check, checking } = useCheckNow()
   const openSettings = useOpenDirectorSettings()
+  const data = remoteData(overview)
   const now = useTick(60_000)
-  const nextCheckAt = remoteData(overview)?.nextCheckAt ?? null
+  const nextCheckAt = data?.nextCheckAt ?? null
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label="Director">
       <WorkspaceProjectDialog />
       <header className="titlebar-row flex items-center gap-2 border-b">
         <SidebarTrigger aria-label="Toggle workspace navigation" />
-        <DirectorMascot mood="idle" className="size-4 shrink-0" />
-        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">Director</h1>
+        <DirectorMascot mood={data && data.waiting.length > 0 ? 'approval' : 'idle'} className="size-4 shrink-0" />
+        <h1 className="truncate text-sm font-medium">Director</h1>
+        {data && <DirectorModeControl mode={data.settings.mode} />}
         {nextCheckAt !== null && (
-          <span className="text-muted-foreground hidden text-xs tabular-nums sm:inline">
+          <span className="text-muted-foreground hidden truncate text-xs tabular-nums md:inline">
             {nextCheckText(nextCheckAt, now)}
           </span>
         )}
-        <Button variant="outline" size="sm" disabled={checking} onClick={() => void check()}>
+        <Button variant="outline" size="sm" className="ml-auto" disabled={checking} onClick={() => void check()}>
           <Play />
           Check now
         </Button>
@@ -68,9 +72,9 @@ export function DirectorView() {
         <DamagedDatabasePanel damaged={damaged} className="m-4" />
       ) : (
         <RemoteBoundary remote={overview} loadingLabel="Loading Director…">
-          {data =>
-            isReady(data.settings) || data.chat || data.recent.length > 0 || data.lessons.length > 0 ? (
-              <DirectorTabs overview={data} onOpenSettings={openSettings} />
+          {current =>
+            isReady(current.settings) || current.chat || current.recent.length > 0 || current.lessons.length > 0 ? (
+              <DirectorTabs overview={current} onOpenSettings={openSettings} />
             ) : (
               <DirectorSetup onOpenSettings={openSettings} />
             )
@@ -87,8 +91,8 @@ function DirectorSetup({ onOpenSettings }: { readonly onOpenSettings: () => void
       <EmptyHeader>
         <EmptyTitle>Let Director keep your chats moving</EmptyTitle>
         <EmptyDescription>
-          It reads the chats that stopped, drafts the reply you would give, and waits for your approval. Choose an agent
-          and the projects it may read.
+          It reads the chats that stopped, drafts the reply you would give, and starts by asking for your approval.
+          Choose an agent and the projects it may read.
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
@@ -123,6 +127,7 @@ function DirectorTabs({
             Review
             <Count value={overview.waiting.length} />
           </TabsTrigger>
+          <TabsTrigger value="activity">Activity</TabsTrigger>
           <TabsTrigger value="lessons">
             Lessons
             <Count value={overview.lessons.length} />
@@ -157,17 +162,12 @@ function DirectorTabs({
       </TabsContent>
       <TabsContent value="review" className="min-h-0 flex-1 overflow-y-auto">
         <div className={`${COLUMN} flex flex-col gap-4 py-5`}>
-          {overview.waiting.map(proposal => (
-            <ProposalCard key={proposal.id} proposal={proposal} />
-          ))}
-          {overview.waiting.length === 0 && (
-            <Empty>
-              <EmptyHeader>
-                <EmptyTitle>Nothing to review</EmptyTitle>
-                <EmptyDescription>Replies Director drafts for your stopped chats wait here for you.</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          )}
+          <ReviewTab overview={overview} />
+        </div>
+      </TabsContent>
+      <TabsContent value="activity" className="min-h-0 flex-1 overflow-y-auto">
+        <div className={`${COLUMN} py-5`}>
+          <ActivityTab overview={overview} />
         </div>
       </TabsContent>
       <TabsContent value="lessons" className="min-h-0 flex-1 overflow-y-auto">

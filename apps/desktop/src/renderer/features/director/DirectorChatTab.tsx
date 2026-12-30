@@ -4,6 +4,7 @@ import { Check } from 'lucide-react'
 
 import { ErrorPanel } from '@/renderer/components/blocks/ErrorPanel'
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skeletons'
+import { MascotCharacterContext } from '@/renderer/components/mascot/mascot-character'
 import { Button } from '@/renderer/components/ui/button'
 import { AgentScopeContext } from '@/renderer/features/workspace/public'
 import { WorkspaceChatColumn } from '@/renderer/features/workspace/public-ui'
@@ -33,15 +34,17 @@ export function DirectorChatTab({ overview }: { readonly overview: DirectorOverv
   const { taskId, conversationId } = chat.data
   return (
     <AgentScopeContext value={scope}>
-      <WorkspaceChatColumn
-        key={taskId}
-        taskId={taskId}
-        selectedConversationId={conversationId}
-        coach={{
-          turnCards: runId => <TurnCards runId={runId} overview={overview} />,
-          placeholder: 'Ask Director, or tell it how you want your chats handled',
-        }}
-      />
+      <MascotCharacterContext value="director">
+        <WorkspaceChatColumn
+          key={taskId}
+          taskId={taskId}
+          selectedConversationId={conversationId}
+          coach={{
+            turnCards: runId => <TurnCards runId={runId} overview={overview} />,
+            placeholder: 'Ask Director, or tell it how you want your chats handled',
+          }}
+        />
+      </MascotCharacterContext>
     </AgentScopeContext>
   )
 }

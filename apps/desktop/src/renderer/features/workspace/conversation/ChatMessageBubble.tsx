@@ -109,6 +109,19 @@ function ChatMessageBubble({
   )
 }
 
+function retriedMessage({ author, sender }: DirectorMessage): string {
+  if (sender) return `the message from ${sender.title}`
+  if (author === 'director') return 'its message'
+  return author === 'delegation' ? 'the turn for a delegated task' : 'your message'
+}
+
+function directorRole(director: DirectorMessage): string {
+  const { approvedBy, retry } = director
+  const authority = approvedBy === 'user' ? 'approved by you' : 'sent for you'
+  if (!retry) return authority
+  return `started ${retriedMessage(director)} again, ${authority}`
+}
+
 function DirectorMessageBubble({
   director,
   children,
@@ -120,11 +133,11 @@ function DirectorMessageBubble({
     <MessageBubble
       avatar={
         <span aria-hidden className={cn(AVATAR_CLASS, 'bg-primary/12 text-primary')}>
-          <WatchtowerMascot mood="idle" className="size-4" />
+          <WatchtowerMascot mood="idle" character="director" className="size-4" />
         </span>
       }
       name={<span className="font-medium">Director</span>}
-      role={director.approvedBy === 'user' ? 'approved by you' : 'sent for you'}
+      role={directorRole(director)}
       action={
         <button
           type="button"

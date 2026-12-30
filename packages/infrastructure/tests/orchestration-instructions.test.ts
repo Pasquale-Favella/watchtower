@@ -1,10 +1,10 @@
+import { isSlashCommandPrompt } from '@watchtower/shared/chat-message-text'
 import { describe, expect, it } from 'vitest'
 
 import {
   acpOrchestrationHarness,
   chatInstructions,
   hasOrchestratorEndpoint,
-  isSlashCommandPrompt,
   orchestrationInstructions,
   orchestratorGuidance,
   withAcpOrchestrationInstructions,

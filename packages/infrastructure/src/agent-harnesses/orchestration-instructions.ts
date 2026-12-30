@@ -60,11 +60,6 @@ export function hasOrchestratorEndpoint(endpoints: ReadonlyArray<{ readonly name
   return endpoints?.some(endpoint => endpoint.name === ORCHESTRATOR_MCP_SERVER) ?? false
 }
 
-/** A native slash command must stay the first thing the agent reads, so such a prompt is never wrapped. */
-export function isSlashCommandPrompt(prompt: string): boolean {
-  return prompt.trimStart().startsWith('/')
-}
-
 /** Claude and Codex wrapped as ACP agents still defer MCP tools their own way. */
 export function acpOrchestrationHarness(name: string | null | undefined, title?: string | null): OrchestrationHarness {
   const identity = `${name ?? ''} ${title ?? ''}`.toLowerCase()

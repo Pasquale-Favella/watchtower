@@ -363,7 +363,8 @@ export class ChatMessageService extends Context.Service<
           for (const item of page.items) {
             if (item.event.runId !== caller.runId) continue
             const message = item.userMessage
-            if (message?.origin === 'chat' && message.chatSender) received = Math.max(received, message.chatSender.hop)
+            const sender = message?.origin === 'chat' ? message.chatSender : message?.director?.sender
+            if (sender) received = Math.max(received, sender.hop)
             if (item.event.kind === 'steerRecorded') {
               const steered = decodeSteerSender(item.event.data)
               if (Option.isSome(steered)) received = Math.max(received, steered.value.chatSender.hop)

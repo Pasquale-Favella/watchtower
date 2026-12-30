@@ -12,6 +12,7 @@ import type {
   DirectorChatQuery,
   DirectorLesson,
   DirectorLessonId,
+  DirectorLessonView,
   DirectorProposalQuery,
   DirectorProposalView,
   DirectorSettings,
@@ -331,7 +332,7 @@ export class WorkspaceStore extends Context.Service<
     readonly getDirectorChat: () => Effect.Effect<CoachChat | null, WorkspaceStoreError>
     readonly readDirectorSettings: () => Effect.Effect<DirectorSettings, WorkspaceStoreError>
     readonly saveDirectorSettings: (command: SaveDirectorSettingsCommand) => Effect.Effect<void, WorkspaceStoreError>
-    readonly listDirectorLessons: () => Effect.Effect<ReadonlyArray<DirectorLesson>, WorkspaceStoreError>
+    readonly listDirectorLessons: () => Effect.Effect<ReadonlyArray<DirectorLessonView>, WorkspaceStoreError>
     readonly saveDirectorLesson: (lesson: DirectorLesson) => Effect.Effect<void, WorkspaceStoreError>
     readonly deleteDirectorLesson: (lessonId: DirectorLessonId) => Effect.Effect<void, WorkspaceStoreError>
     /** Unfiltered facts; `directorSkip` decides which chats Director may look at. */

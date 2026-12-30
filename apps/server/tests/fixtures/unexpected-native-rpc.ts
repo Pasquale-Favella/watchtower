@@ -175,6 +175,7 @@ const unexpectedWorkspaceDelegationRpcGroupHandlers = WorkspaceDelegationRpcGrou
 
 const unexpectedDirectorRpcGroupHandlers = DirectorRpcGroup.toLayer({
   'director:overview': unexpected,
+  'director:activity': unexpected,
   'director:openChat': unexpected,
   'director:saveSettings': unexpected,
   'director:checkNow': unexpected,
