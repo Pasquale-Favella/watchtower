@@ -1093,6 +1093,7 @@ export function makeDispatch(
     runId: Parameters<WorkspaceStore['Service']['requestInterrupt']>[0],
     ownerEpoch: number,
     requestedAt: string,
+    shutdown = false,
   ) =>
     guard(
       Effect.gen(function* () {
@@ -1109,7 +1110,10 @@ export function makeDispatch(
             const interrupted = yield* transition(run, 'interruptRequested', requestedAt)
             yield* persistRun(interrupted)
             yield* syncDelegationLiveState(interrupted)
-            yield* appendEvent(interrupted, 'runInterruptRequested', requestedAt, { ownerEpoch })
+            yield* appendEvent(interrupted, 'runInterruptRequested', requestedAt, {
+              ownerEpoch,
+              ...(shutdown ? { shutdown } : {}),
+            })
           }),
         )
       }),

@@ -54,8 +54,15 @@ export function planDue(
   timing: ScheduleTiming,
   clock: { readonly dueAt: number; readonly now: number; readonly timeZone: string },
 ): DuePlan {
+  // A later time of the same cron can still be inside the grace when `dueAt` is not.
+  const reachedAt =
+    timing._tag === 'cron'
+      ? nextDueAt(timing, { ...clock, from: clock.dueAt, now: clock.now - FIXED_TIME_GRACE_MS - 1 })
+      : clock.dueAt
   return {
-    start: timing._tag === 'interval' || clock.now - clock.dueAt <= FIXED_TIME_GRACE_MS,
+    start:
+      timing._tag === 'interval' ||
+      (reachedAt !== null && reachedAt <= clock.now && clock.now - reachedAt <= FIXED_TIME_GRACE_MS),
     nextDueAt: nextDueAt(timing, { from: clock.dueAt, now: clock.now, timeZone: clock.timeZone }),
   }
 }

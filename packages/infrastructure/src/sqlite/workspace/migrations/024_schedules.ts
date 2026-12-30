@@ -32,8 +32,9 @@ export const migration: SqliteMigration = {
       CREATE INDEX IF NOT EXISTS index_schedule_run_by_schedule
         ON workspace_schedule_run (schedule_id, created_at);
       CREATE TABLE IF NOT EXISTS workspace_director_checked_turn (
-        run_id TEXT PRIMARY KEY REFERENCES workspace_agent_run(id) ON DELETE CASCADE,
-        checks INTEGER NOT NULL
+        run_id TEXT NOT NULL REFERENCES workspace_agent_run(id) ON DELETE CASCADE,
+        director_run_id TEXT NOT NULL REFERENCES workspace_agent_run(id) ON DELETE CASCADE,
+        PRIMARY KEY (run_id, director_run_id)
       );
       UPDATE workspace_director_settings SET payload = json_set(payload, '$.checkEveryMinutes', 30)
       WHERE json_valid(payload) AND json_type(payload, '$.checkEveryMinutes') IS NULL;

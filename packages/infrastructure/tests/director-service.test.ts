@@ -186,6 +186,11 @@ const harness = Effect.gen(function* () {
         accessMode: 'approval-required',
       }),
     )
+  const fail = (runId: string) =>
+    Effect.gen(function* () {
+      yield* Queue.offer(yield* scriptOf(runId), { kind: 'turnFailed', message: 'Connection lost.' })
+      while ((yield* Queue.take(finished)) !== runId);
+    })
   /** A chat whose agent finished its turn with `answer`. */
   const stoppedChat = (id: string, answer: string) =>
     Effect.gen(function* () {
@@ -236,7 +241,20 @@ const harness = Effect.gen(function* () {
       yield* nextSubmitted
       return yield* callerOf(run)
     })
-  return { store, execution, director, nextSubmitted, loaded, work, start, complete, stoppedChat, check, userTurn }
+  return {
+    store,
+    execution,
+    director,
+    nextSubmitted,
+    loaded,
+    work,
+    start,
+    complete,
+    fail,
+    stoppedChat,
+    check,
+    userTurn,
+  }
 })
 
 describe('DirectorService', () => {
@@ -525,6 +543,12 @@ describe('DirectorService', () => {
         expect(yield* start('s-4')).toMatchObject({ status: 'skipped', reason: 'busy' })
         yield* h.complete(run.runId, 'Nothing to propose.')
         expect(yield* start('s-3')).toEqual(started)
+
+        const byHand = yield* h.check
+        yield* h.complete(byHand.runId, 'Nothing by hand.')
+        const failed = yield* start('s-failed')
+        yield* h.nextSubmitted
+        yield* h.fail(failed.agentRunId!)
 
         const second = yield* start('s-5')
         yield* h.nextSubmitted

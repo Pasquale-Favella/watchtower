@@ -319,7 +319,7 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
       execute(
         'workspace-worker:recordDirectorCheck',
         request,
-        () => options.store.recordDirectorCheck(request.runIds),
+        () => options.store.recordDirectorCheck(request.directorRunId, request.runIds),
         true,
       ),
     'workspace-worker:listDirectorProposals': query =>
@@ -405,11 +405,11 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
         () => options.store.failDispatch(runId, command),
         true,
       ),
-    'workspace-worker:requestInterrupt': ({ runId, ownerEpoch, requestedAt }) =>
+    'workspace-worker:requestInterrupt': ({ runId, ownerEpoch, requestedAt, shutdown }) =>
       execute(
         'workspace-worker:requestInterrupt',
-        { runId, ownerEpoch, requestedAt },
-        () => options.store.requestInterrupt(runId, ownerEpoch, requestedAt),
+        { runId, ownerEpoch, requestedAt, shutdown },
+        () => options.store.requestInterrupt(runId, ownerEpoch, requestedAt, shutdown),
         true,
       ),
     'workspace-worker:recoverWorker': ({ replacedEpoch, recoveredAt }) =>

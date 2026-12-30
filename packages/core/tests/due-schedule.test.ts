@@ -47,6 +47,15 @@ describe('due schedules', () => {
     })
   })
 
+  it('starts a cron time inside the grace after an earlier one was missed', () => {
+    const missed = { dueAt: ms('2026-12-30T08:00:00Z'), timeZone: 'Europe/Rome' }
+    expect(planDue(cron('0 9 * * *'), { ...missed, now: ms('2026-12-31T08:05:00Z') })).toEqual({
+      start: true,
+      nextDueAt: ms('2027-01-01T08:00:00Z'),
+    })
+    expect(planDue(cron('0 9 * * *'), { ...missed, now: ms('2026-12-31T09:05:00Z') }).start).toBe(false)
+  })
+
   it('brings a due time back when the clock went back, and moves a cron with the time zone', () => {
     const now = ms('2026-12-30T10:00:00Z')
     const corrected = (timing: ScheduleTiming, dueAt: string) =>

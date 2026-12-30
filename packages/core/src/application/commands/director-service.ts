@@ -364,7 +364,16 @@ export class DirectorService extends Context.Service<
               retryOfRunId: null,
             })
             .pipe(
-              Effect.tap(() => store.recordDirectorCheck(stopped.map(facts => facts.runId)).pipe(Effect.ignore)),
+              Effect.tap(() =>
+                startedBy === 'schedule'
+                  ? store
+                      .recordDirectorCheck(
+                        checkRunId(key),
+                        stopped.map(facts => facts.runId),
+                      )
+                      .pipe(Effect.ignore)
+                  : Effect.void,
+              ),
               Effect.as({ _tag: 'started' as const, chats: stopped.length }),
               Effect.catch(error =>
                 error instanceof WorkspaceStoreError && error.code === 'admission-conflict'

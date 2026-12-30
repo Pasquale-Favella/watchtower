@@ -101,9 +101,15 @@ export function useOpenProposalChat() {
   }
 }
 
+/** Reading it opens the chat, which starts the execution owner, so only the Chat tab does. */
 export function useDirectorChat() {
   const registry = useContext(RegistryContext)
   const chat = useWorkspaceQuery(directorChatSlot, chatRequest)
+  return { chat, reload: () => restartRpcQuery(registry, directorChatSlot) }
+}
+
+export function useNewDirectorChat() {
+  const registry = useContext(RegistryContext)
   const opening = useAtomValue(newChatCommand.inFlightAtom) > 0
   const startNew = () =>
     reportOperation(
@@ -112,7 +118,7 @@ export function useDirectorChat() {
       newChatCommand.run(registry, undefined).then(() => restartRpcQuery(registry, directorChatSlot)),
       cause => remoteErrorOf(cause).message,
     )
-  return { chat, reload: () => restartRpcQuery(registry, directorChatSlot), startNew, opening }
+  return { startNew, opening }
 }
 
 function useDirectorCommand<Arg, Value>(command: IsolatedCommand<Arg, Value>, name: string, failure: string) {

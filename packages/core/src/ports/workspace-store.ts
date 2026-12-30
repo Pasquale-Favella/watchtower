@@ -159,6 +159,8 @@ export class WorkspaceStore extends Context.Service<
       runId: AgentRunId,
       ownerEpoch: number,
       requestedAt: string,
+      /** The app is closing, so the user did not ask this Run to stop. */
+      shutdown?: boolean,
     ) => Effect.Effect<void, WorkspaceStoreError>
     readonly recordRequestResponse: (
       command: RecordRequestResponseCommand,
@@ -337,7 +339,11 @@ export class WorkspaceStore extends Context.Service<
       query: DirectorChatQuery,
     ) => Effect.Effect<ReadonlyArray<DirectorChatFacts>, WorkspaceStoreError>
     /** Counts one more check for the last Run of each chat. */
-    readonly recordDirectorCheck: (runIds: ReadonlyArray<AgentRunId>) => Effect.Effect<void, WorkspaceStoreError>
+    /** The turns an automatic check covers. */
+    readonly recordDirectorCheck: (
+      directorRunId: AgentRunId,
+      runIds: ReadonlyArray<AgentRunId>,
+    ) => Effect.Effect<void, WorkspaceStoreError>
     readonly listDirectorProposals: (
       query: DirectorProposalQuery,
     ) => Effect.Effect<ReadonlyArray<DirectorProposalView>, WorkspaceStoreError>

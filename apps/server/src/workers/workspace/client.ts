@@ -460,9 +460,9 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
           invoke('workspace-worker:listDirectorChats', query, client =>
             client['workspace-worker:listDirectorChats'](query),
           ),
-        recordDirectorCheck: runIds =>
-          invoke('workspace-worker:recordDirectorCheck', { runIds }, client =>
-            client['workspace-worker:recordDirectorCheck']({ runIds }),
+        recordDirectorCheck: (directorRunId, runIds) =>
+          invoke('workspace-worker:recordDirectorCheck', { directorRunId, runIds }, client =>
+            client['workspace-worker:recordDirectorCheck']({ directorRunId, runIds }),
           ),
         listDirectorProposals: query =>
           invoke('workspace-worker:listDirectorProposals', query, client =>
@@ -544,8 +544,8 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
             client['workspace-worker:failDispatch'](payload),
           )
         },
-        requestInterrupt: (runId, ownerEpoch, requestedAt) => {
-          const payload = { runId, ownerEpoch, requestedAt }
+        requestInterrupt: (runId, ownerEpoch, requestedAt, shutdown) => {
+          const payload = { runId, ownerEpoch, requestedAt, ...(shutdown ? { shutdown } : {}) }
           return invoke('workspace-worker:requestInterrupt', payload, client =>
             client['workspace-worker:requestInterrupt'](payload),
           )

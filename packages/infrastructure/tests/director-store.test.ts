@@ -302,7 +302,11 @@ describe('Director storage', () => {
     ),
   )
 
-  it.effect.each(['turnCompleted', 'turnFailed'] as const)('leaves a chat the user stopped alone after %s', kind =>
+  it.effect.each([
+    ['turnCompleted', false],
+    ['turnFailed', false],
+    ['turnCompleted', true],
+  ] as const)('leaves a chat the user stopped alone after %s, not one the app closed on: %s', ([kind, shutdown]) =>
     withStore(store =>
       Effect.gen(function* () {
         yield* openChat(store)
@@ -313,7 +317,7 @@ describe('Director storage', () => {
           nativeSessionId: 'native-1',
           acknowledgedAt: ts,
         })
-        yield* store.requestInterrupt('run-1' as never, EPOCH, ts)
+        yield* store.requestInterrupt('run-1' as never, EPOCH, ts, shutdown)
         yield* store.recordDriverEvent(
           'run-1' as never,
           {
@@ -325,9 +329,13 @@ describe('Director storage', () => {
           } as never,
         )
         expect(yield* chats(store)).toMatchObject([
-          { runStatus: kind === 'turnCompleted' ? 'completed' : 'failed', stoppedByUser: true },
+          { runStatus: kind === 'turnCompleted' ? 'completed' : 'failed', stoppedByUser: !shutdown },
         ])
-        expect(yield* Effect.flip(store.createDirectorProposal(proposal))).toMatchObject({ code: 'stale-request' })
+        const refused = yield* store.createDirectorProposal(proposal).pipe(
+          Effect.as(null),
+          Effect.catch(error => Effect.succeed(error.code)),
+        )
+        expect(refused).toBe(shutdown ? null : 'stale-request')
       }),
     ),
   )

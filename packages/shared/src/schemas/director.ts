@@ -196,7 +196,7 @@ export const directorChatFactsSchema = Schema.Struct({
   activeDelegation: Schema.Boolean,
   /** A proposal already covers this Run. */
   handled: Schema.Boolean,
-  /** Checks that already covered this Run. */
+  /** Automatic checks that covered this Run and ended well: a failed one read nothing. */
   checks: count,
   /** Director messages since the user last wrote in the chat. */
   directorMessages: count,

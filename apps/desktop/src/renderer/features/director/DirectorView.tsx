@@ -17,9 +17,9 @@ import { nextCheckText } from './check-status.js'
 import {
   type DirectorTab,
   useCheckNow,
-  useDirectorChat,
   useDirectorOverview,
   useDirectorTab,
+  useNewDirectorChat,
   useOpenDirectorSettings,
 } from './director-hooks.js'
 import { DirectorChatTab } from './DirectorChatTab.js'
@@ -113,7 +113,7 @@ function DirectorTabs({
   readonly onOpenSettings: () => void
 }) {
   const [tab, setTab] = useDirectorTab()
-  const { startNew, opening } = useDirectorChat()
+  const { startNew, opening } = useNewDirectorChat()
   return (
     <Tabs value={tab} onValueChange={value => setTab(value as DirectorTab)} className="min-h-0 flex-1 gap-0">
       <div className={`${COLUMN} flex items-center border-b py-2`}>

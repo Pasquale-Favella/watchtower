@@ -28,12 +28,7 @@ import {
   useWorkspaceTaskSnapshot,
 } from '../hooks.js'
 import { useWorkspaceAgentPreferences } from '../model-picker/agent-preferences.js'
-import {
-  agentPreference,
-  type AgentSelectionChange,
-  useAgentScope,
-  withAgentChange,
-} from '../model-picker/agent-scope.js'
+import { agentPreference, scopedAgentChanges, useAgentScope } from '../model-picker/agent-scope.js'
 import { useAgentChoice } from '../model-picker/use-agent-choice.js'
 import { canClearCapturedDraft } from '../pending-start/pending-start-state.js'
 import { usePendingStart, useUncertainStartRecovery } from '../pending-start/use-pending-start.js'
@@ -86,8 +81,6 @@ const snapshotRequest = (taskId: Task['id']): WorkspaceRequest<'workspace:readTa
   runLimit: 100,
 })
 
-const AGENT_KEYS: readonly (keyof AgentSelectionChange)[] = ['connectionId', 'modelId', 'modeId', 'configValues']
-
 type WorkspaceComposerProps = {
   readonly onOpenFile?: ((path: string) => void) | undefined
   readonly task: Task
@@ -123,23 +116,13 @@ function WorkspaceComposerContent({
 }: WorkspaceComposerProps) {
   const isCoach = Boolean(coach)
   const scope = { taskId: task.id, conversationId }
-  const {
-    draft,
-    setDraft,
-    preferences: savedPreferences,
-    setPreferences: savePreferences,
-  } = useWorkspaceDraft(conversationId)
+  const { draft, setDraft, preferences: savedPreferences, setPreferences } = useWorkspaceDraft(conversationId)
   const agentScope = useAgentScope()
   const connections = useWorkspaceConnections()
   const connectionsData = remoteData(connections)
   const preferences = agentScope?.agent
     ? { ...savedPreferences, updatedAt: savedPreferences?.updatedAt ?? 0, ...agentPreference(agentScope.agent) }
     : savedPreferences
-  const setPreferences: typeof savePreferences = change => {
-    if (agentScope && AGENT_KEYS.some(key => key in change))
-      agentScope.update(current => withAgentChange(current, change, connectionsData?.items ?? []))
-    savePreferences(change)
-  }
   const { accessMode: defaultAccessMode } = useWorkspaceAgentPreferences()
   const attachments = usePromptAttachments(conversationId)
   const reviewComments = useReviewComments(conversationId)
@@ -502,6 +485,8 @@ function WorkspaceComposerContent({
       .execute({ projectId: task.projectId, checkoutId: activeCheckout.id, branch })
       .catch((cause: unknown) => setBranchError(errorMessage(cause, 'Could not switch branches.')))
   }
+  const scopedAgent =
+    agentScope && scopedAgentChanges(agentScope, connectionsData?.items ?? [], controls.declaredConfigOptions)
   const changeConnection = (id: string) => {
     const locked = controls.lockedConnectionId
     if (!controls.canSwitchConnection || (locked && id !== locked)) return
@@ -514,11 +499,14 @@ function WorkspaceComposerContent({
       setError(unavailable)
       return
     }
+    scopedAgent?.connection(id)
     agentSelection.chooseConnection(id, checkoutId, target.continuation)
   }
   const keepCurrent = () => {
-    if (handoffTarget) agentSelection.keepConnection(handoffTarget.connectionId, checkoutId)
-    else setPreferences({ resumeNativeContext: true, resumeSessionId: '' })
+    if (handoffTarget) {
+      scopedAgent?.connection(handoffTarget.connectionId)
+      agentSelection.keepConnection(handoffTarget.connectionId, checkoutId)
+    } else setPreferences({ resumeNativeContext: true, resumeSessionId: '' })
   }
   const preparingCheckout = initialCheckout.preparing
   const lockedConnectionId = controls.lockedConnectionId
@@ -660,11 +648,16 @@ function WorkspaceComposerContent({
               {...(lockedConnectionId ? { lockedConnectionId } : {})}
               access={{ ...access, onChange: changeAccessMode }}
               onConnectionChange={changeConnection}
-              onModelChange={id =>
+              onModelChange={id => {
+                scopedAgent?.model(id)
                 agentSelection.chooseModel(id, controls.configValues, controls.declaredConfigOptions)
-              }
-              onModeChange={agentSelection.chooseMode}
+              }}
+              onModeChange={(id, modelId) => {
+                scopedAgent?.mode(id, modelId)
+                agentSelection.chooseMode(id, modelId)
+              }}
               onConfigValueChange={(id, value) => {
+                scopedAgent?.configValue(id, value)
                 setPreferences({ configValues: { ...controls.configValues, [id]: value } })
               }}
             />

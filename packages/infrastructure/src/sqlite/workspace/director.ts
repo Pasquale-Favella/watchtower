@@ -98,6 +98,7 @@ export function makeDirector(
   /** The final status does not say it: a turn can complete or fail after the user pressed Stop. */
   const stoppedByUser = (runId: Fragment) => sql`EXISTS (
     SELECT 1 FROM workspace_execution_event e WHERE e.run_id = ${runId} AND e.kind = 'runInterruptRequested'
+      AND json_extract(e.payload, '$.shutdown') IS NULL
   )`
 
   const findDirectorChat = SqlSchema.findOneOption({
@@ -223,7 +224,11 @@ export function makeDirector(
           SELECT 1 FROM workspace_director_proposal d
           WHERE d.conversation_id = facts.conversation_id AND d.after_run_id = facts.run_id
         ) AS handled,
-        COALESCE((SELECT c.checks FROM workspace_director_checked_turn c WHERE c.run_id = facts.run_id), 0) AS checks,
+        (
+          SELECT COUNT(*) FROM workspace_director_checked_turn c
+          JOIN workspace_agent_run own ON own.id = c.director_run_id
+          WHERE c.run_id = facts.run_id AND own.status = 'completed'
+        ) AS checks,
         (
           SELECT COUNT(*) FROM workspace_message m
           WHERE m.conversation_id = facts.conversation_id AND m.origin = 'director' AND m.rowid > COALESCE((
@@ -241,12 +246,11 @@ export function makeDirector(
     `,
   })
 
-  const recordDirectorCheck: WorkspaceStore['Service']['recordDirectorCheck'] = runIds =>
+  const recordDirectorCheck: WorkspaceStore['Service']['recordDirectorCheck'] = (directorRunId, runIds) =>
     guard(
       sql`
-        INSERT INTO workspace_director_checked_turn (run_id, checks)
-        SELECT value, 1 FROM json_each(${encode(runIds)}) WHERE true
-        ON CONFLICT (run_id) DO UPDATE SET checks = checks + 1
+        INSERT OR IGNORE INTO workspace_director_checked_turn (run_id, director_run_id)
+        SELECT value, ${directorRunId} FROM json_each(${encode(runIds)})
       `.pipe(Effect.asVoid),
     )
 
