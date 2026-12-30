@@ -53,6 +53,20 @@ const direct = (endpoint, text) =>
       })
       return status === 'sent' ? 'I answered one chat for you.' : 'One chat waits for you in Review.'
     }
+    if (text.includes('The user pressed Learn from my chats')) {
+      const { items } = await call('director_messages', {})
+      const saying = words => items.filter(item => item.text.includes(words)).map(item => item.id)
+      const lesson = /- `(lesson-[^`]+)`/.exec(text)[1]
+      const { waiting } = await call('director_suggest', {
+        habits: [
+          { text: 'Run the tests and the type check.', messages: saying('type check'), similar: lesson },
+          { text: 'Keep each pull request to one change.', messages: saying('one thing'), quote: 'one thing per PR' },
+          { text: 'Answer in one short paragraph.', messages: saying('shorter'), project: items[0].project },
+          { text: 'Never said.', messages: [1, 2] },
+        ],
+      })
+      return `I found ${waiting} habits.`
+    }
     if (text.includes('Always ask for tests')) {
       await call('director_lesson', { text: 'Always ask for tests.', scope: 'everywhere' })
       return 'I will ask for tests from now on.'

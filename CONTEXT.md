@@ -127,6 +127,16 @@ _Avoid_: autopilot, full access
 A rule the user taught Director, for one chat, one Project or everywhere. It is stored on this computer only.
 _Avoid_: memory, preference
 
+**Director suggestion**:
+A rule Director found in what the user wrote in at least two chats, shown with the user's own words. It becomes a
+Director lesson only when the user approves it, and a rejected one is not asked again.
+_Avoid_: learned lesson, automatic lesson
+
+**Director reading**:
+One time Director reads the user's messages to look for habits, started by the user. The next one starts where the last
+finished one stopped.
+_Avoid_: scan, training
+
 **Schedule**:
 A stored rule that starts one kind of work at due times: every so many minutes, at one moment, or by a cron expression
 in the computer's time zone (ADR 0063). It works only while the app runs.

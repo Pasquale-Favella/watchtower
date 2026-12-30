@@ -1,4 +1,4 @@
-import { isDirectorCheckRun } from '@watchtower/shared/schemas/director'
+import { isDirectorOwnRun } from '@watchtower/shared/schemas/director'
 import type { AgentAccessMode } from '@watchtower/shared/schemas/execution'
 import type { ConversationId, Task, WorkspaceCheckoutId } from '@watchtower/shared/schemas/workspace'
 import type { QueuedFollowUp } from '@watchtower/shared/schemas/workspace-store'
@@ -252,7 +252,7 @@ function WorkspaceComposerContent({
   const promptHistory = [...(remoteData(conversationHistory)?.items ?? [])]
     .reverse()
     .flatMap(({ event, userMessage }) =>
-      userMessage && (userMessage.origin ?? 'user') === 'user' && !isDirectorCheckRun(event.runId)
+      userMessage && (userMessage.origin ?? 'user') === 'user' && !isDirectorOwnRun(event.runId)
         ? [userMessage.content]
         : [],
     )

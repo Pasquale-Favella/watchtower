@@ -2,7 +2,7 @@ import type { DirectorOverview, DirectorSettings } from '@watchtower/shared/sche
 import { Play, Settings, SquarePen } from 'lucide-react'
 
 import { DamagedDatabasePanel } from '@/renderer/components/blocks/DamagedDatabasePanel'
-import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
+import { RemoteBoundary, RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/renderer/components/ui/empty'
 import { SidebarTrigger } from '@/renderer/components/ui/sidebar'
@@ -18,6 +18,7 @@ import { nextCheckText } from './check-status.js'
 import {
   type DirectorTab,
   useCheckNow,
+  useDirectorLearning,
   useDirectorOverview,
   useDirectorTab,
   useNewDirectorChat,
@@ -117,6 +118,8 @@ function DirectorTabs({
   readonly onOpenSettings: () => void
 }) {
   const [tab, setTab] = useDirectorTab()
+  const learning = useDirectorLearning()
+  const suggestions = remoteData(learning)?.suggestions.length ?? 0
   const { startNew, opening } = useNewDirectorChat()
   return (
     <Tabs value={tab} onValueChange={value => setTab(value as DirectorTab)} className="min-h-0 flex-1 gap-0">
@@ -130,7 +133,13 @@ function DirectorTabs({
           <TabsTrigger value="activity">Activity</TabsTrigger>
           <TabsTrigger value="lessons">
             Lessons
-            <Count value={overview.lessons.length} />
+            {suggestions > 0 ? (
+              <span className="bg-primary/15 text-primary rounded-full px-1.5 text-[11px] leading-4.5 tabular-nums">
+                {suggestions} new
+              </span>
+            ) : (
+              <Count value={overview.lessons.length} />
+            )}
           </TabsTrigger>
         </TabsList>
         {tab === 'chat' && (
@@ -172,7 +181,8 @@ function DirectorTabs({
       </TabsContent>
       <TabsContent value="lessons" className="min-h-0 flex-1 overflow-y-auto">
         <div className={`${COLUMN} py-5`}>
-          <LessonsTab lessons={overview.lessons} />
+          <RemoteNotice remote={learning} />
+          <LessonsTab lessons={overview.lessons} learning={remoteData(learning)} />
         </div>
       </TabsContent>
     </Tabs>

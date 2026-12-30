@@ -512,6 +512,7 @@ export function makeDirector(
     )
 
   return {
+    writeLesson,
     getDirectorChat,
     readDirectorSettings,
     saveDirectorSettings,

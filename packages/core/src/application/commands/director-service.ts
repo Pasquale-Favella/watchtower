@@ -18,6 +18,8 @@ import {
   type DirectorSettings,
   directorUnavailable,
   isDirectorCheckRun,
+  isDirectorLearnRun,
+  isDirectorOwnRun,
 } from '@watchtower/shared/schemas/director'
 import type { DirectorApproval, DirectorProposalId } from '@watchtower/shared/schemas/director-message'
 import type {
@@ -62,6 +64,7 @@ import { latestSession, resumableSession } from './chat-session.js'
 import { boundedMessage, readTranscript } from './chat-transcript.js'
 import type { DelegationCallerScope } from './delegation-service.js'
 import { type DirectorAutomations, makeDirectorAutomations } from './director-automations.js'
+import { type DirectorLearningCommands, makeDirectorLearning, readLearning } from './director-learning.js'
 import { ExecutionService } from './execution-service.js'
 
 export interface DirectorHome {
@@ -184,6 +187,9 @@ export const readDirectorActivity = Effect.fn('DirectorService.readDirectorActiv
     .pipe(Effect.mapError(storeFailure))
 })
 
+export const readDirectorLearning = (store: WorkspaceStore['Service']) =>
+  readLearning(store).pipe(Effect.mapError(storeFailure))
+
 /** The caller of a tool is the Run bound to its endpoint, never a tool argument (ADR 0062). */
 export class DirectorService extends Context.Service<
   DirectorService,
@@ -251,6 +257,7 @@ export class DirectorService extends Context.Service<
     ) => Effect.Effect<DirectorLesson, DirectorError>
     readonly toolForgetLesson: (caller: DelegationCallerScope, lessonId: string) => Effect.Effect<void, DirectorError>
     readonly automations: DirectorAutomations
+    readonly learning: DirectorLearningCommands
   }
 >()('watchtower/core/application/DirectorService') {
   static readonly layer = (options: DirectorServiceOptions) =>
@@ -337,6 +344,59 @@ export class DirectorService extends Context.Service<
           return yield* ensureChat(home).pipe(Effect.mapError(storeFailure))
         }, checking.withPermit)
 
+        const startTurn = Effect.fn('DirectorService.startTurn')(function* (turn: {
+          readonly key: string
+          readonly runId: AgentRunId
+          readonly agent: NonNullable<DirectorSettings['agent']>
+          readonly prompt: string
+        }): Effect.fn.Return<'started' | 'busy', DirectorError> {
+          const { key, runId, agent, prompt } = turn
+          const home = yield* options.prepareHome.pipe(Effect.mapError(directorUnavailable))
+          const chat = yield* ensureChat(home).pipe(Effect.mapError(storeFailure))
+          const snapshot = yield* store.readTaskSnapshot(chat.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
+          if (chatActivity(snapshot, chat.conversationId) !== 'idle') return 'busy'
+          const session = resumableSession(
+            yield* latestSession(store, chat, snapshot.runs).pipe(Effect.mapError(storeFailure)),
+            agent.connectionId,
+            snapshot.runs,
+          )
+          return yield* execution
+            .start({
+              commandId: `director-turn:${key}`,
+              issuedAt: yield* now,
+              runId,
+              taskId: chat.taskId,
+              conversationId: chat.conversationId,
+              checkoutId: home.checkoutId,
+              provisionalAgentSessionId: `director-turn-session:${key}`,
+              generation: session?.generation ?? 1,
+              driverId: agent.driverId,
+              connectionId: agent.connectionId,
+              prompt,
+              attachments: [],
+              modelId: agent.modelId,
+              modeId: agent.modeId,
+              configValues: agent.configValues,
+              accessMode: DEFAULT_AGENT_ACCESS_MODE,
+              nativeSessionId: session?.nativeSessionId ?? null,
+              retryOfRunId: null,
+            })
+            .pipe(
+              Effect.as('started' as const),
+              Effect.catch(error =>
+                error instanceof WorkspaceStoreError && error.code === 'admission-conflict'
+                  ? Effect.succeed('busy' as const)
+                  : Effect.logWarning('director.turn.refused').pipe(
+                      Effect.annotateLogs({
+                        event: 'director.turn.refused',
+                        code: error instanceof WorkspaceStoreError ? error.code : error.reason,
+                      }),
+                      Effect.andThen(Effect.fail(directorUnavailable())),
+                    ),
+              ),
+            )
+        })
+
         const check = Effect.fn('DirectorService.check')(function* (key: string, startedBy: 'user' | 'schedule') {
           const settings = yield* settingsNow
           const { agent } = settings
@@ -349,65 +409,26 @@ export class DirectorService extends Context.Service<
               : automaticallyChecked(stoppedChats(chats, at, settings.idleMinutes))
           ).slice(0, DIRECTOR_CHECK_MAX_CHATS)
           if (stopped.length === 0) return { _tag: 'nothingStopped' as const }
-          const home = yield* options.prepareHome.pipe(Effect.mapError(directorUnavailable))
-          const chat = yield* ensureChat(home).pipe(Effect.mapError(storeFailure))
-          const snapshot = yield* store.readTaskSnapshot(chat.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
-          if (chatActivity(snapshot, chat.conversationId) !== 'idle') return { _tag: 'busy' as const }
-          const session = resumableSession(
-            yield* latestSession(store, chat, snapshot.runs).pipe(Effect.mapError(storeFailure)),
-            agent.connectionId,
-            snapshot.runs,
-          )
           const names = yield* projectNames(stopped.map(item => item.projectId))
-          return yield* execution
-            .start({
-              commandId: `director-check:${key}`,
-              issuedAt: yield* now,
-              runId: checkRunId(key),
-              taskId: chat.taskId,
-              conversationId: chat.conversationId,
-              checkoutId: home.checkoutId,
-              provisionalAgentSessionId: `director-check-session:${key}`,
-              generation: session?.generation ?? 1,
-              driverId: agent.driverId,
-              connectionId: agent.connectionId,
-              prompt: directorCheckPrompt(
-                stopped.map(facts => ({ facts, projectName: names.get(facts.projectId) ?? '' })),
-                yield* lessonsNow,
-                settings,
-              ),
-              attachments: [],
-              modelId: agent.modelId,
-              modeId: agent.modeId,
-              configValues: agent.configValues,
-              accessMode: DEFAULT_AGENT_ACCESS_MODE,
-              nativeSessionId: session?.nativeSessionId ?? null,
-              retryOfRunId: null,
-            })
-            .pipe(
-              Effect.tap(() =>
-                startedBy === 'schedule'
-                  ? store
-                      .recordDirectorCheck(
-                        checkRunId(key),
-                        stopped.map(facts => facts.runId),
-                      )
-                      .pipe(Effect.ignore)
-                  : Effect.void,
-              ),
-              Effect.as({ _tag: 'started' as const, chats: stopped.length }),
-              Effect.catch(error =>
-                error instanceof WorkspaceStoreError && error.code === 'admission-conflict'
-                  ? Effect.succeed({ _tag: 'busy' as const })
-                  : Effect.logWarning('director.check.refused').pipe(
-                      Effect.annotateLogs({
-                        event: 'director.check.refused',
-                        code: error instanceof WorkspaceStoreError ? error.code : error.reason,
-                      }),
-                      Effect.andThen(Effect.fail(directorUnavailable())),
-                    ),
-              ),
-            )
+          const started = yield* startTurn({
+            key,
+            runId: checkRunId(key),
+            agent,
+            prompt: directorCheckPrompt(
+              stopped.map(facts => ({ facts, projectName: names.get(facts.projectId) ?? '' })),
+              yield* lessonsNow,
+              settings,
+            ),
+          })
+          if (started === 'busy') return { _tag: 'busy' as const }
+          if (startedBy === 'schedule')
+            yield* store
+              .recordDirectorCheck(
+                checkRunId(key),
+                stopped.map(facts => facts.runId),
+              )
+              .pipe(Effect.ignore)
+          return { _tag: 'started' as const, chats: stopped.length }
         }, checking.withPermit)
 
         const checkNow = Effect.flatMap(ids.randomUuid, key => check(key, 'user'))
@@ -506,11 +527,11 @@ export class DirectorService extends Context.Service<
         /** A chat's own words can ask for a message, so a check never sends one. */
         const orderedByUser = Effect.fn('DirectorService.orderedByUser')(function* (caller: DelegationCallerScope) {
           yield* liveCaller(caller)
-          if (isDirectorCheckRun(caller.runId))
+          if (isDirectorOwnRun(caller.runId))
             return yield* new DirectorError({
               code: 'order-required',
               message:
-                'This run is an automatic check. Only the user can order this. For a chat, use director_propose.',
+                'The user did not start this run with a message. Only the user can order this. For a chat, use director_propose.',
             })
         })
 
@@ -668,6 +689,11 @@ export class DirectorService extends Context.Service<
           },
         ) {
           yield* liveCaller(caller)
+          if (isDirectorLearnRun(caller.runId))
+            return yield* new DirectorError({
+              code: 'order-required',
+              message: 'This turn only looks for habits. Leave the chats as they are.',
+            })
           const facts = yield* findStoppedChat(input.chat)
           const settings = yield* settingsNow
           const lesson = (yield* lessonsNow).find(item => item.id === input.lesson)
@@ -759,6 +785,17 @@ export class DirectorService extends Context.Service<
           yield* store.deleteDirectorLesson(lesson.id).pipe(Effect.mapError(storeFailure))
         })
 
+        const learning = makeDirectorLearning({
+          store,
+          ids,
+          storeFailure,
+          lessonFailure,
+          liveCaller,
+          projectNames,
+          newLesson: draft => newLesson(draft),
+          startTurn,
+        })
+
         return DirectorService.of({
           saveSettings: settings =>
             Effect.flatMap(Clock.currentTimeMillis, at =>
@@ -788,6 +825,7 @@ export class DirectorService extends Context.Service<
             liveCaller,
             orderedByUser,
           }),
+          learning: { ...learning, learn: checking.withPermit(learning.learn) },
         })
       }),
     )
