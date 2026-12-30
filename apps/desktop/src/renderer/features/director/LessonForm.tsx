@@ -3,7 +3,7 @@ import {
   type DirectorLesson,
   type DirectorLessonScope,
 } from '@watchtower/shared/schemas/director'
-import type { ProjectId } from '@watchtower/shared/schemas/workspace'
+import type { ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
 import { useState } from 'react'
 
 import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
@@ -13,9 +13,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { remoteData } from '@/renderer/platform/lib/remote'
 
 import { useDirectorProjectName, useDirectorProjects, useLessonActions } from './director-hooks.js'
-import { LessonScope } from './LessonScope.js'
 
 const EVERYWHERE = 'everywhere'
+const ONE_CHAT = 'chat'
 const ALL_PROJECTS: DirectorLessonScope = { _tag: 'everywhere' }
 
 export function LessonForm({
@@ -30,6 +30,8 @@ export function LessonForm({
   const { save, saving } = useLessonActions()
   const [text, setText] = useState(lesson?.text ?? '')
   const [scope, setScope] = useState<DirectorLessonScope>(lesson?.scope ?? initialScope)
+  const firstScope = lesson?.scope ?? initialScope
+  const chat = firstScope._tag === 'chat' ? firstScope.taskId : undefined
   const trimmed = text.trim()
   return (
     <form
@@ -51,7 +53,7 @@ export function LessonForm({
         maxLength={DIRECTOR_LESSON_MAX_CHARS}
         onChange={event => setText(event.target.value)}
       />
-      {scope._tag === 'chat' ? <LessonScope scope={scope} /> : <ScopeSelect scope={scope} onChange={setScope} />}
+      <ScopeSelect scope={scope} chat={chat} onChange={setScope} />
       <Button type="submit" size="sm" disabled={saving || !trimmed}>
         Save
       </Button>
@@ -64,9 +66,12 @@ export function LessonForm({
 
 function ScopeSelect({
   scope,
+  chat,
   onChange,
 }: {
   readonly scope: DirectorLessonScope
+  /** Offered only where the form is about one chat. */
+  readonly chat: TaskId | undefined
   readonly onChange: (scope: DirectorLessonScope) => void
 }) {
   const projects = useDirectorProjects()
@@ -74,19 +79,19 @@ function ScopeSelect({
   const selectedName = useDirectorProjectName(selected)
   return (
     <Select
-      value={selected ?? EVERYWHERE}
-      onValueChange={value =>
-        onChange(
-          value === null || value === EVERYWHERE
-            ? { _tag: 'everywhere' }
-            : { _tag: 'project', projectId: value as ProjectId },
-        )
-      }
+      value={selected ?? (scope._tag === 'chat' ? ONE_CHAT : EVERYWHERE)}
+      onValueChange={value => {
+        if (value === null || value === EVERYWHERE) onChange(ALL_PROJECTS)
+        else if (value === ONE_CHAT) {
+          if (chat !== undefined) onChange({ _tag: 'chat', taskId: chat })
+        } else onChange({ _tag: 'project', projectId: value as ProjectId })
+      }}
     >
       <SelectTrigger size="sm" aria-label="Where the lesson applies" className="w-44">
-        <SelectValue>{selected ? selectedName : 'Everywhere'}</SelectValue>
+        <SelectValue>{selected ? selectedName : scope._tag === 'chat' ? 'This chat' : 'Everywhere'}</SelectValue>
       </SelectTrigger>
       <SelectContent>
+        {chat !== undefined && <SelectItem value={ONE_CHAT}>This chat</SelectItem>}
         <SelectItem value={EVERYWHERE}>Everywhere</SelectItem>
         <RemoteNotice remote={projects} />
         {remoteData(projects)

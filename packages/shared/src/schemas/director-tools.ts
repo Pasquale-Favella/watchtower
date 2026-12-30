@@ -61,7 +61,11 @@ export const directorToolProposeInputSchema = Schema.Struct({
 
 export const directorToolSendInputSchema = Schema.Struct({
   chat,
-  message: message.annotate({ description: 'The reply, written as the user would.' }),
+  message: Schema.optionalKey(
+    message.annotate({
+      description: 'The reply, written as the user would. Omit only to start a failed turn again.',
+    }),
+  ),
   reason: Schema.optionalKey(reason.annotate({ description: 'Why, in one sentence.' })),
 })
 
@@ -72,10 +76,15 @@ export const directorToolDismissInputSchema = Schema.Struct({
 export const directorToolContextInputSchema = Schema.Struct({})
 
 export const directorToolLessonInputSchema = Schema.Struct({
+  lesson: Schema.optionalKey(idText.annotate({ description: 'Id of the lesson to change. Omit for a new one.' })),
   text: bounded(DIRECTOR_LESSON_MAX_CHARS).annotate({ description: 'One rule, in the words of the user.' }),
   scope: Schema.Literals(['everywhere', 'project', 'chat']),
   project: Schema.optionalKey(idText.annotate({ description: 'Project id. Required for scope `project`.' })),
   chat: Schema.optionalKey(idText.annotate({ description: 'Chat id. Required for scope `chat`.' })),
+})
+
+export const directorToolForgetInputSchema = Schema.Struct({
+  lesson: idText.annotate({ description: 'Lesson id from director_context.' }),
 })
 
 const toolChatSchema = Schema.Struct({
@@ -133,8 +142,16 @@ export const directorToolContextOutputSchema = Schema.Struct({
   instructions: Schema.String,
   projects: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
   waiting: Schema.Array(directorToolProposalOutputSchema),
-  lessons: Schema.Array(Schema.Struct({ ...toolLessonSchema.fields, scope: Schema.String })),
+  lessons: Schema.Array(
+    Schema.Struct({
+      ...toolLessonSchema.fields,
+      scope: Schema.String,
+      /** Present when the user paused it: it does not apply. */
+      paused: Schema.optionalKey(Schema.Literal(true)),
+    }),
+  ),
 })
 export type DirectorToolContext = Schema.Schema.Type<typeof directorToolContextOutputSchema>
 
 export const directorToolLessonOutputSchema = Schema.Struct({ lesson: Schema.String, saved: Schema.Literal(true) })
+export const directorToolForgetOutputSchema = Schema.Struct({ lesson: Schema.String, forgotten: Schema.Literal(true) })

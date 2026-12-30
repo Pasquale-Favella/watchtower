@@ -39,6 +39,7 @@ import {
   ProtocolError,
   UnsupportedAgentOperation,
 } from '@watchtower/core/ports/agent-driver'
+import { isSlashCommandPrompt } from '@watchtower/shared/chat-message-text'
 import type {
   AgentCapabilities,
   AgentDriverEvent,
@@ -62,11 +63,7 @@ import * as Stream from 'effect/Stream'
 
 import { endpointInstructions, withAcpInstructions } from '../../ledger-instructions.js'
 import { isReadOnlyOrchestratorToolTitle, orchestrationAutoApproved } from '../../orchestration.js'
-import {
-  acpOrchestrationHarness,
-  isSlashCommandPrompt,
-  type OrchestrationHarness,
-} from '../../orchestration-instructions.js'
+import { acpOrchestrationHarness, type OrchestrationHarness } from '../../orchestration-instructions.js'
 import { ACP_SCRUBBED_ENVIRONMENT, harnessSpawnEnvironment, shimLaunchArgs } from '../../runtime-settings.js'
 import { driverFailures, unsupportedOperations } from '../driver-failure.js'
 import { ACP_AUTHENTICATION_REQUIRED, type JsonRpcTransport, spawnJsonRpcStdio } from '../json-rpc.js'

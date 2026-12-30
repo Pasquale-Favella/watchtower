@@ -18,7 +18,7 @@ export function DirectorSidebarItem({ active }: { readonly active: boolean }) {
           setOpenMobile(false)
         }}
       >
-        <DirectorMascot mood="idle" />
+        <DirectorMascot mood={waiting > 0 ? 'approval' : 'idle'} />
         <span>Director</span>
       </SidebarMenuButton>
       {waiting > 0 && (

@@ -96,6 +96,13 @@ export const directorLessonSchema = Schema.Struct({
 })
 export type DirectorLesson = Schema.Schema.Type<typeof directorLessonSchema>
 
+export const directorLessonViewSchema = Schema.Struct({
+  ...directorLessonSchema.fields,
+  /** Proposals it decided. */
+  uses: count,
+})
+export type DirectorLessonView = Schema.Schema.Type<typeof directorLessonViewSchema>
+
 export const directorOutcomeSchema = Schema.Literals(['message', 'retry', 'needsUser', 'finished', 'skipped'])
 export type DirectorOutcome = Schema.Schema.Type<typeof directorOutcomeSchema>
 
@@ -118,6 +125,7 @@ export const directorProposalSchema = Schema.Struct({
   excerpt: Schema.optional(excerptText),
   /** The lesson Director followed, as it read then. */
   lesson: Schema.optional(text.check(Schema.isMaxLength(DIRECTOR_LESSON_MAX_CHARS))),
+  lessonId: Schema.optional(directorLessonIdSchema),
   /** Director's draft; `sentMessage` holds the text that left, edited or not. Both are null for a retry. */
   message: Schema.NullOr(messageText),
   sentMessage: Schema.NullOr(messageText),
@@ -134,6 +142,8 @@ export const directorProposalViewSchema = Schema.Struct({
   ...directorProposalSchema.fields,
   projectId: projectIdSchema,
   chatTitle: Schema.String,
+  /** Its message still waits in the queue of the chat. */
+  queued: Schema.Boolean,
   /** The Run its message started; null until one did. */
   result: Schema.NullOr(Schema.Struct({ status: agentRunStatusSchema, finishedAt: Schema.NullOr(timestamp) })),
 })
@@ -148,6 +158,7 @@ export const createDirectorProposalCommandSchema = Schema.Struct({
   reason: reasonText,
   excerpt: Schema.optional(excerptText),
   lesson: directorProposalSchema.fields.lesson,
+  lessonId: directorProposalSchema.fields.lessonId,
   message: Schema.NullOr(messageText),
   directorRunId: Schema.optional(agentRunIdSchema),
   createdAt: timestamp,
@@ -261,7 +272,7 @@ export const directorOverviewSchema = Schema.Struct({
   waiting: Schema.Array(directorProposalViewSchema),
   /** The latest proposals of any status, for the cards in Director's chat. */
   recent: Schema.Array(directorProposalViewSchema),
-  lessons: Schema.Array(directorLessonSchema),
+  lessons: Schema.Array(directorLessonViewSchema),
   /** Epoch milliseconds; null while no automatic check is due. */
   nextCheckAt: Schema.NullOr(Schema.Number),
   /** The agent's own session of the open chat, to look its cost up in the ledger. */

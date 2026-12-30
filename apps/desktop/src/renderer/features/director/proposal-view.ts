@@ -1,4 +1,4 @@
-import type { DirectorProposalView } from '@watchtower/shared/schemas/director'
+import { type DirectorProposalView, isDirectorCheckRun } from '@watchtower/shared/schemas/director'
 
 export type ActivityFilter = 'all' | 'sent' | 'waiting' | 'closed'
 export type ProposalTone = 'sent' | 'waiting' | 'finished' | 'quiet'
@@ -40,9 +40,10 @@ export function matchesFilter({ status }: DirectorProposalView, filter: Activity
 }
 
 /** What the chat did with the message. */
-export function resultText({ status, result, settledAt }: DirectorProposalView): string | null {
+export function resultText({ status, queued, result, settledAt }: DirectorProposalView): string | null {
   if (status !== 'sent') return null
-  if (!result) return 'The message waits in the chat'
+  if (queued) return 'The message waits in the chat'
+  if (!result) return 'The message left the queue without starting a turn'
   switch (result.status) {
     case 'completed':
       return `The chat finished ${after(settledAt, result.finishedAt)}`
@@ -94,7 +95,7 @@ export function activityDays(proposals: ReadonlyArray<DirectorProposalView>, now
         ? 'Today'
         : key === yesterday.toDateString()
           ? 'Yesterday'
-          : new Date(key).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }),
+          : new Date(key).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }),
     items,
   }))
 }
@@ -105,7 +106,14 @@ const ANSWERS_NEEDED = 5
 /** Helps the user judge whether Director is ready to answer alone. Null until there are enough answers. */
 export function approvalRecord(proposals: ReadonlyArray<DirectorProposalView>): string | null {
   const answers = proposals
-    .filter(({ status, approvedBy }) => status === 'dismissed' || (status === 'sent' && approvedBy === 'user'))
+    .filter(
+      ({ status, approvedBy, outcome, directorRunId }) =>
+        // Orders given in the chat, and questions only the user can answer, say nothing about its drafts.
+        directorRunId !== undefined &&
+        isDirectorCheckRun(directorRunId) &&
+        (outcome === 'message' || outcome === 'retry') &&
+        (status === 'dismissed' || (status === 'sent' && approvedBy === 'user')),
+    )
     .slice(0, ANSWERS_SHOWN)
   if (answers.length < ANSWERS_NEEDED) return null
   const unchanged = answers.filter(({ status, message, sentMessage }) => status === 'sent' && sentMessage === message)

@@ -1,5 +1,7 @@
 import * as Schema from 'effect/Schema'
 
+import { chatMessageSenderSchema } from './chat-messages.js'
+
 export const directorProposalIdSchema = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1)).pipe(
   Schema.brand('DirectorProposalId'),
 )
@@ -15,5 +17,7 @@ export const directorMessageSchema = Schema.Struct({
   approvedBy: directorApprovalSchema,
   /** The failed turn's own message, started again. */
   retry: Schema.optional(Schema.Boolean),
+  /** The chat whose agent wrote the message of a retry; absent when the user did. */
+  sender: Schema.optional(chatMessageSenderSchema),
 })
 export type DirectorMessage = Schema.Schema.Type<typeof directorMessageSchema>

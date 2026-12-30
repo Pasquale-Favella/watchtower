@@ -2,11 +2,13 @@ import type { DirectorOverview, DirectorProposalView } from '@watchtower/shared/
 import { ArrowUpRight, ChevronRight, Pencil } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
+import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/renderer/components/ui/empty'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
+import { remoteData } from '@/renderer/platform/lib/remote'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { clockTime } from './check-status.js'
@@ -39,13 +41,15 @@ const TONE_CLASS: Record<ProposalTone, string> = {
 export function ActivityTab({ overview }: { readonly overview: DirectorOverview }) {
   const [filter, setFilter] = useState<ActivityFilter>('all')
   const now = useTick(60_000)
-  const spend = useDirectorSpend(overview.chatSessionId)
+  const cost = useDirectorSpend(overview.chatSessionId)
+  const spend = remoteData(cost)
   const days = activityDays(
     overview.recent.filter(proposal => matchesFilter(proposal, filter)),
     now,
   )
   return (
     <div className="flex flex-col gap-4">
+      <RemoteNotice remote={cost} />
       <div className="flex flex-wrap items-center gap-2">
         <SegTabs
           aria-label="Show activity"
@@ -53,7 +57,7 @@ export function ActivityTab({ overview }: { readonly overview: DirectorOverview 
           value={filter}
           onChange={value => setFilter(value as ActivityFilter)}
         />
-        {spend !== null && (
+        {spend && (
           <p className="text-muted-foreground ml-auto text-xs tabular-nums">This chat with Director has cost {spend}</p>
         )}
       </div>

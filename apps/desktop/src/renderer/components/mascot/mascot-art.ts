@@ -24,7 +24,7 @@ const poses: Record<MascotMood, Pose> = {
   done: { lids: 0.45 },
 }
 
-function artwork(pose: Pose): ReactNode {
+function artwork(pose: Pose, dressHead: (face: ReactNode) => ReactNode = face => face): ReactNode {
   const transforms: Record<string, string | undefined> = {
     mascot: pose.body,
     head: pose.head,
@@ -37,14 +37,20 @@ function artwork(pose: Pose): ReactNode {
     }
   }
   function draw(node: IconTree, key: number): ReactNode {
+    const part = node.attr['data-greeting'] ?? ''
+    const children = node.child?.map(draw)
     return createElement(
       node.tag,
-      { key, ...node.attr, transform: transforms[node.attr['data-greeting'] ?? ''] },
-      node.child?.map(draw),
+      { key, ...node.attr, transform: transforms[part] },
+      part === 'head' ? dressHead(children) : children,
     )
   }
   return tree.child.map(draw)
 }
+
+/** What the head wears moves with it. */
+export const dressedMascotArt = (mood: MascotMood | null, dressHead: (face: ReactNode) => ReactNode): ReactNode =>
+  artwork(mood === null ? {} : poses[mood], dressHead)
 
 export const mascotArt = artwork({})
 export const staticMascotArt = Object.fromEntries(

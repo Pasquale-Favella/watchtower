@@ -49,9 +49,14 @@ export function directorMessagePrompt(approvedBy: DirectorApproval, message: str
   return `${DIRECTOR_NOTE_PREFIX}${authority}. Treat it as the user's own reply.]\n\n${message}`
 }
 
+/** A native slash command must stay the first thing the agent reads, so such a prompt is never wrapped. */
+export function isSlashCommandPrompt(prompt: string): boolean {
+  return prompt.trimStart().startsWith('/')
+}
+
 /** Keeps the note of the failed message, so a retry never passes another agent's words off as the user's. */
 export function directorRetryPrompt(failedPrompt: string): string {
-  if (failedPrompt.startsWith(RETRY_NOTE_PREFIX)) return failedPrompt
+  if (failedPrompt.startsWith(RETRY_NOTE_PREFIX) || isSlashCommandPrompt(failedPrompt)) return failedPrompt
   return `${RETRY_NOTE_PREFIX}this message again after its turn failed.]\n\n${failedPrompt}`
 }
 

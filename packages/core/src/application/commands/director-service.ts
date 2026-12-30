@@ -84,6 +84,7 @@ const chatNotFound = () =>
     code: 'not-found',
     message: 'That chat is not in the projects Director follows. Use director_chats to find chats.',
   })
+const lessonNotFound = () => new DirectorError({ code: 'not-found', message: 'That lesson no longer exists.' })
 const movedOn = () =>
   new DirectorError({ code: 'chat-moved-on', message: 'That chat moved on, so nothing was sent. Read it again.' })
 
@@ -130,6 +131,28 @@ const toolProposal = (proposal: DirectorProposalView): DirectorToolProposal => {
   }
 }
 
+/** The one the chat last used: an older session misses what was said since. */
+const latestSession = Effect.fn('DirectorService.latestSession')(function* (
+  store: WorkspaceStore['Service'],
+  chat: DirectorChat,
+  runs: ReadonlyArray<AgentRun>,
+) {
+  const sessions = new Map<string, WorkspaceNativeAgentSession>()
+  let afterId: string | undefined
+  do {
+    const page = yield* store
+      .listNativeAgentSessions(chat.taskId, { limit: 50, ...(afterId ? { afterId } : {}) })
+      .pipe(Effect.mapError(storeFailure))
+    for (const session of page.items)
+      if (session.conversationId === chat.conversationId) sessions.set(session.id, session)
+    afterId = page.nextAfterId ?? undefined
+  } while (afterId)
+  const run = runs
+    .toSorted((left, right) => right.submittedAt.localeCompare(left.submittedAt))
+    .find(item => item.sessionId && sessions.has(item.sessionId))
+  return run?.sessionId ? sessions.get(run.sessionId) : undefined
+})
+
 /** Needs only the store, so showing Director starts no execution owner. */
 export const readDirectorOverview = Effect.fn('DirectorService.readDirectorOverview')(function* (
   store: WorkspaceStore['Service'],
@@ -142,12 +165,10 @@ export const readDirectorOverview = Effect.fn('DirectorService.readDirectorOverv
     store.listDirectorLessons(),
     store.listSchedules(),
   ]).pipe(Effect.mapError(storeFailure))
-  const sessions = chat
-    ? yield* store.listNativeAgentSessions(chat.taskId, { limit: 50 }).pipe(Effect.mapError(storeFailure))
-    : null
-  const session = sessions?.items
-    .filter(item => item.conversationId === chat?.conversationId)
-    .sort((left, right) => right.generation - left.generation)[0]
+  const runs = chat
+    ? (yield* store.readTaskSnapshot(chat.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))).runs
+    : []
+  const session = chat ? yield* latestSession(store, chat, runs) : undefined
   const schedule = schedules.find(item => item.id === DIRECTOR_CHECK_SCHEDULE_ID)
   return {
     settings,
@@ -203,7 +224,12 @@ export class DirectorService extends Context.Service<
     /** Only a Run the user's own message started may send. */
     readonly toolSend: (
       caller: DelegationCallerScope,
-      input: { readonly chat: string; readonly message: string; readonly reason?: string | undefined },
+      input: {
+        readonly chat: string
+        /** Absent starts the failed turn again. */
+        readonly message?: string | undefined
+        readonly reason?: string | undefined
+      },
     ) => Effect.Effect<DirectorToolProposal, DirectorError>
     readonly toolDismiss: (
       caller: DelegationCallerScope,
@@ -212,12 +238,15 @@ export class DirectorService extends Context.Service<
     readonly toolLesson: (
       caller: DelegationCallerScope,
       input: {
+        /** Absent for a new lesson. */
+        readonly lesson?: string | undefined
         readonly text: string
         readonly scope: DirectorLessonScope['_tag']
         readonly project?: string | undefined
         readonly chat?: string | undefined
       },
     ) => Effect.Effect<DirectorLesson, DirectorError>
+    readonly toolForgetLesson: (caller: DelegationCallerScope, lessonId: string) => Effect.Effect<void, DirectorError>
   }
 >()('watchtower/core/application/DirectorService') {
   static readonly layer = (options: DirectorServiceOptions) =>
@@ -304,27 +333,6 @@ export class DirectorService extends Context.Service<
           return yield* ensureChat(home).pipe(Effect.mapError(storeFailure))
         }, checking.withPermit)
 
-        /** The one the chat last used: an older session misses what was said since. */
-        const latestSession = Effect.fn('DirectorService.latestSession')(function* (
-          chat: DirectorChat,
-          runs: ReadonlyArray<AgentRun>,
-        ) {
-          const sessions = new Map<string, WorkspaceNativeAgentSession>()
-          let afterId: string | undefined
-          do {
-            const page = yield* store
-              .listNativeAgentSessions(chat.taskId, { limit: 50, ...(afterId ? { afterId } : {}) })
-              .pipe(Effect.mapError(storeFailure))
-            for (const session of page.items)
-              if (session.conversationId === chat.conversationId) sessions.set(session.id, session)
-            afterId = page.nextAfterId ?? undefined
-          } while (afterId)
-          const run = runs
-            .toSorted((left, right) => right.submittedAt.localeCompare(left.submittedAt))
-            .find(item => item.sessionId && sessions.has(item.sessionId))
-          return run?.sessionId ? sessions.get(run.sessionId) : undefined
-        })
-
         const check = Effect.fn('DirectorService.check')(function* (key: string, startedBy: 'user' | 'schedule') {
           const settings = yield* settingsNow
           const { agent } = settings
@@ -341,7 +349,7 @@ export class DirectorService extends Context.Service<
           const chat = yield* ensureChat(home).pipe(Effect.mapError(storeFailure))
           const snapshot = yield* store.readTaskSnapshot(chat.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
           if (chatActivity(snapshot, chat.conversationId) !== 'idle') return { _tag: 'busy' as const }
-          const latest = yield* latestSession(chat, snapshot.runs)
+          const latest = yield* latestSession(store, chat, snapshot.runs)
           const session =
             latest?.connectionId === agent.connectionId &&
             (latest.status === 'active' || latest.status === 'suspended') &&
@@ -440,13 +448,13 @@ export class DirectorService extends Context.Service<
         ) {
           const existing =
             id === undefined ? yield* newLesson(draft, origin) : (yield* lessonsNow).find(lesson => lesson.id === id)
-          if (!existing)
-            return yield* new DirectorError({ code: 'not-found', message: 'That lesson no longer exists.' })
+          if (!existing) return yield* lessonNotFound()
           const lesson: DirectorLesson = {
             ...existing,
             text: draft.text,
             scope: draft.scope,
             paused: draft.paused ?? existing.paused,
+            ...origin,
             updatedAt: yield* now,
           }
           yield* store.saveDirectorLesson(lesson).pipe(Effect.mapError(lessonFailure))
@@ -514,18 +522,17 @@ export class DirectorService extends Context.Service<
             instructions: settings.instructions,
             projects: [...names].map(([id, name]) => ({ id, name })),
             waiting: waiting.map(toolProposal),
-            lessons: lessons
-              .filter(lesson => !lesson.paused)
-              .map(({ id, scope, text }) => ({
-                id,
-                scope:
-                  scope._tag === 'everywhere'
-                    ? 'everywhere'
-                    : scope._tag === 'project'
-                      ? `project ${scope.projectId}`
-                      : `chat ${scope.taskId}`,
-                text,
-              })),
+            lessons: lessons.map(({ id, paused, scope, text }) => ({
+              id,
+              scope:
+                scope._tag === 'everywhere'
+                  ? 'everywhere'
+                  : scope._tag === 'project'
+                    ? `project ${scope.projectId}`
+                    : `chat ${scope.taskId}`,
+              text,
+              ...(paused ? { paused } : {}),
+            })),
           }
         })
 
@@ -594,6 +601,7 @@ export class DirectorService extends Context.Service<
             readonly reason: string
             readonly message: string | null
             readonly lesson?: string | undefined
+            readonly lessonId?: DirectorLessonId | undefined
           },
         ) {
           const { messages } = yield* readTranscript(store, facts.conversationId, { limit: EXCERPT_SCAN }).pipe(
@@ -641,12 +649,12 @@ export class DirectorService extends Context.Service<
           yield* liveCaller(caller)
           const facts = yield* findChat(input.chat)
           const settings = yield* settingsNow
-          const lesson = (yield* lessonsNow).find(item => item.id === input.lesson)?.text
+          const lesson = (yield* lessonsNow).find(item => item.id === input.lesson)
           const proposal = yield* createProposal(caller, facts, {
             outcome: input.outcome,
             reason: input.reason,
             message: input.message ?? null,
-            lesson,
+            ...(lesson ? { lesson: lesson.text, lessonId: lesson.id } : {}),
           })
           const at = yield* Clock.currentTimeMillis
           // In a turn the user started, sending takes their order.
@@ -657,9 +665,14 @@ export class DirectorService extends Context.Service<
 
         const toolSend = Effect.fn('DirectorService.toolSend')(function* (
           caller: DelegationCallerScope,
-          input: { readonly chat: string; readonly message: string; readonly reason?: string | undefined },
+          input: {
+            readonly chat: string
+            readonly message?: string | undefined
+            readonly reason?: string | undefined
+          },
         ) {
           yield* orderedByUser(caller)
+          const message = input.message ?? null
           const facts = yield* findChat(input.chat)
           const [covering] = yield* store
             .listDirectorProposals({
@@ -672,11 +685,11 @@ export class DirectorService extends Context.Service<
           const proposal =
             covering ??
             (yield* createProposal(caller, facts, {
-              outcome: 'message',
+              outcome: message === null ? 'retry' : 'message',
               reason: input.reason ?? ORDER_REASON,
-              message: input.message,
+              message,
             }))
-          return toolProposal(yield* approve(proposal.id, input.message))
+          return toolProposal(yield* approve(proposal.id, message))
         })
 
         const toolDismiss = Effect.fn('DirectorService.toolDismiss')(function* (
@@ -690,6 +703,7 @@ export class DirectorService extends Context.Service<
         const toolLesson = Effect.fn('DirectorService.toolLesson')(function* (
           caller: DelegationCallerScope,
           input: {
+            readonly lesson?: string | undefined
             readonly text: string
             readonly scope: DirectorLessonScope['_tag']
             readonly project?: string | undefined
@@ -709,7 +723,19 @@ export class DirectorService extends Context.Service<
               })
             return { _tag: 'project' as const, projectId }
           })
-          return yield* saveLesson({ text: input.text, scope }, undefined, { directorRunId: caller.runId })
+          return yield* saveLesson({ text: input.text, scope }, input.lesson as DirectorLessonId | undefined, {
+            directorRunId: caller.runId,
+          })
+        })
+
+        const toolForgetLesson = Effect.fn('DirectorService.toolForgetLesson')(function* (
+          caller: DelegationCallerScope,
+          lessonId: string,
+        ) {
+          yield* orderedByUser(caller)
+          const lesson = (yield* lessonsNow).find(item => item.id === lessonId)
+          if (!lesson) return yield* lessonNotFound()
+          yield* store.deleteDirectorLesson(lesson.id).pipe(Effect.mapError(storeFailure))
         })
 
         return DirectorService.of({
@@ -731,6 +757,7 @@ export class DirectorService extends Context.Service<
           toolSend,
           toolDismiss,
           toolLesson,
+          toolForgetLesson,
         })
       }),
     )

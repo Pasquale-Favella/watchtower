@@ -1,4 +1,4 @@
-import type { DirectorProposalView } from '@watchtower/shared/schemas/director'
+import { DIRECTOR_CHECK_RUN_PREFIX, type DirectorProposalView } from '@watchtower/shared/schemas/director'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -24,6 +24,7 @@ const proposal = (change: Partial<DirectorProposalView> = {}): DirectorProposalV
   settledAt: '2026-12-30T12:00:00Z',
   projectId: 'p-1' as never,
   chatTitle: 'Chat',
+  queued: false,
   result: null,
   ...change,
 })
@@ -45,7 +46,8 @@ describe('Director activity', () => {
   it('tells what the chat did next', () => {
     const at = (status: 'completed' | 'failed' | 'running', finishedAt: string | null) =>
       resultText(proposal({ result: { status, finishedAt } }))
-    expect(resultText(proposal())).toBe('The message waits in the chat')
+    expect(resultText(proposal({ queued: true }))).toBe('The message waits in the chat')
+    expect(resultText(proposal())).toBe('The message left the queue without starting a turn')
     expect(at('running', null)).toBe('The chat is working on it')
     expect(at('completed', '2026-12-30T12:04:00Z')).toBe('The chat finished 4m later')
     expect(at('failed', '2026-12-30T15:00:00Z')).toBe('The turn failed 3h later')
@@ -66,10 +68,21 @@ describe('Director activity', () => {
   })
 
   it('counts unchanged approvals once there are enough answers', () => {
-    const approved = proposal({ approvedBy: 'user' })
+    const directorRunId = `${DIRECTOR_CHECK_RUN_PREFIX}1` as never
+    const approved = proposal({ approvedBy: 'user', directorRunId })
     expect(approvalRecord([approved, approved, approved, approved])).toBeNull()
     expect(
-      approvalRecord([approved, approved, approved, proposal({ status: 'dismissed' }), approved, proposal()]),
+      approvalRecord([
+        approved,
+        approved,
+        approved,
+        proposal({ status: 'dismissed', directorRunId }),
+        approved,
+        proposal(),
+      ]),
     ).toBe('You approved 4 of the last 5 replies unchanged.')
+    const ordered = proposal({ approvedBy: 'user', directorRunId: 'run-1' as never })
+    const answered = proposal({ approvedBy: 'user', directorRunId, outcome: 'needsUser', message: null })
+    expect(approvalRecord([ordered, answered, approved, approved, approved, approved])).toBeNull()
   })
 })

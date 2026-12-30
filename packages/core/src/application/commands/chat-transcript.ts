@@ -4,6 +4,7 @@ import {
   type ChatMessageSender,
   chatMessageSenderSchema,
 } from '@watchtower/shared/schemas/chat-messages'
+import type { DirectorMessage } from '@watchtower/shared/schemas/director-message'
 import { agentDriverEventSchema } from '@watchtower/shared/schemas/execution'
 import type { ConversationId } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
@@ -37,6 +38,10 @@ export interface TranscriptMessage {
   sequence: number
 }
 
+/** A message the user approved, or their own started again, stays theirs. */
+const sentByDirector = (director: DirectorMessage | undefined) =>
+  director?.approvedBy === 'director' && !director.retry ? { from: 'Director' } : {}
+
 function transcriptMessages(
   items: ReadonlyArray<{
     readonly event: {
@@ -51,6 +56,7 @@ function transcriptMessages(
           readonly content: string
           readonly origin?: string | undefined
           readonly chatSender?: ChatMessageSender | undefined
+          readonly director?: DirectorMessage | undefined
         }
       | undefined
   }>,
@@ -58,15 +64,13 @@ function transcriptMessages(
   const messages: Array<TranscriptMessage> = []
   for (const item of [...items].sort((left, right) => left.event.sequence - right.event.sequence)) {
     if (item.userMessage) {
-      const sender = item.userMessage.origin === 'chat' ? item.userMessage.chatSender : undefined
+      const { origin, chatSender, director } = item.userMessage
+      const sender = origin === 'chat' ? chatSender : director?.sender
       messages.push({
         role: 'user',
         runId: null,
-        ...(sender ? { from: sender.title, senderTaskId: sender.taskId } : {}),
-        text:
-          sender || item.userMessage.origin === 'director'
-            ? chatMessageBody(item.userMessage.content)
-            : item.userMessage.content,
+        ...(sender ? { from: sender.title, senderTaskId: sender.taskId } : sentByDirector(director)),
+        text: sender || director ? chatMessageBody(item.userMessage.content) : item.userMessage.content,
         sequence: item.event.sequence,
       })
       continue

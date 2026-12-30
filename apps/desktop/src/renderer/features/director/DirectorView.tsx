@@ -48,7 +48,7 @@ export function DirectorView() {
       <WorkspaceProjectDialog />
       <header className="titlebar-row flex items-center gap-2 border-b">
         <SidebarTrigger aria-label="Toggle workspace navigation" />
-        <DirectorMascot mood="idle" className="size-4 shrink-0" />
+        <DirectorMascot mood={data && data.waiting.length > 0 ? 'approval' : 'idle'} className="size-4 shrink-0" />
         <h1 className="truncate text-sm font-medium">Director</h1>
         {data && <DirectorModeControl mode={data.settings.mode} />}
         {nextCheckAt !== null && (

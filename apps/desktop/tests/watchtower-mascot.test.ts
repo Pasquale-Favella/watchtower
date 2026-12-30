@@ -32,6 +32,21 @@ describe('WatchtowerMascot', () => {
     else expect(markup).not.toContain('data-mascot-mark')
   })
 
+  it('dresses Director with a headset whose mask is its own, with a microphone only when it is large', () => {
+    const director = (mood: MascotMood, size?: number) =>
+      createElement(WatchtowerMascot, { mood, character: 'director', ...(size ? { size } : {}) })
+    const pair = renderToStaticMarkup(createElement('div', null, director('idle'), director('idle')))
+    const masks = [...pair.matchAll(/<mask id="([^"]+)"/g)].map(match => match[1])
+    expect(new Set(masks).size).toBe(2)
+    for (const mask of masks) expect(pair).toContain(`mask="url(#${mask})"`)
+    expect(pair).not.toContain('data-mascot-mark')
+    const waves = renderToStaticMarkup(director('approval')).match(/data-mascot-mark/g)
+    expect(waves).toHaveLength(2)
+    const boom = 'M270 540'
+    expect(renderToStaticMarkup(director('idle', 16))).not.toContain(boom)
+    expect(renderToStaticMarkup(director('idle', 24))).toContain(boom)
+  })
+
   it('exposes a named image when given a title', () => {
     const markup = renderToStaticMarkup(
       createElement(WatchtowerMascot, { mood: 'done', title: 'Work completed', size: 96 }),

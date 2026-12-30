@@ -12,6 +12,7 @@ import {
   type DirectorLesson,
 } from '@watchtower/shared/schemas/director'
 import type { AgentAccessMode } from '@watchtower/shared/schemas/execution'
+import type { BeginRunCommand } from '@watchtower/shared/schemas/workspace-store'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 
@@ -40,6 +41,7 @@ const runOnce = Effect.fnUntraced(function* (
   runId: string,
   outcome: 'failed' | 'uncertain' | 'live',
   accessMode: AgentAccessMode = 'auto-accept-edits',
+  message: Partial<Pick<BeginRunCommand, 'origin' | 'chatSender' | 'attachments'>> = {},
 ) {
   yield* store.beginRun({
     commandId: `cmd-${runId}`,
@@ -54,6 +56,7 @@ const runOnce = Effect.fnUntraced(function* (
     connectionId: 'claude-1',
     prompt: 'Fix the test',
     accessMode,
+    ...message,
   })
   if (outcome === 'live') return
   yield* store.claimDispatch(runId as never, EPOCH, ts)
@@ -263,6 +266,27 @@ describe('Director storage', () => {
     ),
   )
 
+  it.effect('keeps the sender and the attachments of the message it starts again', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        yield* openChat(store)
+        const sender = { taskId: 't-2', conversationId: 'c-2', runId: 'r-2', title: 'Release', hop: 1 } as never
+        const attachments = [
+          { id: 'a'.repeat(64), name: 'notes.md', mediaType: 'text/markdown', size: 1, source: 'file' as const },
+        ]
+        yield* runOnce(store, 'run-1', 'failed', undefined, { origin: 'chat', chatSender: sender, attachments })
+        yield* store.createDirectorProposal({ ...proposal, outcome: 'retry', message: null })
+        yield* store.approveDirectorProposal({ ...approval, message: null })
+        expect((yield* store.listQueuedFollowUps(conversationId)).items).toMatchObject([
+          { attachments, director: { retry: true, sender } },
+        ])
+        expect(yield* store.listDirectorProposals({ waitingOnly: false, limit: 1 })).toMatchObject([
+          { queued: true, result: null },
+        ])
+      }),
+    ),
+  )
+
   it.effect('refuses to approve a message proposal without a message', () =>
     withStore(store =>
       Effect.gen(function* () {
@@ -400,7 +424,11 @@ describe('Director storage', () => {
         }
         yield* store.saveDirectorLesson(lesson)
         yield* store.saveDirectorLesson({ ...lesson, paused: true, updatedAt: later })
-        expect(yield* store.listDirectorLessons()).toEqual([{ ...lesson, paused: true, updatedAt: later }])
+        expect(yield* store.listDirectorLessons()).toEqual([{ ...lesson, paused: true, updatedAt: later, uses: 0 }])
+        yield* openChat(store)
+        yield* runOnce(store, 'run-1', 'failed')
+        yield* store.createDirectorProposal({ ...proposal, lesson: lesson.text, lessonId: lesson.id })
+        expect(yield* store.listDirectorLessons()).toMatchObject([{ id: lesson.id, uses: 1 }])
         yield* store.deleteDirectorLesson(lesson.id)
         expect(yield* store.listDirectorLessons()).toEqual([])
       }),

@@ -1,24 +1,16 @@
-import {
-  DIRECTOR_LESSON_MAX_CHARS,
-  type DirectorLesson,
-  type DirectorLessonScope,
-} from '@watchtower/shared/schemas/director'
-import type { ProjectId } from '@watchtower/shared/schemas/workspace'
+import type { DirectorLessonView } from '@watchtower/shared/schemas/director'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
-import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/renderer/components/ui/empty'
 import { Input } from '@/renderer/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { remoteData } from '@/renderer/platform/lib/remote'
 import { cn } from '@/renderer/platform/lib/utils'
 
-import { useDirectorProjectName, useDirectorProjects, useLessonActions } from './director-hooks.js'
+import { useLessonActions } from './director-hooks.js'
 import { LessonForm } from './LessonForm.js'
 import { LessonScope } from './LessonScope.js'
 
@@ -29,10 +21,10 @@ const FILTERS: ReadonlyArray<{ readonly value: Filter; readonly label: string }>
   { value: 'narrow', label: 'One project or chat' },
 ]
 
-export function LessonsTab({ lessons }: { readonly lessons: readonly DirectorLesson[] }) {
+export function LessonsTab({ lessons }: { readonly lessons: readonly DirectorLessonView[] }) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
-  const [editing, setEditing] = useState<DirectorLesson['id'] | 'new' | null>(null)
+  const [editing, setEditing] = useState<DirectorLessonView['id'] | 'new' | null>(null)
   const needle = search.trim().toLocaleLowerCase()
   const shown = lessons.filter(
     lesson =>
@@ -93,7 +85,7 @@ export function LessonsTab({ lessons }: { readonly lessons: readonly DirectorLes
   )
 }
 
-function LessonRow({ lesson, onEdit }: { readonly lesson: DirectorLesson; readonly onEdit: () => void }) {
+function LessonRow({ lesson, onEdit }: { readonly lesson: DirectorLessonView; readonly onEdit: () => void }) {
   const { save, remove } = useLessonActions()
   return (
     <div className="flex min-w-0 items-center gap-3 text-sm">
@@ -106,6 +98,9 @@ function LessonRow({ lesson, onEdit }: { readonly lesson: DirectorLesson; readon
         }
       />
       <p className={cn('min-w-0 flex-1 break-words', lesson.paused && 'text-muted-foreground')}>{lesson.text}</p>
+      {lesson.uses > 0 && (
+        <span className="text-muted-foreground shrink-0 text-xs tabular-nums">Used {lesson.uses}×</span>
+      )}
       <LessonScope scope={lesson.scope} />
       <div className="flex shrink-0 items-center">
         <TextTooltip

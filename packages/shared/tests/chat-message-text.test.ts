@@ -18,6 +18,10 @@ describe('retry note', () => {
     expect(directorRetryPrompt(fromChat)).toContain('not the user')
   })
 
+  it('leaves a native command first in the prompt', () => {
+    expect(directorRetryPrompt('/compact')).toBe('/compact')
+  })
+
   it('does not grow when the retry fails too', () => {
     const once = directorRetryPrompt('Fix it')
     expect(directorRetryPrompt(once)).toBe(once)

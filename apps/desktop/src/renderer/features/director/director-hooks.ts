@@ -19,7 +19,7 @@ import { restartRpcQuery } from '@/renderer/platform/atoms/rpc-query.js'
 import { remoteErrorOf, useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
 import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store.js'
 import { reportOperation, showErrorToast, showSuccessToast } from '@/renderer/platform/lib/error-toast.js'
-import { remoteData, remoteMap } from '@/renderer/platform/lib/remote.js'
+import { type Remote, remoteMap } from '@/renderer/platform/lib/remote.js'
 import { useCurrencyFormatter } from '@/renderer/platform/lib/use-currency-formatter.js'
 import { navigateToSection } from '@/renderer/platform/navigation.js'
 
@@ -76,10 +76,10 @@ export function useDirectorProjectName(projectId: string | undefined): string {
 }
 
 /** Null until the ledger has read the agent's session files. */
-export function useDirectorSpend(sessionId: string | null): string | null {
+export function useDirectorSpend(sessionId: string | null): Remote<string | null> {
   const { formatUsd } = useCurrencyFormatter()
-  const session = remoteData(useRemote(directorSpendSlot, sessionId === null ? null : { sessionId }))
-  return session ? formatUsd(session.totalCostUSD) : null
+  const session = useRemote(directorSpendSlot, sessionId === null ? null : { sessionId })
+  return remoteMap(session, value => (value ? formatUsd(value.totalCostUSD) : null))
 }
 
 export function useDirectorSettings() {

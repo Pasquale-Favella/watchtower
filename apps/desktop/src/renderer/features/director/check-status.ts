@@ -10,7 +10,7 @@ const checkTime = (at: number, now: number): string => {
   const date = new Date(at)
   return date.toDateString() === new Date(now).toDateString()
     ? clockTime(at)
-    : `${clockTime(at)} on ${date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`
+    : `${clockTime(at)} on ${date.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' })}`
 }
 
 export const nextCheckText = (nextCheckAt: number, now: number): string =>
