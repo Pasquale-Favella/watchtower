@@ -56,6 +56,7 @@ export function ActivityTab({ overview }: { readonly overview: DirectorOverview 
   const activity = useDirectorProjectActivity(project)
   // Shows what is already here while the project's own list loads.
   const proposals = project === null ? overview.recent : (remoteData(activity) ?? inProject(overview.recent, project))
+  const loaded = project === null || activity._tag === 'Ready'
   const matching = proposals.filter(proposal => matchesFilter(proposal, filter))
   const days = activityDays(matching, now)
   const choices = projectChoices(
@@ -96,6 +97,7 @@ export function ActivityTab({ overview }: { readonly overview: DirectorOverview 
         </section>
       ))}
       {matching.length === 0 &&
+        loaded &&
         (proposals.length > 0 ? (
           <Empty>
             <EmptyHeader>

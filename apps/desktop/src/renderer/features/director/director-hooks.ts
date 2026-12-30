@@ -148,7 +148,10 @@ function useDirectorCommand<Arg, Value>(command: IsolatedCommand<Arg, Value>, na
     reportOperation(
       `director:${name}:${target}`,
       failure,
-      command.run(registry, arg).finally(() => registry.set(directorOverviewSlot.refreshAtom, undefined)),
+      command.run(registry, arg).finally(() => {
+        registry.set(directorOverviewSlot.refreshAtom, undefined)
+        registry.set(directorActivitySlot.refreshAtom, undefined)
+      }),
       cause => remoteErrorOf(cause).message,
     )
   return { run, running }
