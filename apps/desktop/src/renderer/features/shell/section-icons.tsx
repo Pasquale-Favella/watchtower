@@ -2,6 +2,7 @@ import type { Section } from '@watchtower/shared/schemas/navigation'
 import {
   ArrowLeftRight,
   BarChart3,
+  CalendarClock,
   FolderKanban,
   GitPullRequestArrow,
   Layers,
@@ -27,5 +28,6 @@ export const SECTION_ICONS: Record<Section, ReactNode> = {
   compare: <ArrowLeftRight />,
   coachSkills: <Sparkles />,
   director: <WatchtowerMascot mood="idle" character="director" />,
+  automations: <CalendarClock />,
   settings: <Settings />,
 }

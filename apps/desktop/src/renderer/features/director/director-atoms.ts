@@ -4,8 +4,6 @@ import type {
   DirectorProposal,
   DirectorSettings,
 } from '@watchtower/shared/schemas/director'
-import type { ProjectId } from '@watchtower/shared/schemas/workspace'
-import type { WorkspaceProjectReadPage } from '@watchtower/shared/schemas/workspace-store'
 import * as Effect from 'effect/Effect'
 import * as Atom from 'effect/reactivity/Atom'
 
@@ -14,8 +12,6 @@ import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
 import { type SessionRequest, sessionRequestKey } from '@/renderer/platform/lib/query-keys.js'
-
-const PROJECTS_PAGE = 50
 
 export const overviewRequest = {}
 export const directorOverviewSlot = createRpcQuerySlot({
@@ -32,26 +28,7 @@ export const directorChatSlot = createRpcQuerySlot({
     ApplicationClient.query('director:openChat', { fresh: false }, { serializationKey }),
 })
 
-const listProjects = Effect.gen(function* () {
-  const rpc = yield* ApplicationClient
-  const projects: Array<WorkspaceProjectReadPage['items'][number]> = []
-  let afterId: ProjectId | undefined
-  do {
-    const page = yield* rpc('workspace:listProjects', { options: { limit: PROJECTS_PAGE, afterId } })
-    projects.push(...page.items)
-    afterId = page.nextAfterId ?? undefined
-  } while (afterId)
-  return projects.filter(project => !project.isScratch)
-})
-
-export const projectsRequest = {}
-/** Archived Projects too: a lesson, a proposal or the settings can still name one. */
-export const directorProjectsSlot = createRpcQuerySlot({
-  key: () => 'director-projects',
-  query: () => ApplicationClient.runtime.atom(listProjects),
-})
-
-registerScopedWorkspaceQueries([directorOverviewSlot, directorProjectsSlot])
+registerScopedWorkspaceQueries([directorOverviewSlot])
 
 export type DirectorTab = 'chat' | 'review' | 'activity' | 'lessons'
 export const directorTabAtom = Atom.keepAlive(Atom.make<DirectorTab>('chat'))

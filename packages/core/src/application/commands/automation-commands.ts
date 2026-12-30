@@ -55,7 +55,7 @@ export const makeAutomationCommands = ({ store, ids, timeZone }: AutomationComma
     const { project } = yield* store
       .getProject(projectId)
       .pipe(Effect.mapError(error => (error.code === 'not-found' ? missing() : automationUnavailable())))
-    if (isHiddenProject(project)) return yield* missing()
+    if (isHiddenProject(project) || project.isScratch || project.archivedAt) return yield* missing()
   })
 
   const save = Effect.fn('AutomationCommands.save')(function* (

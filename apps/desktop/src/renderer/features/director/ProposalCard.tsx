@@ -13,10 +13,10 @@ import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Textarea } from '@/renderer/components/ui/textarea'
 import { compactElapsedTime } from '@/renderer/features/workspace/public'
+import { ProjectLabel } from '@/renderer/features/workspace/public-ui'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 
 import { useOpenProposalChat, useProposalActions } from './director-hooks.js'
-import { ProjectLabel } from './LessonScope.js'
 import { proposalLabel, shownMessage } from './proposal-view.js'
 
 type Remember = 'no' | DirectorLessonScope['_tag']

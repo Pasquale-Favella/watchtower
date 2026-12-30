@@ -58,6 +58,7 @@ export function useWorkspaceHotkeys(): void {
           case 'coachSkills':
           case 'workspace':
           case 'director':
+          case 'automations':
           case 'settings':
           case 'refresh':
           case 'toggleSidebar':

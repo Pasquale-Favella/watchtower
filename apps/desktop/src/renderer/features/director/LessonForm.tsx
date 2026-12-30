@@ -10,9 +10,10 @@ import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
+import { useAllProjects, useProjectName } from '@/renderer/features/workspace/public'
 import { remoteData } from '@/renderer/platform/lib/remote'
 
-import { useDirectorProjectName, useDirectorProjects, useLessonActions } from './director-hooks.js'
+import { useLessonActions } from './director-hooks.js'
 
 const EVERYWHERE = 'everywhere'
 const ONE_CHAT = 'chat'
@@ -74,9 +75,9 @@ function ScopeSelect({
   readonly chat: TaskId | undefined
   readonly onChange: (scope: DirectorLessonScope) => void
 }) {
-  const projects = useDirectorProjects()
+  const projects = useAllProjects()
   const selected = scope._tag === 'project' ? scope.projectId : undefined
-  const selectedName = useDirectorProjectName(selected)
+  const selectedName = useProjectName(selected)
   return (
     <Select
       value={selected ?? (scope._tag === 'chat' ? ONE_CHAT : EVERYWHERE)}

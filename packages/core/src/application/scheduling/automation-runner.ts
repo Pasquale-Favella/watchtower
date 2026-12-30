@@ -68,7 +68,7 @@ export const makeAutomationRunner = ({ store, execution }: AutomationRunnerOptio
     const automation = (yield* store.listAutomations()).find(item => item.id === automationId)
     if (!automation) return skippedAction('changed')
     const project = yield* orMissing(store.getProject(automation.projectId))
-    if (!project) return skippedAction('not-set-up')
+    if (!project || project.project.archivedAt) return skippedAction('not-set-up')
 
     const { agent, destination, lastChat } = automation
     const previous = lastChat && (yield* store.readTaskSnapshot(lastChat.taskId, RUN_SCAN))

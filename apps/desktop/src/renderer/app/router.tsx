@@ -4,6 +4,7 @@ import * as Schema from 'effect/Schema'
 
 import { AnalyticsProvider } from '@/renderer/app/AnalyticsProvider'
 import { AppRoot } from '@/renderer/app/AppRoot'
+import { AutomationsView } from '@/renderer/features/automations/AutomationsView'
 import { CoachSkillsView } from '@/renderer/features/coach-skills/CoachSkillsView'
 import { CompareView } from '@/renderer/features/compare/CompareView'
 import { DirectorView } from '@/renderer/features/director/DirectorView'
@@ -55,6 +56,12 @@ const workspaceRoute = createRoute({ getParentRoute: () => rootRoute, path: '/wo
 
 const directorRoute = createRoute({ getParentRoute: () => rootRoute, path: '/director', component: DirectorView })
 
+const automationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/automations',
+  component: AutomationsView,
+})
+
 const routeTree = rootRoute.addChildren([
   analyticsRoute.addChildren([
     dashboardRoute.addChildren([
@@ -71,6 +78,7 @@ const routeTree = rootRoute.addChildren([
   ]),
   workspaceRoute,
   directorRoute,
+  automationsRoute,
 ])
 
 export const router = createRouter({

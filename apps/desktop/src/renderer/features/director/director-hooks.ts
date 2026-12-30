@@ -31,14 +31,12 @@ import {
   directorChatSlot,
   type DirectorLessonEdit,
   directorOverviewSlot,
-  directorProjectsSlot,
   directorSpendSlot,
   directorTabAtom,
   dismissCommand,
   newChatCommand,
   overviewRequest,
   pendingSettingsAtom,
-  projectsRequest,
   saveLessonCommand,
 } from './director-atoms.js'
 import { changeDirectorSettings } from './director-settings.js'
@@ -58,20 +56,6 @@ export function useOpenDirector() {
   return (waiting: number) => {
     setTab(waiting > 0 ? 'review' : 'chat')
     navigateToSection('director')
-  }
-}
-
-export const useDirectorProjects = () => useWorkspaceQuery(directorProjectsSlot, projectsRequest)
-
-export function useDirectorProjectName(projectId: string | undefined): string {
-  const projects = useDirectorProjects()
-  switch (projects._tag) {
-    case 'Loading':
-      return ''
-    case 'Failed':
-      return 'Project name unavailable'
-    case 'Ready':
-      return projects.data.find(project => project.id === projectId)?.name ?? 'Unknown project'
   }
 }
 

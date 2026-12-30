@@ -23,7 +23,9 @@ describe('cron in words', () => {
     ['15 */2 * * *', 'Every 2 hours at minute 15'],
     ['*/15 9-17 * * 1-5', 'Every 15 minutes, from 09:00 to 17:45, Monday to Friday'],
     ['* 9 * * *', 'Every minute, from 09:00 to 09:59'],
-    ['0 8,10,12,14,16 * * *', 'Every hour, during the hours 08, 10, 12, 14 and 16'],
+    ['0 8,10,12,14,16 * * *', 'Every 2 hours, from 08:00 to 16:00'],
+    ['0 9-17/2 * * 1-5', 'Every 2 hours, from 09:00 to 17:00, Monday to Friday'],
+    ['0 8,9,11,15,20 * * *', 'Every hour, during the hours 08, 09, 11, 15 and 20'],
     ['0 9 1 * *', 'At 09:00, on day 1 of the month'],
     ['0 9 1-7 1,7 *', 'At 09:00, on days 1 to 7 of January and July'],
     ['0 9 * 12 *', 'At 09:00, every day in December'],
@@ -119,7 +121,7 @@ describe('cron problems', () => {
 describe('daily times and previews', () => {
   it('stores a daily time as cron and reads it back', () => {
     const time = { hour: 9, minute: 5, weekdays: [1, 2, 3] }
-    expect(dailyCron(time)).toBe('5 9 * * 1,2,3')
+    expect(dailyCron(time)).toBe('5 9 * * 1-3')
     expect(readDailyCron(dailyCron(time))).toEqual(time)
     expect(readDailyCron('0 9 * * *')?.weekdays).toHaveLength(7)
     expect(readDailyCron('0 9 1 * *')).toBeNull()

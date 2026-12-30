@@ -14,6 +14,7 @@ export const SECTIONS = [
   'coachSkills',
   'workspace',
   'director',
+  'automations',
   'settings',
 ] as const
 
@@ -35,4 +36,5 @@ export const ROUTES = {
   coachSkills: '/coach-skills',
   workspace: '/workspace',
   director: '/director',
+  automations: '/automations',
 } as const satisfies Record<RoutedSection, string> & { sessionDetail: (id: string) => string }

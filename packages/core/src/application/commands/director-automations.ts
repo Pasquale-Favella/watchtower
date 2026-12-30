@@ -22,7 +22,6 @@ import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 
 import {
-  NO_PROJECT_NAME,
   type OpenTargetConnection,
   type OpenTargetProject,
   resolveOpenTargetProject,
@@ -67,7 +66,11 @@ const automationFailure = ({ code, message }: AutomationError): DirectorError =>
 export const makeDirectorAutomations = (options: DirectorAutomationsOptions) => {
   const { store, ids, timeZone, liveCaller, orderedByUser } = options
   const commands = makeAutomationCommands(options)
-  const allProjects = listOpenTargetProjects(store).pipe(Effect.mapError(directorUnavailable))
+  /** An agent that starts by itself needs a project to work in. */
+  const allProjects = listOpenTargetProjects(store).pipe(
+    Effect.map(projects => projects.filter(project => !project.isScratch)),
+    Effect.mapError(directorUnavailable),
+  )
 
   const readTiming = Effect.fn('DirectorAutomations.readTiming')(function* (schedule: DirectorToolSchedule) {
     if (schedule.everyMinutes !== undefined)
@@ -103,7 +106,7 @@ export const makeDirectorAutomations = (options: DirectorAutomationsOptions) => 
     return {
       automation: view.id,
       name: view.name,
-      project: project ? (project.isScratch ? NO_PROJECT_NAME : project.name) : 'Removed project',
+      project: project?.name ?? 'Removed project',
       prompt: view.prompt,
       schedule: timingInWords(timing, zone),
       destination: view.destination,
@@ -138,9 +141,7 @@ export const makeDirectorAutomations = (options: DirectorAutomationsOptions) => 
     return {
       now: dateInWords(context.now, timeZone()),
       timeZone: timeZone(),
-      projects: context.projects
-        .filter(project => !project.archivedAt)
-        .map(project => (project.isScratch ? NO_PROJECT_NAME : project.name)),
+      projects: context.projects.filter(project => !project.archivedAt).map(project => project.name),
       items,
     } satisfies DirectorToolAutomations
   })

@@ -22,10 +22,10 @@ import {
   type CheckTimes,
   useDirectorAgentScope,
   useDirectorOverview,
-  useDirectorProjects,
   useDirectorSettings,
 } from '@/renderer/features/director/public'
 import { DirectorModeControl } from '@/renderer/features/director/public-ui'
+import { useAllProjects } from '@/renderer/features/workspace/public'
 import { ScopedAgentPicker } from '@/renderer/features/workspace/public-ui'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 import { remoteData } from '@/renderer/platform/lib/remote'
@@ -185,7 +185,7 @@ function ProjectsMenu({
   readonly selected: DirectorSettings['projectIds']
   readonly onChange: (projectIds: DirectorSettings['projectIds']) => void
 }) {
-  const remote = useDirectorProjects()
+  const remote = useAllProjects()
   const projects = remoteData(remote)?.filter(project => !project.archivedAt || selected.includes(project.id))
   const label =
     selected.length === 0 ? 'Choose projects' : selected.length === 1 ? '1 project' : `${selected.length} projects`

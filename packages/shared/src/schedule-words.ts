@@ -41,12 +41,13 @@ function ranges(values: ReadonlyArray<number>, name: (value: number) => string):
   return listed(items)
 }
 
+const isEven = (values: ReadonlyArray<number>, step: number) =>
+  values.every((value, index) => value === (values[0] ?? 0) + index * step)
+
 /** The step when the values cover the whole circle evenly from zero, such as 0, 15, 30, 45. */
 function evenStep(values: ReadonlyArray<number>, size: number): number | null {
   const step = (values[1] ?? 0) - (values[0] ?? 0)
-  return values.length > 1 && step * values.length === size && values.every((value, index) => value === index * step)
-    ? step
-    : null
+  return values.length > 1 && values[0] === 0 && step * values.length === size && isEven(values, step) ? step : null
 }
 
 const inOrder = (values: ReadonlySet<number>) => [...values].toSorted((left, right) => left - right)
@@ -76,6 +77,10 @@ function timeInWords(minutes: ReadonlyArray<number>, hours: ReadonlyArray<number
     return `At ${listed(hours.flatMap(hour => minutes.map(minute => clock(hour, minute))))}`
   const step = evenStep(hours, 24)
   if (step && minutes.length === 1) return `Every ${step} hours${minutes[0] ? ` at minute ${minutes[0]}` : ''}`
+  const gap = (hours[1] ?? 0) - (hours[0] ?? 0)
+  const [minute] = minutes
+  if (minutes.length === 1 && minute !== undefined && gap > 1 && isEven(hours, gap))
+    return `Every ${gap} hours, from ${clock(hours[0] ?? 0, minute)} to ${clock(hours.at(-1) ?? 0, minute)}`
   return `${minutesInWords(minutes)}, ${hoursInWords(hours, minutes)}`
 }
 
@@ -177,8 +182,10 @@ export interface DailyTime {
 
 /** A daily time is stored as cron, so there is one rule for fixed times. */
 export function dailyCron({ hour, minute, weekdays }: DailyTime): string {
-  const days = weekdays.length === 7 ? '*' : weekdays.toSorted((left, right) => left - right).join(',')
-  return `${minute} ${hour} * * ${days}`
+  const days = weekdays.toSorted((left, right) => left - right)
+  const [first = 0] = days
+  const inARow = days.length >= 3 && isEven(days, 1)
+  return `${minute} ${hour} * * ${days.length === 7 ? '*' : inARow ? `${first}-${days.at(-1)}` : days.join(',')}`
 }
 
 /** Null for an expression a time and a set of weekdays cannot show. */

@@ -7,6 +7,7 @@ import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/renderer/components/ui/empty'
+import { ProjectLabel } from '@/renderer/features/workspace/public-ui'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 import { remoteData } from '@/renderer/platform/lib/remote'
 import { cn } from '@/renderer/platform/lib/utils'
@@ -14,7 +15,6 @@ import { cn } from '@/renderer/platform/lib/utils'
 import { clockTime } from './check-status.js'
 import { useDirectorSpend, useOpenProposalChat } from './director-hooks.js'
 import { LessonForm } from './LessonForm.js'
-import { ProjectLabel } from './LessonScope.js'
 import {
   activityDays,
   type ActivityFilter,

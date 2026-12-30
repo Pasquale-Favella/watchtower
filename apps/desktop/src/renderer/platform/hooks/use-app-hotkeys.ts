@@ -38,6 +38,7 @@ export function useAppHotkeys(): void {
             case 'coachSkills':
             case 'workspace':
             case 'director':
+            case 'automations':
               navigateToSection(def.action)
               break
           }
