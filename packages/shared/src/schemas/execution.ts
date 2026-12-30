@@ -131,6 +131,16 @@ export const agentConfigOptionSchema = Schema.Struct({
 export type AgentConfigOption = Schema.Schema.Type<typeof agentConfigOptionSchema>
 export const agentConfigValuesSchema = Schema.Record(text, Schema.String)
 
+/** The harness, model and options picked for work that starts later. */
+export const agentChoiceSchema = Schema.Struct({
+  driverId: text,
+  connectionId: text,
+  modelId: Schema.NullOr(Schema.String),
+  modeId: Schema.NullOr(Schema.String),
+  configValues: Schema.optional(agentConfigValuesSchema),
+})
+export type AgentChoice = Schema.Schema.Type<typeof agentChoiceSchema>
+
 export const agentCapabilitiesSchema = Schema.Struct({
   openSession: capabilitySchema,
   loadSession: capabilitySchema,

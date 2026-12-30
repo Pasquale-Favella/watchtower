@@ -42,7 +42,6 @@ import * as Schema from 'effect/Schema'
 import {
   NO_PROJECT_NAME,
   type OpenTargetConnection,
-  type OpenTargetProject,
   resolveOpenTargetProject,
   resolveOpenTargetRun,
 } from '../../domain/chats/open-target.js'
@@ -61,6 +60,7 @@ import {
   logFirstRunRefusal,
   openedChatRefusal,
 } from './first-run-refusal.js'
+import { listOpenTargetProjects } from './project-scan.js'
 
 const decodeSteerSender = Schema.decodeUnknownOption(
   Schema.Struct({ chatSender: chatMessageSenderSchema, message: Schema.String }),
@@ -191,7 +191,6 @@ const NEXT_OPENED =
   'The chat runs on its own and the user can follow it from its link. Read it with chat_read or chat_wait only if this turn needs it.'
 const NEXT_OPENED_REPORT =
   'Its agent messages this chat with its result when done, which starts a turn here. Do not poll; continue other work or end your turn.'
-const PROJECT_SCAN_MAX = 500
 const CONNECTION_SCAN_MAX = 64
 
 const storeFailure = (error: WorkspaceStoreError) =>
@@ -962,20 +961,6 @@ export class ChatMessageService extends Context.Service<
           } satisfies ChatWaitResult
         })
 
-        /** Archived projects are included so a refusal can say why. */
-        const allProjects = Effect.fn('ChatMessageService.allProjects')(function* () {
-          const projects: Array<OpenTargetProject> = []
-          let cursor: string | undefined
-          do {
-            const page = yield* store
-              .listProjects({ limit: 50, ...(cursor ? { afterId: cursor } : {}) })
-              .pipe(Effect.mapError(storeFailure))
-            for (const project of page.items) if (!isHiddenProject(project)) projects.push(project)
-            cursor = page.nextAfterId ?? undefined
-          } while (cursor && projects.length < PROJECT_SCAN_MAX)
-          return projects
-        })
-
         const loadConnections = () =>
           (options.loadConnections?.() ?? Effect.succeed([])).pipe(
             Effect.map(connections => connections.slice(0, CONNECTION_SCAN_MAX)),
@@ -1000,7 +985,9 @@ export class ChatMessageService extends Context.Service<
           if (delegation) return yield* delegateCannotOpen()
           const context = yield* openerContext(snapshot, caller.runId)
           const { detail, depth } = yield* openingDepth(caller)
-          const projects = (yield* allProjects()).filter(project => !project.archivedAt)
+          const projects = (yield* listOpenTargetProjects(store).pipe(Effect.mapError(storeFailure))).filter(
+            project => !project.archivedAt,
+          )
           const connections: Array<ChatOpenCapabilities['connections'][number]> = []
           for (const connection of yield* loadConnections()) {
             const catalog = connection.models ?? []
@@ -1083,7 +1070,7 @@ export class ChatMessageService extends Context.Service<
           const context = yield* openerContext(callerSnapshot, caller.runId)
 
           const projectChoice = resolveOpenTargetProject({
-            projects: yield* allProjects(),
+            projects: yield* listOpenTargetProjects(store).pipe(Effect.mapError(storeFailure)),
             openerProjectId: caller.projectId,
             requested: request.project,
           })

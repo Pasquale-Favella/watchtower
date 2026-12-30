@@ -1,7 +1,7 @@
 import * as Schema from 'effect/Schema'
 
 import { directorApprovalSchema, directorProposalIdSchema } from './director-message.js'
-import { agentAccessModeSchema, agentConfigValuesSchema, agentRunStatusSchema } from './execution.js'
+import { agentAccessModeSchema, agentChoiceSchema, agentRunStatusSchema } from './execution.js'
 import { intervalMinutesSchema, saveScheduleCommandSchema, scheduleIdSchema, scheduleRunSchema } from './schedule.js'
 import { agentRunIdSchema, conversationIdSchema, projectIdSchema, taskIdSchema } from './workspace.js'
 
@@ -26,15 +26,6 @@ const count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(
 export const directorModeSchema = Schema.Literals(['off', 'learning', 'autonomous'])
 export type DirectorMode = Schema.Schema.Type<typeof directorModeSchema>
 
-export const directorAgentSchema = Schema.Struct({
-  driverId: text,
-  connectionId: text,
-  modelId: Schema.NullOr(Schema.String),
-  modeId: Schema.NullOr(Schema.String),
-  configValues: Schema.optional(agentConfigValuesSchema),
-})
-export type DirectorAgent = Schema.Schema.Type<typeof directorAgentSchema>
-
 /** Messages Director may send to a chat by itself before the user takes part in it again. */
 export const DIRECTOR_MESSAGES_IN_A_ROW = 3
 export const DIRECTOR_INSTRUCTIONS_MAX_CHARS = 2_000
@@ -48,7 +39,7 @@ export const directorSettingsSchema = Schema.Struct({
   /** Director looks at no chat outside these Projects. */
   projectIds: Schema.Array(projectIdSchema),
   /** Null until the user picks one. */
-  agent: Schema.NullOr(directorAgentSchema),
+  agent: Schema.NullOr(agentChoiceSchema),
   checkEveryMinutes: intervalMinutesSchema,
   idleMinutes: count.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(24 * 60)),
   instructions: text.check(Schema.isMaxLength(DIRECTOR_INSTRUCTIONS_MAX_CHARS)),

@@ -27,6 +27,19 @@ export type ScheduleActionHandlers = {
   ) => Effect.Effect<ScheduleActionResult, unknown>
 }
 
+const perform = (
+  handlers: ScheduleActionHandlers,
+  action: ScheduleAction,
+  runId: ScheduleRunId,
+): Effect.Effect<ScheduleActionResult, unknown> => {
+  switch (action._tag) {
+    case 'director.check':
+      return handlers['director.check'](action, runId)
+    case 'automation.run':
+      return handlers['automation.run'](action, runId)
+  }
+}
+
 /** A failed action is recorded, not retried: the next due time tries again. */
 export const makeScheduleRunner = (
   store: Pick<WorkspaceStore['Service'], 'getQueuedScheduleRun' | 'settleScheduleRun'>,
@@ -38,7 +51,7 @@ export const makeScheduleRunner = (
     const late = staleStart(run.timing, Date.parse(run.claimedAt), yield* Clock.currentTimeMillis)
     const result =
       run.current && !late
-        ? yield* handlers[run.action._tag](run.action, runId).pipe(
+        ? yield* perform(handlers, run.action, runId).pipe(
             Effect.catch(error =>
               Effect.logWarning('schedule.action.failed', error).pipe(
                 Effect.annotateLogs({ event: 'schedule.action.failed', action: run.action._tag }),

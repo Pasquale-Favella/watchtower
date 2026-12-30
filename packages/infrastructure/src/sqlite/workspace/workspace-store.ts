@@ -10,6 +10,7 @@ import * as SqlClient from 'effect/sql/SqlClient'
 
 import { configureOwnedStoreConnection, recogniseDamagedDatabase } from '../owned-store.js'
 import { runSqliteMigrations, UnsupportedLedgerSchemaVersion } from '../sqlite-migrations.js'
+import { makeAutomations } from './automations.js'
 import { makeCoachChats } from './coach-chats.js'
 import { makeConversationForks } from './conversation-forks.js'
 import { makeConversationReads } from './conversation-reads.js'
@@ -68,6 +69,7 @@ const makeService = Effect.gen(function* () {
   const runtimeIntents = makeRuntimeIntents(ctx, { ...receipts, ...dispatchOwnership })
   const followUps = makeFollowUps(ctx, { ...receipts, ...followUpRows, ...dispatch, ...delegations })
   const schedules = makeSchedules(ctx, outbox)
+  const automations = makeAutomations(ctx, schedules)
   const director = makeDirector(ctx, { ...followUps, ...outbox, ...schedules })
   const promptConversationSearch = makePromptConversationSearch(ctx)
 
@@ -158,6 +160,11 @@ const makeService = Effect.gen(function* () {
     rearmSchedule: schedules.rearmSchedule,
     getQueuedScheduleRun: schedules.getQueuedScheduleRun,
     settleScheduleRun: schedules.settleScheduleRun,
+    listAutomations: automations.listAutomations,
+    saveAutomation: automations.saveAutomation,
+    deleteAutomation: automations.deleteAutomation,
+    startAutomation: automations.startAutomation,
+    listAutomationRuns: automations.listAutomationRuns,
   })
 })
 

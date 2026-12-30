@@ -357,6 +357,23 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
       ),
     'workspace-worker:settleScheduleRun': command =>
       execute('workspace-worker:settleScheduleRun', command, () => options.store.settleScheduleRun(command), true),
+    'workspace-worker:listAutomations': request =>
+      execute('workspace-worker:listAutomations', request, () => options.store.listAutomations()),
+    'workspace-worker:saveAutomation': command =>
+      execute('workspace-worker:saveAutomation', command, () => options.store.saveAutomation(command), true),
+    'workspace-worker:deleteAutomation': request =>
+      execute(
+        'workspace-worker:deleteAutomation',
+        request,
+        () => options.store.deleteAutomation(request.automationId),
+        true,
+      ),
+    'workspace-worker:startAutomation': command =>
+      execute('workspace-worker:startAutomation', command, () => options.store.startAutomation(command), true),
+    'workspace-worker:listAutomationRuns': request =>
+      execute('workspace-worker:listAutomationRuns', request, () =>
+        options.store.listAutomationRuns(request.automationId),
+      ),
     'workspace-worker:renameTask': command =>
       execute('workspace-worker:renameTask', command, () => options.store.renameTask(command), true),
     'workspace-worker:setTaskArchived': command =>

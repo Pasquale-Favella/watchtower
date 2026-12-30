@@ -57,7 +57,7 @@ const harness = Effect.gen(function* () {
   const owed = Effect.map(claim, ({ entries }) => entries.map(entry => entry.effect))
   const run = (effect: WorkspaceOutboxEffect | undefined, action: Effect.Effect<ScheduleActionResult, unknown>) =>
     effect?._tag === 'schedule.run'
-      ? makeScheduleRunner(store, { 'director.check': () => action })(effect.runId)
+      ? makeScheduleRunner(store, { 'director.check': () => action, 'automation.run': () => action })(effect.runId)
       : Effect.die('No start was owed.')
   return {
     store,

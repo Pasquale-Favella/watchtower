@@ -51,6 +51,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'sqlite_autoindex_workspace_automation_1',
+    tbl_name: 'workspace_automation',
+    sql: null,
+  },
+  {
+    type: 'index',
     name: 'sqlite_autoindex_workspace_chat_opening_1',
     tbl_name: 'workspace_chat_opening',
     sql: null,
@@ -327,6 +333,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'table',
+    name: 'workspace_automation',
+    tbl_name: 'workspace_automation',
+    sql: 'CREATE TABLE workspace_automation (\n        id TEXT PRIMARY KEY REFERENCES workspace_schedule(id) ON DELETE CASCADE,\n        payload TEXT NOT NULL,\n        created_at TEXT NOT NULL\n      )',
+  },
+  {
+    type: 'table',
     name: 'workspace_chat_opening',
     tbl_name: 'workspace_chat_opening',
     sql: 'CREATE TABLE workspace_chat_opening (\n        opened_task_id TEXT PRIMARY KEY REFERENCES workspace_task(id),\n        opened_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        opener_task_id TEXT NOT NULL REFERENCES workspace_task(id),\n        opener_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        opener_run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        depth INTEGER NOT NULL CHECK (depth >= 1),\n        created_at TEXT NOT NULL\n      )',
@@ -573,5 +585,9 @@ export const workspaceMigrationJournalSnapshot = [
   {
     migration_id: 24,
     name: 'schedules',
+  },
+  {
+    migration_id: 25,
+    name: 'automations',
   },
 ]

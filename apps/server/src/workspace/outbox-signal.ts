@@ -13,12 +13,15 @@ export const OUTBOX_WRITES = [
   'releaseGitInitialization',
   'approveDirectorProposal',
   'claimSchedule',
+  'startAutomation',
 ] as const satisfies ReadonlyArray<keyof WorkspaceStore['Service']>
 
 /** Writes that can change when a schedule is due. */
-export const SCHEDULE_WRITES = ['saveDirectorSettings'] as const satisfies ReadonlyArray<
-  keyof WorkspaceStore['Service']
->
+export const SCHEDULE_WRITES = [
+  'saveDirectorSettings',
+  'saveAutomation',
+  'deleteAutomation',
+] as const satisfies ReadonlyArray<keyof WorkspaceStore['Service']>
 
 /** Callers never signal themselves. */
 export function withWriteSignal(
