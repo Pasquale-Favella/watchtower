@@ -1226,7 +1226,7 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
 
       const cached = section.files[filePath]
       const action = reconcileFile(fp, cached)
-      // Caches from before PR detection need one full re-parse, never the append shortcut. The `modified` verdict
+      // Caches from before the current PR detection need one full re-parse, never the append shortcut. The `modified` verdict
       // makes the ledger replace rows instead of duplicating them.
       const forceEvidenceReparse = !readOnly && sectionNeedsPrEvidenceReparse(section) && !cached?.failed
       if (cached && !forceEvidenceReparse && (readOnly || action.action === 'unchanged')) {
@@ -1460,7 +1460,7 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
 
   // With `onDelta` the caller discards the summaries, and building them would load the whole history on every scan.
   if (!readOnly && sectionNeedsPrEvidenceReparse(section)) {
-    section.prEvidenceV1 = true
+    section.prEvidenceV2 = true
     ;(diskCache as { _dirty?: boolean })._dirty = true
   }
   if (!onDelta) {
@@ -2150,7 +2150,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
 
     const cached = section.files[source.path]
     const action = reconcileFile(fp, cached)
-    // One full re-parse for caches from before PR detection, as in the Claude path above.
+    // One full re-parse for caches from before the current PR detection, as in the Claude path above.
     const forceEvidenceReparse = !readOnly && sectionNeedsPrEvidenceReparse(section) && !cached?.failed
     // An unchanged file that already failed is not read again.
     if (
@@ -2374,7 +2374,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
   }
 
   if (!readOnly && sectionNeedsPrEvidenceReparse(section)) {
-    section.prEvidenceV1 = true
+    section.prEvidenceV2 = true
     ;(diskCache as { _dirty?: boolean })._dirty = true
   }
 

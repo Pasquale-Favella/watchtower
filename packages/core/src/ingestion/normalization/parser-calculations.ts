@@ -55,7 +55,23 @@ const PR_URL_RES = [
   /https?:\/\/[^/\s]+\/\S+?\/-\/merge_requests\/\d+/g,
   /https?:\/\/[^/\s]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(?:merge_requests|merge-requests|pull-requests)\/\d+/g,
 ]
+// Matches any host, because Azure DevOps Server is self-hosted. The user info of a clone URL is left out: it can hold a
+// token.
+const AZURE_PR_URL_RE =
+  /(https?:\/\/)(?:[^/\s@]+@)?([^/\s@"'<>]+)\/((?:[^/\s?#"<>|\\,;:[\]{}]+\/){0,4})_git\/([^/\s?#"<>|\\,;:[\]{}]+)\/pullrequest\/(\d+)/gi
 const PR_URL_TRAILING_PUNCT_RE = /[.,;:!?)\]}'"]+$/
+
+/** One pull request has several addresses (`org.visualstudio.com`, an omitted project), and each would get its own row. */
+function canonicalAzurePrUrl([, scheme = '', host = '', parents = '', repository = '', number = '']: string[]): string {
+  const cloudHost = host.toLowerCase()
+  const legacyOrganization = /^([a-z0-9-]+)\.visualstudio\.com$/.exec(cloudHost)?.[1]
+  const segments = parents.split('/').filter(part => part && part.toLowerCase() !== 'defaultcollection')
+  if (legacyOrganization) segments.unshift(legacyOrganization)
+  const [organization, project = repository] = segments
+  return organization && (legacyOrganization || cloudHost === 'dev.azure.com')
+    ? `https://dev.azure.com/${organization}/${project}/_git/${repository}/pullrequest/${number}`
+    : `${scheme}${host}/${parents}_git/${repository}/pullrequest/${number}`
+}
 
 export function extractPrUrlsFromText(text: string): string[] {
   const result = new Set<string>()
@@ -67,6 +83,7 @@ export function extractPrUrlsFromText(text: string): string[] {
       if (cleaned) result.add(cleaned)
     }
   }
+  for (const match of text.matchAll(AZURE_PR_URL_RE)) result.add(canonicalAzurePrUrl(match))
   return [...result].sort()
 }
 

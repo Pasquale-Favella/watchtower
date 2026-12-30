@@ -190,7 +190,7 @@ describe('internal contracts retain recorded acceptance and decoded values', () 
     call['usage'] = usage
     const cache = {
       version: 7,
-      providers: { demo: { envFingerprint: 'x', files: { '/demo': file }, durable: false, prEvidenceV1: true } },
+      providers: { demo: { envFingerprint: 'x', files: { '/demo': file }, durable: false, prEvidenceV2: true } },
       future: true,
     }
 
@@ -209,12 +209,12 @@ describe('internal contracts retain recorded acceptance and decoded values', () 
       envFingerprint: 'x',
       files: { '/demo': expectedFile },
       durable: false,
-      prEvidenceV1: true,
+      prEvidenceV2: true,
     })
     assertDecoded(sessionCacheSchema, cache, {
       version: 7,
       providers: {
-        demo: { envFingerprint: 'x', files: { '/demo': expectedFile }, durable: false, prEvidenceV1: true },
+        demo: { envFingerprint: 'x', files: { '/demo': expectedFile }, durable: false, prEvidenceV2: true },
       },
     })
     assertRejected(cachedFileSchema, {

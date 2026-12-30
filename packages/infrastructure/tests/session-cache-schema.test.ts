@@ -77,7 +77,7 @@ describe('session cache Effect Schema decoding at load boundaries', () => {
         demo: {
           envFingerprint: 'env-1',
           durable: 0,
-          prEvidenceV1: 'true',
+          prEvidenceV2: 'true',
           files: { '/demo.jsonl': file },
         },
       },
@@ -88,7 +88,7 @@ describe('session cache Effect Schema decoding at load boundaries', () => {
     expect(loaded.providers['demo']?.files['/demo.jsonl']?.turns[0]?.calls[0]?.model).toBe('demo-model')
     expect(loaded.complete).toBe(false)
     expect(loaded.providers['demo']?.durable).toBe(false)
-    expect(loaded.providers['demo']?.prEvidenceV1).toBe(false)
+    expect(loaded.providers['demo']?.prEvidenceV2).toBe(false)
     expect(loaded.providers['demo']?.files['/demo.jsonl']).not.toHaveProperty('futureFileField')
     const rewritten = JSON.parse(readFileSync(sessionCachePath(cacheDir), 'utf8'))
     expect(rewritten.providers.demo.files['/demo.jsonl']).not.toHaveProperty('futureFileField')
@@ -96,7 +96,7 @@ describe('session cache Effect Schema decoding at load boundaries', () => {
     const normalized = JSON.parse(readFileSync(sessionCachePath(cacheDir), 'utf8'))
     expect(normalized.complete).toBe(false)
     expect(normalized.providers.demo.durable).toBe(false)
-    expect(normalized.providers.demo.prEvidenceV1).toBe(false)
+    expect(normalized.providers.demo.prEvidenceV2).toBe(false)
     expect(readFileSync(join(dir, 'session-cache.json'), 'utf8')).toBe(legacyText)
   })
 
@@ -110,7 +110,7 @@ describe('session cache Effect Schema decoding at load boundaries', () => {
         demo: {
           envFingerprint: 'env-1',
           durable: 'legacy-truthy',
-          prEvidenceV1: 'true',
+          prEvidenceV2: 'true',
           files: { '/demo.jsonl': file },
         },
       },
@@ -122,7 +122,7 @@ describe('session cache Effect Schema decoding at load boundaries', () => {
     expect(loaded.providers['demo']?.files['/demo.jsonl']?.turns[0]?.userMessage).toBe('Refactor the auth module')
     expect(loaded.complete).toBe(false)
     expect(loaded.providers['demo']?.durable).toBe(true)
-    expect(loaded.providers['demo']?.prEvidenceV1).toBe(false)
+    expect(loaded.providers['demo']?.prEvidenceV2).toBe(false)
   })
 
   it('adopts v5 and v6 expired PR history, skips bad or present entries, and lets v6 win duplicate paths', async () => {
