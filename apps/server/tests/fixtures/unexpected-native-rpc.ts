@@ -181,6 +181,7 @@ const unexpectedDesignRpcGroupHandlers = DesignRpcGroup.toLayer({
   'design:apply': unexpected,
   'design:delete': unexpected,
   'design:versions': unexpected,
+  'design:html': unexpected,
   'design:changes': () => Stream.die(new Error('Unexpected design subscription in a data-query test')),
 })
 

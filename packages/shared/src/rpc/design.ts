@@ -67,6 +67,7 @@ export const DesignRpcGroup = RpcGroup.make(
     success: Schema.Array(Design.designScreenVersionSchema),
     error,
   }),
+  Rpc.make('design:html', { payload: Design.designScreenVersionRefSchema, success: Schema.String, error }),
   /** Starts with one change that names nothing, so a reader that reconnects refreshes. */
   Rpc.make('design:changes', { success: designChangeSchema, error, stream: true }),
 )

@@ -60,6 +60,7 @@ export const designHandlers = Layer.unwrap(
       'design:apply': request => withScreens(designs.apply({ ...request, author: { _tag: 'user' } })),
       'design:delete': ({ designId }) => ready(designs.remove(designId)),
       'design:versions': ({ screenId }) => ready(designs.versions(screenId)),
+      'design:html': ref => ready(designs.html(ref)),
       'design:changes': () => boundary.stream(Stream.concat(Stream.succeed(REFRESH_ALL), designs.changes)),
     })
   }),

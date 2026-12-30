@@ -268,7 +268,12 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
             return yield* sql`DELETE FROM workspace_design_screen WHERE id = ${screen.id}`
           case 'writeScreen':
             yield* refuseStale(screen, operation)
-            return yield* writeNewest(command, screen, operation.html, operation.summary)
+            yield* writeNewest(command, screen, operation.html, operation.summary)
+            if (!operation.replacesBase || screen.approvedVersion === screen.version) return
+            return yield* sql`
+              DELETE FROM workspace_design_screen_version
+              WHERE screen_id = ${screen.id} AND number = ${screen.version} AND author = ${encode(command.author)}
+            `
           case 'restoreVersion': {
             yield* refuseStale(screen, operation)
             const { html } = yield* orMissing(findHtml({ screenId: screen.id, version: operation.version }))

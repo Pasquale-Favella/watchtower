@@ -158,6 +158,11 @@ export const designOperationSchema = Schema.Union([
     baseVersion,
     html,
     summary,
+    /**
+     * Takes the place of the base version in the history, so a stretch of small edits leaves one version. Ignored when
+     * someone else wrote that version or it is approved.
+     */
+    replacesBase: Schema.optional(Schema.Boolean),
   }),
   /** Writes an earlier version again as the newest. */
   Schema.TaggedStruct('restoreVersion', {
