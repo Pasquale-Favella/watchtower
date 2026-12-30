@@ -8,16 +8,16 @@ import { Input } from '@/renderer/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/renderer/components/ui/toggle-group'
+import { localDateKey } from '@/renderer/platform/lib/local-time'
 
 import { CronField } from './CronField.js'
 import {
+  editTiming,
   type IntervalUnit,
-  localDateKey,
   readTiming,
   type TimingDraft,
   type TimingMode,
   UNIT_MINUTES,
-  withTimingMode,
 } from './timing-draft.js'
 import { type PreviewContext, TimingPreview } from './TimingPreview.js'
 
@@ -52,14 +52,14 @@ export function WhenField({
   readonly onChange: (draft: TimingDraft) => void
   readonly preview: PreviewContext
 }) {
-  const change = (values: Partial<TimingDraft>) => onChange({ ...draft, ...values })
+  const change = (values: Partial<TimingDraft>) => onChange(editTiming(draft, values))
   return (
     <div className="flex flex-col gap-3">
       <SegTabs
         aria-label="When it starts"
         options={MODES}
         value={draft.mode}
-        onChange={mode => onChange(withTimingMode(draft, mode as TimingMode))}
+        onChange={mode => change({ mode: mode as TimingMode })}
       />
       {draft.mode === 'cron' ? (
         <CronField value={draft.cron} preview={preview} onChange={cron => change({ cron })} />
@@ -83,7 +83,7 @@ function IntervalField({ draft, onChange }: TimingFieldProps) {
         type="number"
         min={1}
         aria-label="Number"
-        aria-describedby={PREVIEW_ID}
+        aria-describedby={`${PREVIEW_ID} ${PREVIEW_ID}-next`}
         className="w-20 tabular-nums"
         value={draft.every}
         onChange={event => onChange({ every: event.target.value })}
@@ -110,7 +110,7 @@ function DailyField({ draft, onChange }: TimingFieldProps) {
       <Input
         type="time"
         aria-label="Time"
-        aria-describedby={PREVIEW_ID}
+        aria-describedby={`${PREVIEW_ID} ${PREVIEW_ID}-next`}
         className="w-32 tabular-nums"
         value={draft.time}
         onChange={event => onChange({ time: event.target.value })}
@@ -176,7 +176,7 @@ function OnceField({ draft, now, onChange }: TimingFieldProps & { readonly now: 
       <Input
         type="time"
         aria-label="Time"
-        aria-describedby={PREVIEW_ID}
+        aria-describedby={`${PREVIEW_ID} ${PREVIEW_ID}-next`}
         className="w-32 tabular-nums"
         value={draft.onceTime}
         onChange={event => onChange({ onceTime: event.target.value })}

@@ -67,7 +67,9 @@ test('an automation is written, run, edited and deleted, and Director writes one
     await expect(cron).toHaveValue('0 25 * * 1-5')
     await cron.press('ControlOrMeta+Shift+z')
     await expect(cron).toHaveValue('0 9-17/2 * * 1-5')
-    await expect(editor.getByRole('status')).toHaveText('Every 2 hours, from 09:00 to 17:00, Monday to Friday')
+    await expect(editor.getByRole('status')).toHaveText(
+      /^Every 2 hours, from 09:00 to 17:00, Monday to Friday Next runs: /,
+    )
     await expect(preview(editor, 'Every 2 hours, from 09:00 to 17:00, Monday to Friday')).toBeVisible()
     await cron.press('Home')
     await cron.press('ArrowRight')

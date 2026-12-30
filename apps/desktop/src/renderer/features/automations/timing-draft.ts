@@ -2,12 +2,14 @@ import { cronParts, cronProblem } from '@watchtower/shared/cron-expression'
 import { dailyCron, type DailyTime, readDailyCron, upcomingTimes } from '@watchtower/shared/schedule-words'
 import { SCHEDULE_INTERVAL_MAX_MINUTES, type ScheduleTiming } from '@watchtower/shared/schemas/schedule'
 
+import { clockTime, localDateKey } from '@/renderer/platform/lib/local-time.js'
+
 export type TimingMode = 'interval' | 'daily' | 'once' | 'cron'
 export type IntervalUnit = 'minutes' | 'hours' | 'days'
 
 export const UNIT_MINUTES: Readonly<Record<IntervalUnit, number>> = { minutes: 1, hours: 60, days: 24 * 60 }
 
-/** What the form holds. Every mode keeps its own values, so looking at another one loses nothing. */
+/** What the form holds. Every mode keeps its own values, so looking at another one changes nothing. */
 export interface TimingDraft {
   readonly mode: TimingMode
   readonly every: string
@@ -22,8 +24,6 @@ export interface TimingDraft {
 }
 
 const two = (value: number) => String(value).padStart(2, '0')
-export const localDateKey = (at: Date) => `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`
-const localTime = (at: Date) => `${two(at.getHours())}:${two(at.getMinutes())}`
 
 const dailyDraft = ({ hour, minute, weekdays }: DailyTime) => ({ time: `${two(hour)}:${two(minute)}`, weekdays })
 
@@ -52,7 +52,7 @@ export function timingDraftOf(timing: ScheduleTiming, now: number): TimingDraft 
     }
     case 'once': {
       const at = new Date(timing.at)
-      return { ...draft, mode: 'once', date: localDateKey(at), onceTime: localTime(at) }
+      return { ...draft, mode: 'once', date: localDateKey(at), onceTime: clockTime(at) }
     }
     case 'cron': {
       const daily = readDailyCron(timing.expression)
@@ -62,13 +62,16 @@ export function timingDraftOf(timing: ScheduleTiming, now: number): TimingDraft 
   }
 }
 
-/** Daily and Cron show the same times where both can say them. An expression Daily cannot show stays as it is. */
-export function withTimingMode(draft: TimingDraft, mode: TimingMode): TimingDraft {
-  const daily = readDailyCron(draft.cron)
-  if (!daily) return { ...draft, mode }
-  if (draft.mode === 'cron' && mode === 'daily') return { ...draft, mode, ...dailyDraft(daily) }
-  const written = draft.mode === 'daily' && mode === 'cron' ? readTiming(draft) : null
-  return { ...draft, mode, cron: written?._tag === 'cron' ? written.expression : draft.cron }
+/** Daily and Cron say the same time where both can. What only one can say stays when the other changes. */
+export function editTiming(draft: TimingDraft, change: Partial<TimingDraft>): TimingDraft {
+  const next = { ...draft, ...change }
+  if (change.cron !== undefined) {
+    const daily = readDailyCron(change.cron)
+    return daily ? { ...next, ...dailyDraft(daily) } : next
+  }
+  if ((change.time === undefined && change.weekdays === undefined) || !readDailyCron(draft.cron)) return next
+  const written = readTiming({ ...next, mode: 'daily' })
+  return written._tag === 'cron' ? { ...next, cron: written.expression } : next
 }
 
 const problem = (message: string) => ({ _tag: 'problem' as const, message })
@@ -111,7 +114,8 @@ export const isStartable = (timing: ReadTiming, now: number): boolean =>
 /** The next starts. An interval keeps its rhythm, so it continues from the start already planned. */
 export function nextStarts(timing: ScheduleTiming, now: number, plannedAt: number | null, count = 3) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  return timing._tag === 'interval' && plannedAt !== null
-    ? [plannedAt, ...upcomingTimes(timing, { now: plannedAt, timeZone }, count - 1)]
-    : upcomingTimes(timing, { now, timeZone }, count)
+  if (timing._tag !== 'interval' || plannedAt === null) return upcomingTimes(timing, { now, timeZone }, count)
+  const step = timing.minutes * 60_000
+  const first = plannedAt + Math.max(0, Math.floor((now - plannedAt) / step) + 1) * step
+  return Array.from({ length: count }, (_, index) => first + index * step)
 }

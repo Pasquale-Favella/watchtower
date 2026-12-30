@@ -1,4 +1,25 @@
 import { type DirectorProposalView, isDirectorCheckRun } from '@watchtower/shared/schemas/director'
+import type { ProjectId } from '@watchtower/shared/schemas/workspace'
+
+export interface ProjectChoice {
+  readonly projectId: ProjectId
+  /** Absent when only a part of its proposals is loaded. */
+  readonly count?: number
+}
+
+/** `chosen` stays when its last proposal leaves, so the filter never changes by itself. Empty when there is no choice. */
+export function projectChoices(
+  projects: ReadonlyArray<ProjectId>,
+  chosen: ProjectId | null,
+  counted?: ReadonlyArray<DirectorProposalView>,
+): ReadonlyArray<ProjectChoice> {
+  const all = [...new Set(chosen === null ? projects : [...projects, chosen])]
+  if (all.length < 2 && chosen === null) return []
+  return all.map(projectId => ({ projectId, ...(counted && { count: inProject(counted, projectId).length }) }))
+}
+
+export const inProject = (proposals: ReadonlyArray<DirectorProposalView>, projectId: ProjectId | null) =>
+  projectId === null ? proposals : proposals.filter(proposal => proposal.projectId === projectId)
 
 export type ActivityFilter = 'all' | 'sent' | 'waiting' | 'closed'
 export type ProposalTone = 'sent' | 'waiting' | 'finished' | 'quiet'

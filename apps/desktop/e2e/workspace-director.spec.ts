@@ -1,3 +1,6 @@
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { expect, test } from '@playwright/test'
 
 import { dismissOnboarding, launchApp, type LaunchedApp } from './app'
@@ -86,6 +89,93 @@ test('Director drafts a reply for a stopped chat, and sends one the user orders'
     await window.screenshot({ path: test.info().outputPath('director-activity.png'), animations: 'disabled' })
     await sidebar.getByRole('button', { name: /^Fix the parser, / }).click()
     await expect(chat.getByText('sent for you')).toBeVisible()
+    expect(launched.pageErrors).toEqual([])
+  } finally {
+    await launched?.close()
+    removeSideChatFixture(fixture.directory)
+  }
+})
+
+test('Review and Activity can show one project', async () => {
+  const fixture = createSideChatFixture('e2e/fixtures/director-agent.mjs')
+  const website = join(fixture.directory, 'website')
+  mkdirSync(website)
+  let launched: LaunchedApp | undefined
+  try {
+    launched = await launchApp(fixture.directory, undefined, fixture.harness)
+    const { window } = launched
+    await window.setViewportSize({ width: 1280, height: 800 })
+    await dismissOnboarding(window)
+    const sidebar = window.getByRole('region', { name: 'Chats', exact: true })
+    const chat = window.getByRole('region', { name: 'Main conversation', exact: true })
+    for (const [folder, task] of [
+      [fixture.repository, 'Fix the parser'],
+      [website, 'Fix the parser on the site'],
+    ] as const) {
+      if (folder === website) await sidebar.getByRole('button', { name: 'New chat', exact: true }).click()
+      await addProjectAndSelectAgent(window, folder)
+      const prompt = window
+        .getByRole('region', { name: 'New chat', exact: true })
+        .getByRole('textbox', { name: 'Prompt', exact: true })
+      await prompt.fill(task)
+      await prompt.press('Enter')
+      await expect(chat.getByText('Shall I update the docs too?')).toBeVisible()
+    }
+
+    await sidebar.getByRole('button', { name: 'Director', exact: true }).click()
+    const director = window.getByRole('main', { name: 'Director', exact: true })
+    await director.getByRole('button', { name: 'Set up Director', exact: true }).click()
+    const settings = window.getByRole('dialog', { name: 'Settings', exact: true })
+    await settings.getByRole('button', { name: 'Agent and model', exact: true }).click()
+    await window.getByRole('button', { name: 'Gemini CLI', exact: true }).click()
+    const model = window.getByRole('option', { name: /^Fixture model/ })
+    await model.click()
+    await expect(model).toHaveCount(0)
+    await settings.getByRole('button', { name: 'Choose projects', exact: true }).click()
+    await window.getByRole('menuitemcheckbox', { name: 'repository', exact: true }).click()
+    await window.getByRole('menuitemcheckbox', { name: 'website', exact: true }).click()
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('Escape')
+    await expect(settings).toHaveCount(0)
+
+    for (const waiting of [1, 2]) {
+      await director.getByRole('button', { name: 'Check now', exact: true }).click()
+      await expect(director.getByRole('tab', { name: `Review ${waiting}`, exact: true })).toBeVisible()
+    }
+    await director.getByRole('tab', { name: 'Review 2', exact: true }).click()
+    const proposals = director.getByRole('article', { name: /^Proposal for / })
+    await expect(proposals).toHaveCount(2)
+    const project = director.getByRole('combobox', { name: 'Project', exact: true })
+    await project.click()
+    await expect(window.getByRole('option', { name: 'All projects 2' })).toBeVisible()
+    await window.screenshot({ path: test.info().outputPath('director-review-projects.png'), animations: 'disabled' })
+    await window.getByRole('option', { name: /website 1$/ }).click()
+    await expect(proposals).toHaveCount(1)
+    await expect(director.getByText('1 of 2 waiting', { exact: true })).toBeVisible()
+    await window.screenshot({ path: test.info().outputPath('director-review-project.png'), animations: 'disabled' })
+    await proposals.getByRole('button', { name: 'Correct', exact: true }).click()
+    await proposals.getByRole('textbox', { name: 'Your reply', exact: true }).fill('Yes, in English.')
+    await project.click()
+    const repository = window.getByRole('option', { name: /repository 1$/ })
+    await expect(repository).toBeVisible()
+    await window.keyboard.type('rep')
+    await expect(repository).toBeFocused()
+    await window.keyboard.press('Enter')
+    await expect(project).toContainText('repository')
+    await project.click()
+    await window.getByRole('option', { name: /website 1$/ }).click()
+    await expect(proposals.getByRole('textbox', { name: 'Your reply', exact: true })).toHaveValue('Yes, in English.')
+    await proposals.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(director.getByText('Nothing to review in website', { exact: true })).toBeVisible()
+    await window.screenshot({ path: test.info().outputPath('director-review-empty.png'), animations: 'disabled' })
+
+    await director.getByRole('tab', { name: 'Activity', exact: true }).click()
+    await expect(project).toContainText('website')
+    await expect(director.getByRole('listitem')).toHaveCount(1)
+    await project.click()
+    await window.screenshot({ path: test.info().outputPath('director-activity-project.png'), animations: 'disabled' })
+    await window.getByRole('option', { name: 'All projects', exact: true }).click()
+    await expect(director.getByRole('listitem')).toHaveCount(2)
     expect(launched.pageErrors).toEqual([])
   } finally {
     await launched?.close()

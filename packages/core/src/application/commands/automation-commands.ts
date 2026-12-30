@@ -29,7 +29,7 @@ export interface AutomationCommandsOptions {
 export interface SaveAutomationOptions {
   /** Absent for a new one. */
   readonly id?: ScheduleId | undefined
-  /** The id a new one gets. When it is already taken, the save changes that one, so repeating it adds nothing. */
+  /** The id a new one gets. When it is already taken, the stored one is returned unchanged, so a retry is safe. */
   readonly newId?: ScheduleId | undefined
   /** Absent keeps it as it is; a new one starts enabled. */
   readonly enabled?: boolean | undefined
@@ -64,14 +64,17 @@ export const makeAutomationCommands = ({ store, ids, timeZone }: AutomationComma
   ) {
     const existing = (yield* list).find(automation => automation.id === (options.id ?? options.newId))
     if (options.id !== undefined && !existing) return yield* notFound()
+    if (options.id === undefined && existing) return existing
     if (existing?.projectId !== draft.projectId) yield* requireProject(draft.projectId)
     const now = yield* Clock.currentTimeMillis
     const { timing, ...content } = draft
     // One whose only time has passed has nothing left to pause: a new time starts it again, another edit does not.
-    const finished = existing?.timing._tag === 'once' && existing.timing.at <= now
+    const finished = existing?.timing._tag === 'once' && !existing.enabled && existing.timing.at <= now
     const newTiming = JSON.stringify(existing?.timing) !== JSON.stringify(timing)
     const enabled = options.enabled ?? (finished ? newTiming : (existing?.enabled ?? true))
-    const next = enabled ? nextDueAt(timing, { from: now, now, timeZone: timeZone() }) : null
+    // A start that is due but not claimed yet must survive an edit of the text.
+    const due = !newTiming && existing?.enabled ? existing.nextDueAt : null
+    const next = enabled ? (due ?? nextDueAt(timing, { from: now, now, timeZone: timeZone() })) : null
     if (enabled && next === null)
       return yield* new AutomationError({
         code: 'time-passed',

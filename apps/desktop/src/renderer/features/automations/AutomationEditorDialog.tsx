@@ -36,7 +36,8 @@ import { ScopedAgentPicker } from '@/renderer/features/workspace/public-ui'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 import { remoteData } from '@/renderer/platform/lib/remote'
 
-import { useAutomationActions } from './automations-hooks.js'
+import { changedSince, keepLatest } from './automation-edit.js'
+import { useAutomationActions, useAutomations } from './automations-hooks.js'
 import { isStartable, newTimingDraft, readTiming, timingDraftOf } from './timing-draft.js'
 import { WhenField } from './WhenField.js'
 
@@ -95,11 +96,13 @@ function AutomationForm({
   const { save, saving } = useAutomationActions()
   // The form stays on screen while the dialog closes, where a second click must not save again.
   const [saved, setSaved] = useState(false)
+  const latest = remoteData(useAutomations())?.find(item => item.id === automation?.id)
   const preferences = useWorkspaceAgentPreferences()
   const defaultAgent = useDefaultAgent()
   const [name, setName] = useState(automation?.name ?? '')
   const [prompt, setPrompt] = useState(automation?.prompt ?? '')
-  const [when, setWhen] = useState(() => (automation ? timingDraftOf(automation.timing, now) : newTimingDraft(now)))
+  const [openedWhen] = useState(() => (automation ? timingDraftOf(automation.timing, now) : newTimingDraft(now)))
+  const [when, setWhen] = useState(openedWhen)
   const [projectId, setProjectId] = useState<ProjectId | null>(automation?.projectId ?? null)
   const [chosenAgent, setChosenAgent] = useState<AgentChoice | null>(automation?.agent ?? null)
   const [accessMode, setAccessMode] = useState(automation?.accessMode ?? preferences.accessMode)
@@ -108,9 +111,11 @@ function AutomationForm({
   const agent = chosenAgent ?? defaultAgent
   const inspection = remoteData(useWorkspaceConnectionCatalog(agent?.connectionId ?? '').inspection)
   const access = resolveAccessMode(accessMode, inspection?.accessModes)
-  const timing = readTiming(when)
+  // Reading an untouched form could write the same time in another way, which would count as an edit.
+  const untouched = automation && JSON.stringify(when) === JSON.stringify(openedWhen)
+  const timing = untouched ? automation.timing : readTiming(when)
   const sameTiming = automation !== undefined && JSON.stringify(automation.timing) === JSON.stringify(timing)
-  // A finished single start turns on again with a new time, as the server does.
+  // Its time can pass while the dialog is open; the rest can still be saved, and only a new time starts it again.
   const finished = automation?.timing._tag === 'once' && automation.timing.at <= now
   const startable = isStartable(timing, now) || (finished && sameTiming)
   const ready = name.trim() !== '' && prompt.trim() !== '' && projectId !== null && agent !== null && startable
@@ -126,14 +131,17 @@ function AutomationForm({
       destination,
       timing,
     }
-    void save({ id: automation?.id, draft }).then(ok => {
-      if (!ok) return
-      setSaved(true)
-      onClose()
-    })
+    void save({ id: automation?.id, draft: automation && latest ? keepLatest(draft, automation, latest) : draft }).then(
+      ok => {
+        if (!ok) return
+        setSaved(true)
+        onClose()
+      },
+    )
   }
   return (
     <form
+      noValidate
       className="grid min-h-0 grid-rows-[minmax(0,1fr)_auto]"
       onSubmit={event => {
         event.preventDefault()
@@ -141,6 +149,11 @@ function AutomationForm({
       }}
     >
       <div className="flex min-h-0 flex-col gap-5 overflow-y-auto p-4">
+        {automation && latest && !saved && changedSince(automation, latest) && (
+          <p role="status" className="bg-muted/40 rounded-lg border px-3 py-2 text-sm">
+            This automation changed while you were editing. Saving keeps your edits, and those changes everywhere else.
+          </p>
+        )}
         <Field>
           <FieldLabel htmlFor="automation-name">Name</FieldLabel>
           <Input
@@ -171,6 +184,7 @@ function AutomationForm({
             preview={{
               now,
               plannedAt: sameTiming ? automation.nextDueAt : null,
+              finished: finished && sameTiming,
               paused: automation !== undefined && !automation.enabled && (!finished || sameTiming),
             }}
           />

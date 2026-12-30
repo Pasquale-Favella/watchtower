@@ -174,6 +174,16 @@ export const readDirectorOverview = Effect.fn('DirectorService.readDirectorOverv
   }
 })
 
+/** The latest proposals of one project, which busier projects can push out of the overview. */
+export const readDirectorActivity = Effect.fn('DirectorService.readDirectorActivity')(function* (
+  store: WorkspaceStore['Service'],
+  projectId: ProjectId,
+) {
+  return yield* store
+    .listDirectorProposals({ waitingOnly: false, projectId, limit: RECENT_PROPOSALS })
+    .pipe(Effect.mapError(storeFailure))
+})
+
 /** The caller of a tool is the Run bound to its endpoint, never a tool argument (ADR 0062). */
 export class DirectorService extends Context.Service<
   DirectorService,
@@ -183,8 +193,8 @@ export class DirectorService extends Context.Service<
     readonly openChat: (fresh: boolean) => Effect.Effect<DirectorChat, DirectorError>
     /** The user asked, so it does not wait `idleMinutes`. */
     readonly checkNow: Effect.Effect<DirectorCheckResult, DirectorError>
-    /** An automatic check. A repeated call for the same start changes nothing. */
     readonly findScheduledCheck: (startId: ScheduleRunId) => Effect.Effect<AgentRunId | null, DirectorError>
+    /** An automatic check. Ask `findScheduledCheck` first: a start that already has its Run must not check again. */
     readonly scheduledCheck: (startId: ScheduleRunId) => Effect.Effect<ScheduleActionResult, DirectorError>
     readonly approve: (
       proposalId: DirectorProposalId,

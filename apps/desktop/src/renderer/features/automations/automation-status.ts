@@ -3,13 +3,7 @@ import type { ScheduleRun } from '@watchtower/shared/schemas/schedule'
 import { differenceInCalendarDays } from 'date-fns'
 
 import { compactElapsedTime } from '@/renderer/platform/lib/elapsed-time.js'
-
-const two = (value: number) => String(value).padStart(2, '0')
-
-function clockTime(at: number): string {
-  const date = new Date(at)
-  return `${two(date.getHours())}:${two(date.getMinutes())}`
-}
+import { clockTime } from '@/renderer/platform/lib/local-time.js'
 
 function nearDay(at: number, now: number): string {
   const date = new Date(at)
@@ -23,14 +17,16 @@ function nearDay(at: number, now: number): string {
 }
 
 /** `today 15:00`, `tomorrow 09:00`, `Fri 09:00`, `Jan 5 09:00`. */
-export const nearTime = (at: number, now: number): string => `${nearDay(at, now)} ${clockTime(at)}`
+export const nearTime = (at: number, now: number): string => `${nearDay(at, now)} ${clockTime(new Date(at))}`
 
 /** Names each day once: `today 09:00, 11:00, tomorrow 09:00`. */
 export const nearTimes = (times: ReadonlyArray<number>, now: number): string =>
   times
     .map((at, index) => {
       const before = times[index - 1]
-      return before !== undefined && nearDay(before, now) === nearDay(at, now) ? clockTime(at) : nearTime(at, now)
+      return before !== undefined && nearDay(before, now) === nearDay(at, now)
+        ? clockTime(new Date(at))
+        : nearTime(at, now)
     })
     .join(', ')
 

@@ -1,16 +1,15 @@
 import type { DirectorMode, DirectorOverview } from '@watchtower/shared/schemas/director'
 
-export type CheckTimes = Pick<DirectorOverview, 'nextCheckAt' | 'lastCheck'>
+import { clockTime } from '@/renderer/platform/lib/local-time.js'
 
-export const clockTime = (at: number): string =>
-  new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+export type CheckTimes = Pick<DirectorOverview, 'nextCheckAt' | 'lastCheck'>
 
 /** Names the day too when it is not today. */
 const checkTime = (at: number, now: number): string => {
   const date = new Date(at)
   return date.toDateString() === new Date(now).toDateString()
-    ? clockTime(at)
-    : `${clockTime(at)} on ${date.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' })}`
+    ? clockTime(date)
+    : `${clockTime(date)} on ${date.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' })}`
 }
 
 export const nextCheckText = (nextCheckAt: number, now: number): string =>

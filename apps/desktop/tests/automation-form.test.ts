@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { changedSince, keepLatest } from '../src/renderer/features/automations/automation-edit'
 import {
   lastRunText,
   nearTime,
@@ -8,12 +9,20 @@ import {
   runResult,
   soonestStart,
 } from '../src/renderer/features/automations/automation-status'
-import { fieldAt, fieldRange, isUnfinished, pastedCron } from '../src/renderer/features/automations/cron-field'
 import {
+  fieldAt,
+  fieldRange,
+  isMidField,
+  isUnfinished,
+  padTo,
+  pastedCron,
+} from '../src/renderer/features/automations/cron-field'
+import {
+  editTiming,
   newTimingDraft,
+  nextStarts,
   readTiming,
   timingDraftOf,
-  withTimingMode,
 } from '../src/renderer/features/automations/timing-draft'
 
 const NOW = new Date(2026, 11, 30, 10, 0).getTime()
@@ -51,13 +60,34 @@ describe('cron field', () => {
     ['# every morning\n0 9 * * MON-FRI /usr/bin/backup --all', '0 9 * * MON-FRI'],
     ['0 0 9 * * *', '0 0 9 * * *'],
     ['@daily', '@daily'],
+    ['{ "schedule": "0 9 * * *", "timezone": "Europe/Rome" }', 'TZ=Europe/Rome 0 9 * * *'],
+    ['{ "timezone": "Europe/Rome", "schedule": "0 9 * * *" }', 'TZ=Europe/Rome 0 9 * * *'],
+    ["schedule: '0 9 * * *'\ntimezone: Europe/Rome # local", 'TZ=Europe/Rome 0 9 * * *'],
+    ['export TZ=UTC\n0 9 * * *', 'TZ=UTC 0 9 * * *'],
+    ['tz: Europe/Rome\ncron: 0 9 * * *', 'TZ=Europe/Rome 0 9 * * *'],
+    ['CRON_TZ=UTC 0 9 * * * /bin/x', 'TZ=UTC 0 9 * * *'],
+    ['0 9 * * * TZ=UTC /bin/x', '0 9 * * *'],
+    ['0 9 * * * run --x timezone=UTC', '0 9 * * *'],
+    ["{ pattern: '0 9 * * *', tz: 'Europe/Rome' }", 'TZ=Europe/Rome 0 9 * * *'],
+    ['CRON_TZ=UTC @daily', 'TZ=UTC @daily'],
     ["schedule:\n  - cron: '30 5 * * 1,3'", '30 5 * * 1,3'],
     ['SHELL=/bin/bash\nMAILTO=me\n0 9 * * * npm run report', '0 9 * * *'],
     ['{ "schedule": "*/5 * * * *", "path": "/api" }', '*/5 * * * *'],
     ['cron = 0 9 1 JAN *', '0 9 1 JAN *'],
     ['0 9', null],
     ['Check the open pull requests', null],
-    ['12 of the 30 tests', null],
+    ["0 0 * * * echo '1 2 3 4 5'", '0 0 * * *'],
+    ['0 9 * * 1-5 notify "@channel standup"', '0 9 * * 1-5'],
+    ['- 0 9 * * 1-5', '0 9 * * 1-5'],
+    ['“0 9 * * 1-5”', '0 9 * * 1-5'],
+    ['0 9 * * 1-5;', '0 9 * * 1-5'],
+    ['* * * * *', '* * * * *'],
+    ['TZ=UTC 0 9 * * *', 'TZ=UTC 0 9 * * *'],
+    ['0 9 * * Monday', '0 9 * * Monday'],
+    ['0 9 L * *', '0 9 L * *'],
+    ['12 tests', null],
+    ['CRON_TZ=America/New_York\n0 9 * * *', 'TZ=America/New_York 0 9 * * *'],
+    ["schedule: '0 9 * * *'\ntimezone: 'Europe/Rome'", 'TZ=Europe/Rome 0 9 * * *'],
   ])('reads the pasted %j', (pasted, expression) => {
     expect(pastedCron(pasted)).toBe(expression)
   })
@@ -66,15 +96,41 @@ describe('cron field', () => {
 describe('an expression still being typed', () => {
   const typed = (value: string) => isUnfinished(value, fieldAt(value, value.length))
 
-  it.each(['', '0', '0 9 ', '0 9 * *', '0 9-', '0 9 * * 1,', '*/', '0 9 * * M', '0 9 * * MON-F'])(
-    'waits for the rest of %j',
+  it.each([
+    '',
+    '0',
+    '0 9 ',
+    '0 9 * *',
+    '0 9-',
+    '0 9 * * 1,',
+    '*/',
+    '0 9 * * M',
+    '0 9 * * MON-F',
+    '0 9-1',
+    '0 22-2',
+    '@',
+    '@dail',
+  ])('waits for the rest of %j', value => {
+    expect(typed(value)).toBe(true)
+  })
+
+  it.each(['0 25', '0 9 * * 1-5', '60', '0 9 * * MOX', '0 22-6', '0 9 * * 5-1', '@noon'])(
+    'judges %j at once',
     value => {
-      expect(typed(value)).toBe(true)
+      expect(typed(value)).toBe(false)
     },
   )
 
-  it.each(['0 25', '0 9 * * 1-5', '60', '0 9 * * MOX'])('judges %j at once', value => {
-    expect(typed(value)).toBe(false)
+  it('fills the fields before the one the user picks', () => {
+    expect(padTo('0 9', 'weekday')).toBe('0 9 * * ')
+    expect(padTo('0 9', 'day')).toBe('0 9 ')
+    expect(padTo('0 9 * * 1', 'hour')).toBe('0 9 * * 1')
+    expect(fieldAt('0 9 * * ', 8)).toBe('weekday')
+  })
+
+  it('offers no fix in the middle of a field, only for missing ones', () => {
+    expect(isMidField('0 9-1 * * 1-5', 'hour')).toBe(true)
+    expect(isMidField('0 9', 'hour')).toBe(false)
   })
 
   it('does not wait for a field the caret has left', () => {
@@ -130,18 +186,36 @@ describe('timing form', () => {
     expect(timingDraftOf({ _tag: 'interval', minutes: 2880 }, NOW)).toMatchObject({ every: '2', unit: 'days' })
   })
 
-  it('carries Daily over to Cron, and keeps a typed expression otherwise', () => {
-    expect(withTimingMode({ ...draft, time: '08:15', weekdays: [0, 6] }, 'cron').cron).toBe('15 8 * * 0,6')
-    expect(withTimingMode({ ...draft, mode: 'once', cron: '*/5 * * * *' }, 'cron').cron).toBe('*/5 * * * *')
-    const typed = { ...draft, mode: 'cron', cron: '*/7 9-17 * * 1-5' } as const
-    expect(withTimingMode(withTimingMode(typed, 'daily'), 'cron')).toEqual(typed)
+  it('keeps Daily and Cron on the same time, through any tab', () => {
+    const cron = editTiming({ ...draft, mode: 'cron' }, { cron: '45 7 * * 6' })
+    const daily = editTiming(editTiming(cron, { mode: 'once' }), { mode: 'daily' })
+    expect(daily).toMatchObject({ time: '07:45', weekdays: [6], cron: '45 7 * * 6' })
+    expect(editTiming(editTiming(daily, { time: '08:15' }), { mode: 'once' }).cron).toBe('15 8 * * 6')
   })
 
-  it('carries Cron over to Daily when Daily can say it', () => {
-    expect(withTimingMode({ ...draft, mode: 'cron', cron: '45 7 * * 6' }, 'daily')).toMatchObject({
-      time: '07:45',
-      weekdays: [6],
-    })
+  it('leaves an expression Daily cannot say as the user typed it', () => {
+    const typed = editTiming({ ...draft, mode: 'cron' }, { cron: '*/7 9-17 * * 1-5' })
+    expect(editTiming(editTiming(typed, { mode: 'daily' }), { time: '10:00' }).cron).toBe('*/7 9-17 * * 1-5')
+  })
+
+  it('continues the rhythm of an interval after the planned start has passed', () => {
+    const minutes = (value: number) => NOW + value * 60_000
+    const starts = (planned: number | null) => nextStarts({ _tag: 'interval', minutes: 5 }, NOW, planned)
+    expect(starts(minutes(2))).toEqual([minutes(2), minutes(7), minutes(12)])
+    expect(starts(minutes(-1))).toEqual([minutes(4), minutes(9), minutes(14)])
+    expect(starts(null)).toEqual([minutes(5), minutes(10), minutes(15)])
+  })
+})
+
+describe('an automation changed behind the form', () => {
+  const opened = { name: 'Triage', prompt: 'Sort', timing: { _tag: 'interval', minutes: 60 }, enabled: true } as never
+  const latest = { ...(opened as object), timing: { _tag: 'interval', minutes: 30 } } as never
+
+  it('keeps the edit and the change of the other', () => {
+    const draft = { ...(opened as object), prompt: 'Sort and label' } as never
+    expect(keepLatest(draft, opened, latest)).toMatchObject({ prompt: 'Sort and label', timing: { minutes: 30 } })
+    expect(changedSince(opened, latest)).toBe(true)
+    expect(changedSince(opened, { ...(opened as object), enabled: false } as never)).toBe(false)
   })
 })
 

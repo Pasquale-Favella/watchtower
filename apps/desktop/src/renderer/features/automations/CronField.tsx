@@ -13,7 +13,7 @@ import {
 import { Input } from '@/renderer/components/ui/input'
 import { cn } from '@/renderer/platform/lib/utils'
 
-import { fieldAt, fieldRange, isUnfinished, pastedCron, typeOver } from './cron-field.js'
+import { fieldAt, fieldRange, isMidField, isUnfinished, padTo, pastedCron, typeOver } from './cron-field.js'
 import { readCron } from './timing-draft.js'
 import { type PreviewContext, TimingPreview } from './TimingPreview.js'
 
@@ -48,12 +48,11 @@ export function CronField({
   const unfinished = focused && isUnfinished(value, active)
   const invalid = problem !== null && !unfinished
   const explained = (invalid ? problem.field : null) ?? active
-  const suggestion = problem?.suggestion
 
   const goTo = (field: Field) => {
-    if (CRON_FIELDS.indexOf(field) === parts.length && value !== '' && !value.endsWith(' '))
-      typeOver(input.current, `${value} `)
-    const { start, end } = fieldRange(input.current?.value ?? value, field)
+    const padded = padTo(value, field)
+    if (padded !== value) typeOver(input.current, padded)
+    const { start, end } = fieldRange(padded, field)
     input.current?.focus()
     input.current?.setSelectionRange(start, end)
   }
@@ -71,7 +70,7 @@ export function CronField({
             spellCheck={false}
             aria-label="Cron expression"
             aria-invalid={invalid}
-            aria-describedby={`${HELP_ID} ${PREVIEW_ID}`}
+            aria-describedby={`${HELP_ID} ${PREVIEW_ID} ${PREVIEW_ID}-next`}
             onChange={event => {
               setCaret(event.target.selectionStart ?? event.target.value.length)
               onChange(event.target.value)
@@ -143,20 +142,14 @@ export function CronField({
           weekdays also accept names, such as JAN or MON.
         </p>
       </div>
-      <TimingPreview id={PREVIEW_ID} timing={readCron(value)} context={preview} unfinished={unfinished}>
-        {suggestion !== undefined && (
-          // Keeping the focus in the input also keeps the layout still under the pointer.
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onMouseDown={event => event.preventDefault()}
-            onClick={() => typeOver(input.current, suggestion)}
-          >
-            Use <code>{suggestion}</code>
-          </Button>
-        )}
-      </TimingPreview>
+      <TimingPreview
+        id={PREVIEW_ID}
+        timing={readCron(value)}
+        context={preview}
+        unfinished={unfinished}
+        suggestion={isMidField(value, active) ? undefined : problem?.suggestion}
+        onUse={text => typeOver(input.current, text)}
+      />
     </div>
   )
 }

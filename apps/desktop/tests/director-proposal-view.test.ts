@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest'
 import {
   activityDays,
   approvalRecord,
+  inProject,
   matchesFilter,
+  projectChoices,
   proposalLabel,
   resultText,
 } from '@/renderer/features/director/proposal-view'
@@ -41,6 +43,19 @@ describe('Director activity', () => {
     [{ status: 'dismissed' }, 'Skipped by you'],
   ] as const)('names what happened: %j', (change, label) => {
     expect(proposalLabel(proposal(change)).text).toBe(label)
+  })
+
+  it('offers projects only when there is a choice, and keeps the chosen one', () => {
+    const [site, api] = ['site' as never, 'api' as never]
+    const items = [proposal({ projectId: site }), proposal({ projectId: api }), proposal({ projectId: site })]
+    expect(projectChoices([site, api, site], null, items)).toEqual([
+      { projectId: site, count: 2 },
+      { projectId: api, count: 1 },
+    ])
+    expect(projectChoices([site, api], null)).toEqual([{ projectId: site }, { projectId: api }])
+    expect(projectChoices([site], null)).toEqual([])
+    expect(projectChoices([], api, [])).toEqual([{ projectId: api, count: 0 }])
+    expect(inProject(items, null)).toBe(items)
   })
 
   it('tells what the chat did next', () => {

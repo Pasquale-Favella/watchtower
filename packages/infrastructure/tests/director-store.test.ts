@@ -403,6 +403,10 @@ describe('Director storage', () => {
         expect(yield* store.listDirectorProposals({ waitingOnly: false, limit: 10 })).toMatchObject([
           { id: proposal.id, status: 'expired', chatTitle: 'Fix the test', projectId: project.id },
         ])
+        const inProject = (projectId: string) =>
+          store.listDirectorProposals({ waitingOnly: false, projectId: projectId as never, limit: 10 })
+        expect(yield* inProject(project.id)).toHaveLength(1)
+        expect(yield* inProject('p-other')).toEqual([])
       }),
     ),
   )

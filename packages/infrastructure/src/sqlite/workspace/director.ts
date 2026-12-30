@@ -1,6 +1,7 @@
 import { queuedRunId } from '@watchtower/core/domain/execution/queued-run'
 import type { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import { directorMessagePrompt, directorRetryPrompt } from '@watchtower/shared/chat-message-text'
+import { AUTOMATION_RUN_PREFIX } from '@watchtower/shared/schemas/automation'
 import { chatMessageSenderSchema } from '@watchtower/shared/schemas/chat-messages'
 import {
   approveDirectorProposalCommandSchema,
@@ -202,9 +203,11 @@ export function makeDirector(
   const findProposals = SqlSchema.findAll({
     Request: directorProposalQuerySchema,
     Result: proposalRow,
-    execute: ({ limit, turn }) => sql`
+    execute: ({ limit, turn, projectId }) => sql`
       SELECT ${proposalColumns} ${proposalSource}
-      ${turn ? sql`WHERE d.conversation_id = ${turn.conversationId} AND d.after_run_id = ${turn.afterRunId}` : sql``}
+      WHERE 1 = 1
+        ${turn ? sql`AND d.conversation_id = ${turn.conversationId} AND d.after_run_id = ${turn.afterRunId}` : sql``}
+        ${projectId ? sql`AND t.project_id = ${projectId}` : sql``}
       ORDER BY d.created_at DESC, d.id LIMIT ${limit}
     `,
   })
@@ -212,12 +215,13 @@ export function makeDirector(
   const findWaitingProposals = SqlSchema.findAll({
     Request: directorProposalQuerySchema,
     Result: proposalRow,
-    execute: ({ limit, turn }) => sql`
+    execute: ({ limit, turn, projectId }) => sql`
       SELECT * FROM (
         SELECT ${proposalColumns}, d.created_at, d.id
         ${proposalSource}
         WHERE d.status = 'waiting'
           ${turn ? sql`AND d.conversation_id = ${turn.conversationId} AND d.after_run_id = ${turn.afterRunId}` : sql``}
+          ${projectId ? sql`AND t.project_id = ${projectId}` : sql``}
       ) WHERE stale = 0
       ORDER BY created_at DESC, id LIMIT ${limit}
     `,
@@ -290,7 +294,7 @@ export function makeDirector(
             AND json_extract(m.director, '$.approvedBy') = 'director' AND m.rowid > COALESCE((
             SELECT MAX(own.rowid) FROM workspace_message own
             WHERE own.conversation_id = facts.conversation_id AND own.role = 'user' AND (
-              own.origin = 'user' OR json_extract(own.director, '$.approvedBy') = 'user' OR EXISTS (
+              (own.origin = 'user' AND own.run_id NOT LIKE ${`${AUTOMATION_RUN_PREFIX}%`}) OR json_extract(own.director, '$.approvedBy') = 'user' OR EXISTS (
               SELECT 1 FROM workspace_steer_intent s
               WHERE s.run_id = own.run_id AND json_extract(s.payload, '$.chatSender') IS NULL
             ))
