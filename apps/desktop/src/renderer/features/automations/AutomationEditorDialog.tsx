@@ -115,8 +115,8 @@ function AutomationForm({
   const untouched = automation && JSON.stringify(when) === JSON.stringify(openedWhen)
   const timing = untouched ? automation.timing : readTiming(when)
   const sameTiming = automation !== undefined && JSON.stringify(automation.timing) === JSON.stringify(timing)
-  // A finished single start turns on again with a new time, as the server does.
-  const finished = automation?.timing._tag === 'once' && !automation.enabled && automation.timing.at <= now
+  // Its time can pass while the dialog is open; the rest can still be saved, and only a new time starts it again.
+  const finished = automation?.timing._tag === 'once' && automation.timing.at <= now
   const startable = isStartable(timing, now) || (finished && sameTiming)
   const ready = name.trim() !== '' && prompt.trim() !== '' && projectId !== null && agent !== null && startable
 

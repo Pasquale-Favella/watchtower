@@ -50,6 +50,17 @@ function expressionIn(text: string): string | null {
   return fields.length >= CRON_FIELDS.length ? fields.join(' ') : null
 }
 
+const ZONE_BEFORE = /^(?:export\s+)?(?:CRON_)?TZ\s*[=:]\s*["']?([\w/+-]+)["']?[;,]?\s*/i
+const ZONE_SETTING = /(?:^|[{,\s])["']?time_?zone["']?\s*[:=]\s*["']?([\w/+-]+)/i
+
+function zoneIn(lines: ReadonlyArray<string>): string | undefined {
+  for (const line of lines) {
+    const zone = (ZONE_BEFORE.exec(line) ?? ZONE_SETTING.exec(line))?.[1]
+    if (zone) return zone
+  }
+  return undefined
+}
+
 /**
  * The expression in a crontab line, a YAML or JSON setting or plain text. One that is not valid is returned too, so the
  * error is about what was pasted. Null when the text is not an expression.
@@ -60,7 +71,7 @@ export function pastedCron(pasted: string): string | null {
     .map(line => line.replace(/^\s*-\s+/, '').trim())
     .filter(line => line !== '' && !line.startsWith('#'))
   // A time zone beside the expression changes when it starts, so it stays for the error to explain.
-  const zone = /^(?:(?:CRON_)?TZ\s*=|["']?time_?zone["']?\s*:)\s*["']?([\w/+-]+)["',]*$/im.exec(lines.join('\n'))?.[1]
+  const zone = zoneIn(lines)
   const found = firstExpression(lines)
   if (found !== null) return zone && !found.startsWith('@') ? `TZ=${zone} ${found}` : found
   const [only = ''] = lines
@@ -72,7 +83,7 @@ function firstExpression(lines: ReadonlyArray<string>): string | null {
   for (const line of lines) {
     // The start of the line comes first: a command after it can have numbers in quotes.
     const quoted = [...line.matchAll(/["'`“‘](.*?)["'`”’]/g)].map(match => match[1] ?? '')
-    for (const text of [line, line.replace(/^\w+\s*[:=]\s*/, ''), ...quoted]) {
+    for (const text of [line, line.replace(ZONE_BEFORE, ''), line.replace(/^\w+\s*[:=]\s*/, ''), ...quoted]) {
       const expression = expressionIn(text)
       if (expression !== null) return expression
     }
