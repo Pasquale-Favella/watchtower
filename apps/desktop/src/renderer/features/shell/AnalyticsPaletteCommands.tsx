@@ -28,7 +28,7 @@ const SECTION_ACTIONS: readonly PaletteAction[] = NAV_SECTIONS.filter(section =>
 
 function sessionCommand(hit: SearchHit): PaletteAction {
   return {
-    id: `analytics:session:${hit.sessionId}:${hit.timestamp}:${hit.kind}:${hit.snippet}`,
+    id: `analytics:session:${hit.sessionId}`,
     label: hit.snippet,
     detail: hit.project,
     icon: hit.kind === 'bash' ? <SquareTerminal /> : <MessageSquare />,

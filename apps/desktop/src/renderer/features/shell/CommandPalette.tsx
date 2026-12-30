@@ -12,6 +12,7 @@ import {
   CommandShortcut,
 } from '@/renderer/components/ui/command'
 import { Kbd } from '@/renderer/components/ui/kbd'
+import { usePaletteHotkey } from '@/renderer/features/shell/use-palette-hotkey'
 import { usePaletteContributions } from '@/renderer/platform/hooks/use-palette-commands'
 import { usePaletteStore } from '@/renderer/platform/hooks/use-palette-store'
 import {
@@ -27,6 +28,7 @@ import {
 
 /** One per window. Its rows come from the mounted `usePaletteCommands` callers. */
 export function CommandPalette(): ReactElement {
+  usePaletteHotkey()
   const { open, setOpen, resetSearch } = usePaletteStore()
   const [wasOpen, setWasOpen] = useState(open)
   const [opening, setOpening] = useState(0)
@@ -53,6 +55,7 @@ function PaletteContent({ onClose }: { readonly onClose: () => void }): ReactEle
   const { searchText, setSearchText } = usePaletteStore()
   const contributions = usePaletteContributions()
   const [pageId, setPageId] = useState<string | null>(null)
+  const [pageChanged, setPageChanged] = useState(false)
   const [pageQuery, setPageQuery] = useState('')
   const [picked, setPicked] = useState<{ readonly query: string; readonly id: string } | null>(null)
 
@@ -62,10 +65,15 @@ function PaletteContent({ onClose }: { readonly onClose: () => void }): ReactEle
   const groups = visiblePaletteGroups(page ? page.groups : rootGroups, query)
   const highlighted = highlightedCommandId(groups, picked?.query === query ? picked.id : null)
 
+  function showPage(id: string | null): void {
+    setPageId(id)
+    setPageQuery('')
+    setPageChanged(true)
+  }
+
   function select(command: PaletteCommand): void {
     if (isPalettePage(command)) {
-      setPageId(command.id)
-      setPageQuery('')
+      showPage(command.id)
       return
     }
     onClose()
@@ -77,19 +85,21 @@ function PaletteContent({ onClose }: { readonly onClose: () => void }): ReactEle
       key={page?.id ?? 'root'}
       shouldFilter={false}
       loop
+      vimBindings={false}
       className="p-0"
       value={highlighted}
       onValueChange={id => setPicked(id === highlightedCommandId(groups, null) ? null : { query, id })}
     >
       <CommandInput
-        autoFocus
+        // The dialog focuses the first list itself; doing it here too would make it return focus to this input on close.
+        autoFocus={pageChanged}
         aria-label={page?.label ?? 'Search commands'}
         value={query}
         onValueChange={page ? setPageQuery : setSearchText}
         onKeyDown={event => {
           if (!page || event.key !== 'Backspace' || event.repeat || pageQuery !== '') return
           event.preventDefault()
-          setPageId(null)
+          showPage(null)
         }}
         placeholder={page?.placeholder ?? 'Search or run a command…'}
         leading={
@@ -97,7 +107,11 @@ function PaletteContent({ onClose }: { readonly onClose: () => void }): ReactEle
             <button
               type="button"
               aria-label="Back"
-              onClick={() => setPageId(null)}
+              onClick={() => showPage(null)}
+              onKeyDown={event => {
+                // Otherwise the list also takes Enter and runs its highlighted command.
+                if (event.key === 'Enter') event.stopPropagation()
+              }}
               className="text-muted-foreground hover:text-foreground focus-visible:outline-ring flex shrink-0 cursor-pointer items-center rounded-sm focus-visible:outline-2"
             >
               <ArrowLeft className="size-4" />

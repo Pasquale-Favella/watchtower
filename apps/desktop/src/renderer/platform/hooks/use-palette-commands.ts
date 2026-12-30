@@ -27,15 +27,15 @@ export interface PaletteQuery {
   /** Without the prefix that keeps only actions. */
   readonly text: string
   readonly actionsOnly: boolean
-  /** False while the user is still typing: start remote searches only once it is true. */
-  readonly settled: boolean
+  /** `text` once the user pauses. Run remote searches with it: their results are current when it equals `text`. */
+  readonly settledText: string
 }
 
 export function usePaletteQuery(): PaletteQuery {
   const open = useAtomValue(paletteOpenAtom)
   const input = useAtomValue(searchTextAtom)
   const debounced = useAtomValue(debouncedSearchTextAtom)
-  return { open, ...parsePaletteQuery(input), settled: input.trim() === debounced.trim() }
+  return { open, ...parsePaletteQuery(input), settledText: parsePaletteQuery(debounced).text }
 }
 
 export function usePaletteContributions() {

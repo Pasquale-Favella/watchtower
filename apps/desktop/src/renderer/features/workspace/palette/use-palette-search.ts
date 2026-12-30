@@ -16,31 +16,29 @@ const QUERY_MAX_LENGTH = 256
 
 export interface PaletteChats {
   readonly chats: readonly WorkspaceChatMatch[]
-  /** True when the server matched the chats against the query; otherwise they are the recent ones. */
+  /** True when the server matched the chats against the query; otherwise they are stand-ins still to be matched. */
   readonly matched: boolean
   readonly searching: boolean
   readonly status: string | undefined
 }
 
-/** Reads only while the palette is open. The recent chats stand in until a search answers. */
+/** Reads only while the palette is open. The previous search, or the recent chats, stand in until a search answers. */
 export function usePaletteChats(): PaletteChats {
-  const { open, text, actionsOnly, settled } = usePaletteQuery()
+  const { open, text, actionsOnly, settledText } = usePaletteQuery()
   const searching = text !== ''
   const wanted = open && !actionsOnly
-  const query = text.slice(0, QUERY_MAX_LENGTH)
-  const request = useMemo(
-    () => (wanted && searching && settled ? { query } : null),
-    [wanted, searching, settled, query],
-  )
+  const query = settledText.slice(0, QUERY_MAX_LENGTH)
+  const request = useMemo(() => (wanted && searching && query !== '' ? { query } : null), [wanted, searching, query])
   const recent = useRemote(paletteRecentChatsSlot, wanted ? RECENT_CHATS : null)
   const search = useRemote(paletteChatSearchSlot, request)
   const found = request === null ? undefined : remoteData(search)
+  const current = found !== undefined && settledText === text
   const error = remoteErrorMessage(searching && request !== null ? search : recent)
   return {
     chats: found ?? remoteData(recent) ?? [],
-    matched: Boolean(found),
+    matched: current,
     searching,
-    status: error ?? (wanted && !found && (searching || !remoteData(recent)) ? 'Loading chats…' : undefined),
+    status: error ?? (wanted && !current && (searching || !remoteData(recent)) ? 'Loading chats…' : undefined),
   }
 }
 

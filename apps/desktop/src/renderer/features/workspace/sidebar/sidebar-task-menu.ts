@@ -36,9 +36,13 @@ const LIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
   'recoveryRequired',
 ])
 
+export function isUnresolvedRunStatus(status: string | null | undefined): boolean {
+  return LIVE_RUN_STATUSES.has(status ?? '')
+}
+
 /** Archiving takes the Delegated Tasks along, so their live Runs block it as much as the chat's own Run. */
 export function sidebarTaskArchiveBlock(runtime: SidebarTask['runtime']): SidebarTaskArchiveBlock {
-  if (runtime.pendingRequestKind || LIVE_RUN_STATUSES.has(runtime.runStatus ?? '')) return 'run'
+  if (runtime.pendingRequestKind || isUnresolvedRunStatus(runtime.runStatus)) return 'run'
   if ((runtime.delegatedChildren?.active ?? 0) > 0) return 'delegates'
   return null
 }

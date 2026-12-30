@@ -11,7 +11,6 @@ import { CommandPalette } from '@/renderer/features/shell/CommandPalette'
 import { Onboarding } from '@/renderer/features/shell/Onboarding'
 import { SidebarToggleShortcut } from '@/renderer/features/shell/SidebarToggleShortcut'
 import { Splash } from '@/renderer/features/shell/splash/Splash'
-import { usePaletteHotkey } from '@/renderer/features/shell/use-palette-hotkey'
 import { useShellStore } from '@/renderer/features/shell/use-shell-store'
 import { useSidebarWidth } from '@/renderer/features/shell/use-sidebar-width'
 import { useSyncAppVerticalFromRoute } from '@/renderer/platform/hooks/use-app-vertical-store'
@@ -20,7 +19,6 @@ export function AppRoot() {
   useAppBootstrap()
   useSyncAppVerticalFromRoute()
   useSettingsHotkey()
-  usePaletteHotkey()
 
   const { hydrated, onboardingVertical } = useShellStore()
   const sidebarWidth = useSidebarWidth()

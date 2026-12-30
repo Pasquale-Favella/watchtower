@@ -23,7 +23,7 @@ import { terminalShortcutLabel } from '../terminal/terminal-keys.js'
 /** The chat on screen, or the new chat being written when `task` is absent. */
 export function ChatPaletteCommands({
   task,
-  busy = false,
+  archiveBlocked = false,
   diffAvailable,
   panel,
   onToggleDetails,
@@ -31,8 +31,7 @@ export function ChatPaletteCommands({
   onOpenBrowser,
 }: {
   readonly task?: ChatCommandTarget | undefined
-  /** An active Run blocks archiving. */
-  readonly busy?: boolean
+  readonly archiveBlocked?: boolean
   readonly diffAvailable: boolean
   readonly panel: RightPanelControls
   readonly onToggleDetails: () => void
@@ -90,7 +89,7 @@ export function ChatPaletteCommands({
             id: 'chat:archive',
             label: archived ? 'Unarchive chat' : 'Archive chat',
             icon: archived ? <ArchiveRestore /> : <Archive />,
-            disabled: busy || archivePending,
+            disabled: archiveBlocked || archivePending,
             run: () => void toggleArchived(task),
           },
         ]

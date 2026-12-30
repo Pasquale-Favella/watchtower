@@ -38,7 +38,7 @@ export interface PaletteGroup<Command extends PaletteCommand = PaletteCommand> {
   readonly kind?: 'actions' | 'results'
   /** Hidden until the user types. */
   readonly searchOnly?: boolean
-  /** The source already matched these against the query, so they are ranked but never dropped. */
+  /** The source already matched these against the query and bounded them, so they are ranked but never dropped. */
   readonly matched?: boolean
   /** One line under the commands, for a read that is loading or failed. */
   readonly status?: string | undefined
@@ -106,7 +106,10 @@ export function visiblePaletteGroups(groups: readonly PaletteGroup[], input: str
         .map(({ command, score }) => ({ command, score: score ?? Number.MAX_SAFE_INTEGER }))
         .sort((left, right) => left.score - right.score)
       return {
-        group: { ...group, commands: ranked.slice(0, PALETTE_GROUP_LIMIT).map(({ command }) => command) },
+        group: {
+          ...group,
+          commands: ranked.slice(0, group.matched ? undefined : PALETTE_GROUP_LIMIT).map(({ command }) => command),
+        },
         best: ranked.find(({ command }) => !command.disabled)?.score ?? Number.MAX_SAFE_INTEGER,
       }
     })

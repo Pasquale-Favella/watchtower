@@ -100,6 +100,7 @@ describe('command palette groups', () => {
     )
     expect(visiblePaletteGroups([many], 'chat')[0]?.commands).toHaveLength(PALETTE_GROUP_LIMIT)
     expect(visiblePaletteGroups([many], '')[0]?.commands).toHaveLength(30)
+    expect(visiblePaletteGroups([{ ...many, matched: true }], 'chat')[0]?.commands).toHaveLength(30)
   })
 })
 

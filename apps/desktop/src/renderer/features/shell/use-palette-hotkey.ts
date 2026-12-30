@@ -7,6 +7,7 @@ import { shortcutForAction } from '@/renderer/platform/shortcuts'
 const OPEN_MODAL_SELECTOR = [
   '[data-slot="dialog-content"]:not([data-closed])',
   '[data-slot="alert-dialog-content"]:not([data-closed])',
+  '[data-slot="sheet-content"]:not([data-closed])',
 ].join(', ')
 
 /** An open palette always closes. It does not open over another dialog, and a terminal keeps the key for its shell. */

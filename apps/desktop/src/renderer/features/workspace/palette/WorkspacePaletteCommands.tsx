@@ -1,15 +1,16 @@
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace-chat-search'
 import { FolderPlus, MessageCircle, SquarePen } from 'lucide-react'
 
 import { usePaletteCommands } from '@/renderer/platform/hooks/use-palette-commands'
 import { PALETTE_ORDER, type PaletteCommand, type PaletteGroup } from '@/renderer/platform/lib/palette'
+import { remoteData } from '@/renderer/platform/lib/remote'
 import { displayShortcutForAction } from '@/renderer/platform/shortcuts'
 
-import { useWorkspaceNavigation } from '../navigation/use-workspace-navigation.js'
+import { useSelectedWorkspaceProject, useWorkspaceNavigation } from '../navigation/use-workspace-navigation.js'
 import { ProjectAvatar } from '../projects/ProjectAvatar.js'
 import { useWorkspaceProjectDialog } from '../projects/use-project-dialog.js'
 import { usePaletteChats, usePaletteProjects } from './use-palette-search.js'
 
-const NO_PROJECT_LABEL = 'No project'
 const RECENT_CHAT_COUNT = 6
 
 /** Mounted while the Workspace is on screen. */
@@ -47,7 +48,8 @@ export function WorkspacePaletteCommands(): null {
   ]
   usePaletteCommands('workspace:chats', PALETTE_ORDER.results, chatGroups)
 
-  const currentProject = projects.find(project => project.id === navigation.projectId)
+  const selectedProject = remoteData(useSelectedWorkspaceProject(navigation.projectId).query)?.project
+  const currentProject = selectedProject?.isScratch || selectedProject?.isCoach ? undefined : selectedProject
   const commands: PaletteCommand[] = [
     ...(currentProject
       ? [

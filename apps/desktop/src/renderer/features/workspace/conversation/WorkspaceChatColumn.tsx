@@ -35,6 +35,7 @@ import { checkoutScope, surfaceKind, surfaceResource } from '../right-panel/righ
 import { useCheckoutRunRefresh } from '../right-panel/use-checkout-refresh.js'
 import { type RightPanelControls, useRightPanel } from '../right-panel/use-right-panel.js'
 import { useSideChatTabs } from '../side-chat/hooks.js'
+import { isUnresolvedRunStatus } from '../sidebar/sidebar-task-menu.js'
 import { queueTerminalCommand } from '../terminal/terminal-command-queue.js'
 import { useRetainedTaskTerminalTarget } from '../terminal/use-terminal-adoption.js'
 import { useTerminalDrawer } from '../terminal/use-terminal-drawer.js'
@@ -206,6 +207,16 @@ export function WorkspaceChatColumn({
         isRunActive,
       )
     : false
+  // Archiving stops at any live Run of the chat or of its Delegated Tasks, whichever Conversation is on screen.
+  const taskRuns = snapshotData?.runs ?? []
+  const newestRun = taskRuns.reduce<(typeof taskRuns)[number] | undefined>(
+    (newest, run) => (newest && newest.submittedAt >= run.submittedAt ? newest : run),
+    undefined,
+  )
+  const archiveBlocked =
+    taskRuns.some(isRunActive) ||
+    isUnresolvedRunStatus(newestRun?.status) ||
+    delegations.items.some(item => item.settledAt === null)
   const addToChat = conversation
     ? (excerpt: {
         readonly label: string
@@ -226,7 +237,7 @@ export function WorkspaceChatColumn({
       {!coach && (
         <ChatPaletteCommands
           task={task}
-          busy={parentBusy}
+          archiveBlocked={archiveBlocked}
           diffAvailable={diffAvailable}
           panel={panel}
           onToggleDetails={toggleDetails}

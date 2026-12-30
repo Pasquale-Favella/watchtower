@@ -1,5 +1,6 @@
 import { projectIdSchema, taskIdSchema } from '@watchtower/shared/schemas/workspace'
 import {
+  NO_PROJECT_LABEL,
   WORKSPACE_CHAT_SEARCH_LIMIT,
   type WorkspaceChatMatch,
   workspaceChatMatchSchema,
@@ -25,24 +26,29 @@ const rowSchema = Schema.Struct({
 export function makeChatSearch(ctx: WorkspaceStoreContext) {
   const { sql } = ctx
 
-  /** Newest activity first. */
+  const task = sql`CASE WHEN json_valid(t.payload) THEN t.payload END`
+  const project = sql`CASE WHEN json_valid(p.payload) THEN p.payload END`
+
+  /** Newest activity first. A damaged row is left out, so it cannot fail the search for every Project. */
   const findChats = SqlSchema.findAll({
     Request: Schema.Void,
     Result: rowSchema,
     execute: () => sql`
       SELECT t.id AS "taskId", t.project_id AS "projectId",
-        CASE WHEN COALESCE(json_extract(p.payload, '$.isScratch'), 0) = 1 THEN NULL
-          ELSE json_extract(p.payload, '$.name') END AS "projectName",
-        json_extract(t.payload, '$.title') AS title,
+        CASE WHEN COALESCE(json_extract(${project}, '$.isScratch'), 0) = 1 THEN NULL
+          ELSE json_extract(${project}, '$.name') END AS "projectName",
+        json_extract(${task}, '$.title') AS title,
         MAX(
-          COALESCE(json_extract(t.payload, '$.updatedAt'), ''),
+          COALESCE(json_extract(${task}, '$.updatedAt'), ''),
           COALESCE((SELECT MAX(e.occurred_at) FROM workspace_execution_event e WHERE e.task_id = t.id), '')
         ) AS "activityAt"
       FROM workspace_task t
       JOIN workspace_project p ON p.id = t.project_id
       WHERE t.archived = 0 AND t.side_chat = 0
-        AND json_extract(p.payload, '$.archivedAt') IS NULL
-        AND COALESCE(json_extract(p.payload, '$.isCoach'), 0) = 0
+        AND json_type(${task}, '$.title') = 'text'
+        AND json_type(${project}, '$.name') = 'text'
+        AND json_extract(${project}, '$.archivedAt') IS NULL
+        AND COALESCE(json_extract(${project}, '$.isCoach'), 0) = 0
         AND NOT EXISTS (SELECT 1 FROM workspace_delegation d WHERE d.child_task_id = t.id)
       ORDER BY "activityAt" DESC, t.id ASC
     `,
@@ -55,7 +61,7 @@ export function makeChatSearch(ctx: WorkspaceStoreContext) {
     const rows = yield* findChats(undefined)
     const ranked: Array<{ readonly row: WorkspaceChatMatch; readonly score: number }> = []
     for (const row of rows) {
-      const score = scoreSearchWords([row.title, row.projectName ?? ''], request.query)
+      const score = scoreSearchWords([row.title, row.projectName ?? NO_PROJECT_LABEL], request.query)
       if (score !== null) ranked.push({ row, score })
     }
     // The sort is stable, so equal matches stay in activity order.
