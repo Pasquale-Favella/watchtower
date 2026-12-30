@@ -1,6 +1,7 @@
 import type {
   DirectorLesson,
   DirectorLessonDraft,
+  DirectorLessonScope,
   DirectorProposal,
   DirectorSettings,
 } from '@watchtower/shared/schemas/director'
@@ -22,6 +23,12 @@ export const directorOverviewSlot = createRpcQuerySlot({
   key: () => 'director-overview',
   query: (_: typeof overviewRequest, serializationKey) =>
     ApplicationClient.query('director:overview', {}, { serializationKey }),
+})
+
+export const directorActivitySlot = createRpcQuerySlot({
+  key: ({ projectId }: { readonly projectId: ProjectId }) => `director-activity:${projectId}`,
+  query: (request: { readonly projectId: ProjectId }, serializationKey) =>
+    ApplicationClient.query('director:activity', request, { serializationKey }),
 })
 
 export const chatRequest = {}
@@ -51,12 +58,22 @@ export const directorProjectsSlot = createRpcQuerySlot({
   query: () => ApplicationClient.runtime.atom(listProjects),
 })
 
-registerScopedWorkspaceQueries([directorOverviewSlot, directorProjectsSlot])
+registerScopedWorkspaceQueries([directorOverviewSlot, directorActivitySlot, directorProjectsSlot])
 
 export type DirectorTab = 'chat' | 'review' | 'activity' | 'lessons'
 export const directorTabAtom = Atom.keepAlive(Atom.make<DirectorTab>('chat'))
 /** Review and Activity show the same project. Null shows all. */
 export const directorProjectAtom = Atom.keepAlive(Atom.make<ProjectId | null>(null))
+
+export interface ProposalReplyDraft {
+  readonly reply: string
+  readonly remember: 'no' | DirectorLessonScope['_tag']
+  readonly lesson: string
+}
+/** What the user is writing outlives the card, which a filter or another tab removes. Null while not writing. */
+export const proposalReplyAtom = Atom.family((_: DirectorProposal['id']) =>
+  Atom.keepAlive(Atom.make<ProposalReplyDraft | null>(null)),
+)
 
 /** Shown instead of the stored settings until they catch up. */
 export const pendingSettingsAtom = Atom.keepAlive(Atom.make<DirectorSettings | null>(null))

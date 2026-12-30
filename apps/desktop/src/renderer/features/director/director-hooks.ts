@@ -6,6 +6,7 @@ import type {
   DirectorProposalView,
   DirectorSettings,
 } from '@watchtower/shared/schemas/director'
+import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import { useContext } from 'react'
 
 import {
@@ -28,6 +29,7 @@ import {
   chatRequest,
   checkCommand,
   deleteLessonCommand,
+  directorActivitySlot,
   directorChatSlot,
   type DirectorLessonEdit,
   directorOverviewSlot,
@@ -40,11 +42,12 @@ import {
   overviewRequest,
   pendingSettingsAtom,
   projectsRequest,
+  proposalReplyAtom,
   saveLessonCommand,
 } from './director-atoms.js'
 import { changeDirectorSettings } from './director-settings.js'
 
-export type { DirectorTab } from './director-atoms.js'
+export type { DirectorTab, ProposalReplyDraft } from './director-atoms.js'
 
 export function useDirectorOverview() {
   const pending = useAtomValue(pendingSettingsAtom)
@@ -53,6 +56,11 @@ export function useDirectorOverview() {
 }
 
 export const useDirectorTab = () => useAtom(directorTabAtom)
+export const useProposalReply = (id: DirectorProposalView['id']) => useAtom(proposalReplyAtom(id))
+/** Null while all projects are shown. */
+export function useDirectorProjectActivity(projectId: ProjectId | null) {
+  return useWorkspaceQuery(directorActivitySlot, projectId === null ? null : { projectId })
+}
 export const useDirectorProject = () => useAtom(directorProjectAtom)
 
 export function useOpenDirector() {

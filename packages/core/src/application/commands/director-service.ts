@@ -191,6 +191,16 @@ export const readDirectorOverview = Effect.fn('DirectorService.readDirectorOverv
   }
 })
 
+/** The latest proposals of one project, which busier projects can push out of the overview. */
+export const readDirectorActivity = Effect.fn('DirectorService.readDirectorActivity')(function* (
+  store: WorkspaceStore['Service'],
+  projectId: ProjectId,
+) {
+  return yield* store
+    .listDirectorProposals({ waitingOnly: false, projectId, limit: RECENT_PROPOSALS })
+    .pipe(Effect.mapError(storeFailure))
+})
+
 /** The caller of a tool is the Run bound to its endpoint, never a tool argument (ADR 0062). */
 export class DirectorService extends Context.Service<
   DirectorService,

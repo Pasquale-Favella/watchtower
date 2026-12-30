@@ -202,9 +202,11 @@ export function makeDirector(
   const findProposals = SqlSchema.findAll({
     Request: directorProposalQuerySchema,
     Result: proposalRow,
-    execute: ({ limit, turn }) => sql`
+    execute: ({ limit, turn, projectId }) => sql`
       SELECT ${proposalColumns} ${proposalSource}
-      ${turn ? sql`WHERE d.conversation_id = ${turn.conversationId} AND d.after_run_id = ${turn.afterRunId}` : sql``}
+      WHERE 1 = 1
+        ${turn ? sql`AND d.conversation_id = ${turn.conversationId} AND d.after_run_id = ${turn.afterRunId}` : sql``}
+        ${projectId ? sql`AND t.project_id = ${projectId}` : sql``}
       ORDER BY d.created_at DESC, d.id LIMIT ${limit}
     `,
   })
@@ -212,12 +214,13 @@ export function makeDirector(
   const findWaitingProposals = SqlSchema.findAll({
     Request: directorProposalQuerySchema,
     Result: proposalRow,
-    execute: ({ limit, turn }) => sql`
+    execute: ({ limit, turn, projectId }) => sql`
       SELECT * FROM (
         SELECT ${proposalColumns}, d.created_at, d.id
         ${proposalSource}
         WHERE d.status = 'waiting'
           ${turn ? sql`AND d.conversation_id = ${turn.conversationId} AND d.after_run_id = ${turn.afterRunId}` : sql``}
+          ${projectId ? sql`AND t.project_id = ${projectId}` : sql``}
       ) WHERE stale = 0
       ORDER BY created_at DESC, id LIMIT ${limit}
     `,
