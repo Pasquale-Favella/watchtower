@@ -209,7 +209,7 @@ export function BrowseView({
           }
           value={query}
           onValueChange={onQueryChange}
-          disabled={busy}
+          busy={busy}
         />
       </ProjectPaletteHeader>
       {header}
@@ -278,7 +278,7 @@ export function NewProjectView({
       }}
     >
       <ProjectPaletteHeader icon={<FolderPlus />}>
-        <ProjectPaletteInput placeholder="Project name" value={name} onValueChange={setName} disabled={busy} />
+        <ProjectPaletteInput placeholder="Project name" value={name} onValueChange={setName} busy={busy} />
       </ProjectPaletteHeader>
       <p className="text-muted-foreground border-b px-3 py-2 text-xs">
         {taken
@@ -323,7 +323,7 @@ export function RemoteRepositoryView({
           placeholder={kind === 'github' ? 'owner/repository' : 'https://example.com/owner/repository.git'}
           value={value}
           onValueChange={setValue}
-          disabled={busy}
+          busy={busy}
         />
       </ProjectPaletteHeader>
       <ProjectPaletteList

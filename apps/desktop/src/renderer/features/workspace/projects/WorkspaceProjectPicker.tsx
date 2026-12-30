@@ -121,20 +121,18 @@ export function WorkspaceProjectPicker({
                 <span className="text-muted-foreground">Load more projects…</span>
               </CommandItem>
             )}
-            {!query.trim() && (
-              <CommandItem
-                value="Add project"
-                className={ITEM_CLASS}
-                onSelect={() => {
-                  setOpen(false)
-                  registration.open()
-                }}
-              >
-                <FolderPlus className="text-muted-foreground" />
-                Add project
-                {addProjectShortcut && <CommandShortcut>{addProjectShortcut}</CommandShortcut>}
-              </CommandItem>
-            )}
+            <CommandItem
+              value="Add project"
+              className={ITEM_CLASS}
+              onSelect={() => {
+                setOpen(false)
+                registration.open()
+              }}
+            >
+              <FolderPlus className="text-muted-foreground" />
+              Add project
+              {addProjectShortcut && <CommandShortcut>{addProjectShortcut}</CommandShortcut>}
+            </CommandItem>
           </CommandList>
         </Command>
       </PopoverContent>

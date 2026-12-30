@@ -110,3 +110,94 @@ test('add project registers folders without Git, creates new repositories and cl
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('add project keeps the keyboard in the dialog from the picker to the new Project', async () => {
+  const directory = mkdtempSync(join(resolve('.'), '.watchtower-setup-'))
+  let launched: Awaited<ReturnType<typeof launchApp>> | undefined
+  try {
+    mkdirSync(join(directory, 'taken', 'content'), { recursive: true })
+    mkdirSync(join(directory, 'remote'))
+    git(join(directory, 'remote'), 'init', '--quiet')
+    launched = await launchApp(directory)
+    const { app, window } = launched
+    await dismissOnboarding(window)
+    const { keyboard } = window
+    const picker = window.getByRole('combobox', { name: 'Project', exact: true })
+    const addProject = window.getByRole('dialog', { name: 'Add project' })
+    const sources = addProject.getByRole('combobox', { name: 'Add project', exact: true })
+    const folder = addProject.getByRole('combobox', { name: 'Project folder', exact: true })
+    const replaceText = async (text: string) => {
+      await keyboard.press('ControlOrMeta+a')
+      await keyboard.insertText(text)
+    }
+
+    await picker.press('Enter')
+    await expect(window.getByRole('combobox', { name: 'Search Projects' })).toBeFocused()
+    await keyboard.type('add')
+    await keyboard.press('Enter')
+    await expect(sources).toBeFocused()
+
+    await keyboard.type('git url')
+    await keyboard.press('Enter')
+    const url = addProject.getByRole('combobox', { name: 'Git URL', exact: true })
+    await expect(url).toBeFocused()
+    await keyboard.press('Backspace')
+    await expect(sources).toBeFocused()
+    await keyboard.type('git url')
+    await keyboard.press('Enter')
+    await expect(url).toBeFocused()
+    await keyboard.insertText(join(directory, 'remote'))
+    await keyboard.press('Enter')
+    await expect(folder).toBeFocused()
+    await replaceText(join(directory, 'taken'))
+    await expect(addProject.getByRole('button', { name: 'Clone (Enter)', exact: true })).toBeEnabled()
+    await keyboard.press('Enter')
+    await expect(addProject.getByRole('alert')).toHaveText('The destination folder is not empty.')
+    await expect(folder).toBeFocused()
+
+    await addProject.getByRole('button', { name: 'Back', exact: true }).press('Enter')
+    await expect(url).toBeFocused()
+    await keyboard.press('Backspace')
+    await expect(sources).toBeFocused()
+
+    await app.evaluate(({ dialog }) => {
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: true, filePaths: [] })
+    })
+    const fileManager = addProject.getByRole('button', { name: /^Open in / })
+    await fileManager.press('Enter')
+    await expect(fileManager).toBeEnabled()
+    await expect(fileManager).toBeFocused()
+    await keyboard.press('Shift+Tab')
+    await expect(sources).toBeFocused()
+
+    // A held Enter opens the folder step and stops there.
+    await keyboard.press('ArrowDown')
+    await keyboard.down('Enter')
+    await expect(folder).toBeFocused()
+    await expect(addProject.getByRole('button', { name: 'Add (Enter)', exact: true })).toBeEnabled()
+    await keyboard.down('Enter')
+    await keyboard.up('Enter')
+    await expect(folder).toBeEditable()
+    await expect(folder).toHaveValue('~/')
+
+    await replaceText(join(directory, 'typed'))
+    await expect(addProject.getByRole('button', { name: 'Create & Add (Enter)', exact: true })).toBeEnabled()
+    await keyboard.press('Enter')
+    await expect(addProject).toHaveCount(0)
+    await expect(picker).toHaveText('typed')
+    const prompt = window.getByRole('textbox', { name: 'Prompt', exact: true })
+    await expect(prompt).toBeFocused()
+
+    await picker.press('Enter')
+    await keyboard.type('add')
+    await keyboard.press('Enter')
+    await expect(sources).toBeFocused()
+    await keyboard.press('Escape')
+    await expect(addProject).toHaveCount(0)
+    await expect(picker).toBeFocused()
+    expect(launched.pageErrors).toEqual([])
+  } finally {
+    await launched?.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
