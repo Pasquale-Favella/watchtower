@@ -126,16 +126,19 @@ test('add project keeps the keyboard in the dialog from the picker to the new Pr
     const addProject = window.getByRole('dialog', { name: 'Add project' })
     const sources = addProject.getByRole('combobox', { name: 'Add project', exact: true })
     const folder = addProject.getByRole('combobox', { name: 'Project folder', exact: true })
+    const openFromPicker = async () => {
+      await picker.press('Enter')
+      await expect(window.getByRole('combobox', { name: 'Search Projects' })).toBeFocused()
+      await keyboard.type('add')
+      await keyboard.press('Enter')
+      await expect(sources).toBeFocused()
+    }
     const replaceText = async (text: string) => {
       await keyboard.press('ControlOrMeta+a')
       await keyboard.insertText(text)
     }
 
-    await picker.press('Enter')
-    await expect(window.getByRole('combobox', { name: 'Search Projects' })).toBeFocused()
-    await keyboard.type('add')
-    await keyboard.press('Enter')
-    await expect(sources).toBeFocused()
+    await openFromPicker()
 
     await keyboard.type('git url')
     await keyboard.press('Enter')
@@ -188,10 +191,7 @@ test('add project keeps the keyboard in the dialog from the picker to the new Pr
     const prompt = window.getByRole('textbox', { name: 'Prompt', exact: true })
     await expect(prompt).toBeFocused()
 
-    await picker.press('Enter')
-    await keyboard.type('add')
-    await keyboard.press('Enter')
-    await expect(sources).toBeFocused()
+    await openFromPicker()
     await keyboard.press('Escape')
     await expect(addProject).toHaveCount(0)
     await expect(picker).toBeFocused()
