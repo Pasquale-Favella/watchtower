@@ -58,7 +58,7 @@ body:
         - macOS (Intel)
         - Linux (AppImage)
         - Linux (deb)
-        - Linux (from source)
+        - Linux (other)
     validations:
       required: true
   - type: input

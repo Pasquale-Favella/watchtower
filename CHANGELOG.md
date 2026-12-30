@@ -68,7 +68,7 @@ Version 0.3.0 was tagged first, but its installers were never published. This re
 
 ### Changed
 
-- Each installer format is published as a single file, without duplicate copies.
+- Installer file names no longer include the version, so the download links always lead to the latest release.
 
 ## [0.2.8] - 2026-10-21
 

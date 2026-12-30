@@ -85,16 +85,24 @@ A bug fix needs a test that fails without it, whenever the bug can be tested.
 
 1. Add a module to `packages/infrastructure/src/provider-adapters/` that implements the `Provider` contract in `types.ts`.
 2. Register it in `index.ts`, in the same folder.
-3. Add a test to `packages/infrastructure/tests/` that builds a small session store and checks the calls it yields.
+3. If an environment variable can move the tool's data, list it under `PROVIDER_ENV_VARS` in
+   `packages/infrastructure/src/ingestion/session-cache.ts`, so a change to it is noticed.
+4. Add a test to `packages/infrastructure/tests/` that builds a small session store and checks the calls it yields.
    `goose-effect.test.ts` is a good SQLite example.
 
 Build test data by hand. Never commit a real session file: it holds prompts, paths and sometimes secrets. Don't invent a
 price for a model you can't price, because Watchtower flags those instead.
 
 **An agent** may need no code. Settings › Providers can already add agents from the Agent Client Protocol registry, or any
-local ACP command. To have one detected automatically, add a spec to
-`packages/infrastructure/src/agent-harnesses/harnesses/` and register it in `index.ts`. Models, effort levels and features
-come from what the agent declares, never from a [hardcoded list](docs/agents/provider-facts.md).
+local ACP command. To have one detected automatically:
+
+1. Declare its kind in `harness-drivers.ts` and its settings in `harness-driver-config.ts`, both in
+   `packages/shared/src/schemas/`.
+2. Add a spec to `packages/infrastructure/src/agent-harnesses/harnesses/` and register it in `index.ts`.
+3. Add an icon in `apps/desktop/src/renderer/features/harnesses/harness-icon.tsx`, if the agent has a single-colour one.
+
+Models, effort levels and features come from what the agent declares, never from a
+[hardcoded list](docs/agents/provider-facts.md).
 
 ## Open the pull request
 

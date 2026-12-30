@@ -33,7 +33,7 @@ These are the boundaries we do defend:
 
 | Boundary              | What must hold                                                                                                                         |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| **Local endpoints**   | The server and the MCP endpoints listen only on `127.0.0.1` and reject requests without a valid token                                  |
+| **Local endpoints**   | The server and the MCP endpoints listen only on `127.0.0.1` and give nothing but a health check to a request without a valid token     |
 | **Interface**         | The renderer is sandboxed. Content from agents, sessions, repositories or web pages cannot run code in it or reach Node.js or Electron |
 | **Workspace browser** | Web pages stay sandboxed. An agent can control only the tabs of its own chat                                                           |
 | **Delegation**        | An agent started by another agent never gets more access than the one that started it                                                  |
@@ -41,8 +41,8 @@ These are the boundaries we do defend:
 | **Stored secrets**    | Environment variables marked as sensitive are encrypted with the operating system's secure storage and never shown again               |
 | **Updates**           | A downloaded update is verified before it is offered, and is installed only when you ask                                               |
 
-A way to break one of these is a vulnerability, and so is reading a malicious repository or session file that ends in code
-execution.
+A way to break one of these is a vulnerability. So is a repository or session file that runs code just because Watchtower
+opened or scanned it.
 
 ## What is not a vulnerability
 
