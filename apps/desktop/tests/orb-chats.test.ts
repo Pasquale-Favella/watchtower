@@ -1,9 +1,10 @@
 import type { AgentRequest } from '@watchtower/shared/schemas/execution'
 import type { OrbPlacement } from '@watchtower/shared/schemas/orb'
 import { EMPTY_ORB_CHATS, type OrbAttention, type OrbChat, type OrbChats } from '@watchtower/shared/schemas/orb-chats'
+import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
 
 import { deliverAnswer, type OrbAnswer, sendAnswer } from '../src/renderer/orb/answers.js'
 import {
@@ -181,6 +182,35 @@ describe('orb panel state', () => {
   })
 })
 
+describe('orb answer commands', () => {
+  it.effect('sends each answer to its own command', () =>
+    Effect.gen(function* () {
+      const calls: Array<readonly [string, unknown]> = []
+      const rpc = ((tag: string, payload: unknown) => {
+        calls.push([tag, payload])
+        return Effect.void
+      }) as unknown as Parameters<typeof deliverAnswer>[0]
+      const proposalId = 'p' as Extract<OrbAnswer, { _tag: 'Skip' }>['proposalId']
+      const agentRequest = (request('a') as Extract<OrbAttention, { _tag: 'Request' }>).request as AgentRequest
+      const decision = { kind: 'approve', optionId: 'once' } as const
+      const answers: ReadonlyArray<OrbAnswer> = [
+        { _tag: 'Respond', request: agentRequest, decision },
+        { _tag: 'Approve', proposalId, message: 'Yes.' },
+        { _tag: 'Skip', proposalId },
+      ]
+      for (const answer of answers) yield* deliverAnswer(rpc, answer)
+      expect(calls).toEqual([
+        [
+          'workspace:respond',
+          { commandId: expect.any(String), runId: 'run', generation: 1, requestId: 'r1', decision },
+        ],
+        ['director:approve', { proposalId, message: 'Yes.' }],
+        ['director:dismiss', { proposalId }],
+      ])
+    }),
+  )
+})
+
 describe('orb answers', () => {
   let registry: AtomRegistry.AtomRegistry
   beforeEach(() => {
@@ -193,28 +223,6 @@ describe('orb answers', () => {
   })
   const key = itemKey(proposal('a'))
   const state = () => registry.get(answerStatesAtom)[key]
-
-  it('sends each answer to its own command', async () => {
-    const calls: Array<readonly [string, unknown]> = []
-    const rpc = ((tag: string, payload: unknown) => {
-      calls.push([tag, payload])
-      return Effect.void
-    }) as unknown as Parameters<typeof deliverAnswer>[0]
-    const proposalId = 'p' as Extract<OrbAnswer, { _tag: 'Skip' }>['proposalId']
-    const agentRequest = (request('a') as Extract<OrbAttention, { _tag: 'Request' }>).request as AgentRequest
-    const decision = { kind: 'approve', optionId: 'once' } as const
-    const answers: ReadonlyArray<OrbAnswer> = [
-      { _tag: 'Respond', request: agentRequest, decision },
-      { _tag: 'Approve', proposalId, message: 'Yes.' },
-      { _tag: 'Skip', proposalId },
-    ]
-    for (const answer of answers) await Effect.runPromise(deliverAnswer(rpc, answer))
-    expect(calls).toEqual([
-      ['workspace:respond', { commandId: expect.any(String), runId: 'run', generation: 1, requestId: 'r1', decision }],
-      ['director:approve', { proposalId, message: 'Yes.' }],
-      ['director:dismiss', { proposalId }],
-    ])
-  })
 
   it('sends once, and says so when the item is still there later', async () => {
     const deliver = vi.fn(async () => {})
