@@ -380,4 +380,45 @@ describe('DirectorService', () => {
       }),
     ),
   )
+
+  it.effect('waits before an automatic check, and starts one agent however often the start is repeated', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        const start = (id: string) => h.director.scheduledCheck(id as never)
+        yield* h.director.saveSettings({ ...learning, projectIds: [] })
+        expect(yield* start('s-1')).toMatchObject({ status: 'skipped', reason: 'not-set-up' })
+        yield* h.stoppedChat('1', 'Go on?')
+        yield* h.director.saveSettings({ ...learning, idleMinutes: 10 })
+        expect(yield* start('s-2')).toMatchObject({ status: 'skipped', reason: 'nothing-to-do' })
+        expect(yield* h.store.getDirectorChat()).toBeNull()
+
+        yield* TestClock.adjust('5 minutes')
+        const started = yield* start('s-3')
+        expect(started).toMatchObject({ status: 'started', reason: null })
+        const run = yield* h.nextSubmitted
+        expect(run.runId).toBe(started.agentRunId)
+        expect(isDirectorCheckRun(run.runId)).toBe(true)
+        expect(yield* start('s-3')).toEqual(started)
+        expect(yield* start('s-4')).toMatchObject({ status: 'skipped', reason: 'busy' })
+        yield* h.complete(run.runId, 'Nothing to propose.')
+        expect(yield* start('s-3')).toEqual(started)
+      }),
+    ),
+  )
+
+  it.effect('tells when the next automatic check is due', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        yield* h.director.saveSettings(learning)
+        expect(yield* readDirectorOverview(h.store)).toMatchObject({
+          nextCheckAt: Date.parse('2026-12-30T10:30:00Z'),
+          lastCheck: null,
+        })
+        yield* h.director.saveSettings({ ...learning, mode: 'off' })
+        expect((yield* readDirectorOverview(h.store)).nextCheckAt).toBeNull()
+      }),
+    ),
+  )
 })

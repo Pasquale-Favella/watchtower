@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { directorCheckSchedule } from '@watchtower/core/domain/director/check-schedule'
 import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import { chatMessageBody } from '@watchtower/shared/chat-message-text'
 import {
@@ -110,7 +111,10 @@ describe('Director storage', () => {
             Effect.gen(function* () {
               expect(yield* store.readDirectorSettings()).toEqual(DEFAULT_DIRECTOR_SETTINGS)
               expect(yield* store.getDirectorChat()).toBeNull()
-              yield* store.saveDirectorSettings(settings)
+              yield* store.saveDirectorSettings({
+                settings,
+                schedule: directorCheckSchedule(settings, Date.parse(ts)),
+              })
               yield* store.registerProject({
                 project: { ...director, createdAt: ts, updatedAt: ts },
                 mainCheckout: { ...checkout, id: 'co-director' as never, path: 'C:/director' },

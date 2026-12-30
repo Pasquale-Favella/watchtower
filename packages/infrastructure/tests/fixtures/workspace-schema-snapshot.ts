@@ -15,6 +15,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'index_schedule_run_by_schedule',
+    tbl_name: 'workspace_schedule_run',
+    sql: 'CREATE INDEX index_schedule_run_by_schedule\n        ON workspace_schedule_run (schedule_id, created_at)',
+  },
+  {
+    type: 'index',
     name: 'index_side_chat_bring_back_pending',
     tbl_name: 'workspace_side_chat_bring_back',
     sql: "CREATE UNIQUE INDEX index_side_chat_bring_back_pending\n        ON workspace_side_chat_bring_back (parent_conversation_id) WHERE status = 'pending'",
@@ -161,6 +167,18 @@ export const workspaceSchemaSnapshot = [
     type: 'index',
     name: 'sqlite_autoindex_workspace_request_response_intent_1',
     tbl_name: 'workspace_request_response_intent',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_schedule_1',
+    tbl_name: 'workspace_schedule',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_schedule_run_1',
+    tbl_name: 'workspace_schedule_run',
     sql: null,
   },
   {
@@ -405,6 +423,18 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'table',
+    name: 'workspace_schedule',
+    tbl_name: 'workspace_schedule',
+    sql: 'CREATE TABLE workspace_schedule (\n        id TEXT PRIMARY KEY,\n        timing TEXT NOT NULL,\n        action TEXT NOT NULL,\n        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),\n        revision INTEGER NOT NULL,\n        next_due_at INTEGER,\n        created_at TEXT NOT NULL,\n        updated_at TEXT NOT NULL\n      )',
+  },
+  {
+    type: 'table',
+    name: 'workspace_schedule_run',
+    tbl_name: 'workspace_schedule_run',
+    sql: "CREATE TABLE workspace_schedule_run (\n        id TEXT PRIMARY KEY,\n        schedule_id TEXT NOT NULL REFERENCES workspace_schedule(id) ON DELETE CASCADE,\n        revision INTEGER NOT NULL,\n        due_at INTEGER NOT NULL,\n        status TEXT NOT NULL CHECK (status IN ('queued', 'started', 'skipped', 'failed')),\n        reason TEXT,\n        agent_run_id TEXT,\n        created_at TEXT NOT NULL,\n        settled_at TEXT\n      )",
+  },
+  {
+    type: 'table',
     name: 'workspace_side_chat_bring_back',
     tbl_name: 'workspace_side_chat_bring_back',
     sql: "CREATE TABLE workspace_side_chat_bring_back (\n        id TEXT PRIMARY KEY,\n        parent_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        side_chat_id TEXT NOT NULL,\n        status TEXT NOT NULL CHECK (status IN ('pending', 'consumed', 'superseded', 'cancelled')),\n        payload TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        consumed_run_id TEXT REFERENCES workspace_agent_run(id)\n      )",
@@ -521,5 +551,9 @@ export const workspaceMigrationJournalSnapshot = [
   {
     migration_id: 23,
     name: 'director',
+  },
+  {
+    migration_id: 24,
+    name: 'schedules',
   },
 ]

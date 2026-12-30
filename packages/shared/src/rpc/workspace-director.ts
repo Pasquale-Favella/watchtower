@@ -18,7 +18,7 @@ export const workspaceDirectorWorkerRpcs = [
     error,
   }),
   Rpc.make('workspace-worker:saveDirectorSettings', {
-    payload: Director.directorSettingsSchema,
+    payload: Director.saveDirectorSettingsCommandSchema,
     success: Schema.Void,
     error,
   }),

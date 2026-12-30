@@ -1,0 +1,194 @@
+import type { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
+import {
+  claimScheduleCommandSchema,
+  type SaveScheduleCommand,
+  scheduleActionSchema,
+  scheduleIdSchema,
+  type ScheduleRun,
+  scheduleRunIdSchema,
+  scheduleRunSchema,
+  scheduleTimingSchema,
+  settleScheduleRunCommandSchema,
+} from '@watchtower/shared/schemas/schedule'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as SqlSchema from 'effect/sql/SqlSchema'
+
+import type { Outbox } from './outbox.js'
+import { decodeInput, encode, storedData, type WorkspaceStoreContext } from './store-support.js'
+
+const RUNS_KEPT = 50
+
+const decodeClaim = decodeInput(claimScheduleCommandSchema, 'Schedule claim is invalid')
+const decodeSettlement = decodeInput(settleScheduleRunCommandSchema, 'Schedule settlement is invalid')
+
+const scheduleRow = Schema.Struct({
+  id: scheduleIdSchema,
+  timing: Schema.fromJsonString(scheduleTimingSchema),
+  action: Schema.fromJsonString(scheduleActionSchema),
+  enabled: Schema.BooleanFromBit,
+  revision: Schema.Number,
+  nextDueAt: Schema.NullOr(Schema.Number),
+})
+const queuedRunRow = Schema.Struct({
+  id: scheduleRunIdSchema,
+  action: Schema.fromJsonString(scheduleActionSchema),
+  current: Schema.BooleanFromBit,
+})
+const queuedIdRow = Schema.Struct({ id: scheduleRunIdSchema, owed: Schema.BooleanFromBit })
+
+const outboxKey = (runId: string) => `schedule.run:${runId}`
+
+export function makeSchedules(ctx: WorkspaceStoreContext, deps: Pick<Outbox, 'enqueueOutboxEffect'>) {
+  const { sql, guard } = ctx
+  const { enqueueOutboxEffect } = deps
+
+  const scheduleColumns = sql`id, timing, action, enabled, revision, next_due_at AS "nextDueAt"`
+
+  const findSchedules = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: scheduleRow,
+    execute: () => sql`SELECT ${scheduleColumns} FROM workspace_schedule ORDER BY created_at, id`,
+  })
+
+  const findSchedule = SqlSchema.findOneOption({
+    Request: scheduleIdSchema,
+    Result: scheduleRow,
+    execute: id => sql`SELECT ${scheduleColumns} FROM workspace_schedule WHERE id = ${id}`,
+  })
+
+  const findLastRun = SqlSchema.findOneOption({
+    Request: scheduleIdSchema,
+    Result: scheduleRunSchema,
+    execute: scheduleId => sql`
+      SELECT id, schedule_id AS "scheduleId", due_at AS "dueAt", status, reason, agent_run_id AS "agentRunId",
+        created_at AS "createdAt", settled_at AS "settledAt"
+      FROM workspace_schedule_run WHERE schedule_id = ${scheduleId} ORDER BY rowid DESC LIMIT 1
+    `,
+  })
+
+  const findQueuedRun = SqlSchema.findOneOption({
+    Request: scheduleRunIdSchema,
+    Result: queuedRunRow,
+    execute: id => sql`
+      SELECT r.id, s.action, r.revision = s.revision AS "current"
+      FROM workspace_schedule_run r JOIN workspace_schedule s ON s.id = r.schedule_id
+      WHERE r.id = ${id} AND r.status = 'queued'
+    `,
+  })
+
+  /** `owed` is false when the outbox gave the start up, so it can never be settled. */
+  const findQueuedRuns = SqlSchema.findAll({
+    Request: scheduleIdSchema,
+    Result: queuedIdRow,
+    execute: scheduleId => sql`
+      SELECT r.id, EXISTS (
+        SELECT 1 FROM workspace_effect_outbox o
+        WHERE o.dedupe_key = ${outboxKey('')} || r.id AND o.status IN ('pending', 'claimed')
+      ) AS "owed"
+      FROM workspace_schedule_run r WHERE r.schedule_id = ${scheduleId} AND r.status = 'queued'
+    `,
+  })
+
+  /** Must run inside the caller's transaction. A save that changes nothing keeps the due time. */
+  const writeSchedule = Effect.fnUntraced(function* (command: SaveScheduleCommand) {
+    const { id, savedAt, nextDueAt } = command
+    const timing = encode(command.timing)
+    const action = encode(command.action)
+    const enabled = command.enabled ? 1 : 0
+    yield* sql`
+      INSERT INTO workspace_schedule (id, timing, action, enabled, revision, next_due_at, created_at, updated_at)
+      VALUES (${id}, ${timing}, ${action}, ${enabled}, 1, ${nextDueAt}, ${savedAt}, ${savedAt})
+      ON CONFLICT (id) DO UPDATE SET
+        timing = excluded.timing, action = excluded.action, enabled = excluded.enabled,
+        revision = revision + 1, next_due_at = excluded.next_due_at, updated_at = excluded.updated_at
+      WHERE timing <> excluded.timing OR action <> excluded.action OR enabled <> excluded.enabled
+    `
+  })
+
+  const listSchedules: WorkspaceStore['Service']['listSchedules'] = () =>
+    guard(
+      storedData(
+        Effect.gen(function* () {
+          const rows = yield* findSchedules(undefined)
+          return yield* Effect.forEach(rows, row =>
+            Effect.map(findLastRun(row.id), lastRun => ({ ...row, lastRun: Option.getOrNull(lastRun) })),
+          )
+        }),
+      ),
+    )
+
+  const claimSchedule: WorkspaceStore['Service']['claimSchedule'] = input =>
+    guard(
+      Effect.gen(function* () {
+        const command = yield* decodeClaim(input)
+        const { scheduleId, claimedAt } = command
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const found = yield* storedData(findSchedule(scheduleId))
+            if (Option.isNone(found)) return null
+            const schedule = found.value
+            if (!schedule.enabled || schedule.revision !== command.revision || schedule.nextDueAt !== command.dueAt)
+              return null
+            let overlap = false
+            for (const queued of yield* storedData(findQueuedRuns(scheduleId))) {
+              overlap ||= queued.owed
+              if (!queued.owed)
+                yield* sql`
+                  UPDATE workspace_schedule_run SET status = 'failed', reason = 'unavailable', settled_at = ${claimedAt}
+                  WHERE id = ${queued.id}
+                `
+            }
+            const reason = !command.start ? ('missed' as const) : overlap ? ('overlap' as const) : null
+            const run: ScheduleRun = {
+              id: command.runId,
+              scheduleId,
+              dueAt: command.dueAt,
+              status: reason ? 'skipped' : 'queued',
+              reason,
+              agentRunId: null,
+              createdAt: claimedAt,
+              settledAt: reason ? claimedAt : null,
+            }
+            yield* sql`
+              INSERT INTO workspace_schedule_run (id, schedule_id, revision, due_at, status, reason, created_at, settled_at)
+              VALUES (${run.id}, ${scheduleId}, ${command.revision}, ${run.dueAt}, ${run.status}, ${reason}, ${claimedAt}, ${run.settledAt})
+            `
+            yield* sql`
+              UPDATE workspace_schedule
+              SET next_due_at = ${command.nextDueAt}, enabled = ${command.nextDueAt === null ? 0 : 1}
+              WHERE id = ${scheduleId}
+            `
+            yield* sql`
+              DELETE FROM workspace_schedule_run WHERE schedule_id = ${scheduleId} AND status <> 'queued' AND id NOT IN (
+                SELECT id FROM workspace_schedule_run WHERE schedule_id = ${scheduleId} ORDER BY rowid DESC LIMIT ${RUNS_KEPT}
+              )
+            `
+            if (!reason)
+              yield* enqueueOutboxEffect({ _tag: 'schedule.run', runId: run.id }, claimedAt, outboxKey(run.id))
+            return run
+          }),
+        )
+      }),
+    )
+
+  const getQueuedScheduleRun: WorkspaceStore['Service']['getQueuedScheduleRun'] = runId =>
+    guard(storedData(findQueuedRun(runId)).pipe(Effect.map(Option.getOrNull)))
+
+  const settleScheduleRun: WorkspaceStore['Service']['settleScheduleRun'] = input =>
+    guard(
+      Effect.gen(function* () {
+        const { runId, status, reason, agentRunId, settledAt } = yield* decodeSettlement(input)
+        yield* sql`
+          UPDATE workspace_schedule_run
+          SET status = ${status}, reason = ${reason}, agent_run_id = ${agentRunId}, settled_at = ${settledAt}
+          WHERE id = ${runId} AND status = 'queued'
+        `
+      }),
+    )
+
+  return { writeSchedule, listSchedules, claimSchedule, getQueuedScheduleRun, settleScheduleRun }
+}
+
+export type Schedules = ReturnType<typeof makeSchedules>

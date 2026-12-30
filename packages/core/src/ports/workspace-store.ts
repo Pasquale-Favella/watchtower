@@ -16,7 +16,16 @@ import type {
   DirectorProposalView,
   DirectorSettings,
   DismissDirectorProposalCommand,
+  SaveDirectorSettingsCommand,
 } from '@watchtower/shared/schemas/director'
+import type {
+  ClaimScheduleCommand,
+  QueuedScheduleRun,
+  Schedule,
+  ScheduleRun,
+  ScheduleRunId,
+  SettleScheduleRunCommand,
+} from '@watchtower/shared/schemas/schedule'
 import type {
   promptConversationMatchesSchema,
   promptConversationSearchSchema,
@@ -318,7 +327,7 @@ export class WorkspaceStore extends Context.Service<
     readonly countDeadOutboxEffects: () => Effect.Effect<number, WorkspaceStoreError>
     readonly getDirectorChat: () => Effect.Effect<CoachChat | null, WorkspaceStoreError>
     readonly readDirectorSettings: () => Effect.Effect<DirectorSettings, WorkspaceStoreError>
-    readonly saveDirectorSettings: (settings: DirectorSettings) => Effect.Effect<void, WorkspaceStoreError>
+    readonly saveDirectorSettings: (command: SaveDirectorSettingsCommand) => Effect.Effect<void, WorkspaceStoreError>
     readonly listDirectorLessons: () => Effect.Effect<ReadonlyArray<DirectorLesson>, WorkspaceStoreError>
     readonly saveDirectorLesson: (lesson: DirectorLesson) => Effect.Effect<void, WorkspaceStoreError>
     readonly deleteDirectorLesson: (lessonId: DirectorLessonId) => Effect.Effect<void, WorkspaceStoreError>
@@ -339,6 +348,15 @@ export class WorkspaceStore extends Context.Service<
     readonly dismissDirectorProposal: (
       command: DismissDirectorProposalCommand,
     ) => Effect.Effect<DirectorProposalView, WorkspaceStoreError>
+    readonly listSchedules: () => Effect.Effect<ReadonlyArray<Schedule>, WorkspaceStoreError>
+    /** Records the due start and arms the next one. Null when the schedule changed or was already claimed. */
+    readonly claimSchedule: (command: ClaimScheduleCommand) => Effect.Effect<ScheduleRun | null, WorkspaceStoreError>
+    /** Null once settled or deleted. */
+    readonly getQueuedScheduleRun: (
+      runId: ScheduleRunId,
+    ) => Effect.Effect<QueuedScheduleRun | null, WorkspaceStoreError>
+    /** A replay of a settled run is a no-op. */
+    readonly settleScheduleRun: (command: SettleScheduleRunCommand) => Effect.Effect<void, WorkspaceStoreError>
   }
 >()('watchtower/core/WorkspaceStore') {}
 

@@ -438,9 +438,9 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
           invoke('workspace-worker:readDirectorSettings', {}, client =>
             client['workspace-worker:readDirectorSettings']({}),
           ),
-        saveDirectorSettings: settings =>
-          invoke('workspace-worker:saveDirectorSettings', settings, client =>
-            client['workspace-worker:saveDirectorSettings'](settings),
+        saveDirectorSettings: command =>
+          invoke('workspace-worker:saveDirectorSettings', command, client =>
+            client['workspace-worker:saveDirectorSettings'](command),
           ),
         listDirectorLessons: () =>
           invoke('workspace-worker:listDirectorLessons', {}, client =>
@@ -475,6 +475,22 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
         dismissDirectorProposal: command =>
           invoke('workspace-worker:dismissDirectorProposal', command, client =>
             client['workspace-worker:dismissDirectorProposal'](command),
+          ),
+        listSchedules: () =>
+          invoke('workspace-worker:listSchedules', {}, client => client['workspace-worker:listSchedules']({})),
+        claimSchedule: command =>
+          invoke('workspace-worker:claimSchedule', command, client =>
+            client['workspace-worker:claimSchedule'](command),
+          ),
+        getQueuedScheduleRun: runId => {
+          const payload = { runId }
+          return invoke('workspace-worker:getQueuedScheduleRun', payload, client =>
+            client['workspace-worker:getQueuedScheduleRun'](payload),
+          )
+        },
+        settleScheduleRun: command =>
+          invoke('workspace-worker:settleScheduleRun', command, client =>
+            client['workspace-worker:settleScheduleRun'](command),
           ),
         renameTask: (command: RenameTaskCommand) =>
           invoke('workspace-worker:renameTask', command, client => client['workspace-worker:renameTask'](command)),

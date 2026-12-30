@@ -1,0 +1,46 @@
+import type {
+  ScheduleAction,
+  ScheduleRunId,
+  ScheduleRunReason,
+  SettleScheduleRunCommand,
+} from '@watchtower/shared/schemas/schedule'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+
+import type { WorkspaceStore } from '../../ports/workspace-store.js'
+
+export type ScheduleActionResult = Pick<SettleScheduleRunCommand, 'status' | 'reason' | 'agentRunId'>
+
+export const skippedAction = (reason: ScheduleRunReason): ScheduleActionResult => ({
+  status: 'skipped',
+  reason,
+  agentRunId: null,
+})
+
+/** Must be idempotent on the run id: after a crash a start can run again. */
+export type ScheduleActionHandlers = {
+  readonly [K in ScheduleAction['_tag']]: (
+    action: Extract<ScheduleAction, { readonly _tag: K }>,
+    runId: ScheduleRunId,
+  ) => Effect.Effect<ScheduleActionResult, unknown>
+}
+
+/** A failed action is recorded, not retried: the next due time tries again. */
+export const makeScheduleRunner = (
+  store: Pick<WorkspaceStore['Service'], 'getQueuedScheduleRun' | 'settleScheduleRun'>,
+  handlers: ScheduleActionHandlers,
+) =>
+  Effect.fn('ScheduleRunner.run')(function* (runId: ScheduleRunId) {
+    const run = yield* store.getQueuedScheduleRun(runId)
+    if (!run) return
+    const result = run.current
+      ? yield* handlers[run.action._tag](run.action, runId).pipe(
+          Effect.catch(error =>
+            Effect.logWarning('Scheduled action failed', error).pipe(
+              Effect.as({ status: 'failed' as const, reason: 'unavailable' as const, agentRunId: null }),
+            ),
+          ),
+        )
+      : skippedAction('changed')
+    yield* store.settleScheduleRun({ runId, ...result, settledAt: DateTime.formatIso(yield* DateTime.now) })
+  })

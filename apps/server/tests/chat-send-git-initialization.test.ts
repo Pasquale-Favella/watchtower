@@ -30,7 +30,7 @@ import * as Layer from 'effect/Layer'
 import * as Queue from 'effect/Queue'
 import * as Stream from 'effect/Stream'
 
-import { withOutboxSignal } from '../src/workspace/outbox-signal.js'
+import { OUTBOX_WRITES, withWriteSignal } from '../src/workspace/outbox-signal.js'
 
 const ts = '2026-12-01T10:00:00Z'
 const callerProject = {
@@ -123,8 +123,9 @@ const openWorkspace = Effect.fnUntraced(function* (filename: string, ownerEpoch 
     Layer.effect(
       WorkspaceStore,
       Effect.map(WorkspaceStore, store =>
-        withOutboxSignal(
+        withWriteSignal(
           store,
+          OUTBOX_WRITES,
           Effect.suspend(() => outboxRef.current?.wake ?? Effect.void),
         ),
       ),
@@ -211,7 +212,11 @@ const openWorkspace = Effect.fnUntraced(function* (filename: string, ownerEpoch 
   outboxRef.current = yield* makeOutboxDispatcher({
     store,
     ownerEpoch,
-    handlers: { 'followUp.pump': () => service.wakeQueuedFollowUps(), 'delegation.wake': () => Effect.void },
+    handlers: {
+      'followUp.pump': () => service.wakeQueuedFollowUps(),
+      'delegation.wake': () => Effect.void,
+      'schedule.run': () => Effect.void,
+    },
   })
   yield* Effect.addFinalizer(() => Deferred.succeed(releaseCaller, undefined))
 

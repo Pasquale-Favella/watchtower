@@ -1,6 +1,7 @@
 import * as Schema from 'effect/Schema'
 
 import { delegationIdSchema } from './delegation.js'
+import { scheduleRunIdSchema } from './schedule.js'
 import { settleDelegationCommandSchema, workerEpochSchema } from './workspace-store.js'
 
 /**
@@ -27,7 +28,14 @@ export const followUpPumpEffectSchema = Schema.TaggedStruct('followUp.pump', {
   reason: Schema.Literals(['git-initialized', 'bring-back-released', 'director-message']),
 })
 
-export const workspaceOutboxEffectSchema = Schema.Union([delegationWakeEffectSchema, followUpPumpEffectSchema])
+/** Does the work a schedule was due for. */
+export const scheduleRunEffectSchema = Schema.TaggedStruct('schedule.run', { runId: scheduleRunIdSchema })
+
+export const workspaceOutboxEffectSchema = Schema.Union([
+  delegationWakeEffectSchema,
+  followUpPumpEffectSchema,
+  scheduleRunEffectSchema,
+])
 export type WorkspaceOutboxEffect = Schema.Schema.Type<typeof workspaceOutboxEffectSchema>
 export type WorkspaceOutboxKind = WorkspaceOutboxEffect['_tag']
 

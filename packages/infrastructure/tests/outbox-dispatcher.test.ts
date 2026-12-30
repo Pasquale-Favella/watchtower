@@ -84,6 +84,7 @@ const pump: WorkspaceOutboxEffect = { _tag: 'followUp.pump', reason: 'git-initia
 const handlers = (overrides: Partial<OutboxHandlers> = {}): OutboxHandlers => ({
   'delegation.wake': () => Effect.void,
   'followUp.pump': () => Effect.void,
+  'schedule.run': () => Effect.void,
   ...overrides,
 })
 

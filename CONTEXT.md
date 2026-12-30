@@ -121,6 +121,16 @@ _Avoid_: suggestion, action
 A rule the user taught Director, for one chat, one Project or everywhere. It is stored on this computer only.
 _Avoid_: memory, preference
 
+**Schedule**:
+A stored rule that starts one kind of work at due times: every so many minutes, at one moment, or by a cron expression
+in the computer's time zone (ADR 0063). It works only while the app runs.
+_Avoid_: timer, cron job
+
+**Schedule run**:
+The record of one due time: started, skipped or failed, with the reason. It is not an Agent run; it names the one it
+started, if any.
+_Avoid_: execution, job
+
 **Task**:
 The user's objective and its delivery lifecycle, independent of any one agent
 attempt. Completing an attempt does not complete the Task.

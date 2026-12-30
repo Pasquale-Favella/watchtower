@@ -43,7 +43,7 @@ by the RPC handler after Git initialization). Each path had its own way for test
    `sql.withTransaction` it already uses. Either all commit or none do.
 3. **Notify after commit, in main, from one place.** The RPC reply reaches main only after the worker committed, so it is
    the commit signal, in the process that executes the effects. The main-side store adapter
-   (`withOutboxSignal`, `src/platform/electron/main/workspace/outbox-signal.ts`) wakes the dispatcher after every
+   (`withWriteSignal`, `src/platform/electron/main/workspace/outbox-signal.ts`) wakes the dispatcher after every
    successful call to an operation listed in `OUTBOX_WRITES`; callers never signal. A tripwire test fails when a new
    store call site starts enqueuing outbox rows without being listed. Owner acquisition also writes outbox rows; the
    startup sweep below covers it.

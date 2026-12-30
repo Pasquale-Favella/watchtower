@@ -15,6 +15,7 @@ import {
   type DirectorProposalView,
   directorSettingsSchema,
   dismissDirectorProposalCommandSchema,
+  saveDirectorSettingsCommandSchema,
 } from '@watchtower/shared/schemas/director'
 import { agentAccessModeSchema } from '@watchtower/shared/schemas/execution'
 import { agentRunIdSchema, projectIdSchema } from '@watchtower/shared/schemas/workspace'
@@ -27,6 +28,7 @@ import type { Fragment } from 'effect/sql/Statement'
 
 import type { FollowUps } from './follow-ups.js'
 import type { Outbox } from './outbox.js'
+import type { Schedules } from './schedules.js'
 import {
   decodeInput,
   encode,
@@ -37,7 +39,7 @@ import {
   type WorkspaceStoreContext,
 } from './store-support.js'
 
-const decodeSettings = decodeInput(directorSettingsSchema, 'Director settings are invalid')
+const decodeSettings = decodeInput(saveDirectorSettingsCommandSchema, 'Director settings are invalid')
 const decodeLesson = decodeInput(directorLessonSchema, 'Director lesson is invalid')
 const decodeCreateProposal = decodeInput(createDirectorProposalCommandSchema, 'Director proposal is invalid')
 const decodeApproval = decodeInput(approveDirectorProposalCommandSchema, 'Director approval is invalid')
@@ -74,10 +76,10 @@ const proposalView = (row: typeof proposalRow.Type): DirectorProposalView => ({
 
 export function makeDirector(
   ctx: WorkspaceStoreContext,
-  deps: Pick<FollowUps, 'enqueueFollowUp'> & Pick<Outbox, 'enqueueFollowUpPump'>,
+  deps: Pick<FollowUps, 'enqueueFollowUp'> & Pick<Outbox, 'enqueueFollowUpPump'> & Pick<Schedules, 'writeSchedule'>,
 ) {
   const { sql, guard } = ctx
-  const { enqueueFollowUp, enqueueFollowUpPump } = deps
+  const { enqueueFollowUp, enqueueFollowUpPump, writeSchedule } = deps
 
   const latestRunId = (conversationId: Fragment) => sql`(
     SELECT latest.run_id FROM workspace_dispatch_intent latest
@@ -249,11 +251,16 @@ export function makeDirector(
   const saveDirectorSettings: WorkspaceStore['Service']['saveDirectorSettings'] = input =>
     guard(
       Effect.gen(function* () {
-        const settings = yield* decodeSettings(input)
-        yield* sql`
-          INSERT INTO workspace_director_settings (singleton, payload) VALUES (1, ${encode(settings)})
-          ON CONFLICT (singleton) DO UPDATE SET payload = excluded.payload
-        `
+        const { settings, schedule } = yield* decodeSettings(input)
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            yield* sql`
+              INSERT INTO workspace_director_settings (singleton, payload) VALUES (1, ${encode(settings)})
+              ON CONFLICT (singleton) DO UPDATE SET payload = excluded.payload
+            `
+            yield* writeSchedule(schedule)
+          }),
+        )
       }),
     )
 

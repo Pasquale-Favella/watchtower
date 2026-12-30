@@ -9,6 +9,8 @@ import { DelegationCoordinator } from '@watchtower/core/application/execution/de
 import { makeOutboxDispatcher, type OutboxDispatcher } from '@watchtower/core/application/execution/outbox-dispatcher'
 import { queuedHeadDisposition } from '@watchtower/core/application/execution/queued-follow-up'
 import { shutdownBudget } from '@watchtower/core/application/execution/shutdown-budget'
+import { makeScheduleRunner } from '@watchtower/core/application/scheduling/schedule-runner'
+import { makeScheduler, type Scheduler } from '@watchtower/core/application/scheduling/scheduler'
 import type { AgentMcpEndpoint, AgentSessionContext } from '@watchtower/core/ports/agent-driver'
 import {
   type AgentDriverFailure,
@@ -19,6 +21,7 @@ import { AgentDriverRegistry } from '@watchtower/core/ports/agent-driver-registr
 import { CheckoutResolver } from '@watchtower/core/ports/checkout-resolver'
 import { HarnessConnectionResolutionError, HarnessConnectionResolver } from '@watchtower/core/ports/harness-connections'
 import { HarnessInstallationGate } from '@watchtower/core/ports/harness-maintenance'
+import { IdGenerator } from '@watchtower/core/ports/id-generator'
 import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import type { HarnessConnectionCatalog } from '@watchtower/infrastructure/agent-harnesses/connection-catalog'
 import { logCodeFor, safeLogOperationalEvent } from '@watchtower/infrastructure/logging/operational-log'
@@ -62,7 +65,7 @@ import {
 } from './connection-inspection.js'
 import { DIRECTOR_CHECKOUT_ID, DIRECTOR_PROJECT_ID, ensureDirectorProject } from './director-project.js'
 import { withEventWatermark } from './event-watermark.js'
-import { withOutboxSignal } from './outbox-signal.js'
+import { OUTBOX_WRITES, SCHEDULE_WRITES, withWriteSignal } from './outbox-signal.js'
 import type { WorkspaceWorkerSupervisorOptions } from './supervisor.js'
 import { WorkspaceWorkerSupervisor, WorkspaceWorkerSupervisorLive } from './supervisor.js'
 
@@ -215,6 +218,9 @@ function unavailableStore(message = 'Workspace storage is unavailable.'): Worksp
   return new WorkspaceStoreError({ code: 'database-unavailable', message })
 }
 
+/** An overdue schedule must not compete with the launch, nor act before the user sees what the last session left. */
+const SCHEDULES_AFTER_OPEN = '1 minute'
+
 const closedExecution = () =>
   new ExecutionServiceError({ reason: 'service-stopped', message: UNAVAILABLE, nativeCleanup: 'unconfirmed' })
 
@@ -273,7 +279,11 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       let outboxDispatcher: OutboxDispatcher | undefined
       const signalOutbox = Effect.suspend(() => outboxDispatcher?.wake ?? Effect.void)
       const adaptStore = (store: WorkspaceStore['Service']) =>
-        withOutboxSignal(withEventWatermark(store, advanceEventWatermark(store)), signalOutbox)
+        withWriteSignal(
+          withWriteSignal(withEventWatermark(store, advanceEventWatermark(store)), OUTBOX_WRITES, signalOutbox),
+          SCHEDULE_WRITES,
+          Effect.suspend(() => scheduler.wake),
+        )
 
       const retireExecution = Effect.fn('WorkspaceHost.retireExecution')(function* () {
         const owned = execution
@@ -794,12 +804,17 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           Effect.flatMap(count => SubscriptionRef.set(deadOutboxEntries, count)),
           Effect.catch(() => Effect.void),
         )
+        const director = Context.get(delegationContext, DirectorService)
+        const runSchedule = makeScheduleRunner(adaptStore(owner.store), {
+          'director.check': (_action, runId) => director.scheduledCheck(runId),
+        })
         const outbox = yield* makeOutboxDispatcher({
           store: owner.store,
           ownerEpoch,
           handlers: {
             'delegation.wake': effect => coordinator.deliverWake(effect.delegationId, effect.settledAt),
             'followUp.pump': () => service.wakeQueuedFollowUps(),
+            'schedule.run': effect => runSchedule(effect.runId),
           },
           onDead: () => SubscriptionRef.update(deadOutboxEntries, count => count + 1),
         }).pipe(Scope.provide(serviceScope))
@@ -846,12 +861,24 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             )
         },
       })
+      /** Set on open: starting an execution owner needs the caller's process spawner. */
+      let openExecution: Effect.Effect<void, unknown> = Effect.void
+      const scheduler: Scheduler = yield* makeScheduler({
+        store,
+        ids: yield* Effect.provide(IdGenerator, IdGeneratorLive),
+        timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+        deliver: Effect.suspend(() => openExecution),
+      })
       const ensureOpen: WorkspaceHost['Service']['ensureOpen'] = Effect.gen(function* () {
         const context = yield* getSupervisor()
         const owner = Context.get(context, WorkspaceWorkerSupervisor)
         const ownerEpoch = yield* SubscriptionRef.get(owner.ownerEpoch)
         if (ownerEpoch === undefined || queuedRecoveryEpoch === ownerEpoch) return
         queuedRecoveryEpoch = ownerEpoch
+        openExecution = executionGate
+          .withPermit(getExecution())
+          .pipe(Effect.asVoid, Effect.provide(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>()))
+        yield* Effect.forkIn(Effect.delay(scheduler.wake, SCHEDULES_AFTER_OPEN), appScope)
         yield* Effect.forkIn(
           Effect.gen(function* () {
             let afterPosition = 0
@@ -937,6 +964,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
           stopped = true
+          yield* scheduler.stop
           const stoppedStatus: WorkspaceHostStatus = {
             state: 'stopped',
             ownerEpoch: supervisor ? SubscriptionRef.getUnsafe(supervisor.ownerEpoch) : undefined,

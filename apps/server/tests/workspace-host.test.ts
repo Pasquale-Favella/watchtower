@@ -15,6 +15,7 @@ import { AgentDriverRegistry } from '@watchtower/core/ports/agent-driver-registr
 import { CheckoutResolver } from '@watchtower/core/ports/checkout-resolver'
 import { NodePlatformLive } from '@watchtower/infrastructure/platform/platform-live'
 import type { DelegationRecord } from '@watchtower/shared/schemas/delegation'
+import { DEFAULT_DIRECTOR_SETTINGS, DIRECTOR_CHECK_SCHEDULE_ID } from '@watchtower/shared/schemas/director'
 import type { BeginRunCommand, CreateDelegationCommand } from '@watchtower/shared/schemas/workspace-store'
 import { externalDependencies } from '@watchtower/test-support/esbuild'
 import * as Cause from 'effect/Cause'
@@ -1030,4 +1031,45 @@ describe('Coach project policies', () => {
     },
     20_000,
   )
+
+  it('starts a due schedule through the outbox, and opens the execution owner only then', async () => {
+    const opened: Array<string> = []
+    const { runtime } = fixture('due-schedule', undefined, undefined, undefined, {
+      loadDrivers: () =>
+        Effect.sync(() => {
+          opened.push('drivers')
+          return AgentDriverRegistry.fromDrivers([])
+        }),
+    })
+    const settings = { ...DEFAULT_DIRECTOR_SETTINGS, mode: 'learning' as const }
+    const save = (nextDueAt: number, minutes: number) =>
+      Effect.flatMap(WorkspaceHost, host =>
+        host.store.saveDirectorSettings({
+          settings,
+          schedule: {
+            id: DIRECTOR_CHECK_SCHEDULE_ID,
+            timing: { _tag: 'interval', minutes },
+            action: { _tag: 'director.check' },
+            enabled: true,
+            nextDueAt,
+            savedAt: '2026-12-30T10:00:00Z',
+          },
+        }),
+      )
+    try {
+      const host = await runtime.runPromise(WorkspaceHost)
+      await runtime.runPromise(host.ensureOpen)
+      const now = Date.now()
+      await runtime.runPromise(save(now + 3_600_000, 60))
+      expect((await runtime.runPromise(host.store.listSchedules()))[0]?.lastRun).toBeNull()
+      expect(opened).toEqual([])
+      await runtime.runPromise(save(now - 1_000, 30))
+      await expect
+        .poll(async () => (await runtime.runPromise(host.store.listSchedules()))[0]?.lastRun)
+        .toMatchObject({ dueAt: now - 1_000, status: 'skipped', reason: 'not-set-up' })
+      expect(opened).toEqual(['drivers'])
+    } finally {
+      await runtime.dispose()
+    }
+  }, 15_000)
 })

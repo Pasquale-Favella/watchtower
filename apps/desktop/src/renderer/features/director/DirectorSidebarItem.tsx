@@ -1,8 +1,8 @@
-import { WatchtowerMascot } from '@/renderer/components/mascot/WatchtowerMascot'
 import { SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar } from '@/renderer/components/ui/sidebar'
 import { remoteData } from '@/renderer/platform/lib/remote'
 
 import { useDirectorOverview, useOpenDirector } from './director-hooks.js'
+import { DirectorMascot } from './DirectorMascot.js'
 
 export function DirectorSidebarItem({ active }: { readonly active: boolean }) {
   const waiting = remoteData(useDirectorOverview())?.waiting.length ?? 0
@@ -18,7 +18,7 @@ export function DirectorSidebarItem({ active }: { readonly active: boolean }) {
           setOpenMobile(false)
         }}
       >
-        <WatchtowerMascot mood="idle" className="text-primary" />
+        <DirectorMascot mood="idle" />
         <span>Director</span>
       </SidebarMenuButton>
       {waiting > 0 && (

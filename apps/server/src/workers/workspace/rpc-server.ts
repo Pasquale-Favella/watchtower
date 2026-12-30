@@ -295,11 +295,11 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
       execute('workspace-worker:getDirectorChat', request, () => options.store.getDirectorChat()),
     'workspace-worker:readDirectorSettings': request =>
       execute('workspace-worker:readDirectorSettings', request, () => options.store.readDirectorSettings()),
-    'workspace-worker:saveDirectorSettings': settings =>
+    'workspace-worker:saveDirectorSettings': command =>
       execute(
         'workspace-worker:saveDirectorSettings',
-        settings,
-        () => options.store.saveDirectorSettings(settings),
+        command,
+        () => options.store.saveDirectorSettings(command),
         true,
       ),
     'workspace-worker:listDirectorLessons': request =>
@@ -338,6 +338,16 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
         () => options.store.dismissDirectorProposal(command),
         true,
       ),
+    'workspace-worker:listSchedules': request =>
+      execute('workspace-worker:listSchedules', request, () => options.store.listSchedules()),
+    'workspace-worker:claimSchedule': command =>
+      execute('workspace-worker:claimSchedule', command, () => options.store.claimSchedule(command), true),
+    'workspace-worker:getQueuedScheduleRun': request =>
+      execute('workspace-worker:getQueuedScheduleRun', request, () =>
+        options.store.getQueuedScheduleRun(request.runId),
+      ),
+    'workspace-worker:settleScheduleRun': command =>
+      execute('workspace-worker:settleScheduleRun', command, () => options.store.settleScheduleRun(command), true),
     'workspace-worker:renameTask': command =>
       execute('workspace-worker:renameTask', command, () => options.store.renameTask(command), true),
     'workspace-worker:setTaskArchived': command =>

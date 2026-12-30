@@ -12,19 +12,24 @@ export const OUTBOX_WRITES = [
   'failDispatch',
   'releaseGitInitialization',
   'approveDirectorProposal',
+  'claimSchedule',
 ] as const satisfies ReadonlyArray<keyof WorkspaceStore['Service']>
 
-const outboxWrites: ReadonlySet<string> = new Set(OUTBOX_WRITES)
+/** Writes that can change when a schedule is due. */
+export const SCHEDULE_WRITES = ['saveDirectorSettings'] as const satisfies ReadonlyArray<
+  keyof WorkspaceStore['Service']
+>
 
 /** Callers never signal themselves. */
-export function withOutboxSignal(
+export function withWriteSignal(
   store: WorkspaceStore['Service'],
+  writes: ReadonlyArray<string>,
   signal: Effect.Effect<void>,
 ): WorkspaceStore['Service'] {
   return new Proxy(store, {
     get(target, key) {
       const value: unknown = Reflect.get(target, key)
-      if (typeof key !== 'string' || typeof value !== 'function' || !outboxWrites.has(key)) return value
+      if (typeof key !== 'string' || typeof value !== 'function' || !writes.includes(key)) return value
       const operation = value as (...args: Array<unknown>) => Effect.Effect<unknown, unknown>
       return (...args: Array<unknown>) =>
         operation.apply(target, args).pipe(Effect.onExit(exit => (Exit.isSuccess(exit) ? signal : Effect.void)))
