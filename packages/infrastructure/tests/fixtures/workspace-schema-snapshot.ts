@@ -9,6 +9,30 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'index_design_by_project',
+    tbl_name: 'workspace_design',
+    sql: 'CREATE INDEX index_design_by_project ON workspace_design (project_id, updated_at)',
+  },
+  {
+    type: 'index',
+    name: 'index_design_page_by_design',
+    tbl_name: 'workspace_design_page',
+    sql: 'CREATE INDEX index_design_page_by_design ON workspace_design_page (design_id, position)',
+  },
+  {
+    type: 'index',
+    name: 'index_design_screen_by_design',
+    tbl_name: 'workspace_design_screen',
+    sql: 'CREATE INDEX index_design_screen_by_design ON workspace_design_screen (design_id, position)',
+  },
+  {
+    type: 'index',
+    name: 'index_design_screen_by_page',
+    tbl_name: 'workspace_design_screen',
+    sql: 'CREATE INDEX index_design_screen_by_page ON workspace_design_screen (page_id)',
+  },
+  {
+    type: 'index',
     name: 'index_director_proposal_by_status',
     tbl_name: 'workspace_director_proposal',
     sql: 'CREATE INDEX index_director_proposal_by_status\n        ON workspace_director_proposal (status, created_at)',
@@ -101,6 +125,36 @@ export const workspaceSchemaSnapshot = [
     type: 'index',
     name: 'sqlite_autoindex_workspace_delegation_3',
     tbl_name: 'workspace_delegation',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_design_1',
+    tbl_name: 'workspace_design',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_design_page_1',
+    tbl_name: 'workspace_design_page',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_design_screen_1',
+    tbl_name: 'workspace_design_screen',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_design_screen_thumbnail_1',
+    tbl_name: 'workspace_design_screen_thumbnail',
+    sql: null,
+  },
+  {
+    type: 'index',
+    name: 'sqlite_autoindex_workspace_design_screen_version_1',
+    tbl_name: 'workspace_design_screen_version',
     sql: null,
   },
   {
@@ -339,6 +393,36 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'table',
+    name: 'workspace_design',
+    tbl_name: 'workspace_design',
+    sql: 'CREATE TABLE workspace_design (\n      id TEXT PRIMARY KEY,\n      project_id TEXT NOT NULL REFERENCES workspace_project(id) ON DELETE CASCADE,\n      name TEXT NOT NULL,\n      created_at TEXT NOT NULL,\n      updated_at TEXT NOT NULL\n    )',
+  },
+  {
+    type: 'table',
+    name: 'workspace_design_page',
+    tbl_name: 'workspace_design_page',
+    sql: 'CREATE TABLE workspace_design_page (\n      id TEXT PRIMARY KEY,\n      design_id TEXT NOT NULL REFERENCES workspace_design(id) ON DELETE CASCADE,\n      name TEXT NOT NULL,\n      position INTEGER NOT NULL\n    )',
+  },
+  {
+    type: 'table',
+    name: 'workspace_design_screen',
+    tbl_name: 'workspace_design_screen',
+    sql: "CREATE TABLE workspace_design_screen (\n      id TEXT PRIMARY KEY,\n      design_id TEXT NOT NULL REFERENCES workspace_design(id) ON DELETE CASCADE,\n      page_id TEXT NOT NULL REFERENCES workspace_design_page(id) ON DELETE CASCADE,\n      name TEXT NOT NULL,\n      x REAL NOT NULL,\n      y REAL NOT NULL,\n      width INTEGER NOT NULL,\n      height INTEGER NOT NULL,\n      position INTEGER NOT NULL,\n      status TEXT NOT NULL CHECK (status IN ('draft', 'review', 'approved', 'implemented')),\n      version INTEGER NOT NULL,\n      approved_version INTEGER,\n      updated_at TEXT NOT NULL\n    )",
+  },
+  {
+    type: 'table',
+    name: 'workspace_design_screen_thumbnail',
+    tbl_name: 'workspace_design_screen_thumbnail',
+    sql: 'CREATE TABLE workspace_design_screen_thumbnail (\n      screen_id TEXT PRIMARY KEY REFERENCES workspace_design_screen(id) ON DELETE CASCADE,\n      version INTEGER NOT NULL,\n      jpeg TEXT NOT NULL\n    )',
+  },
+  {
+    type: 'table',
+    name: 'workspace_design_screen_version',
+    tbl_name: 'workspace_design_screen_version',
+    sql: 'CREATE TABLE workspace_design_screen_version (\n      screen_id TEXT NOT NULL REFERENCES workspace_design_screen(id) ON DELETE CASCADE,\n      number INTEGER NOT NULL,\n      author TEXT NOT NULL,\n      summary TEXT NOT NULL,\n      created_at TEXT NOT NULL,\n      html TEXT NOT NULL,\n      PRIMARY KEY (screen_id, number)\n    )',
+  },
+  {
+    type: 'table',
     name: 'workspace_director_lesson',
     tbl_name: 'workspace_director_lesson',
     sql: 'CREATE TABLE workspace_director_lesson (\n        id TEXT PRIMARY KEY,\n        payload TEXT NOT NULL,\n        created_at TEXT NOT NULL\n      )',
@@ -527,5 +611,9 @@ export const workspaceMigrationJournalSnapshot = [
   {
     migration_id: 23,
     name: 'director',
+  },
+  {
+    migration_id: 24,
+    name: 'designs',
   },
 ]

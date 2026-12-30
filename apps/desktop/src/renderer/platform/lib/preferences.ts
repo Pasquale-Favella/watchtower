@@ -13,6 +13,7 @@ export const preferencesSchema = Schema.Struct({
   defaultPeriod: overviewPeriodSchema,
   workspaceOnboarded: Schema.Boolean,
   analyticsOnboarded: Schema.Boolean,
+  designOnboarded: Schema.Boolean,
   skillsFrequency: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   skillsSpread: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
 })
@@ -29,6 +30,7 @@ const storedPreferencesSchema = Schema.Struct({
     defaultPeriod: Schema.optional(preferencesSchema.fields.defaultPeriod),
     workspaceOnboarded: Schema.optional(preferencesSchema.fields.workspaceOnboarded),
     analyticsOnboarded: Schema.optional(preferencesSchema.fields.analyticsOnboarded),
+    designOnboarded: Schema.optional(preferencesSchema.fields.designOnboarded),
     // Retired single-tour flag that covered Analytics only, so it counts as that tour and not the Workspace one.
     // Dropped on the next write.
     onboarded: Schema.optional(Schema.Boolean),
@@ -46,6 +48,7 @@ export const defaultPreferences: Preferences = Object.freeze({
   defaultPeriod: 'today',
   workspaceOnboarded: false,
   analyticsOnboarded: false,
+  designOnboarded: false,
   skillsFrequency: DEFAULT_SKILLS_THRESHOLDS.frequency,
   skillsSpread: DEFAULT_SKILLS_THRESHOLDS.spread,
 })

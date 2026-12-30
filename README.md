@@ -69,6 +69,10 @@ Register any local folder, browse to one, create a new repository or clone one. 
 
 </details>
 
+### Design next to the code
+
+Switch to **Design** to lay out a project's screens on a canvas that stays fluid with hundreds of them. Screens are plain HTML, the format your agents already write. Earlier versions of a screen are kept, and you decide which one is approved. Imported pages run without script or network access. [More](docs/usage.md#design)
+
 ### Agents that bring in other agents
 
 - **Delegated Tasks.** An agent can hand work to other agents, even on a different tool or model, and gets each result back when it finishes. Delegates start immediately, each in its own conversation, and the composer shows their live status. A delegate never gets more access than the agent that started it, and cannot delegate further.

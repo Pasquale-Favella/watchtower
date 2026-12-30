@@ -8,6 +8,7 @@ import { CheckoutInspectionRpcGroup } from './checkout-inspection.js'
 import { CheckoutNavigationRpcGroup } from './checkout-navigation.js'
 import { ConfigRpcGroup } from './config.js'
 import { ConversationForkRpcGroup } from './conversation-forks.js'
+import { DesignRpcGroup } from './design.js'
 import { ExternalEditorsRpcGroup } from './external-editors.js'
 import { HarnessAuthRpcGroup } from './harness-auth.js'
 import { HarnessMaintenanceRpcGroup } from './harness-maintenance.js'
@@ -38,6 +39,7 @@ export const ApplicationRpcGroup = named('analytics', AnalyticsRpcGroup)
   .merge(named('workspace-side-chats', WorkspaceSideChatRpcGroup))
   .merge(named('conversation-forks', ConversationForkRpcGroup))
   .merge(named('workspace-delegations', WorkspaceDelegationRpcGroup))
+  .merge(named('design', DesignRpcGroup))
   .merge(named('checkout-inspection', CheckoutInspectionRpcGroup))
   .merge(named('checkout-actions', CheckoutActionsRpcGroup))
   .merge(named('checkout-navigation', CheckoutNavigationRpcGroup))

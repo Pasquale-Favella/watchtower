@@ -1,12 +1,14 @@
 import type { OnboardingStep } from '@watchtower/shared/schemas/renderer'
 import {
   ArrowLeftRight,
+  BadgeCheck,
   BarChart3,
   Bot,
   ChartNoAxesCombined,
   FileDiff,
   Flame,
   FolderGit2,
+  Frame,
   GitPullRequestArrow,
   Layers,
   LayoutDashboard,
@@ -133,11 +135,32 @@ export const ONBOARDING_TOURS: Readonly<Record<AppVertical, readonly OnboardingS
       icon: Settings,
     },
   ],
+  design: [
+    {
+      id: 'welcome',
+      title: 'Design next to the code.',
+      body: 'Every project gets its own designs. Screens are real HTML, so what you approve is what an agent can build.',
+      icon: Flame,
+    },
+    {
+      id: 'canvas',
+      title: 'One canvas per design',
+      body: 'Lay screens out on pages, zoom from the whole flow down to a pixel, and go back to any earlier version.',
+      icon: Frame,
+    },
+    {
+      id: 'status',
+      title: 'You approve',
+      body: 'Screens move from draft to review to approved. When an approved screen changes, it says so.',
+      icon: BadgeCheck,
+    },
+  ],
 }
 
 export const ONBOARDED_PREFERENCE = {
   workspace: 'workspaceOnboarded',
   analytics: 'analyticsOnboarded',
+  design: 'designOnboarded',
 } as const satisfies Record<AppVertical, keyof Preferences>
 
 export function isOnboarded(storage: Pick<Storage, 'getItem'> | null | undefined): boolean {

@@ -37,7 +37,11 @@ describe('ONBOARDING_TOURS', () => {
   })
 
   it('records each tour under its own preference', () => {
-    expect(ONBOARDED_PREFERENCE).toEqual({ workspace: 'workspaceOnboarded', analytics: 'analyticsOnboarded' })
+    expect(ONBOARDED_PREFERENCE).toEqual({
+      workspace: 'workspaceOnboarded',
+      analytics: 'analyticsOnboarded',
+      design: 'designOnboarded',
+    })
   })
 
   const allSteps = Object.values(ONBOARDING_TOURS).flat()

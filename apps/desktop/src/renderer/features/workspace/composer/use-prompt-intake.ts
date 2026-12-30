@@ -8,9 +8,10 @@ import type { ProjectId, WorkspaceCheckoutId } from '@watchtower/shared/schemas/
 import * as Schema from 'effect/Schema'
 import { type RefObject, useRef, useState } from 'react'
 
+import { errorMessage } from '@/renderer/platform/lib/error-message.js'
+
 import { attachmentPromptToken, promptPasteUsesAttachment } from '../prompt/prompt-editor.js'
 import type { PromptInputHandle } from '../prompt/WorkspacePromptEditor.js'
-import { errorMessage } from './composer-errors.js'
 import type { PromptAttachments } from './composer-types.js'
 
 const decodePromptAttachment = Schema.decodeUnknownOption(promptAttachmentSchema)

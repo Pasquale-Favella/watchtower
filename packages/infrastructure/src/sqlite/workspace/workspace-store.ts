@@ -14,6 +14,7 @@ import { makeCoachChats } from './coach-chats.js'
 import { makeConversationForks } from './conversation-forks.js'
 import { makeConversationReads } from './conversation-reads.js'
 import { makeDelegations } from './delegations.js'
+import { makeDesigns } from './designs.js'
 import { makeDirector } from './director.js'
 import { makeDispatch } from './dispatch.js'
 import { makeDispatchOwnership } from './dispatch-ownership.js'
@@ -67,6 +68,7 @@ const makeService = Effect.gen(function* () {
   const runtimeIntents = makeRuntimeIntents(ctx, { ...receipts, ...dispatchOwnership })
   const followUps = makeFollowUps(ctx, { ...receipts, ...followUpRows, ...dispatch, ...delegations })
   const director = makeDirector(ctx, { ...followUps, ...outbox })
+  const designs = makeDesigns(ctx)
   const promptConversationSearch = makePromptConversationSearch(ctx)
 
   return WorkspaceStore.of({
@@ -150,6 +152,7 @@ const makeService = Effect.gen(function* () {
     createDirectorProposal: director.createDirectorProposal,
     approveDirectorProposal: director.approveDirectorProposal,
     dismissDirectorProposal: director.dismissDirectorProposal,
+    ...designs,
   })
 })
 

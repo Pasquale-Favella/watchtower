@@ -338,6 +338,35 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
         () => options.store.dismissDirectorProposal(command),
         true,
       ),
+    'workspace-worker:listDesigns': request =>
+      execute('workspace-worker:listDesigns', request, () => options.store.listDesigns(request.projectId)),
+    'workspace-worker:readDesign': request =>
+      execute('workspace-worker:readDesign', request, () => options.store.readDesign(request.designId)),
+    'workspace-worker:createDesign': command =>
+      execute('workspace-worker:createDesign', command, () => options.store.createDesign(command), true),
+    'workspace-worker:applyDesign': command =>
+      execute('workspace-worker:applyDesign', command, () => options.store.applyDesign(command), true),
+    'workspace-worker:deleteDesign': request =>
+      execute('workspace-worker:deleteDesign', request, () => options.store.deleteDesign(request.designId), true),
+    'workspace-worker:listDesignScreenVersions': request =>
+      execute('workspace-worker:listDesignScreenVersions', request, () =>
+        options.store.listDesignScreenVersions(request.screenId),
+      ),
+    'workspace-worker:readDesignScreenHtml': ref =>
+      execute('workspace-worker:readDesignScreenHtml', ref, () => options.store.readDesignScreenHtml(ref)),
+    'workspace-worker:listMissingDesignThumbnails': request =>
+      execute('workspace-worker:listMissingDesignThumbnails', request, () =>
+        options.store.listMissingDesignThumbnails(request.designId),
+      ),
+    'workspace-worker:saveDesignThumbnail': thumbnail =>
+      execute(
+        'workspace-worker:saveDesignThumbnail',
+        thumbnail,
+        () => options.store.saveDesignThumbnail(thumbnail),
+        true,
+      ),
+    'workspace-worker:readDesignThumbnail': ref =>
+      execute('workspace-worker:readDesignThumbnail', ref, () => options.store.readDesignThumbnail(ref)),
     'workspace-worker:renameTask': command =>
       execute('workspace-worker:renameTask', command, () => options.store.renameTask(command), true),
     'workspace-worker:setTaskArchived': command =>

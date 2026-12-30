@@ -13,6 +13,7 @@ export const SECTIONS = [
   'compare',
   'coachSkills',
   'workspace',
+  'design',
   'settings',
 ] as const
 
@@ -33,4 +34,5 @@ export const ROUTES = {
   compare: '/compare',
   coachSkills: '/coach-skills',
   workspace: '/workspace',
+  design: '/design',
 } as const satisfies Record<RoutedSection, string> & { sessionDetail: (id: string) => string }

@@ -7,7 +7,11 @@ import { useSettingsPreferencesStore } from '@/renderer/features/settings/public
 import { ONBOARDED_PREFERENCE, ONBOARDING_TOURS } from '@/renderer/features/shell/onboarding-steps'
 import type { AppVertical } from '@/renderer/platform/navigation'
 
-const TOUR_LABEL: Readonly<Record<AppVertical, string>> = { workspace: 'Workspace', analytics: 'Analytics' }
+const TOUR_LABEL: Readonly<Record<AppVertical, string>> = {
+  workspace: 'Workspace',
+  analytics: 'Analytics',
+  design: 'Design',
+}
 
 /**
  * The shell keys this by vertical, so each tour starts at its first step. Any dismissal marks that vertical's tour done

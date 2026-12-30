@@ -47,10 +47,10 @@ navigate between them.
 _Avoid_: page, tab
 
 **Application vertical**:
-One of the app's two working areas, Analytics or Workspace. The sidebar switcher
+One of the app's three working areas: Workspace, Design or Analytics. The sidebar switcher
 selects the vertical and its navigation. Workspace lists Tasks from every Project in
 one list grouped by status, each naming its Project;
-Analytics groups Sections.
+Design lists the designs of each Project; Analytics groups Sections.
 _Avoid_: workspace section
 
 **Command palette**:
@@ -120,6 +120,16 @@ _Avoid_: suggestion, action
 **Director lesson**:
 A rule the user taught Director, for one chat, one Project or everywhere. It is stored on this computer only.
 _Avoid_: memory, preference
+
+**Design**:
+A set of screens for a Project, arranged on the canvas of one or more pages (ADR 0063). It belongs to the Project, not to
+a checkout, and is stored on this computer only.
+_Avoid_: mockup, artboard file
+
+**Screen**:
+One HTML document of a design, with a size, a place on its page and a status: draft, in review, approved or implemented.
+Every write adds a **version**, and approval belongs to one version.
+_Avoid_: frame, artboard
 
 **Task**:
 The user's objective and its delivery lifecycle, independent of any one agent
@@ -297,7 +307,8 @@ _Avoid_: host app, client, main process
 
 **Host capability**:
 Something only the Shell can do for the Server: the OS secret store, file
-dialogs, opening or revealing a file, the Workspace browser. Without a Shell it
+dialogs, opening or revealing a file, the Workspace browser, drawing the
+small image of a design's screen. Without a Shell it
 is unavailable.
 _Avoid_: native bridge
 
@@ -327,6 +338,7 @@ _Avoid_: realized savings, guaranteed savings
 - A Delegated Task's Runs never exceed the access mode of the Run that started them.
 - A chat message's Run never exceeds the sender's access mode nor the target chat's last one. A chain of chat messages stops after 4 hops, including the messages between a parent chat and its Delegated Task.
 - A Director message carries the user's authority: its Run uses the access mode the target chat last had, and it continues a chat whose last Run failed. It never continues an interrupted, uncertain or recovery-required Run.
+- Only the user approves a screen, and a screen's HTML never runs script or reaches the network.
 - An opened chat runs no broader than its opener. A Run opens at most 4 chats, and a chat opened by an opened chat cannot open more.
 - Delegated Tasks are not listed in the sidebar; their parent's row stands for them. Archiving or restoring a Task does the same to its Delegated Tasks.
 - The README's platform claim (Windows | macOS | Linux) is the product

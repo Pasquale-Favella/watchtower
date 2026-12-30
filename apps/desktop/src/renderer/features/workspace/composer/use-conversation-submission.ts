@@ -1,13 +1,14 @@
 import type { ConversationId } from '@watchtower/shared/schemas/workspace'
 import { type RefObject, useState } from 'react'
 
+import { errorMessage } from '@/renderer/platform/lib/error-message.js'
+
 import { useEnqueueFollowUp, useStartRun, useSteerRun } from '../hooks.js'
 import type { WorkspaceCommandInput, WorkspaceRequest } from '../lib.js'
 import { canClearCapturedDraft } from '../pending-start/pending-start-state.js'
 import type { usePendingStart } from '../pending-start/use-pending-start.js'
 import { reviewCommentsIncludedInPrompt } from '../review/review-comments.js'
 import type { useReviewComments } from '../review/use-review-comments.js'
-import { errorMessage } from './composer-errors.js'
 import type { PromptAttachments } from './composer-types.js'
 
 export type ComposerIntent =

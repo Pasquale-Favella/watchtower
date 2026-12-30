@@ -16,7 +16,7 @@ export interface ResolvedAppRoute {
 }
 
 export const APP_VERTICAL_STORAGE_KEY = 'watchtower:appVertical'
-const appVerticalSchema = Schema.Literals(['analytics', 'workspace'])
+const appVerticalSchema = Schema.Literals(['analytics', 'workspace', 'design'])
 const decodeAppVertical = Schema.decodeUnknownResult(appVerticalSchema)
 
 export interface AppVerticalStorage {
@@ -55,13 +55,18 @@ export function hydrateAppVertical(registry: AtomRegistry.AtomRegistry, storage:
   registry.set(appVerticalAtom, readStoredAppVertical(storage))
 }
 
+const verticalForPath = (pathname: string): AppVertical => {
+  if (pathname === ROUTES.workspace) return 'workspace'
+  return pathname === ROUTES.design ? 'design' : 'analytics'
+}
+
 export const syncAppVerticalFromRouteAtom = Atom.writable(
   get => get(appVerticalAtom),
   (context, route: ResolvedAppRoute) => {
-    const vertical: AppVertical = route.pathname === ROUTES.workspace ? 'workspace' : 'analytics'
+    const vertical = verticalForPath(route.pathname)
     if (context.get(appVerticalAtom) !== vertical) context.set(appVerticalAtom, vertical)
     writeStoredAppVertical(context.get(appVerticalStorageAtom), vertical)
-    if (vertical === 'workspace') return
+    if (vertical !== 'analytics') return
 
     const destination = { to: route.pathname, ...(route.sourceId === undefined ? {} : { sourceId: route.sourceId }) }
     const current = context.get(lastAnalyticsDestinationAtom)

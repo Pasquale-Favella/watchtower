@@ -25,6 +25,7 @@ export const preferencesAtom = Atom.keepAlive(
         current.defaultPeriod === next.defaultPeriod &&
         current.workspaceOnboarded === next.workspaceOnboarded &&
         current.analyticsOnboarded === next.analyticsOnboarded &&
+        current.designOnboarded === next.designOnboarded &&
         current.skillsFrequency === next.skillsFrequency &&
         current.skillsSpread === next.skillsSpread,
     ),

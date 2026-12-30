@@ -3,6 +3,7 @@ import { CheckoutActionsRpcGroup } from '@watchtower/shared/rpc/checkout-actions
 import { CheckoutInspectionRpcGroup } from '@watchtower/shared/rpc/checkout-inspection'
 import { CheckoutNavigationRpcGroup } from '@watchtower/shared/rpc/checkout-navigation'
 import { ConversationForkRpcGroup } from '@watchtower/shared/rpc/conversation-forks'
+import { DesignRpcGroup } from '@watchtower/shared/rpc/design'
 import { ExternalEditorsRpcGroup } from '@watchtower/shared/rpc/external-editors'
 import { HarnessAuthRpcGroup } from '@watchtower/shared/rpc/harness-auth'
 import { HarnessMaintenanceRpcGroup } from '@watchtower/shared/rpc/harness-maintenance'
@@ -172,6 +173,17 @@ const unexpectedWorkspaceDelegationRpcGroupHandlers = WorkspaceDelegationRpcGrou
   'delegation:cancel': unexpected,
 })
 
+const unexpectedDesignRpcGroupHandlers = DesignRpcGroup.toLayer({
+  'design:list': unexpected,
+  'design:read': unexpected,
+  'design:drawFirst': unexpected,
+  'design:create': unexpected,
+  'design:apply': unexpected,
+  'design:delete': unexpected,
+  'design:versions': unexpected,
+  'design:changes': () => Stream.die(new Error('Unexpected design subscription in a data-query test')),
+})
+
 export const unexpectedWorkspacePanelHandlers = Layer.mergeAll(
   unexpectedCheckoutNavigationHandlers,
   unexpectedExternalEditorsHandlers,
@@ -182,6 +194,7 @@ export const unexpectedWorkspacePanelHandlers = Layer.mergeAll(
   unexpectedWorkspaceSideChatRpcGroupHandlers,
   unexpectedConversationForkRpcGroupHandlers,
   unexpectedWorkspaceDelegationRpcGroupHandlers,
+  unexpectedDesignRpcGroupHandlers,
 )
 
 export const unexpectedWorkspaceHandlers = WorkspaceRpcGroup.toLayer({

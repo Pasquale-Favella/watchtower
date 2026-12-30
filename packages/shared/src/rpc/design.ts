@@ -1,0 +1,82 @@
+import { Rpc, RpcGroup } from 'effect/rpc'
+import * as Schema from 'effect/Schema'
+
+import * as Design from '../schemas/design.js'
+import { projectIdSchema } from '../schemas/workspace.js'
+
+const messages = {
+  'not-found': 'This design or screen no longer exists.',
+  conflict: 'Someone changed this screen first. Look at the new version and try again.',
+  'invalid-request': 'This change is not valid.',
+  full: 'This design has as many pages or screens as it can hold. Start another one.',
+  unavailable: 'Designs are unavailable right now. Try again.',
+} as const
+
+export class DesignRpcError extends Schema.TaggedError<DesignRpcError>()('DesignRpcError', {
+  code: Schema.Literals(['not-found', 'conflict', 'invalid-request', 'full', 'unavailable']),
+  message: Schema.Literals(Object.values(messages)),
+}) {
+  static of(code: keyof typeof messages): DesignRpcError {
+    return new DesignRpcError({ code, message: messages[code] })
+  }
+}
+
+/** Where screens are served from; it changes when the server restarts. See `designScreenUrl`. */
+const screensUrl = Schema.String
+
+export const designListSchema = Schema.Struct({ screensUrl, designs: Schema.Array(Design.designSummarySchema) })
+export type DesignList = Schema.Schema.Type<typeof designListSchema>
+
+export const designViewSchema = Schema.Struct({ screensUrl, ...Design.designDetailSchema.fields })
+export type DesignView = Schema.Schema.Type<typeof designViewSchema>
+
+/** `designId` is null when the whole list may have changed, as it may have after a reconnection. */
+export const designChangeSchema = Schema.Struct({
+  projectId: Schema.NullOr(projectIdSchema),
+  designId: Schema.NullOr(Design.designIdSchema),
+})
+export type DesignChange = Schema.Schema.Type<typeof designChangeSchema>
+
+export const applyDesignRequestSchema = Schema.Struct({
+  designId: Design.designIdSchema,
+  operations: Design.applyDesignCommandSchema.fields.operations,
+})
+
+export const DESIGN_DRAW_FIRST_MAX = 200
+const designDrawFirstSchema = Schema.Struct({
+  designId: Design.designIdSchema,
+  screenIds: Schema.Array(Design.designScreenIdSchema).check(Schema.isMaxLength(DESIGN_DRAW_FIRST_MAX)),
+})
+
+const error = DesignRpcError
+
+export const DesignRpcGroup = RpcGroup.make(
+  Rpc.make('design:list', { payload: { projectId: projectIdSchema }, success: designListSchema, error }),
+  Rpc.make('design:read', { payload: { designId: Design.designIdSchema }, success: designViewSchema, error }),
+  /** Asks for the small images of these screens before the others, such as those in view. */
+  Rpc.make('design:drawFirst', { payload: designDrawFirstSchema, success: Schema.Void, error }),
+  Rpc.make('design:create', {
+    payload: { projectId: projectIdSchema, name: Design.designSchema.fields.name },
+    success: designViewSchema,
+    error,
+  }),
+  Rpc.make('design:apply', { payload: applyDesignRequestSchema, success: designViewSchema, error }),
+  Rpc.make('design:delete', { payload: { designId: Design.designIdSchema }, success: Schema.Void, error }),
+  Rpc.make('design:versions', {
+    payload: { screenId: Design.designScreenIdSchema },
+    success: Schema.Array(Design.designScreenVersionSchema),
+    error,
+  }),
+  /** Starts with one change that names nothing, so a reader that reconnects refreshes. */
+  Rpc.make('design:changes', { success: designChangeSchema, error, stream: true }),
+)
+
+export const designThumbnailUrl = (
+  base: string,
+  screen: Pick<Design.DesignScreen, 'id' | 'width' | 'height'>,
+  version: number,
+): string => `${designScreenUrl(base, screen.id, version)}/thumbnail?${screen.width}x${screen.height}`
+
+/** A version never changes, so its address can be cached. */
+export const designScreenUrl = (base: string, screenId: Design.DesignScreenId, version: number): string =>
+  `${base}/${screenId}/${version}`

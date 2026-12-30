@@ -25,6 +25,8 @@ export interface ServerEndpointOptions<R> {
   readonly port: number
   readonly serve: (port: RpcMessagePort, role: ServerConnectionRole) => Effect.Effect<void, never, R>
   readonly attachHost: (port: RpcMessagePort) => Effect.Effect<void, never, R>
+  /** Answers a plain GET, or null for a path it does not know. */
+  readonly page?: (pathname: string) => Effect.Effect<HttpServerResponse.HttpServerResponse | null, never, R>
 }
 
 /** The fixed protocol name, then the connection's token. */
@@ -65,8 +67,10 @@ export const serveEndpoint = Effect.fnUntraced(function* <R>(
     const request = yield* HttpServerRequest.HttpServerRequest
     const pathname = new URL(request.url, 'http://127.0.0.1').pathname
     if (pathname === '/health') return HttpServerResponse.text('ok')
-    if (pathname !== SERVER_RPC_PATH && pathname !== SERVER_CAPABILITIES_PATH)
-      return HttpServerResponse.empty({ status: 404 })
+    if (pathname !== SERVER_RPC_PATH && pathname !== SERVER_CAPABILITIES_PATH) {
+      const page = options.page && request.method === 'GET' ? yield* options.page(pathname) : null
+      return page ?? HttpServerResponse.empty({ status: 404 })
+    }
     const [protocol, token] = offeredProtocols(request.headers['sec-websocket-protocol'])
     if (protocol !== SERVER_RPC_PROTOCOL) return HttpServerResponse.empty({ status: 400 })
     const role = roleForToken(options.tokens, token)

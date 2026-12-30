@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 
-type Vertical = 'Analytics' | 'Workspace'
+type Vertical = 'Analytics' | 'Workspace' | 'Design'
 
 export async function switchVertical(window: Page, vertical: Vertical): Promise<void> {
   const tourPending = !(await isTourDone(window, vertical))
@@ -12,7 +12,7 @@ export async function switchVertical(window: Page, vertical: Vertical): Promise<
 }
 
 async function isTourDone(window: Page, vertical: Vertical): Promise<boolean> {
-  const key = vertical === 'Analytics' ? 'analyticsOnboarded' : 'workspaceOnboarded'
+  const key = `${vertical.toLowerCase()}Onboarded`
   return window.evaluate(preference => {
     try {
       const stored = JSON.parse(localStorage.getItem('watchtower:settings') ?? '{}') as {

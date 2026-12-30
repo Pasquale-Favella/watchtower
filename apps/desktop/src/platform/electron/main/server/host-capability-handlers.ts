@@ -4,6 +4,7 @@ import {
   type HostBrowserSession,
   HostCapabilityError,
   HostCapabilityRpcGroup,
+  type HostDesignCapture,
   type HostMcpEndpoint,
   type HostOpenDialog,
   type HostSaveDialog,
@@ -17,6 +18,7 @@ export interface HostCapabilityHandlerOptions {
   readonly browserSession: (
     session: HostBrowserSession,
   ) => Effect.Effect<HostMcpEndpoint, HostCapabilityError, Scope.Scope>
+  readonly captureDesignScreen: (request: HostDesignCapture) => Effect.Effect<string, HostCapabilityError>
 }
 
 /** Only the code crosses; the cause is logged here. */
@@ -64,6 +66,7 @@ export function hostCapabilityHandlers(options: HostCapabilityHandlerOptions) {
       'host:reveal': ({ path }) => boundary.effect(Effect.sync(() => shell.showItemInFolder(path))),
       'host:open-path': ({ path }) => boundary.effect(Effect.promise(() => shell.openPath(path))),
       'host:open-external': ({ url }) => boundary.effect(Effect.promise(() => shell.openExternal(url))),
+      'host:design:capture': request => boundary.effect(options.captureDesignScreen(request)),
       'host:browser:session': session =>
         boundary.stream(
           Stream.unwrap(

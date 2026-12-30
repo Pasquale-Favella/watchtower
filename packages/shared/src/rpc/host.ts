@@ -20,11 +20,12 @@ const hostCapabilityMessages = {
   unavailable: 'The desktop shell is not available.',
   cancelled: 'The desktop shell cancelled the request.',
   failed: 'The desktop shell could not complete the request.',
+  blank: 'The screen shows nothing.',
 } as const
 
 /** Only the code crosses; the shell logs the cause. */
 export class HostCapabilityError extends Schema.TaggedError<HostCapabilityError>()('HostCapabilityError', {
-  code: Schema.Literals(['unavailable', 'cancelled', 'failed']),
+  code: Schema.Literals(['unavailable', 'cancelled', 'failed', 'blank']),
 }) {
   override get message(): string {
     return hostCapabilityMessages[this.code]
@@ -61,6 +62,17 @@ export const hostBrowserSessionSchema = Schema.Struct({
 })
 export type HostBrowserSession = Schema.Schema.Type<typeof hostBrowserSessionSchema>
 
+export const hostDesignCaptureSchema = Schema.Struct({
+  url: Schema.String,
+  width: Schema.Int,
+  height: Schema.Int,
+  /** The image is scaled down until its longer side fits. */
+  longSide: Schema.Int,
+  /** Without it an image that shows nothing fails as `blank`, because a busy computer can take long to draw a screen. */
+  acceptBlank: Schema.Boolean,
+})
+export type HostDesignCapture = Schema.Schema.Type<typeof hostDesignCaptureSchema>
+
 export const hostMcpEndpointSchema = Schema.Struct({
   url: Schema.String,
   token: Schema.String,
@@ -94,6 +106,12 @@ export const HostCapabilityRpcGroup = RpcGroup.make(
   /** Succeeds with the OS error text, empty when the file opened. */
   Rpc.make('host:open-path', { payload: { path: Schema.String }, success: Schema.String, error: HostCapabilityError }),
   Rpc.make('host:open-external', { payload: { url: Schema.String }, success: Schema.Void, error: HostCapabilityError }),
+  /** Succeeds with a base64 JPEG image. */
+  Rpc.make('host:design:capture', {
+    payload: hostDesignCaptureSchema,
+    success: Schema.String,
+    error: HostCapabilityError,
+  }),
   /** Emits the endpoint once and holds it until the server interrupts the stream. */
   Rpc.make('host:browser:session', {
     payload: hostBrowserSessionSchema,

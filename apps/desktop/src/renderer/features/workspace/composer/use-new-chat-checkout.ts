@@ -1,12 +1,12 @@
 import type { ProjectId, WorkspaceCheckoutId } from '@watchtower/shared/schemas/workspace'
 import { useMemo, useState } from 'react'
 
+import { errorMessage } from '@/renderer/platform/lib/error-message.js'
 import { useErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { remoteData } from '@/renderer/platform/lib/remote.js'
 
 import { useSwitchBranch, useWorkspaceBranches } from '../hooks.js'
 import type { CheckoutMode } from './checkout-strip-state.js'
-import { errorMessage } from './composer-errors.js'
 
 interface CheckoutChoice {
   readonly projectId: ProjectId | null

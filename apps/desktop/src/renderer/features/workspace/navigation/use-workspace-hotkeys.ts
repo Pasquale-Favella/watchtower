@@ -55,6 +55,7 @@ export function useWorkspaceHotkeys(): void {
           case 'compare':
           case 'coachSkills':
           case 'workspace':
+          case 'design':
           case 'settings':
           case 'refresh':
           case 'toggleSidebar':

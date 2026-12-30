@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import { DamagedLedgerPanel } from '@/renderer/components/blocks/DamagedLedgerPanel'
 import { ErrorPanel } from '@/renderer/components/blocks/ErrorPanel'
+import { ReadFailure } from '@/renderer/components/blocks/ReadFailure'
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import type { Remote } from '@/renderer/platform/lib/remote.js'
 
@@ -44,11 +45,13 @@ export function RemoteBoundary<V>({
   remote,
   loadingLabel = 'Loading…',
   loading,
+  onRetry,
   children,
 }: {
   readonly remote: Remote<V>
   readonly loadingLabel?: string
   readonly loading?: ReactNode
+  readonly onRetry?: () => void
   readonly children: (data: V, refreshing: boolean) => ReactNode
 }) {
   switch (remote._tag) {
@@ -63,6 +66,8 @@ export function RemoteBoundary<V>({
     case 'Failed':
       return remote.error.kind === 'ledger-unavailable' ? (
         <DamagedLedgerPanel />
+      ) : onRetry ? (
+        <ReadFailure message={remote.error.message} onRetry={onRetry} />
       ) : (
         <ErrorPanel message={remote.error.message} />
       )
