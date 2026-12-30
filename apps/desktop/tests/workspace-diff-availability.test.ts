@@ -22,6 +22,13 @@ describe('isDiffAvailable', () => {
     expect(isDiffAvailable(detail(false, 'main', true), { kind: 'main' })).toBe(false)
   })
 
+  it('hides Diff for the Director chat', () => {
+    const director = { project: { isDirector: true }, mainCheckout: { kind: 'main' } } as unknown as Parameters<
+      typeof isDiffAvailable
+    >[0]
+    expect(isDiffAvailable(director)).toBe(false)
+  })
+
   it('hides Diff in a folder registered without Git', () => {
     expect(isDiffAvailable(detail(false, 'directory'))).toBe(false)
     expect(isDiffAvailable(detail(false, 'main'), { kind: 'directory' })).toBe(false)
