@@ -1,4 +1,5 @@
 import { approvalDecision, eligibleApprovalOptions } from '@watchtower/shared/lib/approval-decision'
+import { validatedQuestionAnswer } from '@watchtower/shared/lib/question-answer'
 import type { AgentRequest, AgentRequestDecision } from '@watchtower/shared/schemas/execution'
 import * as Prompt from 'effect/cli/Prompt'
 import * as Effect from 'effect/Effect'
@@ -8,6 +9,7 @@ import type { Chat } from './chats.js'
 import { newCommandId } from './command-id.js'
 import { CliFailure } from './failure.js'
 import { plainText } from './plain-text.js'
+import { printActivity } from './terminal.js'
 import { WorkspaceClient } from './workspace-client.js'
 
 type Question = AgentRequest['questions'][number]
@@ -32,7 +34,11 @@ export function simpleDecision(request: AgentRequest, answer: 'approve' | 'deny'
 }
 
 const askApproval = Effect.fnUntraced(function* (request: AgentRequest) {
-  const offered = eligibleApprovalOptions(request).flatMap(option => {
+  // The prompt starts on the first choice, so a stray Enter must not grant more than this action.
+  const isNarrow = (option: { readonly scope?: string | undefined }) =>
+    option.scope === undefined || option.scope === 'once'
+  const options = eligibleApprovalOptions(request)
+  const offered = [...options.filter(isNarrow), ...options.filter(option => !isNarrow(option))].flatMap(option => {
     const decision = approvalDecision(request, option)
     return decision ? [{ title: plainText(option.label), value: decision }] : []
   })
@@ -74,7 +80,14 @@ const askQuestion = Effect.fnUntraced(function* (question: Question) {
 export const askDecision = Effect.fn('Requests.ask')(function* (request: AgentRequest) {
   if (request.kind === 'approval') return yield* askApproval(request)
   const answers: Record<string, string | ReadonlyArray<string>> = {}
-  for (const question of request.questions) answers[question.id] = yield* askQuestion(question)
+  for (const question of request.questions) {
+    let answer = validatedQuestionAnswer(question, yield* askQuestion(question))
+    while (answer === null) {
+      yield* printActivity('An answer is needed.')
+      answer = validatedQuestionAnswer(question, yield* askQuestion(question))
+    }
+    answers[question.id] = answer
+  }
   return { kind: 'answers', answers } satisfies AgentRequestDecision
 })
 

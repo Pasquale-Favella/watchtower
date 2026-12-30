@@ -1,15 +1,14 @@
 #!/usr/bin/env node
-import { readFileSync, rmSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { build } from 'esbuild'
+import { writeBundle } from '../../../scripts/write-bundle.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 
-rmSync(join(root, 'dist'), { recursive: true, force: true })
-await build({
+await writeBundle({
   absWorkingDir: root,
   entryPoints: { watchtower: 'src/main.ts' },
   outdir: join(root, 'dist'),

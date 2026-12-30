@@ -17,9 +17,10 @@ import { follow } from './follow.js'
 import { plainText } from './plain-text.js'
 import { answerApproval, requestSummary } from './requests.js'
 import { runHistory } from './run-events.js'
-import { type OutputFormat, printHint, printJson, printLine } from './run-output.js'
+import { type OutputFormat, printHint } from './run-output.js'
 import { serve } from './serve.js'
 import { continueChat, type SentMessage, startChat } from './start-chat.js'
+import { printJson, printLine } from './terminal.js'
 import { WorkspaceClient, WorkspaceClientLive } from './workspace-client.js'
 
 const watchtower = Command.make('watchtower').pipe(
@@ -154,7 +155,7 @@ const runCommand = Command.make(
     ),
     directory: Flag.Directory('dir').pipe(
       Flag.withDescription('Project folder for a new chat. The current one by default'),
-      Flag.withDefault('.'),
+      Flag.optional,
     ),
     agent: Flag.String('agent').pipe(
       Flag.withAlias('a'),
@@ -188,6 +189,8 @@ const runCommand = Command.make(
     const continuing = reference !== null || options.continueLast
     if (continuing && Option.isSome(options.agent))
       return yield* CliFailure.failed('A chat keeps its agent. Leave out --agent, or start a new chat.')
+    if (continuing && Option.isSome(options.directory))
+      return yield* CliFailure.failed('A chat keeps its project. Leave out --dir, or start a new chat.')
     const choice = { model: Option.getOrNull(options.model), accessMode: Option.getOrNull(options.access) }
     const format = formatOf(options.json)
     yield* connected(
@@ -195,7 +198,11 @@ const runCommand = Command.make(
         const send = Effect.gen(function* () {
           if (reference !== null) return yield* continueChat(yield* openByReference(reference), prompt, choice)
           if (!options.continueLast)
-            return yield* startChat(prompt, options.directory, { ...choice, agent: Option.getOrNull(options.agent) })
+            return yield* startChat(
+              prompt,
+              Option.getOrElse(options.directory, () => '.'),
+              { ...choice, agent: Option.getOrNull(options.agent) },
+            )
           const [latest] = yield* listChats()
           if (!latest) return yield* CliFailure.failed('There is no chat to continue.')
           return yield* continueChat(yield* openChat(latest.id), prompt, choice)
@@ -205,7 +212,7 @@ const runCommand = Command.make(
         if (sent._tag === 'Queued')
           return yield* printHint(format, sent.chatId, id => `Chat ${id} is working. Your message runs next.`)
         yield* printHint(format, sent.chatId, id => `Chat ${id}`)
-        if (!options.detach) yield* follow({ ...sent, format, settled: new Set() })
+        if (!options.detach) yield* follow({ ...sent, format, settled: new Set(), refused: new Set() })
       }),
     )
   }),

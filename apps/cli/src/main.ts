@@ -5,7 +5,7 @@ import * as Effect from 'effect/Effect'
 
 import { cli } from './command.js'
 import { CliFailure } from './failure.js'
-import { printActivity } from './run-output.js'
+import { printActivity } from './terminal.js'
 import { CLI_VERSION } from './version.js'
 
 cli.pipe(

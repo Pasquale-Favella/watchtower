@@ -7,7 +7,8 @@ import { displayId } from './chats.js'
 import { CliFailure } from './failure.js'
 import { askDecision, respond } from './requests.js'
 import { followRun, type RunUpdate } from './run-events.js'
-import { makeRunPrinter, type OutputFormat, printActivity, printHint } from './run-output.js'
+import { makeRunPrinter, type OutputFormat, printHint } from './run-output.js'
+import { printActivity } from './terminal.js'
 
 export interface FollowOptions {
   readonly chatId: TaskId
@@ -16,6 +17,8 @@ export interface FollowOptions {
   readonly format: OutputFormat
   /** Requests nobody can answer any more, met again when following from the start. */
   readonly settled: ReadonlySet<string>
+  /** Requests whose answer did not reach the agent. The server takes only one, so nobody can answer them again. */
+  readonly refused: ReadonlySet<string>
 }
 
 const waitsForYou = (chatId: TaskId) =>
@@ -23,6 +26,11 @@ const waitsForYou = (chatId: TaskId) =>
     message: `The agent is waiting for you. Answer with "watchtower watch ${displayId(chatId)}", or allow it with "watchtower approve ${displayId(chatId)}".`,
     exit: 'needsInput',
   })
+
+const answerRefused = (chatId: TaskId) =>
+  CliFailure.failed(
+    `The agent did not accept the answer, and cannot be answered again. Stop it with "watchtower stop ${displayId(chatId)}", then continue the chat with a new message.`,
+  )
 
 /**
  * Prints a Run until it ends. At a terminal it asks for the decisions the agent needs; elsewhere it stops there, since
@@ -37,10 +45,17 @@ export const follow = Effect.fn('Follow.run')(function* (options: FollowOptions)
     if (update._tag === 'Request' && options.settled.has(update.request.requestId)) return
     if (update._tag !== 'Request' || !interactive) yield* print(update)
     if (update._tag === 'Request') {
+      if (options.refused.has(update.request.requestId)) return yield* answerRefused(options.chatId)
       if (!interactive) return yield* waitsForYou(options.chatId)
       const decision = yield* askDecision(update.request)
       yield* respond(update.request, decision).pipe(
-        Effect.catchTag('WorkspaceRpcError', () => printActivity('This request was already answered elsewhere.')),
+        Effect.catchTag(
+          'WorkspaceRpcError',
+          Effect.fnUntraced(function* (error) {
+            if (error.code !== 'stale') return yield* answerRefused(options.chatId)
+            yield* printActivity('This request was already answered elsewhere.')
+          }),
+        ),
       )
     }
     if (update._tag === 'Ended' && update.outcome !== 'completed')

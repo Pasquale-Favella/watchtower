@@ -27,6 +27,14 @@ const notRunning = new CliFailure({
   exit: 'notRunning',
 })
 
+const isAlive = (pid: number): boolean => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
 /** Connects to the server whose endpoint file is in the data directory. */
 export const WorkspaceClientLive = (dataDir: string) =>
   Layer.effect(
@@ -38,7 +46,8 @@ export const WorkspaceClientLive = (dataDir: string) =>
         Effect.flatMap(decodeEndpointFile),
         Effect.mapError(() => notRunning),
       )
-      // A crashed server leaves its file behind.
+      // A crashed server leaves its file behind, and another program may have its port since.
+      if (!isAlive(endpoint.pid)) return yield* notRunning
       const socket = yield* openServerSocket(endpoint.port, SERVER_RPC_PATH, endpoint.token).pipe(
         Effect.mapError(() => notRunning),
       )

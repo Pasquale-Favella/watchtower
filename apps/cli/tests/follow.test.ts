@@ -42,6 +42,7 @@ const completed = (sequence: number) => driverEvent(sequence, { kind: 'turnCompl
 const followed = (
   streams: ReadonlyArray<Stream.Stream<WorkspaceExecutionEvent, unknown>>,
   settled: ReadonlySet<string> = new Set(),
+  refused: ReadonlySet<string> = new Set(),
 ) =>
   Effect.gen(function* () {
     const output = { stdout: '', stderr: '' }
@@ -58,7 +59,7 @@ const followed = (
         return (streams[cursors.length - 1] ?? Stream.never).pipe(Stream.map(event => ({ page: { events: [event] } })))
       },
     } as unknown as WorkspaceClient['Service']
-    const exit = yield* follow({ chatId, runId, afterSequence: 0, format: 'text', settled }).pipe(
+    const exit = yield* follow({ chatId, runId, afterSequence: 0, format: 'text', settled, refused }).pipe(
       Effect.provideService(WorkspaceClient, client),
       Effect.provide(Stdio.layerTest({ stdout: record('stdout'), stderr: record('stderr') })),
       Effect.provide(NodeServices.layer),
@@ -91,6 +92,25 @@ describe('following a Run', () => {
     Effect.gen(function* () {
       const { exit } = yield* followed([Stream.make(request, completed(3))], new Set(['request-1']))
       expect(Exit.isSuccess(exit)).toBe(true)
+    }),
+  )
+
+  it.effect('says so when an earlier answer did not reach the agent', () =>
+    Effect.gen(function* () {
+      const { exit } = yield* followed([Stream.make(request)], new Set(), new Set(['request-1']))
+      const failure = yield* Effect.flip(exit)
+      expect(String(failure.message)).toContain('did not accept the answer')
+    }),
+  )
+
+  it.effect('reports a server that stops as a lost connection, not as an interruption', () =>
+    Effect.gen(function* () {
+      for (const stopped of [Stream.fromEffect(Effect.interrupt), Stream.empty]) {
+        const { exit, stderr } = yield* followed([Stream.concat(Stream.make(text(1, 'Hi')), stopped)])
+        const failure = yield* Effect.flip(exit)
+        expect(String(failure.message)).toContain('connection to the server was lost')
+        expect(stderr).not.toContain('Still running')
+      }
     }),
   )
 
