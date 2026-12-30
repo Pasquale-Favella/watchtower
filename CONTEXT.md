@@ -47,10 +47,10 @@ navigate between them.
 _Avoid_: page, tab
 
 **Application vertical**:
-One of the app's two working areas, Analytics or Workspace. The sidebar switcher
+One of the app's three working areas: Workspace, Design or Analytics. The sidebar switcher
 selects the vertical and its navigation. Workspace lists Tasks from every Project in
 one list grouped by status, each naming its Project;
-Analytics groups Sections.
+Design lists the designs of each Project; Analytics groups Sections.
 _Avoid_: workspace section
 
 **Command palette**:
@@ -306,7 +306,8 @@ _Avoid_: host app, client, main process
 
 **Host capability**:
 Something only the Shell can do for the Server: the OS secret store, file
-dialogs, opening or revealing a file, the Workspace browser. Without a Shell it
+dialogs, opening or revealing a file, the Workspace browser, drawing the
+small image of a design's screen. Without a Shell it
 is unavailable.
 _Avoid_: native bridge
 

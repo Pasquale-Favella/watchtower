@@ -176,6 +176,7 @@ const unexpectedWorkspaceDelegationRpcGroupHandlers = WorkspaceDelegationRpcGrou
 const unexpectedDesignRpcGroupHandlers = DesignRpcGroup.toLayer({
   'design:list': unexpected,
   'design:read': unexpected,
+  'design:drawFirst': unexpected,
   'design:create': unexpected,
   'design:apply': unexpected,
   'design:delete': unexpected,

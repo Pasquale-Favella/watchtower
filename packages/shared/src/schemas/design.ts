@@ -3,12 +3,14 @@ import * as Schema from 'effect/Schema'
 import { projectIdSchema } from './workspace.js'
 
 export const DESIGN_NAME_MAX_CHARS = 120
-/** Leaves room for JSON escaping inside the worker's request limit. */
-export const DESIGN_HTML_MAX_CHARS = 400_000
+/** Of the HTML as JSON; the worker's requests hold up to 1 MiB. */
+export const DESIGN_HTML_MAX_BYTES = 900_000
+export const designHtmlFits = (value: string): boolean =>
+  new TextEncoder().encode(JSON.stringify(value)).length <= DESIGN_HTML_MAX_BYTES
 export const DESIGN_OPERATIONS_MAX = 100
 export const DESIGN_SCREENS_MAX = 1000
 export const DESIGN_PAGES_MAX = 50
-export const DESIGN_SCREEN_SIZE_MAX = 10_000
+const DESIGN_SCREEN_SIZE_MAX = 10_000
 /** The longer side of a screen's small image, in pixels. */
 export const DESIGN_THUMBNAIL_SIDE = 480
 const DESIGN_COORDINATE_MAX = 1_000_000
@@ -31,7 +33,7 @@ const size = Schema.Number.check(
   Schema.isGreaterThanOrEqualTo(1),
   Schema.isLessThanOrEqualTo(DESIGN_SCREEN_SIZE_MAX),
 )
-const html = Schema.String.check(Schema.isMaxLength(DESIGN_HTML_MAX_CHARS))
+const html = Schema.String.check(Schema.makeFilter(designHtmlFits, { expected: 'HTML that fits one screen' }))
 const summary = text.check(Schema.isMaxLength(300))
 
 export const designIdSchema = id.pipe(Schema.brand('DesignId'))
@@ -47,7 +49,6 @@ export const designVersionNumberSchema = Schema.Number.check(Schema.isInt(), Sch
 export const designScreenStatusSchema = Schema.Literals(['draft', 'review', 'approved', 'implemented'])
 export type DesignScreenStatus = Schema.Schema.Type<typeof designScreenStatusSchema>
 
-/** `user`, or the name of the agent that wrote the version. */
 export const designAuthorSchema = Schema.Union([
   Schema.TaggedStruct('user', {}),
   Schema.TaggedStruct('agent', { name }),
@@ -58,8 +59,6 @@ export const designSchema = Schema.Struct({
   id: designIdSchema,
   projectId: projectIdSchema,
   name,
-  /** Grows by one with every applied change. */
-  revision: count,
   createdAt: timestamp,
   updatedAt: timestamp,
 })
@@ -124,6 +123,9 @@ export const createDesignCommandSchema = Schema.Struct({
 })
 export type CreateDesignCommand = Schema.Schema.Type<typeof createDesignCommandSchema>
 
+/** The version the author saw; a newer one refuses the operation. */
+const baseVersion = designVersionNumberSchema
+
 /** The editor and the agents change a design only through these. */
 export const designOperationSchema = Schema.Union([
   Schema.TaggedStruct('renameDesign', { name }),
@@ -154,14 +156,18 @@ export const designOperationSchema = Schema.Union([
   Schema.TaggedStruct('removeScreen', { screenId: designScreenIdSchema }),
   Schema.TaggedStruct('writeScreen', {
     screenId: designScreenIdSchema,
-    /** The version the writer read; a newer one refuses the write. */
-    baseVersion: designVersionNumberSchema,
+    baseVersion,
     html,
     summary,
   }),
   /** Writes an earlier version again as the newest. */
-  Schema.TaggedStruct('restoreVersion', { screenId: designScreenIdSchema, version: designVersionNumberSchema }),
-  Schema.TaggedStruct('setStatus', { screenId: designScreenIdSchema, status: designScreenStatusSchema }),
+  Schema.TaggedStruct('restoreVersion', {
+    screenId: designScreenIdSchema,
+    baseVersion,
+    version: designVersionNumberSchema,
+  }),
+  /** Approves `baseVersion`, so nobody approves a version they have not seen. */
+  Schema.TaggedStruct('setStatus', { screenId: designScreenIdSchema, baseVersion, status: designScreenStatusSchema }),
 ])
 export type DesignOperation = Schema.Schema.Type<typeof designOperationSchema>
 

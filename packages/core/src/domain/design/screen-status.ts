@@ -25,3 +25,9 @@ export function moveScreenStatus(
   if (status === 'implemented' && (screen.status !== 'approved' || designScreenChanged(screen))) return null
   return { status, approvedVersion: screen.approvedVersion }
 }
+
+/** The user approved the size too, so an agent that changes it sends the screen back to review. */
+export const resizedScreenStatus = (screen: StatusFacts, author: DesignAuthor): DesignScreenStatus =>
+  author._tag === 'agent' && (screen.status === 'approved' || screen.status === 'implemented')
+    ? 'review'
+    : screen.status

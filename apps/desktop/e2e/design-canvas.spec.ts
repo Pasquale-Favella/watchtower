@@ -45,23 +45,35 @@ test('a design opens on its canvas, keeps versions and runs nothing its screens 
     await expect(canvas.locator('img')).toHaveCount(6)
     await window.screenshot({ path: test.info().outputPath('canvas.png') })
     const zoom = main.getByRole('button', { name: /^Zoom \d+%/ })
-    // Selecting opens the screen's panel, which narrows the canvas.
-    await canvas.getByRole('button', { name: 'Select Cart 1' }).click()
-    await expect(main.getByRole('complementary', { name: 'Screen Cart 1' })).toBeVisible()
-    const fitted = await zoom.textContent()
-    await canvas.getByRole('button', { name: 'Select Cart 1' }).dblclick()
-    await expect(canvas.frameLocator('iframe[title="Cart 1"]').getByText('Your cart 1')).toBeVisible()
-    await expect(zoom).not.toHaveText(fitted ?? '')
-    await main.getByRole('button', { name: 'Fit all screens' }).click()
-    await expect(zoom).toHaveText(fitted ?? '')
+    const fitted = (await zoom.textContent()) ?? ''
+    const select = (name: string) => canvas.getByRole('button', { name: `Select ${name}`, exact: true })
+    const panelOf = (name: string) => main.getByRole('complementary', { name: `Screen ${name}`, exact: true })
+    const boxOf = async (name: string) => (await select(name).boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 }
 
-    await canvas.hover()
-    await window.keyboard.down('Control')
-    await window.mouse.wheel(0, -400)
-    await window.keyboard.up('Control')
-    await expect(zoom).not.toHaveText(fitted ?? '')
-    await main.getByRole('button', { name: 'Fit all screens' }).click()
-    await expect(zoom).toHaveText(fitted ?? '')
+    // The first click opens a panel, which must not move the screens under the second one.
+    await select('Cart 2').dblclick()
+    await expect(panelOf('Cart 2')).toBeVisible()
+    await expect(canvas.frameLocator('iframe[title="Cart 2"]').getByText('Your cart 2')).toBeVisible()
+    await expect(zoom).not.toHaveText(fitted)
+
+    const before = await boxOf('Cart 2')
+    const start = { x: before.x + before.width + 20, y: before.y + before.height / 2 }
+    await window.mouse.move(start.x, start.y)
+    await window.mouse.down()
+    await window.mouse.move(start.x + 60, start.y + 30, { steps: 4 })
+    await window.mouse.up()
+    const after = await boxOf('Cart 2')
+    expect(Math.round(after.x - before.x)).toBe(60)
+    expect(Math.round(after.y - before.y)).toBe(30)
+    expect(after.width).toBeCloseTo(before.width)
+    await expect(panelOf('Cart 2')).toBeVisible()
+
+    await window.keyboard.press('Alt+ArrowRight')
+    await expect(panelOf('Cart 3')).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(panelOf('Cart 3')).toHaveCount(0)
+    await window.keyboard.press('+')
+    await expect(zoom).not.toHaveText(fitted)
 
     // An imported file with a script, a remote image and a link that would leave the page.
     const file = join(directory, 'hostile.html')
@@ -72,10 +84,9 @@ test('a design opens on its canvas, keeps versions and runs nothing its screens 
        <script>document.getElementById('p').textContent = 'Script ran'; top.document.title = 'Script ran'</script>`,
     )
     await main.locator('input[type=file]').setInputFiles(file)
-    const panel = main.getByRole('complementary', { name: 'Screen Imported page' })
+    const panel = panelOf('Imported page')
     await expect(panel).toBeVisible()
-    await main.getByRole('button', { name: 'Fit all screens' }).click()
-    await canvas.getByRole('button', { name: 'Select Imported page' }).dblclick()
+    await expect(select('Imported page')).toBeInViewport({ ratio: 0.95 })
     const imported = canvas.frameLocator('iframe[title="Imported page"]')
     await expect(imported.locator('#p')).toHaveText('Static')
     await expect(panel.getByText('Imported from hostile.html')).toBeVisible()

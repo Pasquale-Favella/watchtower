@@ -53,9 +53,10 @@ const write = (baseVersion: number, html: string): DesignOperation => ({
   html,
   summary: 'New copy',
 })
-const status = (next: 'draft' | 'review' | 'approved' | 'implemented'): DesignOperation => ({
+const status = (next: 'draft' | 'review' | 'approved' | 'implemented', baseVersion = 1): DesignOperation => ({
   _tag: 'setStatus',
   screenId,
+  baseVersion,
   status: next,
 })
 
@@ -70,7 +71,7 @@ describe('designs store', () => {
           firstPageId: 'page-9' as never,
           createdAt: later,
         })
-        expect(again.design).toMatchObject({ name: 'Checkout', revision: 0 })
+        expect(again.design).toMatchObject({ name: 'Checkout' })
         expect(again.pages).toEqual([{ id: pageId, name: 'Page 1' }])
         const missing = yield* Effect.flip(
           store.createDesign({
@@ -91,11 +92,10 @@ describe('designs store', () => {
       Effect.gen(function* () {
         yield* apply(store, [screen('s-1')])
         const written = yield* apply(store, [write(1, '<p>two</p>')], agent)
-        expect(written.design.revision).toBe(2)
         expect(written.screens[0]).toMatchObject({ version: 2, updatedAt: later })
         expect((yield* Effect.flip(apply(store, [write(1, '<p>old</p>')]))).code).toBe('stale-request')
 
-        yield* apply(store, [{ _tag: 'restoreVersion', screenId, version: 1 }])
+        yield* apply(store, [{ _tag: 'restoreVersion', screenId, baseVersion: 2, version: 1 }])
         expect(yield* store.readDesignScreenHtml({ screenId, version: 3 })).toBe('<p>s-1</p>')
         expect(yield* store.listDesignScreenVersions(screenId)).toEqual([
           { number: 3, author: user, summary: 'Restored version 1', createdAt: later },
@@ -113,7 +113,7 @@ describe('designs store', () => {
         expect(failed.code).toBe('stale-request')
         const detail = yield* store.readDesign(designId)
         expect(detail.screens).toEqual([])
-        expect(detail.design.revision).toBe(0)
+        expect(detail.design.updatedAt).toBe(ts)
       }),
     ),
   )
@@ -131,6 +131,41 @@ describe('designs store', () => {
         const [summary] = yield* store.listDesigns(projectId)
         expect(summary).toMatchObject({ approvedCount: 0, changedCount: 1 })
         expect(summary?.cover.map(item => item.id)).toEqual(['s-1', 's-2', 's-3'])
+      }),
+    ),
+  )
+
+  it.effect('approves and restores only over the version the author saw', () =>
+    withDesign(store =>
+      Effect.gen(function* () {
+        yield* apply(store, [screen('s-1')])
+        yield* apply(store, [write(1, '<p>two</p>')], agent)
+        expect((yield* Effect.flip(apply(store, [status('approved', 1)]))).code).toBe('stale-request')
+        const restore: DesignOperation = { _tag: 'restoreVersion', screenId, baseVersion: 1, version: 1 }
+        expect((yield* Effect.flip(apply(store, [restore]))).code).toBe('stale-request')
+        const approved = yield* apply(store, [status('approved', 2)])
+        expect(approved.screens[0]).toMatchObject({ status: 'approved', approvedVersion: 2 })
+      }),
+    ),
+  )
+
+  it.effect('sends an approved screen back to review when an agent resizes it', () =>
+    withDesign(store =>
+      Effect.gen(function* () {
+        const resize = (width: number): DesignOperation => ({ _tag: 'updateScreen', screenId, width })
+        yield* apply(store, [screen('s-1'), status('approved')])
+        expect((yield* apply(store, [resize(400)])).screens[0]?.status).toBe('approved')
+        expect((yield* apply(store, [resize(1440)], agent)).screens[0]?.status).toBe('review')
+      }),
+    ),
+  )
+
+  it.effect('takes HTML by its encoded size', () =>
+    withDesign(store =>
+      Effect.gen(function* () {
+        yield* apply(store, [screen('s-1')])
+        yield* apply(store, [write(1, 'a'.repeat(800_000))])
+        expect((yield* Effect.flip(apply(store, [write(2, '画'.repeat(400_000))]))).code).toBe('invalid-data')
       }),
     ),
   )

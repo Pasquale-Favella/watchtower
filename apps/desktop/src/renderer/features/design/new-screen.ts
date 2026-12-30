@@ -1,6 +1,7 @@
 import {
-  DESIGN_HTML_MAX_CHARS,
+  DESIGN_HTML_MAX_BYTES,
   DESIGN_NAME_MAX_CHARS,
+  designHtmlFits,
   type DesignOperation,
   type DesignPageId,
   type DesignScreen,
@@ -70,8 +71,8 @@ const cleanName = (value: string): string => value.replace(/\s+/g, ' ').trim().s
 /** Rejects with a message for the user. */
 export async function readHtmlScreen(file: File, size: Size): Promise<NewScreen> {
   const html = await file.text()
-  if (html.length > DESIGN_HTML_MAX_CHARS)
-    throw new Error(`${file.name} is too large. A screen holds up to ${DESIGN_HTML_MAX_CHARS / 1000}k characters.`)
+  if (!designHtmlFits(html))
+    throw new Error(`${file.name} is too large. A screen holds up to ${DESIGN_HTML_MAX_BYTES / 1000} KB.`)
   const title = new DOMParser().parseFromString(html, 'text/html').title
   return {
     name: cleanName(title) || cleanName(file.name.replace(/\.html?$/i, '')) || 'Imported screen',

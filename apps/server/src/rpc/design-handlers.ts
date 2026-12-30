@@ -21,7 +21,9 @@ const fromStore = ({ code }: WorkspaceStoreError): DesignRpcError => {
     case 'stale-request':
       return DesignRpcError.of('conflict')
     case 'admission-conflict':
+      return DesignRpcError.of('full')
     case 'command-conflict':
+    case 'invalid-data':
     case 'invalid-transition':
     case 'membership-conflict':
       return DesignRpcError.of('invalid-request')
@@ -53,6 +55,7 @@ export const designHandlers = Layer.unwrap(
         withScreens(Effect.map(designs.list(projectId), summaries => ({ designs: summaries }))),
       'design:read': ({ designId }) =>
         withScreens(Effect.tap(designs.read(designId), () => thumbnails.request(designId))),
+      'design:drawFirst': ({ designId, screenIds }) => ready(thumbnails.request(designId, screenIds)),
       'design:create': request => withScreens(designs.create(request)),
       'design:apply': request => withScreens(designs.apply({ ...request, author: { _tag: 'user' } })),
       'design:delete': ({ designId }) => ready(designs.remove(designId)),

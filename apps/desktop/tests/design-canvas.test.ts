@@ -8,6 +8,8 @@ import {
   liveScreens,
   MAX_ZOOM,
   MIN_ZOOM,
+  revealCamera,
+  screenToward,
   zoomAt,
 } from '../src/renderer/features/design/camera.js'
 import { designStatus, matchesFilter } from '../src/renderer/features/design/design-text.js'
@@ -47,6 +49,24 @@ describe('canvas camera', () => {
     expect(live).toHaveLength(LIVE_MAX)
     expect(live[0]).toBe('s-50')
     expect(liveScreens(row, { x: 0, y: 0, zoom: 30 }, viewport)).toEqual(['s-1', 's-2', 's-0', 's-3'])
+  })
+
+  it('reveals a screen with the smallest move, and zooms out only when it does not fit', () => {
+    const camera = { x: 0, y: 0, zoom: 1 }
+    const box = { x: 100, y: 100, width: 200, height: 200 }
+    expect(revealCamera(box, camera, viewport)).toEqual(camera)
+    expect(revealCamera({ ...box, x: 1500 }, camera, viewport)).toEqual({ x: -772, y: 0, zoom: 1 })
+    const large = { ...box, width: 4000 }
+    expect(revealCamera(large, camera, viewport)).toEqual(fitCamera(large, viewport))
+  })
+
+  it('finds the next screen in a direction, in the same row first', () => {
+    const at = (id: string, x: number, y: number) => ({ id, x, y, width: 390, height: 844 })
+    const screens = [at('a', 0, 0), at('b', 470, 0), at('c', 0, 960), at('d', 470, 960)]
+    const from = at('a', 0, 0)
+    expect(screenToward(screens, from, { x: 1, y: 0 })?.id).toBe('b')
+    expect(screenToward(screens, from, { x: 0, y: 1 })?.id).toBe('c')
+    expect(screenToward(screens, from, { x: -1, y: 0 })).toBeUndefined()
   })
 
   it('fits and centres every screen, never above actual size', () => {

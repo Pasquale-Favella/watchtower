@@ -1,89 +1,112 @@
-import type { HostDesignCapture } from '@watchtower/shared/rpc/host'
-import { HostCapabilityError } from '@watchtower/shared/rpc/host'
+import { HostCapabilityError, type HostDesignCapture } from '@watchtower/shared/rpc/host'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import * as RcRef from 'effect/RcRef'
-import * as Semaphore from 'effect/Semaphore'
+import * as Pool from 'effect/Pool'
 import { BrowserWindow } from 'electron'
 
-const IDLE = Duration.seconds(5)
+const WINDOWS_MAX = 2
+/** Short, because an open window keeps the app from ending after the user closed the last one. */
+const IDLE = Duration.seconds(1)
 const CAPTURE_TIMEOUT = Duration.seconds(10)
 const WEBP_QUALITY = 80
+/** A capture waits for painted frames, so the default rate of 60 makes it slower. */
+const FRAME_RATE = 240
+
+const failed = () => new HostCapabilityError({ code: 'failed' })
 
 /** Screens hold HTML nobody reviewed: the page gets no script and may not leave its address. */
-const openCaptureWindow = Effect.acquireRelease(
-  Effect.promise(async () => {
-    const window = new BrowserWindow({
-      show: false,
-      webPreferences: {
-        // A hidden window paints only when it renders offscreen.
-        offscreen: true,
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        javascript: false,
-        partition: 'design-capture',
-      },
-    })
+const openWindow = async (): Promise<BrowserWindow> => {
+  const window = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      // A hidden window paints only when it renders offscreen.
+      offscreen: true,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      javascript: false,
+      partition: 'design-capture',
+    },
+  })
+  try {
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-frame-navigate', event => event.preventDefault())
     // Overriding the metrics of a page that never loaded crashes the renderer.
     await window.loadURL('about:blank')
+    window.webContents.setFrameRate(FRAME_RATE)
     window.webContents.debugger.attach('1.3')
     return window
-  }),
-  window =>
-    Effect.sync(() => {
-      if (!window.isDestroyed()) window.destroy()
-    }),
-)
+  } catch (error) {
+    window.destroy()
+    throw error
+  }
+}
 
 const isScreenAddress = (value: string): boolean => {
   const url = URL.parse(value)
   return url?.protocol === 'http:' && url.hostname === '127.0.0.1' && url.pathname.startsWith('/design/')
 }
 
-/** Draws one screen at a time in a hidden window, which closes when nothing asks for a while. */
+/** Both sides keep at least one pixel; a capture without any never ends. */
+const captureScale = ({ width, height, longSide }: HostDesignCapture): number =>
+  Math.min(1, Math.max(longSide / Math.max(width, height), 1 / Math.min(width, height)))
+
+async function capture(window: BrowserWindow, request: HostDesignCapture): Promise<string> {
+  const page = window.webContents
+  // The load succeeds for an error page too.
+  let status = 0
+  const onNavigate = (_event: unknown, _url: string, code: number) => {
+    status = code
+  }
+  page.on('did-navigate', onNavigate)
+  try {
+    await page.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+      width: request.width,
+      height: request.height,
+      deviceScaleFactor: captureScale(request),
+      mobile: false,
+    })
+    await page.loadURL(request.url)
+    if (status !== 200) throw new Error(`The screen answered ${status}`)
+    const shot = (await page.debugger.sendCommand('Page.captureScreenshot', {
+      format: 'webp',
+      quality: WEBP_QUALITY,
+    })) as { readonly data: string }
+    return shot.data
+  } finally {
+    page.off('did-navigate', onNavigate)
+  }
+}
+
+/** Draws screens in hidden windows, which close when nothing asks for a while. */
 export const makeDesignCapture = Effect.gen(function* () {
-  const windows = yield* RcRef.make({ acquire: openCaptureWindow, idleTimeToLive: IDLE })
-  const oneAtATime = yield* Semaphore.make(1)
+  const captureWindows = new WeakSet<BrowserWindow>()
+  const windows = yield* Pool.makeWithTTL({
+    acquire: Effect.acquireRelease(Effect.tryPromise({ try: openWindow, catch: failed }), window =>
+      Effect.sync(() => {
+        if (!window.isDestroyed()) window.destroy()
+      }),
+    ).pipe(Effect.tap(window => Effect.sync(() => captureWindows.add(window)))),
+    min: 0,
+    max: WINDOWS_MAX,
+    timeToLive: IDLE,
+    timeToLiveStrategy: 'usage',
+  })
 
   return Effect.fn('DesignCapture.capture')(
-    function* ({ url, width, height, longSide }: HostDesignCapture) {
-      if (!isScreenAddress(url)) return yield* new HostCapabilityError({ code: 'failed' })
-      const window = yield* RcRef.get(windows)
-      // This window must not keep the app running after the user closed the others.
-      if (BrowserWindow.getAllWindows().every(other => other === window)) {
-        yield* RcRef.invalidate(windows)
+    function* (request: HostDesignCapture) {
+      if (!isScreenAddress(request.url)) return yield* failed()
+      // Drawing must not keep the app running after the user closed its windows.
+      if (BrowserWindow.getAllWindows().every(window => captureWindows.has(window)))
         return yield* new HostCapabilityError({ code: 'unavailable' })
-      }
-      const page = window.webContents
-      return yield* Effect.tryPromise({
-        try: async () => {
-          await page.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
-            width,
-            height,
-            deviceScaleFactor: Math.min(1, longSide / Math.max(width, height)),
-            mobile: false,
-          })
-          await page.loadURL(url)
-          const shot = (await page.debugger.sendCommand('Page.captureScreenshot', {
-            format: 'webp',
-            quality: WEBP_QUALITY,
-          })) as { readonly data: string }
-          return shot.data
-        },
-        catch: () => new HostCapabilityError({ code: 'failed' }),
-      }).pipe(
-        Effect.timeoutOrElse({
-          duration: CAPTURE_TIMEOUT,
-          orElse: () => Effect.fail(new HostCapabilityError({ code: 'failed' })),
-        }),
-        Effect.tapError(() => RcRef.invalidate(windows)),
+      const window = yield* Pool.get(windows)
+      return yield* Effect.tryPromise({ try: () => capture(window, request), catch: failed }).pipe(
+        Effect.timeoutOrElse({ duration: CAPTURE_TIMEOUT, orElse: () => Effect.fail(failed()) }),
+        Effect.tapError(() => Pool.invalidate(windows, window)),
       )
     },
     Effect.scoped,
     // Now and then a capture fails for no fault of the screen; a new window draws it.
     Effect.retry({ times: 1, while: error => error.code === 'failed' }),
-    oneAtATime.withPermits(1),
   )
 })

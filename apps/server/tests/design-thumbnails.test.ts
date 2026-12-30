@@ -16,7 +16,8 @@ import { DesignScreens } from '../src/transport/design-screens.js'
 import { DesignThumbnails } from '../src/workspace/design-thumbnails.js'
 
 const projectId = 'p-1' as never
-const COUNT = 30
+/** More than one batch. */
+const COUNT = 80
 
 const withThumbnails = (capture: HostCapabilities['Service']['captureDesignScreen']) =>
   DesignThumbnails.layer.pipe(
@@ -100,6 +101,29 @@ describe('design thumbnails', () => {
             ? Effect.fail(new HostCapabilityError({ code: 'failed' }))
             : Effect.succeed('AAAA')
         }),
+      ),
+    )
+  })
+
+  it.live('draws the named screens first', () => {
+    const asked: string[] = []
+    let attached = false
+    return Effect.gen(function* () {
+      const { designId } = yield* createDesign
+      attached = true
+      const drawn = yield* whenDrawn(COUNT)
+      yield* (yield* DesignThumbnails).request(designId, ['s-70' as never, 's-64' as never])
+      yield* Fiber.join(drawn)
+      expect(asked.slice(0, 2).toSorted()).toEqual(['s-64', 's-70'])
+    }).pipe(
+      Effect.provide(
+        withThumbnails(({ url }) =>
+          Effect.suspend(() => {
+            if (!attached) return Effect.fail(new HostCapabilityError({ code: 'unavailable' }))
+            asked.push(url.split('/').at(-2) ?? '')
+            return Effect.succeed('AAAA')
+          }),
+        ),
       ),
     )
   })

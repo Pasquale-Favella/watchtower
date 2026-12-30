@@ -9,7 +9,6 @@ export const migration: SqliteMigration = {
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL REFERENCES workspace_project(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
-      revision INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -41,10 +40,10 @@ export const migration: SqliteMigration = {
     CREATE TABLE IF NOT EXISTS workspace_design_screen_version (
       screen_id TEXT NOT NULL REFERENCES workspace_design_screen(id) ON DELETE CASCADE,
       number INTEGER NOT NULL,
-      html TEXT NOT NULL,
       author TEXT NOT NULL,
       summary TEXT NOT NULL,
       created_at TEXT NOT NULL,
+      html TEXT NOT NULL,
       PRIMARY KEY (screen_id, number)
     );
     CREATE TABLE IF NOT EXISTS workspace_design_screen_thumbnail (

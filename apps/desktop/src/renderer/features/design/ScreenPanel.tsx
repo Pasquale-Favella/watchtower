@@ -19,6 +19,9 @@ import { authorLabel, editedLabel, screenStatus, STATUS_LABEL } from './design-t
 import { RenameDialog } from './RenameDialog'
 import { useScreenVersions } from './use-designs'
 
+/** It lies over the canvas, so opening it never moves the screens. */
+export const SCREEN_PANEL_WIDTH = 288
+
 const STATUSES = designScreenStatusSchema.literals
 const isStatus = Schema.is(designScreenStatusSchema)
 
@@ -41,15 +44,26 @@ export function ScreenPanel({
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
   const close = () => setDialog(null)
   const setStatus = (status: DesignScreenStatus) =>
-    onApply("Couldn't change the status", [{ _tag: 'setStatus', screenId: screen.id, status }])
+    onApply("Couldn't change the status", [
+      { _tag: 'setStatus', screenId: screen.id, baseVersion: screen.version, status },
+    ])
 
   const restore = async (version: number) => {
-    if (await onApply("Couldn't restore the version", [{ _tag: 'restoreVersion', screenId: screen.id, version }]))
-      onPreview(null)
+    const operation = {
+      _tag: 'restoreVersion',
+      screenId: screen.id,
+      baseVersion: screen.version,
+      version,
+    } as const
+    if (await onApply("Couldn't restore the version", [operation])) onPreview(null)
   }
 
   return (
-    <aside aria-label={`Screen ${screen.name}`} className="flex min-h-0 w-72 shrink-0 flex-col border-l">
+    <aside
+      aria-label={`Screen ${screen.name}`}
+      className="bg-background absolute inset-y-0 right-0 flex flex-col border-l"
+      style={{ width: SCREEN_PANEL_WIDTH }}
+    >
       <div className="flex flex-col gap-3 border-b p-3">
         <div className="flex items-center gap-1">
           <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{screen.name}</h2>
@@ -77,6 +91,7 @@ export function ScreenPanel({
         </p>
         <Select
           value={screen.status}
+          disabled={previewed !== screen.version}
           onValueChange={value => {
             if (isStatus(value)) void setStatus(value)
           }}
@@ -92,7 +107,15 @@ export function ScreenPanel({
             ))}
           </SelectContent>
         </Select>
-        {screenStatus(screen) === 'changed' && (
+        {previewed !== screen.version && (
+          <div className="text-muted-foreground flex items-center justify-between gap-2 text-xs">
+            You are looking at version {previewed}.
+            <Button type="button" variant="outline" size="xs" onClick={() => onPreview(null)}>
+              Show version {screen.version}
+            </Button>
+          </div>
+        )}
+        {previewed === screen.version && screenStatus(screen) === 'changed' && (
           <div className="text-warning flex items-center justify-between gap-2 text-xs">
             You approved version {screen.approvedVersion}.
             <Button type="button" variant="outline" size="xs" onClick={() => void setStatus('approved')}>

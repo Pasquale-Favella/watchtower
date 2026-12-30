@@ -389,7 +389,7 @@ export const workspaceSchemaSnapshot = [
     type: 'table',
     name: 'workspace_design',
     tbl_name: 'workspace_design',
-    sql: 'CREATE TABLE workspace_design (\n      id TEXT PRIMARY KEY,\n      project_id TEXT NOT NULL REFERENCES workspace_project(id) ON DELETE CASCADE,\n      name TEXT NOT NULL,\n      revision INTEGER NOT NULL DEFAULT 0,\n      created_at TEXT NOT NULL,\n      updated_at TEXT NOT NULL\n    )',
+    sql: 'CREATE TABLE workspace_design (\n      id TEXT PRIMARY KEY,\n      project_id TEXT NOT NULL REFERENCES workspace_project(id) ON DELETE CASCADE,\n      name TEXT NOT NULL,\n      created_at TEXT NOT NULL,\n      updated_at TEXT NOT NULL\n    )',
   },
   {
     type: 'table',
@@ -413,7 +413,7 @@ export const workspaceSchemaSnapshot = [
     type: 'table',
     name: 'workspace_design_screen_version',
     tbl_name: 'workspace_design_screen_version',
-    sql: 'CREATE TABLE workspace_design_screen_version (\n      screen_id TEXT NOT NULL REFERENCES workspace_design_screen(id) ON DELETE CASCADE,\n      number INTEGER NOT NULL,\n      html TEXT NOT NULL,\n      author TEXT NOT NULL,\n      summary TEXT NOT NULL,\n      created_at TEXT NOT NULL,\n      PRIMARY KEY (screen_id, number)\n    )',
+    sql: 'CREATE TABLE workspace_design_screen_version (\n      screen_id TEXT NOT NULL REFERENCES workspace_design_screen(id) ON DELETE CASCADE,\n      number INTEGER NOT NULL,\n      author TEXT NOT NULL,\n      summary TEXT NOT NULL,\n      created_at TEXT NOT NULL,\n      html TEXT NOT NULL,\n      PRIMARY KEY (screen_id, number)\n    )',
   },
   {
     type: 'table',

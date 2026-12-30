@@ -25,13 +25,13 @@ import { StatusBadge } from './StatusBadge'
 import { useDesignCommands, useDesignList, useDesignNavigation } from './use-designs'
 
 export function DesignLibrary({ project }: { readonly project: Project }) {
-  const { create } = useDesignCommands()
+  const { create, creating } = useDesignCommands()
   const { openDesign } = useDesignNavigation()
   const list = useDesignList(project.id)
   const [filter, setFilter] = useState<DesignFilter>('all')
   const nowMs = useTick(60_000)
   const newDesign = (
-    <Button type="button" variant="outline" size="sm" onClick={() => void create(project.id)}>
+    <Button type="button" variant="outline" size="sm" disabled={creating} onClick={() => void create(project.id)}>
       <Plus data-icon="inline-start" />
       New design
     </Button>
@@ -116,7 +116,7 @@ function DesignCard({
     <li className="[contain-intrinsic-size:260px_220px] [content-visibility:auto]">
       <button
         type="button"
-        className="group/card focus-visible:ring-ring block w-full rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+        className="group/card focus-visible:ring-ring block w-full rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-inset"
         onClick={onOpen}
       >
         <DesignCover screens={design.cover} screensUrl={screensUrl} />

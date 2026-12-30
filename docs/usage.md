@@ -1,7 +1,7 @@
 # Using Watchtower
 
 This guide covers day-to-day use: keyboard shortcuts, the Workspace sidebar,
-the period and provider scope that every Analytics view shares, what each of
+the Design canvas, the period and provider scope that every Analytics view shares, what each of
 the eight Analytics sections shows, Settings, and updates.
 
 ## Keyboard shortcuts
@@ -93,6 +93,32 @@ Double-click restores the default width; a click collapses the sidebar to icons.
 
 The [Workspace browser](workspace-browser.md) guide covers the Task browser
 and the agent's browser tools.
+
+## Design
+
+Switch to **Design** in the sidebar to draw the screens of a project before an agent builds them. Each project has its
+own library, and every worktree of the project shows the same designs. They are stored on your computer.
+
+A design has one or more pages, and each page is a canvas of screens. **Add screen** creates a blank phone, tablet or
+desktop screen, or imports an HTML file.
+
+| On the canvas                     | Action                                      |
+| --------------------------------- | ------------------------------------------- |
+| Drag the background, or scroll    | Move around                                 |
+| Pinch, or `Mod` and scroll        | Zoom at the pointer                         |
+| Double-click a screen, or `Enter` | Zoom to the screen                          |
+| Arrow keys, faster with `Shift`   | Move around                                 |
+| `Alt` and an arrow key            | Select the next screen in that direction    |
+| `+`, `-`, `Mod+0`, `Shift+1`      | Zoom in, zoom out, actual size, show it all |
+| `Esc`                             | Clear the selection                         |
+
+- **Versions.** Every change to a screen adds a version. Select a screen to look at an earlier one or restore it.
+- **Statuses.** A screen is a draft, ready for review, approved or implemented. Only you can approve one, and approval
+  holds for the version you saw. If the screen changes later, it reads **Changed since approval**.
+- **What a screen can show.** A screen runs no script and loads nothing from the internet, so remote images and fonts in
+  an imported file do not appear. Images and fonts embedded in the file do.
+
+The first time you open a large design, Watchtower draws a small image of each screen, starting with those in view.
 
 ## Updates
 

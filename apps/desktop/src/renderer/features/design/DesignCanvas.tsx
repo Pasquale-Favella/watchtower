@@ -5,15 +5,27 @@ import { Button } from '@/renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/platform/lib/utils'
 
+import { type Box, type Direction, screenToward } from './camera.js'
 import { screenStatus } from './design-text'
 import { ScreenFrame, ScreenImage } from './ScreenFrame'
 import { StatusBadge } from './StatusBadge'
-import { useCanvasCamera } from './use-canvas-camera'
+import { useCanvasCamera, ZOOM_STEP } from './use-canvas-camera'
 
 export interface VersionPreview {
   readonly screenId: DesignScreenId
   readonly version: number
 }
+
+const ARROWS: Readonly<Record<string, Direction>> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+}
+const PAN_STEP = 80
+const PAN_STEP_FAST = 320
+
+const elementId = (screenId: DesignScreenId) => `design-screen-${screenId}`
 
 export function DesignCanvas({
   pageId,
@@ -21,31 +33,68 @@ export function DesignCanvas({
   screensUrl,
   selectedId,
   preview,
+  covered,
   onSelect,
+  onMissingImages,
 }: {
   readonly pageId: DesignPageId
   readonly screens: readonly DesignScreen[]
   readonly screensUrl: string
   readonly selectedId: DesignScreenId | null
   readonly preview: VersionPreview | null
+  /** Pixels at the right edge that a panel covers. */
+  readonly covered: number
   readonly onSelect: (screenId: DesignScreenId | null) => void
+  readonly onMissingImages: (screenIds: readonly DesignScreenId[]) => void
 }) {
-  const { attachCanvas, attachWorld, nearIds, liveIds, zoomPercent, zoomIn, zoomOut, zoomToActual, fit, frame } =
-    useCanvasCamera(pageId, screens)
+  const canvas = useCanvasCamera({ pageId, screens, covered, onMissingImages })
+  const { attachCanvas, attachWorld, bounds, nearIds, liveIds, zoomPercent, zoomBy } = canvas
+  const selected = screens.find(screen => screen.id === selectedId)
+  const zoomIn = () => zoomBy(ZOOM_STEP)
+  const zoomOut = () => zoomBy(1 / ZOOM_STEP)
+
+  const onArrow = (direction: Direction, event: React.KeyboardEvent) => {
+    if (!event.altKey) {
+      const step = event.shiftKey ? PAN_STEP_FAST : PAN_STEP
+      canvas.pan(-direction.x * step, -direction.y * step)
+      return
+    }
+    const next = selected ? screenToward(screens, selected, direction) : canvas.nearestToMiddle()
+    if (!next) return
+    onSelect(next.id)
+    canvas.reveal(next)
+  }
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    const command = event.ctrlKey || event.metaKey
+    const arrow = ARROWS[event.key]
+    if (arrow) onArrow(arrow, event)
+    else if (event.key === '+' || event.key === '=') zoomIn()
+    else if (event.key === '-' || event.key === '_') zoomOut()
+    else if (event.key === '0' && command) canvas.zoomToActual()
+    else if (event.code === 'Digit1' && event.shiftKey) canvas.fit()
+    else if (event.key === 'Enter' && selected) canvas.frame(selected)
+    else if (event.key === 'Escape' && selected) onSelect(null)
+    else return
+    event.preventDefault()
+  }
 
   return (
     <div className="relative min-h-0 min-w-0 flex-1">
+      {/* Clipped, not hidden: focus could scroll a hidden overflow behind the camera's back. */}
       <div
         ref={attachCanvas}
         role="application"
         aria-label="Canvas"
+        aria-activedescendant={selected && nearIds.has(selected.id) ? elementId(selected.id) : undefined}
         tabIndex={0}
-        className="bg-muted/30 absolute inset-0 touch-none overflow-hidden bg-[radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] outline-none"
-        onPointerDown={event => {
-          if (event.button === 0) onSelect(null)
+        className="bg-muted/30 focus-visible:ring-ring absolute inset-0 touch-none overflow-clip bg-[radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] outline-none focus-visible:ring-2 focus-visible:ring-inset"
+        onKeyDown={onKeyDown}
+        onClick={event => {
+          if (event.target === event.currentTarget) onSelect(null)
         }}
       >
-        <div ref={attachWorld} className="absolute top-0 left-0 origin-top-left">
+        <div ref={attachWorld} className="pointer-events-none absolute top-0 left-0 origin-top-left">
+          {bounds && <Paper bounds={bounds} />}
           {screens
             .filter(screen => nearIds.has(screen.id))
             .map(screen => (
@@ -57,12 +106,12 @@ export function DesignCanvas({
                 live={liveIds.has(screen.id)}
                 selected={screen.id === selectedId}
                 onSelect={() => onSelect(screen.id)}
-                onOpen={() => frame(screen)}
+                onOpen={() => canvas.frame(screen)}
               />
             ))}
         </div>
       </div>
-      <div className="bg-popover absolute right-4 bottom-4 flex items-center rounded-lg border p-0.5 shadow-sm">
+      <div className="bg-popover absolute bottom-4 left-4 flex items-center rounded-lg border p-0.5 shadow-sm">
         <CanvasButton label="Zoom out" shortcut="-" onClick={zoomOut}>
           <Minus />
         </CanvasButton>
@@ -75,7 +124,7 @@ export function DesignCanvas({
                 size="xs"
                 className="w-12 tabular-nums"
                 aria-label={`Zoom ${zoomPercent}%, show actual size`}
-                onClick={zoomToActual}
+                onClick={canvas.zoomToActual}
               />
             }
           >
@@ -86,11 +135,25 @@ export function DesignCanvas({
         <CanvasButton label="Zoom in" shortcut="+" onClick={zoomIn}>
           <Plus />
         </CanvasButton>
-        <CanvasButton label="Fit all screens" shortcut="Shift 1" onClick={fit}>
+        <CanvasButton label="Fit all screens" shortcut="Shift 1" onClick={canvas.fit}>
           <Maximize />
         </CanvasButton>
       </div>
     </div>
+  )
+}
+
+/**
+ * Gives the browser one layer that already covers every screen. Without it each screen gets a layer of its own, and
+ * panning a thousand of them drops frames.
+ */
+function Paper({ bounds }: { readonly bounds: Box }) {
+  return (
+    <div
+      aria-hidden
+      className="absolute bg-[rgb(0_0_0/0.004)]"
+      style={{ left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height }}
+    />
   )
 }
 
@@ -141,11 +204,8 @@ function CanvasScreen({
   return (
     <div
       data-screen={screen.id}
-      className="absolute"
+      className="pointer-events-auto absolute"
       style={{ left: screen.x, top: screen.y, width: screen.width, height: screen.height }}
-      onPointerDown={event => {
-        if (event.button === 0) event.stopPropagation()
-      }}
     >
       <div
         className="@container absolute bottom-full left-0 origin-bottom-left in-data-overview:hidden"
@@ -158,7 +218,7 @@ function CanvasScreen({
           <StatusBadge status={screenStatus(screen)} className="hidden shrink-0 @min-[9rem]:inline-flex" />
         </div>
       </div>
-      <div className="relative size-full overflow-hidden bg-white shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_12%,transparent)]">
+      <div className="relative size-full bg-white shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_12%,transparent)]">
         {previewVersion === null && <ScreenImage screensUrl={screensUrl} screen={screen} />}
         {(live || previewVersion !== null) && (
           <div className="absolute inset-0">
@@ -167,7 +227,11 @@ function CanvasScreen({
         )}
       </div>
       <button
+        id={elementId(screen.id)}
         type="button"
+        // The canvas keeps the focus, because a screen leaves the page when it is panned away.
+        tabIndex={-1}
+        onMouseDown={event => event.preventDefault()}
         aria-label={`Select ${screen.name}`}
         aria-pressed={selected}
         className="absolute inset-0 cursor-default outline-none"

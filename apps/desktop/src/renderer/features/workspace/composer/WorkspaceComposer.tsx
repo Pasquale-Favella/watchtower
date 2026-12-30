@@ -5,6 +5,7 @@ import { useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
+import { errorMessage } from '@/renderer/platform/lib/error-message.js'
 import { reportOperation, useErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 
@@ -54,7 +55,6 @@ import {
   ComposerSendButton,
   ComposerStopButton,
 } from './Composer.js'
-import { errorMessage } from './composer-errors.js'
 import { resolveComposerDispatch, shouldSubmitComposerKey, targetSelectionError } from './composer-state.js'
 import {
   composerControls,

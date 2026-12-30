@@ -1,7 +1,7 @@
 # Designs are HTML screens on our own canvas
 
 Status: accepted
-Related: ADR 0060 (standalone server process), ADR 0062 (Director).
+Extends: [ADR 0060](0060-standalone-server-process.md) (the Server's endpoint and the renderer's content policy).
 
 ## Context
 
@@ -13,23 +13,27 @@ and a design can hold hundreds of screens that must all stay visible at once.
 
 1. **Design is a third vertical**, beside Workspace and Analytics. A design belongs to a Project, not to a checkout, so
    every worktree shows the same one.
-2. **Designs live in the Workspace store**, on this computer. Every write to a screen adds a version. A write names the
-   version it started from and is refused when a newer one exists, whoever wrote it.
-3. **Only the user approves a screen.** An agent can send one to review. Approval belongs to one version, and only an
-   approved, unchanged screen can become implemented.
-4. **The server serves each version at a secret local address**, in a sandboxed iframe with an origin of its own. A
-   content security policy allows inline styles and embedded images and fonts, and nothing else: no script, no network.
+2. **Designs live in the Workspace store**, on this computer. Every write to a screen adds a version. A write, a restore
+   and a status change name the version their author saw and are refused when a newer one exists.
+3. **Only the user approves a screen**, and approval belongs to one version. An agent may send a screen to review and
+   may mark it implemented only while its approved version is the newest. An agent that resizes an approved screen sends
+   it back to review.
+4. **The server serves each version at a secret local address**, over plain HTTP on the endpoint of ADR 0060. An iframe
+   cannot send that endpoint's token, so the address itself is the secret. The renderer's policy admits it for frames
+   and images only. The page gets a sandbox, an origin of its own, inline styles and embedded images and fonts, and
+   nothing else: no script, no network.
 5. **The canvas is our own React, HTML and CSS.** One element holds the page and moves with a CSS transform that input
-   handlers write directly. React renders only when the set of nearby screens changes. Libraries that draw shapes would
-   have us rebuild text and CSS layout, and node editors do not edit inside a node.
+   handlers write directly, so React does not render while the camera moves over the same screens. Libraries that draw
+   shapes would have us rebuild text and CSS layout, and node editors do not edit inside a node.
 6. **Distant screens are images.** Each iframe costs a document, and about a hundred of them make panning uneven. The
-   shell draws each newest version once, in a hidden window without script, and the store keeps the small image. The
-   canvas opens a screen's page only when it shows at 240 pixels or more, or has no image yet, for at most 40 at a time.
+   shell draws each newest version once, in hidden windows without script, those in view first, and the store keeps the
+   small image. The canvas opens a screen's page only when it shows at 240 pixels or more, or has no image yet, for at
+   most 40 at a time. An older version being looked at always opens its page.
 
 ## Consequences
 
 - A screen that relies on script or on remote images and fonts looks different here than in a browser.
-- Images are drawn one at a time, about nine a second, the first time a large design opens. Until then its distant
-  screens are blank, except the 40 nearest to the middle.
+- The first time a large design opens, distant screens stay blank until their image is drawn, except the 40 nearest to
+  the middle.
 - A server without a desktop shell has no images, so there the canvas shows only those 40 screens.
 - Gestures, handles and guides are ours to write and maintain.

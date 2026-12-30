@@ -4,7 +4,7 @@ import type { Project } from '@watchtower/shared/schemas/workspace'
 import { ChevronDown, FileCode2, Monitor, Plus, Smartphone, Tablet } from 'lucide-react'
 import { useRef, useState } from 'react'
 
-import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
+import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
 import {
   DropdownMenu,
@@ -15,15 +15,18 @@ import {
 } from '@/renderer/components/ui/dropdown-menu'
 import { ProjectAvatar } from '@/renderer/features/workspace/public-ui'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast'
+import { remoteError } from '@/renderer/platform/lib/remote.js'
 
 import { DeleteDialog } from './DeleteDialog'
 import { DesignCanvas, type VersionPreview } from './DesignCanvas'
 import { DesignHeader } from './DesignHeader'
+import { DesignLibrary } from './DesignLibrary'
 import { addScreenOperation, blankScreen, DEVICES, type NewScreen, readHtmlScreen } from './new-screen'
 import { PagesPanel } from './PagesPanel'
 import { RenameDialog } from './RenameDialog'
-import { ScreenPanel } from './ScreenPanel'
-import { useDesign, useDesignCommands, useDesignNavigation } from './use-designs'
+import { SCREEN_PANEL_WIDTH, ScreenPanel } from './ScreenPanel'
+import { useFrameScreen } from './use-canvas-camera'
+import { useDesign, useDesignCommands, useDesignNavigation, useDrawFirst } from './use-designs'
 
 const DEVICE_ICON = { phone: Smartphone, tablet: Tablet, desktop: Monitor } as const
 const IMPORT_SIZE = DEVICES[2]
@@ -41,10 +44,19 @@ export function DesignEditor({ project, designId }: { readonly project: Project;
       <span className="truncate">{project.name}</span>
     </button>
   )
+  if (remoteError(design)?.gone) return <DesignLibrary project={project} />
+  if (design._tag !== 'Ready')
+    return (
+      <>
+        <DesignHeader>{back}</DesignHeader>
+        <RemoteNotice remote={design} />
+      </>
+    )
   return (
-    <RemoteBoundary remote={design} loading={<DesignHeader>{back}</DesignHeader>}>
-      {data => <OpenDesign project={project} data={data} back={back} />}
-    </RemoteBoundary>
+    <>
+      <RemoteNotice remote={design} />
+      <OpenDesign project={project} data={design.data} back={back} />
+    </>
   )
 }
 
@@ -59,12 +71,13 @@ function OpenDesign({
 }) {
   const { design, pages, screens, screensUrl } = data
   const { navigation, openPage } = useDesignNavigation()
-  const { apply, remove } = useDesignCommands()
+  const { apply, applying, remove } = useDesignCommands()
+  const drawFirst = useDrawFirst(design.id)
   const [selectedId, setSelectedId] = useState<DesignScreenId | null>(null)
   const [preview, setPreview] = useState<VersionPreview | null>(null)
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
   const page = pages.find(item => item.id === navigation.pageId) ?? pages[0]
-  if (!page) return null
+  const frameScreen = useFrameScreen(page.id)
 
   const pageScreens = screens.filter(screen => screen.pageId === page.id)
   const selected = pageScreens.find(screen => screen.id === selectedId)
@@ -75,7 +88,9 @@ function OpenDesign({
   const applyHere = (title: string, operations: readonly DesignOperation[]) => apply(design.id, title, operations)
   const addScreen = async (screen: NewScreen) => {
     const operation = addScreenOperation(page.id, pageScreens, screen)
-    if (await applyHere("Couldn't add the screen", [operation])) select(operation.screenId)
+    if (!(await applyHere("Couldn't add the screen", [operation]))) return
+    select(operation.screenId)
+    frameScreen(operation, SCREEN_PANEL_WIDTH)
   }
 
   return (
@@ -100,15 +115,15 @@ function OpenDesign({
           </DropdownMenuContent>
         </DropdownMenu>
         <span className="flex-1" />
-        <AddScreenMenu existing={pageScreens.length} onAdd={addScreen} />
+        <AddScreenMenu existing={pageScreens.length} disabled={applying} onAdd={addScreen} />
       </DesignHeader>
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         <PagesPanel
           pages={pages}
           activeId={page.id}
           onOpen={pageId => {
             select(null)
-            openPage(pageId)
+            openPage(design.id, pageId)
           }}
           onApply={applyHere}
         />
@@ -119,7 +134,9 @@ function OpenDesign({
           screensUrl={screensUrl}
           selectedId={selected?.id ?? null}
           preview={preview}
+          covered={selected ? SCREEN_PANEL_WIDTH : 0}
           onSelect={select}
+          onMissingImages={drawFirst}
         />
         {selected && (
           <ScreenPanel
@@ -154,9 +171,11 @@ function OpenDesign({
 
 function AddScreenMenu({
   existing,
+  disabled,
   onAdd,
 }: {
   readonly existing: number
+  readonly disabled: boolean
   readonly onAdd: (screen: NewScreen) => Promise<void>
 }) {
   const fileInput = useRef<HTMLInputElement>(null)
@@ -183,7 +202,7 @@ function AddScreenMenu({
         }}
       />
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button type="button" size="sm" />}>
+        <DropdownMenuTrigger disabled={disabled} render={<Button type="button" size="sm" />}>
           <Plus data-icon="inline-start" />
           Add screen
         </DropdownMenuTrigger>

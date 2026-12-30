@@ -36,7 +36,6 @@ export const panBy = (camera: Camera, dx: number, dy: number): Camera => ({
   y: camera.y + dy,
 })
 
-/** Null when there is nothing to enclose. */
 export function boundsOf(boxes: readonly Box[]): Box | null {
   if (boxes.length === 0) return null
   const x = Math.min(...boxes.map(box => box.x))
@@ -80,12 +79,11 @@ export function isNear(box: Box, camera: Camera, viewport: Size, margin: number)
 /** Each live screen is a page of its own, so only this many are open at once. */
 export const LIVE_MAX = 40
 /** Shown smaller than this, in pixels of its longer side, a screen looks the same as its small image. */
-export const LIVE_SIDE_MIN = 240
+const LIVE_SIDE_MIN = 240
 
 /** Below this width, in pixels, a screen has no room for its name. */
 const LABEL_WIDTH_MIN = 48
 
-/** Whether the zoom hides the name of every screen. */
 export const hidesLabels = (screens: readonly Size[], zoom: number): boolean =>
   screens.every(screen => screen.width * zoom < LABEL_WIDTH_MIN)
 
@@ -95,22 +93,58 @@ export interface LiveCandidate<Id extends string> extends Box {
   readonly hasImage: boolean
 }
 
-/** The screens to open as pages, nearest to the middle of the viewport first. */
-export function liveScreens<Id extends string>(
+const middleOf = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 })
+
+export function nearestFirst<S extends Box>(screens: readonly S[], camera: Camera, viewport: Size): readonly S[] {
+  const middle = { x: (viewport.width / 2 - camera.x) / camera.zoom, y: (viewport.height / 2 - camera.y) / camera.zoom }
+  return screens
+    .filter(screen => isNear(screen, camera, viewport, 0))
+    .map(screen => ({ screen, distance: Math.hypot(middleOf(screen).x - middle.x, middleOf(screen).y - middle.y) }))
+    .toSorted((a, b) => a.distance - b.distance)
+    .map(({ screen }) => screen)
+}
+
+/** The screens to open as pages. */
+export const liveScreens = <Id extends string>(
   screens: readonly LiveCandidate<Id>[],
   camera: Camera,
   viewport: Size,
-): readonly Id[] {
-  const middle = { x: (viewport.width / 2 - camera.x) / camera.zoom, y: (viewport.height / 2 - camera.y) / camera.zoom }
-  const distance = (box: Box) => Math.hypot(box.x + box.width / 2 - middle.x, box.y + box.height / 2 - middle.y)
-  return screens
-    .filter(
-      screen =>
-        isNear(screen, camera, viewport, 0) &&
-        (!screen.hasImage || Math.max(screen.width, screen.height) * camera.zoom >= LIVE_SIDE_MIN),
-    )
-    .map(screen => ({ id: screen.id, distance: distance(screen) }))
-    .toSorted((a, b) => a.distance - b.distance)
+): readonly Id[] =>
+  nearestFirst(screens, camera, viewport)
+    .filter(screen => !screen.hasImage || Math.max(screen.width, screen.height) * camera.zoom >= LIVE_SIDE_MIN)
     .slice(0, LIVE_MAX)
     .map(({ id }) => id)
+
+/** Moves only as far as needed to show the whole box, and zooms out only when it does not fit. */
+export function revealCamera(box: Box, camera: Camera, viewport: Size): Camera {
+  const width = box.width * camera.zoom
+  const height = box.height * camera.zoom
+  const roomX = viewport.width - 2 * FIT_PADDING
+  const roomY = viewport.height - 2 * FIT_PADDING
+  if (width > roomX || height > roomY) return fitCamera(box, viewport)
+  const left = box.x * camera.zoom + camera.x
+  const top = box.y * camera.zoom + camera.y
+  return panBy(
+    camera,
+    Math.max(FIT_PADDING - left, 0) + Math.min(FIT_PADDING + roomX - left - width, 0),
+    Math.max(FIT_PADDING - top, 0) + Math.min(FIT_PADDING + roomY - top - height, 0),
+  )
+}
+
+export interface Direction {
+  readonly x: -1 | 0 | 1
+  readonly y: -1 | 0 | 1
+}
+
+/** The closest screen in a direction, preferring one in the same row or column. */
+export function screenToward<S extends Box>(screens: readonly S[], from: Box, { x, y }: Direction): S | undefined {
+  const start = middleOf(from)
+  return screens
+    .map(screen => {
+      const middle = middleOf(screen)
+      const [dx, dy] = [middle.x - start.x, middle.y - start.y]
+      return { screen, along: dx * x + dy * y, across: Math.abs(dx * y) + Math.abs(dy * x) }
+    })
+    .filter(({ along }) => along > 0)
+    .toSorted((a, b) => a.along + 3 * a.across - (b.along + 3 * b.across))[0]?.screen
 }

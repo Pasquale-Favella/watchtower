@@ -1,12 +1,10 @@
-import type { applyDesignRequestSchema, DesignList, DesignRpcError, DesignView } from '@watchtower/shared/rpc/design'
+import type { applyDesignRequestSchema } from '@watchtower/shared/rpc/design'
 import type { DesignId, DesignScreenId } from '@watchtower/shared/schemas/design'
 import { isHiddenProject, type Project, type ProjectId } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 import * as Reactivity from 'effect/reactivity/Reactivity'
-import type { RpcClientError } from 'effect/rpc/RpcClientError'
 
 import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
 import { type RoleConnectionReadiness, runRoleLifecycle } from '@/renderer/platform/lib/rpc-events.js'
@@ -44,7 +42,6 @@ export const designListAtom = Atom.family((projectId: ProjectId) =>
     { serializationKey: projectKey(projectId), reactivityKeys: [ALL_DESIGNS, projectKey(projectId)] },
   ),
 )
-export const noDesignListAtom = Atom.make(AsyncResult.initial<DesignList, DesignRpcError | RpcClientError>())
 
 export const designAtom = Atom.family((designId: DesignId) =>
   ApplicationClient.query(
@@ -53,7 +50,6 @@ export const designAtom = Atom.family((designId: DesignId) =>
     { serializationKey: designKey(designId), reactivityKeys: [ALL_DESIGNS, designKey(designId)] },
   ),
 )
-export const noDesignAtom = Atom.make(AsyncResult.initial<DesignView, DesignRpcError | RpcClientError>())
 
 export const screenVersionsAtom = Atom.family(
   (key: { readonly designId: DesignId; readonly screenId: DesignScreenId }) =>
@@ -88,6 +84,11 @@ export const designChangesAtom = changesRuntime.atom(get =>
 export const createDesignAtom = () =>
   designRuntime.fn<{ readonly projectId: ProjectId; readonly name: string }>()(request =>
     Effect.flatMap(ApplicationClient, rpc => rpc('design:create', request)),
+  )
+
+export const drawFirstAtom = () =>
+  designRuntime.fn<{ readonly designId: DesignId; readonly screenIds: readonly DesignScreenId[] }>()(request =>
+    Effect.flatMap(ApplicationClient, rpc => rpc('design:drawFirst', request)),
   )
 
 export const applyDesignAtom = () =>

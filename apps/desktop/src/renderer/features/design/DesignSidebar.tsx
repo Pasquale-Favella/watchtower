@@ -81,7 +81,7 @@ function ProjectDesigns({
   readonly onNavigate: () => void
 }) {
   const { navigation, openDesign, openLibrary } = useDesignNavigation()
-  const { create } = useDesignCommands()
+  const { create, creating } = useDesignCommands()
   const list = useDesignList(project.id)
 
   return (
@@ -104,6 +104,7 @@ function ProjectDesigns({
           variant="ghost"
           size="icon-xs"
           aria-label={`New design in ${project.name}`}
+          disabled={creating}
           className="opacity-0 group-focus-within/project:opacity-100 group-hover/project:opacity-100"
           onClick={() => {
             void create(project.id)

@@ -1,4 +1,4 @@
-import { moveScreenStatus } from '@watchtower/core/domain/design/screen-status'
+import { moveScreenStatus, resizedScreenStatus } from '@watchtower/core/domain/design/screen-status'
 import type { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import {
   type ApplyDesignCommand,
@@ -50,7 +50,7 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
   const { sql, guard } = ctx
 
   const designColumns = sql`
-    id, project_id AS "projectId", name, revision, created_at AS "createdAt", updated_at AS "updatedAt"
+    id, project_id AS "projectId", name, created_at AS "createdAt", updated_at AS "updatedAt"
   `
   const screenColumns = sql`
     s.id, s.design_id AS "designId", s.page_id AS "pageId", s.name, s.x, s.y, s.width, s.height, s.status, s.version,
@@ -178,8 +178,8 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
     summary: string,
   ) =>
     sql`
-      INSERT INTO workspace_design_screen_version (screen_id, number, html, author, summary, created_at)
-      VALUES (${screenId}, ${number}, ${html}, ${encode(command.author)}, ${summary}, ${command.appliedAt})
+      INSERT INTO workspace_design_screen_version (screen_id, number, author, summary, created_at, html)
+      VALUES (${screenId}, ${number}, ${encode(command.author)}, ${summary}, ${command.appliedAt}, ${html})
     `
 
   const writeNewest = Effect.fnUntraced(function* (
@@ -194,6 +194,11 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
       UPDATE workspace_design_screen SET version = ${number}, updated_at = ${command.appliedAt} WHERE id = ${screen.id}
     `
   })
+
+  const refuseStale = (screen: { readonly version: number }, operation: { readonly baseVersion: number }) =>
+    operation.baseVersion === screen.version
+      ? Effect.void
+      : safeError('stale-request', 'The screen has a newer version')
 
   const addPage = Effect.fnUntraced(function* (designId: string, operation: OperationOf<'addPage'>) {
     yield* refuseUsed(sql`SELECT 1 FROM workspace_design_page WHERE id = ${operation.pageId}`)
@@ -250,27 +255,29 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
           case 'updateScreen': {
             const next = { ...screen, ...operation }
             if (next.pageId !== screen.pageId) yield* requirePage(designId, next.pageId)
-            if (next.width !== screen.width || next.height !== screen.height)
-              yield* sql`DELETE FROM workspace_design_screen_thumbnail WHERE screen_id = ${screen.id}`
+            const resized = next.width !== screen.width || next.height !== screen.height
+            if (resized) yield* sql`DELETE FROM workspace_design_screen_thumbnail WHERE screen_id = ${screen.id}`
+            const status = resized ? resizedScreenStatus(screen, command.author) : screen.status
             return yield* sql`
               UPDATE workspace_design_screen SET page_id = ${next.pageId}, name = ${next.name}, x = ${next.x},
-                y = ${next.y}, width = ${next.width}, height = ${next.height}, updated_at = ${appliedAt}
+                y = ${next.y}, width = ${next.width}, height = ${next.height}, status = ${status}, updated_at = ${appliedAt}
               WHERE id = ${screen.id}
             `
           }
           case 'removeScreen':
             return yield* sql`DELETE FROM workspace_design_screen WHERE id = ${screen.id}`
           case 'writeScreen':
-            if (operation.baseVersion !== screen.version)
-              return yield* safeError('stale-request', 'The screen has a newer version')
+            yield* refuseStale(screen, operation)
             return yield* writeNewest(command, screen, operation.html, operation.summary)
           case 'restoreVersion': {
+            yield* refuseStale(screen, operation)
             const { html } = yield* orMissing(findHtml({ screenId: screen.id, version: operation.version }))
             return yield* writeNewest(command, screen, html, `Restored version ${operation.version}`)
           }
           case 'setStatus': {
+            yield* refuseStale(screen, operation)
             const moved = moveScreenStatus(screen, operation.status, command.author)
-            if (moved === null) return yield* safeError('invalid-transition', 'Only the user approves a screen')
+            if (moved === null) return yield* safeError('invalid-transition', 'An agent may not set this status')
             return yield* sql`
               UPDATE workspace_design_screen
               SET status = ${moved.status}, approved_version = ${moved.approvedVersion}, updated_at = ${appliedAt}
@@ -340,7 +347,7 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
             yield* orMissing(findDesign(command.designId))
             yield* Effect.forEach(command.operations, operation => apply(command, operation), { discard: true })
             yield* sql`
-              UPDATE workspace_design SET revision = revision + 1, updated_at = ${command.appliedAt}
+              UPDATE workspace_design SET updated_at = ${command.appliedAt}
               WHERE id = ${command.designId}
             `
             return yield* detail(command.designId)

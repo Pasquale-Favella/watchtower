@@ -8,11 +8,12 @@ const messages = {
   'not-found': 'This design or screen no longer exists.',
   conflict: 'Someone changed this screen first. Look at the new version and try again.',
   'invalid-request': 'This change is not valid.',
+  full: 'This design has as many pages or screens as it can hold. Start another one.',
   unavailable: 'Designs are unavailable right now. Try again.',
 } as const
 
 export class DesignRpcError extends Schema.TaggedError<DesignRpcError>()('DesignRpcError', {
-  code: Schema.Literals(['not-found', 'conflict', 'invalid-request', 'unavailable']),
+  code: Schema.Literals(['not-found', 'conflict', 'invalid-request', 'full', 'unavailable']),
   message: Schema.Literals(Object.values(messages)),
 }) {
   static of(code: keyof typeof messages): DesignRpcError {
@@ -41,11 +42,19 @@ export const applyDesignRequestSchema = Schema.Struct({
   operations: Design.applyDesignCommandSchema.fields.operations,
 })
 
+export const DESIGN_DRAW_FIRST_MAX = 200
+const designDrawFirstSchema = Schema.Struct({
+  designId: Design.designIdSchema,
+  screenIds: Schema.Array(Design.designScreenIdSchema).check(Schema.isMaxLength(DESIGN_DRAW_FIRST_MAX)),
+})
+
 const error = DesignRpcError
 
 export const DesignRpcGroup = RpcGroup.make(
   Rpc.make('design:list', { payload: { projectId: projectIdSchema }, success: designListSchema, error }),
   Rpc.make('design:read', { payload: { designId: Design.designIdSchema }, success: designViewSchema, error }),
+  /** Asks for the small images of these screens before the others, such as those in view. */
+  Rpc.make('design:drawFirst', { payload: designDrawFirstSchema, success: Schema.Void, error }),
   Rpc.make('design:create', {
     payload: { projectId: projectIdSchema, name: Design.designSchema.fields.name },
     success: designViewSchema,
