@@ -574,6 +574,7 @@ function Fill({ items, actions, palette }: PartProps & { readonly palette: Palet
 function Stroke({ items, actions, palette }: PartProps & { readonly palette: PaletteFor }) {
   const vector = items.every(({ kind }) => kind === 'vector')
   const none = items.every(({ strokeWidth }) => strokeWidth === 0)
+  const colorProperty = vector ? 'stroke' : 'border-color'
   const lines = (width: number, color?: string): StylesOf =>
     vector
       ? { 'stroke-width': `${width}`, ...(color && { stroke: color }) }
@@ -594,7 +595,7 @@ function Stroke({ items, actions, palette }: PartProps & { readonly palette: Pal
             name="Stroke"
             value={shared(items, ({ stroke }) => stroke)}
             change="Changed the stroke"
-            styles={color => ({ [vector ? 'stroke' : 'border-color']: color })}
+            styles={color => ({ [colorProperty]: color })}
             palette={palette}
             onRemove={() =>
               actions.set(

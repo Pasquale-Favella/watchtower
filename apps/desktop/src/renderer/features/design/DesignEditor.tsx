@@ -100,7 +100,10 @@ function OpenDesign({
   }
   const revision = useScreenRevision(design.id, selected?.id ?? null)
   // Selecting something else or editing goes back to the newest version.
-  const preview = shownVersion?.screenId === selected?.id && shownVersion?.revision === revision ? shownVersion : null
+  const preview =
+    shownVersion && selected && shownVersion.screenId === selected.id && shownVersion.revision === revision
+      ? shownVersion
+      : null
   const applyHere = async (title: string, operations: readonly DesignOperation[]) => {
     const settled = await editor.settle(operations)
     return settled !== null && (await apply(design.id, title, settled))

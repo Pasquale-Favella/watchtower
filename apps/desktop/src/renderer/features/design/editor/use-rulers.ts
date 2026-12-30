@@ -80,7 +80,7 @@ export function useRulers(pageId: DesignPageId) {
           else drawRuler(canvas, 'y', size.height, camera)
       }
       const drawSoon = () => {
-        frame ??= requestAnimationFrame(draw)
+        if (frame === undefined) frame = requestAnimationFrame(draw)
       }
       draw()
       const stops = [registry.subscribe(cameraAtom, drawSoon), registry.subscribe(canvasSizeAtom, drawSoon)]

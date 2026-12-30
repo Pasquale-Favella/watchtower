@@ -178,8 +178,10 @@ export function NumberField({
             setDraft(null)
           } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
             event.preventDefault()
+            const from = value ?? 0
             const by = step * (event.shiftKey ? 10 : 1) * (event.key === 'ArrowUp' ? 1 : -1)
-            const next = clamp((readNumber(draft ?? '', value ?? 0) ?? value ?? 0) + by)
+            const typed = draft === null ? null : readNumber(draft, from)
+            const next = clamp((typed === null ? from : typed) + by)
             setDraft(null)
             if (next !== value) onChange(next)
           }
