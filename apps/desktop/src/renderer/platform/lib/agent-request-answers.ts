@@ -38,6 +38,20 @@ export function approvalActions(request: AgentRequest): ApprovalActions {
   }
 }
 
+export function approvalScopeLabel(scope: ApprovalOption['scope']): string {
+  switch (scope) {
+    case 'once':
+      return 'One request only'
+    case 'session':
+      return 'For this session'
+    case 'project':
+      return 'For this project'
+    case 'persistent':
+    case undefined:
+      return 'Scope set by agent'
+  }
+}
+
 export function eligibleApprovalOptions(request: AgentRequest) {
   if (request.kind !== 'approval' || request.options === undefined) return []
   const denyOptions = request.options.filter(option => option.kind === 'deny')

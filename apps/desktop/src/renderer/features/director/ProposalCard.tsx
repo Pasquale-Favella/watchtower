@@ -8,6 +8,7 @@ import {
 import { ArrowUp, ArrowUpRight, Check, Pencil, RotateCw, SkipForward } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import { ProposalActions } from '@/renderer/components/blocks/ProposalActions'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
@@ -91,7 +92,6 @@ function ProposalAnswer({ proposal }: { readonly proposal: DirectorProposalView 
   const { approve, dismiss, settling } = useProposalActions(proposal.id)
   const [draft, setDraft] = useProposalReply(proposal.id)
   const { message } = proposal
-  const retry = proposal.outcome === 'retry'
   const write = () => setDraft({ reply: message ?? '', remember: 'no', lesson: '' })
   if (draft)
     return (
@@ -105,35 +105,13 @@ function ProposalAnswer({ proposal }: { readonly proposal: DirectorProposalView 
       />
     )
   return (
-    <div className="flex items-center gap-2">
-      {message === null && !retry ? (
-        <Button size="sm" disabled={settling} onClick={write}>
-          <Pencil />
-          Reply
-        </Button>
-      ) : (
-        <>
-          <Button size="sm" disabled={settling} onClick={() => void approve(message)}>
-            {retry ? <RotateCw /> : <Check />}
-            {retry ? 'Start again' : 'Approve and send'}
-          </Button>
-          <Button size="sm" variant="outline" disabled={settling} onClick={write}>
-            <Pencil />
-            {retry ? 'Reply instead' : 'Correct'}
-          </Button>
-        </>
-      )}
-      <Button
-        size="sm"
-        variant="ghost"
-        className="text-muted-foreground"
-        disabled={settling}
-        onClick={() => void dismiss()}
-      >
-        <SkipForward />
-        Skip
-      </Button>
-    </div>
+    <ProposalActions
+      proposal={proposal}
+      disabled={settling}
+      onApprove={() => void approve(message)}
+      onReply={write}
+      onSkip={() => void dismiss()}
+    />
   )
 }
 

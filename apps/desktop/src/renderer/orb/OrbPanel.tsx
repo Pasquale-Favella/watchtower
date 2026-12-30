@@ -111,7 +111,13 @@ export function OrbPanel({ className }: { className?: string }) {
         {view === 'now' ? (
           <OrbNow />
         ) : (
-          <OrbSpend recentQuery={recentQuery} loadError={loadError} currency={currency} formatUsd={formatUsd} />
+          <OrbSpend
+            recentQuery={recentQuery}
+            loadError={loadError}
+            currency={currency}
+            formatUsd={formatUsd}
+            onOpenOverview={() => orbControls.openApp('overview')}
+          />
         )}
       </CardContent>
 

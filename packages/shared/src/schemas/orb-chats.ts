@@ -61,7 +61,6 @@ export const orbAttentionSchema = Schema.Union([
 export type OrbAttention = Schema.Schema.Type<typeof orbAttentionSchema>
 
 export const orbEndedSchema = Schema.Struct({ failed: Schema.Boolean, since: Schema.String })
-export type OrbEnded = Schema.Schema.Type<typeof orbEndedSchema>
 
 /** All the orb itself needs, so its window holds no chat text. */
 export const orbSummarySchema = Schema.Struct({

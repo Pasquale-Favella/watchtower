@@ -22,14 +22,27 @@ const PROPOSALS_MAX = 50
 const RANK = { approval: 0, question: 1, Alert: 2, Proposal: 3 } as const
 const rank = (item: OrbAttention) => RANK[item._tag === 'Request' ? item.kind : item._tag]
 
-const chatOf = ({ state: _, ...chat }: ChatActivity): OrbChat => chat
+const chatOf = ({ taskId, conversationId, projectId, projectName, title, since }: ChatActivity): OrbChat => ({
+  taskId,
+  conversationId,
+  projectId,
+  projectName,
+  title,
+  since,
+})
 
 const readRequest = Effect.fnUntraced(function* (
   store: WorkspaceStore['Service'],
   activity: ChatActivity,
 ): Effect.fn.Return<OrbAttention, WorkspaceStoreError> {
-  const page = yield* store.listPendingRuntimeRequests(activity.taskId, 0, 1)
-  const request = page.items[0]?.request
+  // One unreadable request must not hide the other chats: the user still finds it in its chat.
+  const request = yield* store.listPendingRuntimeRequests(activity.taskId, 0, 1).pipe(
+    Effect.map(page => page.items[0]?.request),
+    Effect.catchIf(
+      error => error.code === 'invalid-data',
+      () => Effect.succeed(undefined),
+    ),
+  )
   const chat = chatOf(activity)
   if (!request) return { _tag: 'Request', ...chat, kind: 'question', text: '', request: null }
   const text = request.kind === 'question' ? (request.questions[0]?.prompt ?? request.prompt) : request.prompt

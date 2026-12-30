@@ -41,7 +41,7 @@ import {
 } from '@/platform/electron/main/shell-preferences.js'
 
 /**
- * The orb and its spend panel are separate windows so the orb never resizes, which would make it jump. The panel is
+ * The orb and its panel are separate windows so the orb never resizes, which would make it jump. The panel is
  * created hidden with the orb so its data is loaded before it first opens.
  * Every decision to open or fold the panel is made here; the pages only ask and render.
  */
@@ -160,6 +160,8 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
   /** Keeps the orb hidden during boot, before the main window has been on screen once. */
   let mainWindowShown = false
   let awaySince: number | null = null
+  /** Asked of a main window that could not hear it yet. */
+  let heldDestination: ShellEvent | null = null
   /** The panel is shown but still transparent (see revealPanel). */
   let revealing = false
   const eventListeners = new Set<{ sender: Electron.WebContents; receive: (event: ShellEvent) => void }>()
@@ -422,12 +424,13 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
   }
 
   function updateOrbVisibility(): void {
-    const wanted = orbWanted()
-    if (wanted !== (awaySince !== null)) {
-      awaySince = wanted ? clock.currentTimeMillisUnsafe() : null
+    // Hiding the orb does not bring the user back.
+    const away = mainWindowShown && mainWindowAway()
+    if (away !== (awaySince !== null)) {
+      awaySince = away ? clock.currentTimeMillisUnsafe() : null
       broadcastPlacement()
     }
-    if (wanted) {
+    if (orbWanted()) {
       cancel('release')
       const orb = ensureSurfaces()
       if (orb.isVisible()) {
@@ -453,12 +456,10 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     }
   }
 
-  /**
-   * The window is hidden, never destroyed, while the app runs: recreating it is a crash fallback that does not replay
-   * the requested section.
-   */
+  /** The window is hidden, never destroyed, while the app runs: recreating it is a crash fallback. */
   function showMainWindow(destination?: ShellEvent): void {
     if (quitting) return
+    heldDestination = destination ?? null
     if (!mainWindow || mainWindow.isDestroyed()) {
       options.createMainWindow()
       return
@@ -466,9 +467,12 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()
-    if (destination)
-      for (const listener of eventListeners)
-        if (listener.sender === mainWindow.webContents) listener.receive(destination)
+    if (!destination) return
+    for (const listener of eventListeners)
+      if (listener.sender === mainWindow.webContents) {
+        listener.receive(destination)
+        heldDestination = null
+      }
   }
 
   function setOrbEnabled(enabled: boolean): void {
@@ -644,6 +648,10 @@ const createBackgroundShell = Effect.fn('BackgroundShell.acquire')(function* (op
             }
             eventListeners.add(listener)
             listener.receive({ _tag: 'Ready', placement: isOrbSurface(sender) ? currentPlacement() : null })
+            if (heldDestination && sender === live(mainWindow)?.webContents) {
+              listener.receive(heldDestination)
+              heldDestination = null
+            }
             return () => {
               eventListeners.delete(listener)
             }

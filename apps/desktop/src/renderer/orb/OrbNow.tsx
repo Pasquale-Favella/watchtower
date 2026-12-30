@@ -2,8 +2,8 @@ import type { OrbChat } from '@watchtower/shared/schemas/orb-chats'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 import { WatchtowerMascot } from '@/renderer/components/mascot/WatchtowerMascot'
-import { itemKey } from '@/renderer/orb/chats-view'
-import { useOrbNow } from '@/renderer/orb/now-store'
+import { itemKey, itemLabel } from '@/renderer/orb/chats-view'
+import { useKeptFocus, useOrbNow } from '@/renderer/orb/now-store'
 import { OrbItemCard } from '@/renderer/orb/OrbItemCard'
 import { ChatProject, IconAction } from '@/renderer/orb/panel-parts'
 import { LABEL } from '@/renderer/orb/panel-styles'
@@ -15,12 +15,20 @@ const ROWS = 5
 const ROWS_UNDER_ITEM = 2
 
 export function OrbNow() {
-  const { item, index, total, show, working, workingCount, now, orbControls } = useOrbNow()
+  const { item, armed, index, total, show, working, workingCount, now, orbControls } = useOrbNow()
+  const focusRef = useKeptFocus()
   const room = item ? ROWS_UNDER_ITEM : ROWS
   const rows = working.slice(0, workingCount > room ? room - 1 : room)
   const hidden = workingCount - rows.length
   return (
-    <div className="-mx-4 -my-3 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
+    <div
+      ref={focusRef}
+      tabIndex={-1}
+      className="-mx-4 -my-3 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3 outline-none"
+    >
+      <p role="status" className="sr-only">
+        {item ? `${itemLabel(item)}: ${item.title}` : 'Nothing needs you'}
+      </p>
       {item ? (
         <section aria-label="Needs you">
           <div className="mb-1.5 flex h-6 items-center">
@@ -37,7 +45,7 @@ export function OrbNow() {
               </span>
             )}
           </div>
-          <OrbItemCard key={itemKey(item)} item={item} now={now} onOpenChat={orbControls.openChat} />
+          <OrbItemCard key={itemKey(item)} item={item} armed={armed} now={now} onOpenChat={orbControls.openChat} />
         </section>
       ) : (
         <div className="flex flex-col items-center gap-2 py-5 text-center">

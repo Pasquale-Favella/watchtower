@@ -1,9 +1,10 @@
 import { DIRECTOR_MESSAGE_MAX_CHARS } from '@watchtower/shared/schemas/director'
 import type { AgentRequest } from '@watchtower/shared/schemas/execution'
 import type { OrbChat } from '@watchtower/shared/schemas/orb-chats'
-import { ArrowUp, ArrowUpRight, Check, Pencil, RotateCw, SkipForward } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Pencil } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import { ProposalActions } from '@/renderer/components/blocks/ProposalActions'
 import { WatchtowerMascot } from '@/renderer/components/mascot/WatchtowerMascot'
 import { Button } from '@/renderer/components/ui/button'
 import {
@@ -13,23 +14,30 @@ import {
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
 import { Textarea } from '@/renderer/components/ui/textarea'
+import type { OrbAnswer } from '@/renderer/orb/answers'
 import { itemKey, itemKind, itemLabel, ORB_LOOKS, type OrbItem } from '@/renderer/orb/chats-view'
-import { type OrbAnswer, useOrbAnswer } from '@/renderer/orb/now-store'
+import { useOrbAnswer } from '@/renderer/orb/now-store'
 import { ChatProject, IconAction } from '@/renderer/orb/panel-parts'
 import { ORB_TONE_TEXT } from '@/renderer/orb/tones'
-import { approvalActions, questionDecision } from '@/renderer/platform/lib/agent-request-answers'
+import { approvalActions, approvalScopeLabel, questionDecision } from '@/renderer/platform/lib/agent-request-answers'
 import { compactElapsedTime } from '@/renderer/platform/lib/elapsed-time'
 import { cn } from '@/renderer/platform/lib/utils'
+
+/** The words of an agent, which can be longer than the panel is wide. */
+const WRAPPED = 'h-auto min-h-8 py-1 text-left whitespace-normal shrink'
 
 type Answering = ReturnType<typeof useOrbAnswer>
 type Proposal = Extract<OrbItem, { _tag: 'Proposal' }>
 
 export function OrbItemCard({
   item,
+  armed,
   now,
   onOpenChat,
 }: {
   readonly item: OrbItem
+  /** False for a moment after the item appears. */
+  readonly armed: boolean
   readonly now: number
   readonly onOpenChat: (chat: OrbChat) => void
 }) {
@@ -37,7 +45,7 @@ export function OrbItemCard({
   const look = ORB_LOOKS[itemKind(item)]
   const openChat = () => onOpenChat(item)
   return (
-    <article aria-label={item.title} className="flex flex-col gap-2.5">
+    <article aria-label={item.title} className={cn('flex flex-col gap-2.5', !armed && 'pointer-events-none')}>
       <header className="flex min-w-0 items-center gap-2">
         <span
           className={cn('grid size-7 shrink-0 place-items-center rounded-lg bg-current/10', ORB_TONE_TEXT[look.tone])}
@@ -61,7 +69,9 @@ export function OrbItemCard({
       <ItemBody item={item} answering={answering} onOpenChat={openChat} />
       {answering.failed && (
         <p role="alert" className="text-destructive text-[11px]">
-          Your answer may not have arrived. Try again or open the chat.
+          {item._tag === 'Request'
+            ? 'Your answer may not have arrived. Open the chat to check.'
+            : 'It was not sent. Try again or open the chat.'}
         </p>
       )}
     </article>
@@ -81,8 +91,11 @@ function ItemBody({
     case 'Proposal':
       return <ProposalBody proposal={item} answering={answering} />
     case 'Request':
-      if (item.request?.kind === 'approval') return <ApprovalBody request={item.request} answering={answering} />
-      if (item.request) return <QuestionBody request={item.request} answering={answering} />
+      // The workspace takes one answer for each request, so a second try would always fail.
+      if (answering.failed) return <OpenChat onClick={onOpenChat}>Open chat</OpenChat>
+      if (item.request?.kind === 'approval' && canChoose(item.request))
+        return <ApprovalBody request={item.request} answering={answering} />
+      if (item.request?.kind === 'question') return <QuestionBody request={item.request} answering={answering} />
       return (
         <>
           <Excerpt>{item.text}</Excerpt>
@@ -95,6 +108,11 @@ function ItemBody({
   }
 }
 
+function canChoose(request: AgentRequest): boolean {
+  const { approve, decline, more, unavailable } = approvalActions(request)
+  return unavailable.length === 0 && (approve ?? decline ?? more[0]) != null
+}
+
 function OpenChat({ onClick, children }: { readonly onClick: () => void; readonly children: ReactNode }) {
   return (
     <Button size="sm" variant="outline" className="self-start" onClick={onClick}>
@@ -104,11 +122,12 @@ function OpenChat({ onClick, children }: { readonly onClick: () => void; readonl
   )
 }
 
+/** Opens at its end, where an agent asks. */
 function Excerpt({ children }: { readonly children: string | undefined }) {
   if (!children?.trim()) return null
   return (
-    <blockquote className="text-muted-foreground line-clamp-2 border-l-2 pl-2.5 text-xs leading-relaxed break-words">
-      {children}
+    <blockquote className="text-muted-foreground flex max-h-24 flex-col-reverse overflow-y-auto border-l-2 pl-2.5 text-xs leading-relaxed break-words">
+      <p className="whitespace-pre-wrap">{children}</p>
     </blockquote>
   )
 }
@@ -119,8 +138,9 @@ function ApprovalBody({ request, answering }: { readonly request: AgentRequest; 
   const { command, description, url, cwd, paths = [] } = request.tool ?? {}
   const respond = (decision: Extract<OrbAnswer, { _tag: 'Respond' }>['decision']) =>
     send({ _tag: 'Respond', request, decision })
-  const words = [request.prompt, description].filter(text => text && text !== command)
-  const targets = [url, ...paths, cwd && `in ${cwd}`].filter(Boolean)
+  const words = [...new Set([request.prompt, description])].filter(text => text && text !== command)
+  const targets = [...new Set([url, ...paths, cwd && `in ${cwd}`])].filter(Boolean)
+  const primaryScope = approve?.option.scope === 'once' ? null : approve?.option.scope
   return (
     <>
       {words.map(text => (
@@ -138,14 +158,25 @@ function ApprovalBody({ request, answering }: { readonly request: AgentRequest; 
           {target}
         </p>
       ))}
+      {primaryScope && (
+        <p className="text-muted-foreground text-[11px]">
+          {approve?.option.label}: {approvalScopeLabel(primaryScope).toLowerCase()}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-1.5">
         {approve && (
-          <Button size="sm" disabled={sending} onClick={() => respond(approve.decision)}>
+          <Button size="sm" className={WRAPPED} disabled={sending} onClick={() => respond(approve.decision)}>
             {approve.option.label}
           </Button>
         )}
         {decline && (
-          <Button size="sm" variant="outline" disabled={sending} onClick={() => respond(decline.decision)}>
+          <Button
+            size="sm"
+            variant="outline"
+            className={WRAPPED}
+            disabled={sending}
+            onClick={() => respond(decline.decision)}
+          >
             {decline.option.label}
           </Button>
         )}
@@ -160,6 +191,7 @@ function ApprovalBody({ request, answering }: { readonly request: AgentRequest; 
               {more.map(({ option, decision }) => (
                 <DropdownMenuItem key={option.id} onClick={() => respond(decision)}>
                   {option.label}
+                  <span className="text-muted-foreground ml-auto pl-3 text-xs">{approvalScopeLabel(option.scope)}</span>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -178,30 +210,45 @@ function QuestionBody({ request, answering }: { readonly request: AgentRequest; 
     const decision = questionDecision(request, { [question.id]: value })
     if (decision) send({ _tag: 'Respond', request, decision })
   }
+  const preamble = request.prompt.trim()
+  const described = question.options.some(option => option.description)
   const writable = question.options.length === 0 || question.allowCustomAnswer === true
   return (
     <>
-      <p className="text-[13px] leading-relaxed break-words whitespace-pre-wrap">{question.prompt}</p>
+      {preamble && preamble !== question.prompt.trim() && (
+        <p className="text-[13px] leading-relaxed break-words whitespace-pre-wrap">{preamble}</p>
+      )}
+      <div>
+        {question.header && <p className="text-muted-foreground mb-0.5 text-[11px]">{question.header}</p>}
+        <p className="text-[13px] leading-relaxed break-words whitespace-pre-wrap">{question.prompt}</p>
+      </div>
       {draft !== null ? (
         <ReplyForm text={draft} disabled={sending} onWrite={write} onSend={answer} />
       ) : (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className={cn('flex gap-1.5', described ? 'flex-col items-stretch' : 'flex-wrap items-center')}>
           {question.options.map(option => (
             <Button
               key={option.id}
               size="sm"
               variant="outline"
-              className="h-auto min-h-8 py-1 text-left whitespace-normal"
+              className={cn(WRAPPED, described && 'flex-col items-start gap-0')}
               disabled={sending}
               onClick={() => answer(option.id)}
             >
-              {option.label}
+              <span>
+                {option.label}
+                {option.recommended && <span className="text-muted-foreground font-normal"> (recommended)</span>}
+              </span>
+              {option.description && (
+                <span className="text-muted-foreground text-xs font-normal">{option.description}</span>
+              )}
             </Button>
           ))}
           {writable && (
             <Button
               size="sm"
               variant={question.options.length === 0 ? 'default' : 'ghost'}
+              className="self-start"
               disabled={sending}
               onClick={() => write('')}
             >
@@ -218,55 +265,29 @@ function QuestionBody({ request, answering }: { readonly request: AgentRequest; 
 function ProposalBody({ proposal, answering }: { readonly proposal: Proposal; readonly answering: Answering }) {
   const { sending, draft, write, send } = answering
   const { proposalId, message } = proposal
-  const retry = proposal.outcome === 'retry'
   const approve = (reply: string | null) => send({ _tag: 'Approve', proposalId, message: reply })
   return (
     <>
       <Excerpt>{proposal.excerpt}</Excerpt>
-      {draft !== null ? (
-        <ReplyForm text={draft} disabled={sending} onWrite={write} onSend={approve} />
+      {draft === null && message !== null && (
+        <div>
+          <p className="text-muted-foreground mb-1 text-[11px] font-medium">Director wants to reply</p>
+          <p className="bg-primary/8 rounded-lg px-3 py-2 text-[13px] leading-snug break-words whitespace-pre-wrap">
+            {message}
+          </p>
+        </div>
+      )}
+      <p className="text-muted-foreground text-xs break-words">{proposal.reason}</p>
+      {draft === null ? (
+        <ProposalActions
+          proposal={proposal}
+          disabled={sending}
+          onApprove={() => approve(message)}
+          onReply={() => write(message ?? '')}
+          onSkip={() => send({ _tag: 'Skip', proposalId })}
+        />
       ) : (
-        <>
-          {message === null ? (
-            <p className="text-xs leading-relaxed break-words">{proposal.reason}</p>
-          ) : (
-            <div>
-              <p className="text-muted-foreground mb-1 text-[11px] font-medium">Director wants to reply</p>
-              <p className="bg-primary/8 rounded-lg px-3 py-2 text-[13px] leading-snug break-words whitespace-pre-wrap">
-                {message}
-              </p>
-            </div>
-          )}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {message === null && !retry ? (
-              <Button size="sm" disabled={sending} onClick={() => write('')}>
-                <Pencil />
-                Reply
-              </Button>
-            ) : (
-              <>
-                <Button size="sm" disabled={sending} onClick={() => approve(message)}>
-                  {retry ? <RotateCw /> : <Check />}
-                  {retry ? 'Start again' : 'Approve and send'}
-                </Button>
-                <Button size="sm" variant="outline" disabled={sending} onClick={() => write(message ?? '')}>
-                  <Pencil />
-                  {retry ? 'Reply instead' : 'Correct'}
-                </Button>
-              </>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-muted-foreground"
-              disabled={sending}
-              onClick={() => send({ _tag: 'Skip', proposalId })}
-            >
-              <SkipForward />
-              Skip
-            </Button>
-          </div>
-        </>
+        <ReplyForm text={draft} disabled={sending} onWrite={write} onSend={approve} />
       )}
     </>
   )
@@ -301,7 +322,9 @@ function ReplyForm({
         maxLength={DIRECTOR_MESSAGE_MAX_CHARS}
         onChange={event => onWrite(event.target.value)}
         onKeyDown={event => {
-          if (event.key === 'Escape') {
+          // While text is being composed, the keys belong to the input method.
+          if (event.nativeEvent.isComposing) event.stopPropagation()
+          else if (event.key === 'Escape' && reply === '') {
             event.stopPropagation()
             onWrite(null)
           } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey))

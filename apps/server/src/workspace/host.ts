@@ -604,7 +604,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         yield* retireExecution().pipe(
           Effect.catch(error => (error.nativeCleanup === 'confirmed' ? Effect.void : Effect.fail(error))),
         )
-        yield* owner.store.releaseRetiredDispatches(ownerEpoch)
+        yield* adaptStore(owner.store).releaseRetiredDispatches(ownerEpoch)
         const scope = hostScope
         if (!scope) return yield* new WorkspaceHostError({ message: 'Workspace application scope is unavailable.' })
         driverRegistry = yield* getDrivers()

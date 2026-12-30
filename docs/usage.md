@@ -36,6 +36,17 @@ screen it focuses the window; otherwise it floats the orb and unfolds its
 panel (turning _Show floating orb_ back on if it was off); pressed again with
 the panel open, it opens the full app.
 
+### The orb
+
+The orb shows what your chats do while the app window is hidden:
+
+- The **number** is how many chats need you, and the **colour** says why: amber for an approval or a run to check, indigo
+  for a question, red for a failed run, and the accent colour with a headset for a proposal from Director.
+- The **ring** has one arc for each chat, thin and blue while it works and grey when it finished.
+
+Click it to open the panel. **Now** shows what needs you, one at a time, and lets you answer when the whole request fits.
+Otherwise it opens the chat. **Spend** shows today's cost and the last 30 days.
+
 ## Workspace
 
 The sidebar lists the chats (Tasks) of every Project. The chats ready for your

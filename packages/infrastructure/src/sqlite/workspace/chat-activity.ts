@@ -32,7 +32,7 @@ export function makeChatActivity({ sql, guard }: WorkspaceStoreContext) {
         SELECT r.task_id, i.conversation_id, r.status,
           COALESCE(json_extract(r.payload, '$.finishedAt'), r.submitted_at) AS since
         FROM workspace_agent_run r JOIN workspace_dispatch_intent i ON i.run_id = r.id
-        WHERE r.rowid = (SELECT MAX(newer.rowid) FROM workspace_agent_run newer WHERE newer.task_id = r.task_id)
+        WHERE r.rowid IN (SELECT MAX(rowid) FROM workspace_agent_run GROUP BY task_id)
           AND r.task_id NOT IN (SELECT task_id FROM live)
           AND r.task_id NOT IN (SELECT task_id FROM delegating)
       ), activity AS (

@@ -14,12 +14,12 @@ import { WorkspaceHost } from '../workspace/host.js'
 const unavailable = () => WorkspaceRpcError.of('unavailable')
 const safe = rpcBoundary({
   op: 'rpc.orb-chats',
-  expected: (_error: unknown): WorkspaceRpcError | undefined => undefined,
+  expected: (): WorkspaceRpcError | undefined => undefined,
   unexpected: unavailable,
   interrupted: unavailable,
 }).effect
 
-/** A burst of writes, such as a turn that ends and starts the next one, is read once. */
+/** A burst of writes, such as a turn that ends and starts the next one, is read once at its end. */
 const SETTLED_AFTER = '150 millis'
 
 export const orbChatsHandlers = Layer.unwrap(
@@ -35,8 +35,9 @@ export const orbChatsHandlers = Layer.unwrap(
       SubscriptionRef.changes(host.status),
       SubscriptionRef.changes(host.chatActivity),
     ).pipe(
-      Stream.debounce(SETTLED_AFTER),
-      Stream.mapEffect(() => read),
+      // Not a debounce: agents that never stop writing would hold it back for good.
+      Stream.buffer({ capacity: 1, strategy: 'sliding' }),
+      Stream.mapEffect(() => Effect.delay(read, SETTLED_AFTER)),
       Stream.flatMap(Stream.fromIterable),
       Stream.changesWith((before, after) => Equal.equals(before, after)),
       // The orb and its panel show one read.

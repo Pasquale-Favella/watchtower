@@ -1,6 +1,7 @@
 import { readOrbChats } from '@watchtower/core/application/queries/orb-chats-query'
 import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import type { AgentDriverEvent } from '@watchtower/shared/schemas/execution'
+import { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 import * as TestClock from 'effect/testing/TestClock'
@@ -84,6 +85,7 @@ const request = (runId: never, kind: 'approval' | 'question', command = 'pnpm db
       kind === 'question'
         ? [{ id: 'q', prompt: '24 or 48?', multiSelect: false, options: [{ id: '24', label: '24' }] }]
         : [],
+    ...(kind === 'approval' ? { options: [{ id: 'once', label: 'Approve', kind: 'allow' as const }] } : {}),
     ...(kind === 'approval' ? { tool: { category: 'command', command } } : {}),
   },
 })
@@ -135,6 +137,17 @@ describe('chat activity', () => {
           state: 'waiting',
           since: at(9),
         })
+      }),
+    ),
+  )
+
+  it.effect('asks the user to check a Run that lost its worker', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        yield* openChat(store, 'lost')
+        yield* startRun(store, 'lost', 6)
+        yield* store.recoverWorker(EPOCH + 1, at(7))
+        expect(yield* states(store)).toEqual({ lost: 'alert' })
       }),
     ),
   )
@@ -212,6 +225,29 @@ describe('orb chats', () => {
 
         yield* store.dismissDirectorProposal({ proposalId: 'proposal-proposed' as never, dismissedAt: at(21) })
         expect((yield* readOrbChats(store)).summary).toMatchObject({ proposals: 0, ended: [{}, {}] })
+      }),
+    ),
+  )
+
+  it.effect('keeps the other chats when one request cannot be read', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        for (const id of ['broken', 'fine']) {
+          yield* openChat(store, id)
+          const run = yield* startRun(store, id, 5)
+          yield* run.record(6, request(run.runId, 'approval'))
+        }
+        const chats = yield* readOrbChats({
+          ...store,
+          listPendingRuntimeRequests: (taskId, ...rest) =>
+            taskId === ('broken' as never)
+              ? Effect.fail(new WorkspaceStoreError({ code: 'invalid-data', message: 'Unreadable' }))
+              : store.listPendingRuntimeRequests(taskId, ...rest),
+        })
+        expect(chats.attention.map(item => [item.taskId, 'request' in item && item.request !== null])).toEqual([
+          ['fine', true],
+          ['broken', false],
+        ])
       }),
     ),
   )

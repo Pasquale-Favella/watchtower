@@ -9,6 +9,7 @@ import { placementAtom } from '@/renderer/orb/placement-atoms.js'
 /** The orb window's; the panel has the chats themselves. */
 export const orbSummaryAtom = Atom.keepAlive(Atom.make<OrbSummary>(EMPTY_ORB_CHATS.summary))
 export const orbChatsAtom = Atom.keepAlive(Atom.make<OrbChats>(EMPTY_ORB_CHATS))
+const chatsLoadedAtom = Atom.keepAlive(Atom.make(false))
 export const orbItemsAtom = Atom.readable(get => orbItems(get(orbChatsAtom), get(placementAtom).awaySince))
 
 export const readyChatsAtom = Atom.readable(
@@ -41,12 +42,20 @@ export const shownItemAtom = Atom.writable(
   },
 )
 
-export interface OrbDraft {
-  readonly key: string
-  readonly text: string
+type Drafts = Readonly<Record<string, string>>
+/** Unsent replies by item, the last edited one last. They outlive a fold, which any click outside causes. */
+export const orbDraftsAtom = Atom.keepAlive(Atom.make<Drafts>({}))
+
+/** Null drops the draft. */
+export function writeDraft(registry: AtomRegistry.AtomRegistry, key: string, text: string | null): void {
+  registry.update(orbDraftsAtom, drafts => {
+    const others = Object.entries(drafts).filter(([other]) => other !== key)
+    return Object.fromEntries(text === null ? others : [...others, [key, text]])
+  })
 }
-/** Outlives a fold, which any click outside the panel causes. */
-export const orbDraftAtom = Atom.keepAlive(Atom.make<OrbDraft | null>(null))
+
+const keepKeys = <T>(record: Readonly<Record<string, T>>, keys: ReadonlySet<string>) =>
+  Object.fromEntries(Object.entries(record).filter(([key]) => keys.has(key)))
 
 export type AnswerState = 'sending' | 'failed'
 export const answerStatesAtom = Atom.keepAlive(Atom.make<Readonly<Record<string, AnswerState>>>({}))
@@ -57,21 +66,30 @@ function holdShownItem(registry: AtomRegistry.AtomRegistry): void {
   registry.set(chosenItemAtom, item && itemKey(item))
 }
 
+/** The view an open panel shows stays, and it is chosen only once the chats are known. */
+function holdView(registry: AtomRegistry.AtomRegistry): void {
+  if (registry.get(chatsLoadedAtom)) registry.set(chosenViewAtom, registry.get(panelViewAtom))
+}
+
 export function applyPanelPlacement(registry: AtomRegistry.AtomRegistry, placement: OrbPlacement): void {
   const opening = placement.expanded && !registry.get(placementAtom).expanded
   registry.set(placementAtom, placement)
-  registry.set(chosenViewAtom, placement.expanded ? registry.get(panelViewAtom) : null)
-  if (opening) registry.set(chosenItemAtom, registry.get(orbDraftAtom)?.key ?? null)
-  if (placement.expanded) holdShownItem(registry)
+  if (!placement.expanded) {
+    registry.set(chosenViewAtom, null)
+    return
+  }
+  if (opening) registry.set(chosenItemAtom, Object.keys(registry.get(orbDraftsAtom)).at(-1) ?? null)
+  holdView(registry)
+  holdShownItem(registry)
 }
 
 export function applyPanelChats(registry: AtomRegistry.AtomRegistry, chats: OrbChats): void {
   registry.set(orbChatsAtom, chats)
+  registry.set(chatsLoadedAtom, true)
   const keys = new Set(registry.get(orbItemsAtom).map(itemKey))
-  const draft = registry.get(orbDraftAtom)
-  if (draft && !keys.has(draft.key)) registry.set(orbDraftAtom, null)
-  registry.update(answerStatesAtom, states =>
-    Object.fromEntries(Object.entries(states).filter(([key]) => keys.has(key))),
-  )
-  if (registry.get(placementAtom).expanded) holdShownItem(registry)
+  registry.update(orbDraftsAtom, drafts => keepKeys(drafts, keys))
+  registry.update(answerStatesAtom, states => keepKeys(states, keys))
+  if (!registry.get(placementAtom).expanded) return
+  holdView(registry)
+  holdShownItem(registry)
 }

@@ -287,6 +287,44 @@ describe('main-scoped background shell', () => {
     await orbEvents.stop()
   })
 
+  it('keeps counting from when the user left while the orb is hidden', async () => {
+    const { shell, runtime, main, advance } = await startShell()
+    main.close()
+    await advance(150)
+    const [orb] = surfaces.windows.slice(1)
+    const { events, stop } = captureShellEvents(runtime, shell, orb.webContents)
+    await vi.waitFor(() => expect(events).toHaveLength(1))
+    const [ready] = events
+    const left = ready?._tag === 'Ready' ? ready.placement?.awaySince : undefined
+    expect(left).toEqual(expect.any(Number))
+    shell.command(orb.webContents, { _tag: 'Hide' })
+    await advance(30_000)
+    vi.mocked(globalShortcut.register).mock.calls[0]?.[1]()
+    await advance(150)
+    await vi.waitFor(() => expect(events.length).toBeGreaterThan(1))
+    const last = events.at(-1)
+    expect(last?._tag === 'Placement' && last.placement.awaySince).toBe(left)
+    await stop()
+  })
+
+  it('opens the chat in a main window that had to be created again', async () => {
+    const { shell, runtime, main, advance } = await startShell()
+    main.close()
+    await advance(150)
+    const [orb] = surfaces.windows.slice(1)
+    main.destroy()
+    const openChat: OrbCommand = {
+      _tag: 'OpenChat',
+      chat: { projectId: 'project' as ProjectId, taskId: 'task' as TaskId, conversationId: 'chat' as ConversationId },
+    }
+    shell.command(orb.webContents, openChat)
+    const created = surfaces.windows.at(-1) as BrowserWindow
+    shell.attachMainWindow(created)
+    const { events, stop } = captureShellEvents(runtime, shell, created.webContents)
+    await vi.waitFor(() => expect(events).toEqual([{ _tag: 'Ready', placement: null }, openChat]))
+    await stop()
+  })
+
   it('holds a hovered peek, then folds it on the next clock-controlled recheck', async () => {
     const { shell, main, advance } = await startShell()
     main.close()

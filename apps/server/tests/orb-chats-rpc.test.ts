@@ -81,6 +81,22 @@ describe('orb chats stream', () => {
       expect(chats.reads).toBeLessThanOrEqual(3)
     }),
   )
+
+  it.effect('keeps up with agents that never stop writing', () =>
+    Effect.gen(function* () {
+      const { chats, status, signal, client } = yield* setup
+      const seen: Array<number> = []
+      yield* SubscriptionRef.set(status, { state: 'ready', ownerEpoch: 1 })
+      yield* client['orb-chats:summary']().pipe(
+        Stream.runForEach((summary: OrbSummary) => Effect.sync(() => seen.push(summary.working))),
+        Effect.forkScoped,
+      )
+      yield* settle
+      chats.list = []
+      yield* Effect.repeat(Effect.andThen(signal, TestClock.adjust('100 millis')), { times: 20 })
+      expect(seen).toEqual([1, 0])
+    }),
+  )
 })
 
 describe('chat activity signal', () => {

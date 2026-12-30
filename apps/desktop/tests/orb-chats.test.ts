@@ -1,16 +1,19 @@
 import type { AgentRequest } from '@watchtower/shared/schemas/execution'
 import type { OrbPlacement } from '@watchtower/shared/schemas/orb'
 import { EMPTY_ORB_CHATS, type OrbAttention, type OrbChat, type OrbChats } from '@watchtower/shared/schemas/orb-chats'
+import * as Effect from 'effect/Effect'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { deliverAnswer, type OrbAnswer, sendAnswer } from '../src/renderer/orb/answers.js'
 import {
   answerStatesAtom,
   applyPanelChats,
   applyPanelPlacement,
-  orbDraftAtom,
+  orbDraftsAtom,
   panelViewAtom,
   shownItemAtom,
+  writeDraft,
 } from '../src/renderer/orb/chats-atoms.js'
 import { itemKey, orbArcs, orbItems, orbView } from '../src/renderer/orb/chats-view.js'
 
@@ -121,6 +124,7 @@ describe('orb panel state', () => {
   const shown = () => registry.get(shownItemAtom).item?.taskId
 
   it('opens on what needs the user, else on spend, and keeps that view while open', () => {
+    applyPanelChats(registry, EMPTY_ORB_CHATS)
     applyPanelPlacement(registry, open)
     applyPanelChats(registry, chats(request('a')))
     expect(registry.get(panelViewAtom)).toBe('spend')
@@ -129,6 +133,21 @@ describe('orb panel state', () => {
     expect(registry.get(panelViewAtom)).toBe('now')
     applyPanelChats(registry, EMPTY_ORB_CHATS)
     expect(registry.get(panelViewAtom)).toBe('now')
+  })
+
+  it('decides the view of a new panel once its chats arrive', () => {
+    applyPanelPlacement(registry, open)
+    applyPanelChats(registry, chats(request('a')))
+    expect(registry.get(panelViewAtom)).toBe('now')
+  })
+
+  it('pages between the items', () => {
+    applyPanelChats(registry, chats(request('a'), alert('b')))
+    applyPanelPlacement(registry, open)
+    registry.set(shownItemAtom, 1)
+    expect(shown()).toBe('b')
+    applyPanelChats(registry, chats(request('c'), request('a'), alert('b')))
+    expect(registry.get(shownItemAtom)).toMatchObject({ index: 2, total: 3, item: { taskId: 'b' } })
   })
 
   it('never swaps the item on screen for a more urgent one', () => {
@@ -140,17 +159,18 @@ describe('orb panel state', () => {
     expect(shown()).toBe('b')
   })
 
-  it('returns to the item with an unsent reply, and drops the reply with its item', () => {
-    applyPanelChats(registry, chats(request('b'), proposal('a')))
+  it('keeps every unsent reply, returns to the last one, and drops it with its item', () => {
+    applyPanelChats(registry, chats(request('b'), proposal('a'), proposal('c')))
     applyPanelPlacement(registry, open)
-    expect(shown()).toBe('b')
-    const key = itemKey(proposal('a'))
-    registry.set(orbDraftAtom, { key, text: 'No, wait' })
+    const [a, c] = [itemKey(proposal('a')), itemKey(proposal('c'))]
+    writeDraft(registry, a, 'No, wait')
+    writeDraft(registry, c, 'Yes, and')
+    writeDraft(registry, a, 'No, wait for me')
     applyPanelPlacement(registry, folded)
     applyPanelPlacement(registry, open)
     expect(shown()).toBe('a')
-    applyPanelChats(registry, chats(request('b')))
-    expect(registry.get(orbDraftAtom)).toBeNull()
+    applyPanelChats(registry, chats(request('b'), proposal('c')))
+    expect(registry.get(orbDraftsAtom)).toEqual({ [c]: 'Yes, and' })
   })
 
   it('treats the next request of a chat as another item', () => {
@@ -158,5 +178,57 @@ describe('orb panel state', () => {
     registry.set(answerStatesAtom, { [itemKey(request('a', 'r1'))]: 'sending' })
     applyPanelChats(registry, chats(request('a', 'r2')))
     expect(registry.get(answerStatesAtom)).toEqual({})
+  })
+})
+
+describe('orb answers', () => {
+  let registry: AtomRegistry.AtomRegistry
+  beforeEach(() => {
+    vi.useFakeTimers()
+    registry = AtomRegistry.make()
+  })
+  afterEach(() => {
+    registry.dispose()
+    vi.useRealTimers()
+  })
+  const key = itemKey(proposal('a'))
+  const state = () => registry.get(answerStatesAtom)[key]
+
+  it('sends each answer to its own command', async () => {
+    const calls: Array<readonly [string, unknown]> = []
+    const rpc = ((tag: string, payload: unknown) => {
+      calls.push([tag, payload])
+      return Effect.void
+    }) as unknown as Parameters<typeof deliverAnswer>[0]
+    const proposalId = 'p' as Extract<OrbAnswer, { _tag: 'Skip' }>['proposalId']
+    const agentRequest = (request('a') as Extract<OrbAttention, { _tag: 'Request' }>).request as AgentRequest
+    const decision = { kind: 'approve', optionId: 'once' } as const
+    const answers: ReadonlyArray<OrbAnswer> = [
+      { _tag: 'Respond', request: agentRequest, decision },
+      { _tag: 'Approve', proposalId, message: 'Yes.' },
+      { _tag: 'Skip', proposalId },
+    ]
+    for (const answer of answers) await Effect.runPromise(deliverAnswer(rpc, answer))
+    expect(calls).toEqual([
+      ['workspace:respond', { commandId: expect.any(String), runId: 'run', generation: 1, requestId: 'r1', decision }],
+      ['director:approve', { proposalId, message: 'Yes.' }],
+      ['director:dismiss', { proposalId }],
+    ])
+  })
+
+  it('sends once, and says so when the item is still there later', async () => {
+    const deliver = vi.fn(async () => {})
+    writeDraft(registry, key, 'Yes.')
+    await Promise.all([sendAnswer(registry, key, deliver), sendAnswer(registry, key, deliver)])
+    expect(deliver).toHaveBeenCalledOnce()
+    expect([state(), registry.get(orbDraftsAtom)]).toEqual(['sending', {}])
+    vi.advanceTimersByTime(10_000)
+    expect(state()).toBe('failed')
+  })
+
+  it('keeps the reply when sending fails', async () => {
+    writeDraft(registry, key, 'Yes.')
+    await sendAnswer(registry, key, () => Promise.reject(new Error('offline')))
+    expect([state(), registry.get(orbDraftsAtom)]).toEqual(['failed', { [key]: 'Yes.' }])
   })
 })

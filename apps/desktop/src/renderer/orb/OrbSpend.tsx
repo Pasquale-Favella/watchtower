@@ -5,7 +5,6 @@ import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { DailySpendChart } from '@/renderer/features/overview/public'
 import { formatChartDate, formatChartValue, spendTrend } from '@/renderer/features/overview/public'
-import { orbControls } from '@/renderer/orb/native-shell'
 import { Empty, Slot } from '@/renderer/orb/panel-parts'
 import { FADE_IN, LABEL } from '@/renderer/orb/panel-styles'
 import { type Remote, remoteData } from '@/renderer/platform/lib/remote'
@@ -16,11 +15,13 @@ export function OrbSpend({
   loadError,
   currency,
   formatUsd,
+  onOpenOverview,
 }: {
   readonly recentQuery: Remote<OverviewPayload | null>
   readonly loadError: string | null
   readonly currency: Parameters<typeof formatChartValue>[1]
   readonly formatUsd: (value: number) => string
+  readonly onOpenOverview: () => void
 }) {
   const recent = remoteData(recentQuery)
   const recentSettled = recentQuery._tag !== 'Loading'
@@ -81,12 +82,7 @@ export function OrbSpend({
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center justify-between">
           <p className={LABEL}>Spend over time</p>
-          <Button
-            variant="link"
-            size="xs"
-            className="h-auto px-0 text-[11px]"
-            onClick={() => orbControls.openApp('overview')}
-          >
+          <Button variant="link" size="xs" className="h-auto px-0 text-[11px]" onClick={onOpenOverview}>
             See overview ›
           </Button>
         </div>
