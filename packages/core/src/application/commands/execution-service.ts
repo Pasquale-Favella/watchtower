@@ -8,7 +8,7 @@ import {
 } from '@watchtower/shared/schemas/execution'
 import type { HarnessKind } from '@watchtower/shared/schemas/harness-settings'
 import type { PromptAttachment, ResolvedPromptAttachment } from '@watchtower/shared/schemas/prompt-context'
-import { type AgentRunId,isHiddenProject } from '@watchtower/shared/schemas/workspace'
+import { type AgentRunId, isHiddenProject } from '@watchtower/shared/schemas/workspace'
 import {
   type BeginRunCommand,
   type CommandReceipt,
