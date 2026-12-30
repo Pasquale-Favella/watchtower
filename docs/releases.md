@@ -62,6 +62,9 @@ Do not disable the updater's signature or checksum checks to bypass failures.
 
 ## Publishing
 
+The pull request that sets the new version also adds its section to `CHANGELOG.md`. The GitHub release notes, which the
+app shows under What's new, say the same.
+
 The tag must equal `v` followed by the version in `apps/desktop/package.json`. The checks on
 the tagged commit and all three packaging jobs run side by side, and all must
 succeed before publication. The packaging jobs run with `--publish never` and

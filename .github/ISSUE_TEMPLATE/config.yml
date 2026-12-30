@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Pasquale-Favella/watchtower/security/advisories/new
+    about: Send it privately. Please don't open a public issue.
+  - name: Read the usage guide
+    url: https://github.com/Pasquale-Favella/watchtower/blob/main/docs/usage.md
+    about: Shortcuts, the Workspace, Analytics and Settings, explained.
