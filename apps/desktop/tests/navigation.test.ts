@@ -39,6 +39,7 @@ describe('navigation (ADR 0014)', () => {
       'coachSkills',
       'workspace',
       'director',
+      'automations',
       'settings',
     ])
   })

@@ -64,8 +64,8 @@ describe('workspace outbox signal', () => {
       file =>
         file.endsWith('.ts') && readFileSync(join(storeDirectory, file), 'utf8').includes('yield* writeSchedule('),
     )
-    expect(callers).toEqual(['director.ts'])
-    expect(SCHEDULE_WRITES).toEqual(['saveDirectorSettings'])
+    expect(callers).toEqual(['automations.ts', 'director.ts'])
+    expect(SCHEDULE_WRITES).toEqual(['saveDirectorSettings', 'saveAutomation', 'deleteAutomation'])
   })
 
   it('lists every store operation that enqueues outbox entries', () => {
@@ -88,7 +88,7 @@ describe('workspace outbox signal', () => {
       'outbox.ts': 1,
       // releaseGitInitialization.
       'projects.ts': 1,
-      // claimSchedule.
+      // claimSchedule and startAutomation.
       'schedules.ts': 1,
       // releaseSideChatBringBacks, reached from failDispatch and from owner acquisition.
       'side-chats.ts': 1,
@@ -101,6 +101,7 @@ describe('workspace outbox signal', () => {
       'failDispatch',
       'releaseGitInitialization',
       'settleDelegation',
+      'startAutomation',
     ])
   })
 })

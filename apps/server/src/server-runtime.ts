@@ -70,6 +70,7 @@ import { capturePromiseRunner, type MainServices, makeMainRuntime } from './main
 import { acquireLedgerMcp, ledgerMcpWithStdio } from './mcp/ledger-endpoint.js'
 import { createLedgerMcpQueries } from './mcp/query-api.js'
 import { acpRegistryHandlers } from './rpc/acp-registry-handlers.js'
+import { automationHandlers } from './rpc/automation-handlers.js'
 import { checkoutActionsHandlers } from './rpc/checkout-actions-handlers.js'
 import { checkoutInspectionHandlers } from './rpc/checkout-inspection-handlers.js'
 import { checkoutNavigationHandlers } from './rpc/checkout-navigation-handlers.js'
@@ -449,6 +450,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
         conversationForkHandlers,
         workspaceDelegationHandlers,
         directorHandlers,
+        automationHandlers,
         Layer.unwrap(
           Effect.map(
             Effect.flatMap(HarnessSettingsRefresh, installed => installed.current),

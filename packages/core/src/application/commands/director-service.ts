@@ -26,7 +26,7 @@ import type {
   DirectorToolProposal,
   DirectorToolTranscript,
 } from '@watchtower/shared/schemas/director-tools'
-import { type AgentRun, DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
+import { DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
 import type { ScheduleRunId } from '@watchtower/shared/schemas/schedule'
 import type {
   AgentRunId,
@@ -35,7 +35,7 @@ import type {
   TaskId,
   WorkspaceCheckoutId,
 } from '@watchtower/shared/schemas/workspace'
-import { type WorkspaceNativeAgentSession, WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
+import { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
@@ -43,6 +43,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Semaphore from 'effect/Semaphore'
 
+import type { OpenTargetConnection } from '../../domain/chats/open-target.js'
 import { sendsByItself } from '../../domain/director/autonomy.js'
 import { DIRECTOR_CHECK_MAX_CHATS, directorCheckPrompt, lessonsForChat } from '../../domain/director/check-prompt.js'
 import { directorCheckSchedule } from '../../domain/director/check-schedule.js'
@@ -57,8 +58,10 @@ import { IdGenerator } from '../../ports/id-generator.js'
 import { WorkspaceStore } from '../../ports/workspace-store.js'
 import { type ScheduleActionResult, skippedAction } from '../scheduling/schedule-runner.js'
 import { chatActivity, LIVE_CALLER_STATUSES } from './chat-message-service.js'
+import { latestSession, resumableSession } from './chat-session.js'
 import { boundedMessage, readTranscript } from './chat-transcript.js'
 import type { DelegationCallerScope } from './delegation-service.js'
+import { type DirectorAutomations, makeDirectorAutomations } from './director-automations.js'
 import { ExecutionService } from './execution-service.js'
 
 export interface DirectorHome {
@@ -68,6 +71,8 @@ export interface DirectorHome {
 
 export interface DirectorServiceOptions {
   readonly prepareHome: Effect.Effect<DirectorHome, unknown>
+  readonly timeZone: () => string
+  readonly loadConnections: () => Effect.Effect<ReadonlyArray<OpenTargetConnection>>
 }
 
 const RUN_SCAN = 200
@@ -140,28 +145,6 @@ const toolProposal = (proposal: DirectorProposalView): DirectorToolProposal => {
   }
 }
 
-/** The one the chat last used: an older session misses what was said since. */
-const latestSession = Effect.fn('DirectorService.latestSession')(function* (
-  store: WorkspaceStore['Service'],
-  chat: DirectorChat,
-  runs: ReadonlyArray<AgentRun>,
-) {
-  const sessions = new Map<string, WorkspaceNativeAgentSession>()
-  let afterId: string | undefined
-  do {
-    const page = yield* store
-      .listNativeAgentSessions(chat.taskId, { limit: 50, ...(afterId ? { afterId } : {}) })
-      .pipe(Effect.mapError(storeFailure))
-    for (const session of page.items)
-      if (session.conversationId === chat.conversationId) sessions.set(session.id, session)
-    afterId = page.nextAfterId ?? undefined
-  } while (afterId)
-  const run = runs
-    .toSorted((left, right) => right.submittedAt.localeCompare(left.submittedAt))
-    .find(item => item.sessionId && sessions.has(item.sessionId))
-  return run?.sessionId ? sessions.get(run.sessionId) : undefined
-})
-
 /** Needs only the store, so showing Director starts no execution owner. */
 export const readDirectorOverview = Effect.fn('DirectorService.readDirectorOverview')(function* (
   store: WorkspaceStore['Service'],
@@ -177,7 +160,7 @@ export const readDirectorOverview = Effect.fn('DirectorService.readDirectorOverv
   const runs = chat
     ? (yield* store.readTaskSnapshot(chat.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))).runs
     : []
-  const session = chat ? yield* latestSession(store, chat, runs) : undefined
+  const session = chat ? yield* latestSession(store, chat, runs).pipe(Effect.mapError(storeFailure)) : undefined
   const schedule = schedules.find(item => item.id === DIRECTOR_CHECK_SCHEDULE_ID)
   return {
     settings,
@@ -267,6 +250,7 @@ export class DirectorService extends Context.Service<
       },
     ) => Effect.Effect<DirectorLesson, DirectorError>
     readonly toolForgetLesson: (caller: DelegationCallerScope, lessonId: string) => Effect.Effect<void, DirectorError>
+    readonly automations: DirectorAutomations
   }
 >()('watchtower/core/application/DirectorService') {
   static readonly layer = (options: DirectorServiceOptions) =>
@@ -369,14 +353,11 @@ export class DirectorService extends Context.Service<
           const chat = yield* ensureChat(home).pipe(Effect.mapError(storeFailure))
           const snapshot = yield* store.readTaskSnapshot(chat.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
           if (chatActivity(snapshot, chat.conversationId) !== 'idle') return { _tag: 'busy' as const }
-          const latest = yield* latestSession(store, chat, snapshot.runs)
-          const session =
-            latest?.connectionId === agent.connectionId &&
-            (latest.status === 'active' || latest.status === 'suspended') &&
-            // Resuming a session the driver cannot load would fail, so the check starts fresh.
-            latest.capabilities?.loadSession.support !== 'unsupported'
-              ? latest
-              : undefined
+          const session = resumableSession(
+            yield* latestSession(store, chat, snapshot.runs).pipe(Effect.mapError(storeFailure)),
+            agent.connectionId,
+            snapshot.runs,
+          )
           const names = yield* projectNames(stopped.map(item => item.projectId))
           return yield* execution
             .start({
@@ -528,7 +509,8 @@ export class DirectorService extends Context.Service<
           if (isDirectorCheckRun(caller.runId))
             return yield* new DirectorError({
               code: 'order-required',
-              message: 'This run is an automatic check. Only the user can order this; use director_propose.',
+              message:
+                'This run is an automatic check. Only the user can order this. For a chat, use director_propose.',
             })
         })
 
@@ -798,6 +780,14 @@ export class DirectorService extends Context.Service<
           toolDismiss,
           toolLesson,
           toolForgetLesson,
+          automations: makeDirectorAutomations({
+            store,
+            ids,
+            timeZone: options.timeZone,
+            loadConnections: options.loadConnections,
+            liveCaller,
+            orderedByUser,
+          }),
         })
       }),
     )

@@ -6,15 +6,22 @@ import type { AgentDriverFailure, AgentMcpEndpoint } from '@watchtower/core/port
 import { acquireLoopbackMcp } from '@watchtower/infrastructure/mcp/loopback-endpoint'
 import { DirectorError, directorUnavailable } from '@watchtower/shared/schemas/director'
 import {
+  directorToolAutomationInputSchema,
+  directorToolAutomationOutputSchema,
+  directorToolAutomationsInputSchema,
+  directorToolAutomationsOutputSchema,
   directorToolChatsInputSchema,
   directorToolChatsOutputSchema,
   directorToolContextInputSchema,
   directorToolContextOutputSchema,
+  directorToolDeleteAutomationInputSchema,
+  directorToolDeleteAutomationOutputSchema,
   directorToolDismissInputSchema,
   directorToolForgetInputSchema,
   directorToolForgetOutputSchema,
   directorToolLessonInputSchema,
   directorToolLessonOutputSchema,
+  directorToolPauseAutomationInputSchema,
   directorToolProposalOutputSchema,
   directorToolProposeInputSchema,
   directorToolReadInputSchema,
@@ -140,6 +147,38 @@ const TOOLS: ReadonlyArray<Tool> = [
     output: directorToolForgetOutputSchema,
     run: ({ caller, director }, { lesson }) =>
       Effect.as(director.toolForgetLesson(caller, lesson), { lesson, forgotten: true as const }),
+  }),
+  tool({
+    name: 'director_automations',
+    description:
+      'The automations: work an agent starts by itself at set times. Also the time now and the projects one can work in. Call it before you save, pause or delete one.',
+    readOnly: true,
+    input: directorToolAutomationsInputSchema,
+    output: directorToolAutomationsOutputSchema,
+    run: ({ caller, director }, input) => director.automations.list(caller, input.automation),
+  }),
+  tool({
+    name: 'director_automation',
+    description:
+      'Create an automation, or change one with `automation`. Only when the user asks for it in this turn. The user sees a card with the schedule and the next starts.',
+    input: directorToolAutomationInputSchema,
+    output: directorToolAutomationOutputSchema,
+    run: ({ caller, director }, input) => director.automations.save(caller, input),
+  }),
+  tool({
+    name: 'director_pause_automation',
+    description: 'Pause an automation or start it again. Only when the user asks for it in this turn.',
+    input: directorToolPauseAutomationInputSchema,
+    output: directorToolAutomationOutputSchema,
+    run: ({ caller, director }, input) => director.automations.pause(caller, input.automation, input.paused),
+  }),
+  tool({
+    name: 'director_delete_automation',
+    description: 'Delete an automation. Its chats stay. Only when the user asks for it in this turn.',
+    input: directorToolDeleteAutomationInputSchema,
+    output: directorToolDeleteAutomationOutputSchema,
+    run: ({ caller, director }, { automation }) =>
+      Effect.as(director.automations.remove(caller, automation), { automation, deleted: true as const }),
   }),
 ]
 

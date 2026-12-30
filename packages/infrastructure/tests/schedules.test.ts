@@ -64,6 +64,7 @@ const harness = Effect.gen(function* () {
     effect?._tag === 'schedule.run'
       ? makeScheduleRunner(store, {
           'director.check': { findStarted: () => Effect.succeed(found), start: () => action },
+          'automation.run': { findStarted: () => Effect.succeed(found), start: () => action },
         })(effect.runId)
       : Effect.die('No start was owed.')
   return {

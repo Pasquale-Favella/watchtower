@@ -3,9 +3,10 @@ import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import { Button } from '@/renderer/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/renderer/components/ui/empty'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
+import { useProjectName } from '@/renderer/features/workspace/public'
+import { ProjectLabel } from '@/renderer/features/workspace/public-ui'
 
-import { useDirectorProject, useDirectorProjectName } from './director-hooks.js'
-import { ProjectLabel } from './LessonScope.js'
+import { useDirectorProject } from './director-hooks.js'
 import type { ProjectChoice } from './proposal-view.js'
 
 export function ProjectFilter({ choices }: { readonly choices: ReadonlyArray<ProjectChoice> }) {
@@ -31,7 +32,7 @@ export function ProjectFilter({ choices }: { readonly choices: ReadonlyArray<Pro
 
 function ProjectItem({ projectId, count }: ProjectChoice) {
   // Typing finds the name, without the letter of the avatar.
-  const name = useDirectorProjectName(projectId)
+  const name = useProjectName(projectId)
   return (
     <SelectItem value={projectId} label={name}>
       <span className="flex min-w-0 flex-1">
@@ -57,7 +58,7 @@ export function NothingInProject({
   readonly children: string
 }) {
   const [, setProject] = useDirectorProject()
-  const name = useDirectorProjectName(projectId)
+  const name = useProjectName(projectId)
   return (
     <Empty>
       <EmptyHeader>

@@ -6,6 +6,7 @@ import { ErrorPanel } from '@/renderer/components/blocks/ErrorPanel'
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { MascotCharacterContext } from '@/renderer/components/mascot/mascot-character'
 import { Button } from '@/renderer/components/ui/button'
+import { AutomationTurnCards } from '@/renderer/features/automations/public-ui'
 import { AgentScopeContext } from '@/renderer/features/workspace/public'
 import { WorkspaceChatColumn } from '@/renderer/features/workspace/public-ui'
 
@@ -54,9 +55,8 @@ function TurnCards({ runId, overview }: { readonly runId: AgentRunId; readonly o
     ...new Map([...overview.recent, ...overview.waiting].map(proposal => [proposal.id, proposal])).values(),
   ].filter(proposal => proposal.directorRunId === runId)
   const lessons = overview.lessons.filter(lesson => lesson.directorRunId === runId)
-  if (proposals.length === 0 && lessons.length === 0) return null
   return (
-    <div className="space-y-2">
+    <div className="space-y-2 empty:hidden">
       {lessons.map(lesson => (
         <div key={lesson.id} className="bg-card flex items-center gap-2.5 rounded-lg border px-3.5 py-2 text-sm">
           <Check aria-hidden className="text-success size-4 shrink-0" />
@@ -70,6 +70,7 @@ function TurnCards({ runId, overview }: { readonly runId: AgentRunId; readonly o
       {proposals.map(proposal => (
         <ProposalCard key={proposal.id} proposal={proposal} />
       ))}
+      <AutomationTurnCards runId={runId} />
     </div>
   )
 }

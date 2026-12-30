@@ -42,7 +42,10 @@ export const scheduleTimingSchema = Schema.Union([
 export type ScheduleTiming = Schema.Schema.Type<typeof scheduleTimingSchema>
 
 /** A stored format, like the timing. */
-export const scheduleActionSchema = Schema.Union([Schema.TaggedStruct('director.check', {})])
+export const scheduleActionSchema = Schema.Union([
+  Schema.TaggedStruct('director.check', {}),
+  Schema.TaggedStruct('automation.run', { automationId: scheduleIdSchema }),
+])
 export type ScheduleAction = Schema.Schema.Type<typeof scheduleActionSchema>
 
 export const scheduleRunStatusSchema = Schema.Literals(['queued', 'started', 'skipped', 'failed'])
@@ -56,7 +59,9 @@ export const scheduleRunReasonSchema = Schema.Literals([
   /** The schedule was edited or paused before the start was handled. */
   'changed',
   'nothing-to-do',
+  /** The agent it started before is still working or waits for the user. */
   'busy',
+  /** The project or the agent it needs is gone. */
   'not-set-up',
   'unavailable',
 ])

@@ -27,6 +27,7 @@ import {
   useSidebar,
 } from '@/renderer/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
+import { AutomationsSidebarItem } from '@/renderer/features/automations/public-ui'
 import { DirectorSidebarItem } from '@/renderer/features/director/public-ui'
 import { SECTION_ICONS } from '@/renderer/features/shell/section-icons'
 import { SidebarUpdateButton, UpdateToasts } from '@/renderer/features/updates/public'
@@ -127,8 +128,18 @@ function AnalyticsNavigation() {
 }
 
 function WorkspaceNavigation() {
-  const directorOpen = useRouterState({ select: state => sectionForPath(state.location.pathname) === 'director' })
-  return <WorkspaceSidebar pageOpen={directorOpen} pages={<DirectorSidebarItem active={directorOpen} />} />
+  const section = useRouterState({ select: state => sectionForPath(state.location.pathname) })
+  return (
+    <WorkspaceSidebar
+      pageOpen={section !== 'workspace'}
+      pages={
+        <>
+          <DirectorSidebarItem active={section === 'director'} />
+          <AutomationsSidebarItem active={section === 'automations'} />
+        </>
+      }
+    />
+  )
 }
 
 function AnalyticsScopeCaption() {

@@ -9,6 +9,7 @@ import { ScrollArea } from '@/renderer/components/ui/scroll-area'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/harnesses/public'
 import { useNativeStore } from '@/renderer/platform/hooks/use-native-store'
+import { useSettled } from '@/renderer/platform/hooks/use-settled'
 import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
 
 import {
@@ -21,7 +22,6 @@ import {
   selectableRegistryAgents,
 } from './harness-add-dialog-logic'
 import { useAcpRegistryStore, useHarnessInstancesStore } from './use-settings-store'
-import { useSettledText } from './use-settled-text'
 
 /** `onBusyChange` lets the wizard hold navigation while an agent is being fetched. */
 export function AcpRegistrySearchStep({
@@ -36,7 +36,7 @@ export function AcpRegistrySearchStep({
   const { openExternal } = useNativeStore()
   const { instances } = useHarnessInstancesStore()
   const [text, setText] = useState('')
-  const settled = useSettledText(text, REGISTRY_SEARCH_DEBOUNCE_MS)
+  const settled = useSettled(text, REGISTRY_SEARCH_DEBOUNCE_MS)
   const request = useMemo(() => registrySearchRequest(settled), [settled])
   const registry = useAcpRegistryStore(request)
   const [preparingId, setPreparingId] = useState<string | null>(null)

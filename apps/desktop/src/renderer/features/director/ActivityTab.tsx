@@ -7,11 +7,12 @@ import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/renderer/components/ui/collapsible'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/renderer/components/ui/empty'
+import { ProjectLabel } from '@/renderer/features/workspace/public-ui'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
+import { clockTime } from '@/renderer/platform/lib/local-time'
 import { remoteData } from '@/renderer/platform/lib/remote'
 import { cn } from '@/renderer/platform/lib/utils'
 
-import { clockTime } from './check-status.js'
 import {
   useDirectorProject,
   useDirectorProjectActivity,
@@ -19,7 +20,6 @@ import {
   useOpenProposalChat,
 } from './director-hooks.js'
 import { LessonForm } from './LessonForm.js'
-import { ProjectLabel } from './LessonScope.js'
 import { NothingInProject, ProjectFilter } from './ProjectFilter.js'
 import {
   activityDays,
@@ -131,7 +131,7 @@ function ActivityRow({ proposal }: { readonly proposal: DirectorProposalView }) 
     <Collapsible>
       <CollapsibleTrigger className="group focus-visible:ring-ring/50 flex w-full min-w-0 items-center gap-3 rounded-lg px-4 py-2.5 text-left text-sm outline-none focus-visible:ring-3">
         <time dateTime={proposal.createdAt} className="text-muted-foreground w-16 shrink-0 text-xs tabular-nums">
-          {clockTime(Date.parse(proposal.createdAt))}
+          {clockTime(new Date(proposal.createdAt))}
         </time>
         <span className={cn('w-28 shrink-0 text-xs font-medium', TONE_CLASS[tone])}>{text}</span>
         <span className="min-w-0 flex-1 truncate">{proposal.chatTitle}</span>

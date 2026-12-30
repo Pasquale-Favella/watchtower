@@ -3,6 +3,7 @@ import * as RpcGroup from 'effect/rpc/RpcGroup'
 
 import { AcpRegistryRpcGroup } from './acp-registry.js'
 import { AnalyticsRpcGroup, GetOverview } from './analytics.js'
+import { AutomationsRpcGroup } from './automations.js'
 import { CheckoutActionsRpcGroup } from './checkout-actions.js'
 import { CheckoutInspectionRpcGroup } from './checkout-inspection.js'
 import { CheckoutNavigationRpcGroup } from './checkout-navigation.js'
@@ -40,6 +41,7 @@ export const ApplicationRpcGroup = named('analytics', AnalyticsRpcGroup)
   .merge(named('conversation-forks', ConversationForkRpcGroup))
   .merge(named('workspace-delegations', WorkspaceDelegationRpcGroup))
   .merge(named('director', DirectorRpcGroup))
+  .merge(named('automations', AutomationsRpcGroup))
   .merge(named('checkout-inspection', CheckoutInspectionRpcGroup))
   .merge(named('checkout-actions', CheckoutActionsRpcGroup))
   .merge(named('checkout-navigation', CheckoutNavigationRpcGroup))

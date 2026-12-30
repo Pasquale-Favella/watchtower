@@ -57,6 +57,16 @@ const direct = (endpoint, text) =>
       await call('director_lesson', { text: 'Always ask for tests.', scope: 'everywhere' })
       return 'I will ask for tests from now on.'
     }
+    if (text.includes('Every weekday')) {
+      const { projects } = await call('director_automations', {})
+      await call('director_automation', {
+        name: 'Dependency check',
+        prompt: 'List the outdated dependencies.',
+        project: projects[0],
+        schedule: { cron: '0 9-17/2 * * 1-5' },
+      })
+      return 'Done. It starts at the next time below.'
+    }
     const [item] = (await call('director_chats', { all: true })).items
     await call('director_send', { chat: item.chat, message: 'Please add a test.' })
     return `Sent to ${item.link}.`

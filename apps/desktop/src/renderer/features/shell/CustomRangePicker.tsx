@@ -6,13 +6,9 @@ import type { DateRange as DayPickerRange } from 'react-day-picker'
 import { Button } from '@/renderer/components/ui/button'
 import { Calendar } from '@/renderer/components/ui/calendar'
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
+import { localDateKey } from '@/renderer/platform/lib/local-time'
 import { cn } from '@/renderer/platform/lib/utils'
 export type { DateRange }
-
-/** Local date, like `localDateKey` in main, so a range compares correctly against the report's buckets. */
-function toDateKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
 
 function fromDateKey(key: string): Date {
   const [y, m, d] = key.split('-').map(Number)
@@ -85,7 +81,7 @@ export function CustomRangePicker({
             disabled={!draft?.from || !draft?.to}
             onClick={() => {
               if (!draft?.from || !draft?.to) return
-              onApply({ since: toDateKey(draft.from), until: toDateKey(draft.to) })
+              onApply({ since: localDateKey(draft.from), until: localDateKey(draft.to) })
               setOpen(false)
             }}
           >

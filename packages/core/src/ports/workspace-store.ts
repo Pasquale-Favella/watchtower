@@ -1,4 +1,10 @@
 import type {
+  AutomationRun,
+  AutomationView,
+  SaveAutomationCommand,
+  StartAutomationCommand,
+} from '@watchtower/shared/schemas/automation'
+import type {
   ConversationFork,
   ConversationForkContext,
   ConversationForkLinks,
@@ -28,6 +34,7 @@ import type {
   QueuedScheduleRun,
   RearmScheduleCommand,
   Schedule,
+  ScheduleId,
   ScheduleRun,
   ScheduleRunId,
   SettleScheduleRunCommand,
@@ -368,6 +375,17 @@ export class WorkspaceStore extends Context.Service<
     ) => Effect.Effect<QueuedScheduleRun | null, WorkspaceStoreError>
     /** A replay of a settled run is a no-op. */
     readonly settleScheduleRun: (command: SettleScheduleRunCommand) => Effect.Effect<void, WorkspaceStoreError>
+    /** Newest first. */
+    readonly listAutomations: () => Effect.Effect<ReadonlyArray<AutomationView>, WorkspaceStoreError>
+    /** The automation and its schedule together. A save that leaves the timing alone keeps the next start. */
+    readonly saveAutomation: (command: SaveAutomationCommand) => Effect.Effect<void, WorkspaceStoreError>
+    readonly deleteAutomation: (automationId: ScheduleId) => Effect.Effect<void, WorkspaceStoreError>
+    /** Starts it now, paused or not. The next due time stays. */
+    readonly startAutomation: (command: StartAutomationCommand) => Effect.Effect<void, WorkspaceStoreError>
+    /** The latest starts, newest first. */
+    readonly listAutomationRuns: (
+      automationId: ScheduleId,
+    ) => Effect.Effect<ReadonlyArray<AutomationRun>, WorkspaceStoreError>
   }
 >()('watchtower/core/WorkspaceStore') {}
 

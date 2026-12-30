@@ -500,6 +500,28 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
           invoke('workspace-worker:settleScheduleRun', command, client =>
             client['workspace-worker:settleScheduleRun'](command),
           ),
+        listAutomations: () =>
+          invoke('workspace-worker:listAutomations', {}, client => client['workspace-worker:listAutomations']({})),
+        saveAutomation: command =>
+          invoke('workspace-worker:saveAutomation', command, client =>
+            client['workspace-worker:saveAutomation'](command),
+          ),
+        deleteAutomation: automationId => {
+          const payload = { automationId }
+          return invoke('workspace-worker:deleteAutomation', payload, client =>
+            client['workspace-worker:deleteAutomation'](payload),
+          )
+        },
+        startAutomation: command =>
+          invoke('workspace-worker:startAutomation', command, client =>
+            client['workspace-worker:startAutomation'](command),
+          ),
+        listAutomationRuns: automationId => {
+          const payload = { automationId }
+          return invoke('workspace-worker:listAutomationRuns', payload, client =>
+            client['workspace-worker:listAutomationRuns'](payload),
+          )
+        },
         renameTask: (command: RenameTaskCommand) =>
           invoke('workspace-worker:renameTask', command, client => client['workspace-worker:renameTask'](command)),
         setTaskArchived: (command: SetTaskArchivedCommand) =>

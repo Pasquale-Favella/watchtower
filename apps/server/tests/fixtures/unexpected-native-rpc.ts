@@ -1,4 +1,5 @@
 import { AcpRegistryRpcGroup } from '@watchtower/shared/rpc/acp-registry'
+import { AutomationsRpcGroup } from '@watchtower/shared/rpc/automations'
 import { CheckoutActionsRpcGroup } from '@watchtower/shared/rpc/checkout-actions'
 import { CheckoutInspectionRpcGroup } from '@watchtower/shared/rpc/checkout-inspection'
 import { CheckoutNavigationRpcGroup } from '@watchtower/shared/rpc/checkout-navigation'
@@ -185,7 +186,17 @@ const unexpectedDirectorRpcGroupHandlers = DirectorRpcGroup.toLayer({
   'director:deleteLesson': unexpected,
 })
 
+const unexpectedAutomationsRpcGroupHandlers = AutomationsRpcGroup.toLayer({
+  'automations:list': unexpected,
+  'automations:runs': unexpected,
+  'automations:save': unexpected,
+  'automations:setEnabled': unexpected,
+  'automations:runNow': unexpected,
+  'automations:delete': unexpected,
+})
+
 export const unexpectedWorkspacePanelHandlers = Layer.mergeAll(
+  unexpectedAutomationsRpcGroupHandlers,
   unexpectedCheckoutNavigationHandlers,
   unexpectedExternalEditorsHandlers,
   unexpectedCheckoutActionsRpcGroupHandlers,

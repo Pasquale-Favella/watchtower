@@ -1,5 +1,6 @@
 import * as Schema from 'effect/Schema'
 
+import { AUTOMATION_NAME_MAX_CHARS, AUTOMATION_PROMPT_MAX_CHARS, automationDestinationSchema } from './automation.js'
 import { chatActivitySchema } from './chat-messages.js'
 import {
   DIRECTOR_LESSON_MAX_CHARS,
@@ -9,6 +10,7 @@ import {
   directorProposalStatusSchema,
 } from './director.js'
 import { agentRunStatusSchema } from './execution.js'
+import { intervalMinutesSchema } from './schedule.js'
 
 /** Also the advertised JSON Schemas. Keep descriptions terse: the model reads them on every turn. */
 
@@ -87,6 +89,74 @@ export const directorToolForgetInputSchema = Schema.Struct({
   lesson: idText.annotate({ description: 'Lesson id from director_context.' }),
 })
 
+const automation = idText.annotate({ description: 'Automation id from director_automations.' })
+
+export const directorToolAutomationsInputSchema = Schema.Struct({
+  automation: Schema.optionalKey(
+    idText.annotate({ description: 'Only this one, with its whole prompt. Long prompts are cut in the full list.' }),
+  ),
+})
+
+export const directorToolScheduleSchema = Schema.Struct({
+  cron: Schema.optionalKey(
+    bounded(200).annotate({
+      description: 'Five fields: minute hour day month weekday. For fixed times, such as `0 9 * * 1-5`.',
+    }),
+  ),
+  everyMinutes: Schema.optionalKey(
+    intervalMinutesSchema.annotate({ description: 'For a rhythm that does not depend on the clock.' }),
+  ),
+  at: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)).annotate({
+      description: 'One single start, as `YYYY-MM-DDTHH:MM`.',
+    }),
+  ),
+}).check(
+  Schema.makeFilter(schedule => Object.values(schedule).filter(value => value !== undefined).length === 1, {
+    message: 'Give exactly one of cron, everyMinutes and at.',
+  }),
+)
+export type DirectorToolSchedule = Schema.Schema.Type<typeof directorToolScheduleSchema>
+
+export const directorToolAutomationInputSchema = Schema.Struct({
+  automation: Schema.optionalKey(
+    automation.annotate({
+      description: 'Id of the automation to change; then give only what changes. Omit for a new one.',
+    }),
+  ),
+  name: Schema.optionalKey(bounded(AUTOMATION_NAME_MAX_CHARS).annotate({ description: 'A few words.' })),
+  prompt: Schema.optionalKey(
+    bounded(AUTOMATION_PROMPT_MAX_CHARS).annotate({
+      description: 'What the agent does each time. It sees nothing of this chat, so say everything it needs.',
+    }),
+  ),
+  project: Schema.optionalKey(idText.annotate({ description: 'Project name or id.' })),
+  schedule: Schema.optionalKey(
+    directorToolScheduleSchema.annotate({
+      description: 'Exactly one of its fields, in the time zone of this computer. Required for a new one.',
+    }),
+  ),
+  destination: Schema.optionalKey(
+    automationDestinationSchema.annotate({
+      description:
+        '`newChat` (default): a new chat each time. `sameChat`: one chat that remembers. `sameChatFresh`: one chat, no memory of earlier turns.',
+    }),
+  ),
+  connection: Schema.optionalKey(
+    idText.annotate({ description: 'Agent to use, by name or id. Only when the user names one. Default: yours.' }),
+  ),
+  model: Schema.optionalKey(idText.annotate({ description: 'Only when the user names one.' })),
+  effort: Schema.optionalKey(idText.annotate({ description: 'Only when the user names one.' })),
+})
+export type DirectorToolAutomationInput = Schema.Schema.Type<typeof directorToolAutomationInputSchema>
+
+export const directorToolPauseAutomationInputSchema = Schema.Struct({
+  automation,
+  paused: Schema.Boolean.annotate({ description: '`false` starts it again.' }),
+})
+
+export const directorToolDeleteAutomationInputSchema = Schema.Struct({ automation })
+
 const toolChatSchema = Schema.Struct({
   chat: Schema.String,
   title: Schema.String,
@@ -152,6 +222,38 @@ export const directorToolContextOutputSchema = Schema.Struct({
   ),
 })
 export type DirectorToolContext = Schema.Schema.Type<typeof directorToolContextOutputSchema>
+
+export const directorToolAutomationOutputSchema = Schema.Struct({
+  automation: Schema.String,
+  name: Schema.String,
+  project: Schema.String,
+  prompt: Schema.String,
+  /** In words, as the user sees it. */
+  schedule: Schema.String,
+  destination: automationDestinationSchema,
+  paused: Schema.Boolean,
+  /** Local times. */
+  nextStarts: Schema.Array(Schema.String),
+  agent: Schema.String,
+  model: Schema.optionalKey(Schema.String),
+  /** What came of the last start. */
+  lastStart: Schema.optionalKey(Schema.String),
+})
+export type DirectorToolAutomation = Schema.Schema.Type<typeof directorToolAutomationOutputSchema>
+
+export const directorToolAutomationsOutputSchema = Schema.Struct({
+  /** Local time, to work out words like "tomorrow". */
+  now: Schema.String,
+  timeZone: Schema.String,
+  projects: Schema.Array(Schema.String),
+  items: Schema.Array(directorToolAutomationOutputSchema),
+})
+export type DirectorToolAutomations = Schema.Schema.Type<typeof directorToolAutomationsOutputSchema>
+
+export const directorToolDeleteAutomationOutputSchema = Schema.Struct({
+  automation: Schema.String,
+  deleted: Schema.Literal(true),
+})
 
 export const directorToolLessonOutputSchema = Schema.Struct({ lesson: Schema.String, saved: Schema.Literal(true) })
 export const directorToolForgetOutputSchema = Schema.Struct({ lesson: Schema.String, forgotten: Schema.Literal(true) })

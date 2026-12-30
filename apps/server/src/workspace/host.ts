@@ -9,6 +9,7 @@ import { DelegationCoordinator } from '@watchtower/core/application/execution/de
 import { makeOutboxDispatcher, type OutboxDispatcher } from '@watchtower/core/application/execution/outbox-dispatcher'
 import { queuedHeadDisposition } from '@watchtower/core/application/execution/queued-follow-up'
 import { shutdownBudget } from '@watchtower/core/application/execution/shutdown-budget'
+import { makeAutomationRunner } from '@watchtower/core/application/scheduling/automation-runner'
 import { makeScheduleRunner } from '@watchtower/core/application/scheduling/schedule-runner'
 import { makeScheduler, type Scheduler } from '@watchtower/core/application/scheduling/scheduler'
 import type { AgentMcpEndpoint, AgentSessionContext } from '@watchtower/core/ports/agent-driver'
@@ -783,6 +784,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           Layer.provideMerge(DelegationCoordinator.layer),
           Layer.provideMerge(
             DirectorService.layer({
+              timeZone: computerTimeZone,
+              loadConnections,
               prepareHome: options.directorDirectory
                 ? ensureDirectorProject(adaptStore(owner.store), options.directorDirectory).pipe(
                     Effect.as({ projectId: DIRECTOR_PROJECT_ID, checkoutId: DIRECTOR_CHECKOUT_ID }),
@@ -813,6 +816,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
             findStarted: (_action, runId) => director.findScheduledCheck(runId),
             start: (_action, runId) => director.scheduledCheck(runId),
           },
+          'automation.run': makeAutomationRunner({ store: adaptStore(owner.store), execution: service }),
         })
         const outbox = yield* makeOutboxDispatcher({
           store: owner.store,

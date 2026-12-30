@@ -10,6 +10,7 @@ export { connectionForInstance } from './model-picker/connection-identity'
 export { useWorkspaceHotkeys } from './navigation/use-workspace-hotkeys'
 export { useWorkspaceNavigation } from './navigation/use-workspace-navigation'
 export { useNewChatHandoff } from './new-chat/use-new-chat-handoff'
+export { useAllProjects, useProjectName } from './projects/use-all-projects'
 export { usePullRequestByUrl } from './pull-requests/use-pull-requests'
 export { compactElapsedTime } from './sidebar/elapsed-time'
 export {

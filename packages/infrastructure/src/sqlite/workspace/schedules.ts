@@ -5,8 +5,10 @@ import {
   rearmScheduleCommandSchema,
   type SaveScheduleCommand,
   scheduleActionSchema,
+  type ScheduleId,
   scheduleIdSchema,
   type ScheduleRun,
+  type ScheduleRunId,
   scheduleRunIdSchema,
   scheduleRunSchema,
   scheduleTimingSchema,
@@ -18,9 +20,9 @@ import * as Schema from 'effect/Schema'
 import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import type { Outbox } from './outbox.js'
-import { decodeInput, encode, storedData, type WorkspaceStoreContext } from './store-support.js'
+import { decodeInput, encode, safeError, storedData, type WorkspaceStoreContext } from './store-support.js'
 
-const RUNS_KEPT = 50
+export const SCHEDULE_RUNS_KEPT = 50
 
 const decodeClaim = decodeInput(claimScheduleCommandSchema, 'Schedule claim is invalid')
 const decodeRearm = decodeInput(rearmScheduleCommandSchema, 'Schedule due time is invalid')
@@ -98,6 +100,57 @@ export function makeSchedules(ctx: WorkspaceStoreContext, deps: Pick<Outbox, 'en
     `,
   })
 
+  /** A start the outbox gave up can never be settled, so it must not hold back a new one. */
+  const hasOwedRun = Effect.fnUntraced(function* (scheduleId: ScheduleId, at: string) {
+    let owed = false
+    for (const queued of yield* storedData(findQueuedRuns(scheduleId))) {
+      owed ||= queued.owed
+      if (!queued.owed)
+        yield* sql`
+          UPDATE workspace_schedule_run SET status = 'failed', reason = 'unavailable', settled_at = ${at}
+          WHERE id = ${queued.id}
+        `
+    }
+    return owed
+  })
+
+  const insertRun = Effect.fnUntraced(function* (run: ScheduleRun, revision: number) {
+    const { id, scheduleId, dueAt, status, reason, createdAt, settledAt } = run
+    yield* sql`
+      INSERT INTO workspace_schedule_run (id, schedule_id, revision, due_at, status, reason, created_at, settled_at)
+      VALUES (${id}, ${scheduleId}, ${revision}, ${dueAt}, ${status}, ${reason}, ${createdAt}, ${settledAt})
+    `
+    // The latest agent it started stays, however many starts were skipped since: the next one may continue its chat.
+    yield* sql`
+      DELETE FROM workspace_schedule_run WHERE schedule_id = ${scheduleId} AND status <> 'queued' AND id NOT IN (
+        SELECT id FROM workspace_schedule_run WHERE schedule_id = ${scheduleId} ORDER BY rowid DESC LIMIT ${SCHEDULE_RUNS_KEPT}
+      ) AND rowid <> COALESCE((
+        SELECT MAX(rowid) FROM workspace_schedule_run WHERE schedule_id = ${scheduleId} AND agent_run_id IS NOT NULL
+      ), -1)
+    `
+    if (status === 'queued') yield* enqueueOutboxEffect({ _tag: 'schedule.run', runId: id }, createdAt, outboxKey(id))
+  })
+
+  /** Must run inside the caller's transaction. Refused while the last start still waits for its turn. */
+  const queueRun = Effect.fnUntraced(function* (scheduleId: ScheduleId, runId: ScheduleRunId, at: string) {
+    const found = yield* storedData(findSchedule(scheduleId))
+    if (Option.isNone(found)) return yield* safeError('not-found', 'Schedule not found')
+    if (yield* hasOwedRun(scheduleId, at)) return yield* safeError('admission-conflict', 'Schedule is already starting')
+    yield* insertRun(
+      {
+        id: runId,
+        scheduleId,
+        dueAt: Date.parse(at),
+        status: 'queued',
+        reason: null,
+        agentRunId: null,
+        createdAt: at,
+        settledAt: null,
+      },
+      found.value.revision,
+    )
+  })
+
   /** Must run inside the caller's transaction. A save that changes nothing keeps the due time. */
   const writeSchedule = Effect.fnUntraced(function* (command: SaveScheduleCommand) {
     const { id, savedAt, nextDueAt } = command
@@ -114,25 +167,19 @@ export function makeSchedules(ctx: WorkspaceStoreContext, deps: Pick<Outbox, 'en
     `
   })
 
-  const listSchedules: WorkspaceStore['Service']['listSchedules'] = () =>
-    guard(
-      storedData(
-        Effect.gen(function* () {
-          const rows = yield* findSchedules(undefined)
-          return yield* Effect.forEach(rows, row =>
-            Effect.map(findLastRun(row.id), lastRun => ({
-              ...row,
-              lastRun: Option.getOrNull(
-                Option.map(lastRun, ({ agentRunStatus, ...run }) => ({
-                  ...run,
-                  ...(agentRunStatus && { agentRunStatus }),
-                })),
-              ),
-            })),
-          )
-        }),
-      ),
+  const readSchedules = Effect.gen(function* () {
+    const rows = yield* findSchedules(undefined)
+    return yield* Effect.forEach(rows, row =>
+      Effect.map(findLastRun(row.id), lastRun => ({
+        ...row,
+        lastRun: Option.getOrNull(
+          Option.map(lastRun, ({ agentRunStatus, ...run }) => ({ ...run, ...(agentRunStatus && { agentRunStatus }) })),
+        ),
+      })),
     )
+  })
+
+  const listSchedules: WorkspaceStore['Service']['listSchedules'] = () => guard(storedData(readSchedules))
 
   const claimSchedule: WorkspaceStore['Service']['claimSchedule'] = input =>
     guard(
@@ -146,15 +193,7 @@ export function makeSchedules(ctx: WorkspaceStoreContext, deps: Pick<Outbox, 'en
             const schedule = found.value
             if (!schedule.enabled || schedule.revision !== command.revision || schedule.nextDueAt !== command.dueAt)
               return null
-            let overlap = false
-            for (const queued of yield* storedData(findQueuedRuns(scheduleId))) {
-              overlap ||= queued.owed
-              if (!queued.owed)
-                yield* sql`
-                  UPDATE workspace_schedule_run SET status = 'failed', reason = 'unavailable', settled_at = ${claimedAt}
-                  WHERE id = ${queued.id}
-                `
-            }
+            const overlap = yield* hasOwedRun(scheduleId, claimedAt)
             const reason = !command.start ? ('missed' as const) : overlap ? ('overlap' as const) : null
             const run: ScheduleRun = {
               id: command.runId,
@@ -166,22 +205,12 @@ export function makeSchedules(ctx: WorkspaceStoreContext, deps: Pick<Outbox, 'en
               createdAt: claimedAt,
               settledAt: reason ? claimedAt : null,
             }
-            yield* sql`
-              INSERT INTO workspace_schedule_run (id, schedule_id, revision, due_at, status, reason, created_at, settled_at)
-              VALUES (${run.id}, ${scheduleId}, ${command.revision}, ${run.dueAt}, ${run.status}, ${reason}, ${claimedAt}, ${run.settledAt})
-            `
+            yield* insertRun(run, command.revision)
             yield* sql`
               UPDATE workspace_schedule
               SET next_due_at = ${command.nextDueAt}, enabled = ${command.nextDueAt === null ? 0 : 1}
               WHERE id = ${scheduleId}
             `
-            yield* sql`
-              DELETE FROM workspace_schedule_run WHERE schedule_id = ${scheduleId} AND status <> 'queued' AND id NOT IN (
-                SELECT id FROM workspace_schedule_run WHERE schedule_id = ${scheduleId} ORDER BY rowid DESC LIMIT ${RUNS_KEPT}
-              )
-            `
-            if (!reason)
-              yield* enqueueOutboxEffect({ _tag: 'schedule.run', runId: run.id }, claimedAt, outboxKey(run.id))
             return run
           }),
         )
@@ -214,7 +243,16 @@ export function makeSchedules(ctx: WorkspaceStoreContext, deps: Pick<Outbox, 'en
       }),
     )
 
-  return { writeSchedule, listSchedules, claimSchedule, rearmSchedule, getQueuedScheduleRun, settleScheduleRun }
+  return {
+    writeSchedule,
+    queueRun,
+    readSchedules,
+    listSchedules,
+    claimSchedule,
+    rearmSchedule,
+    getQueuedScheduleRun,
+    settleScheduleRun,
+  }
 }
 
 export type Schedules = ReturnType<typeof makeSchedules>

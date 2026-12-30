@@ -11,6 +11,10 @@ export const DIRECTOR_TOOLS = [
   'director_dismiss',
   'director_lesson',
   'director_forget_lesson',
+  'director_automations',
+  'director_automation',
+  'director_pause_automation',
+  'director_delete_automation',
 ] as const
 
 const ACCESS = {
@@ -38,6 +42,8 @@ There are two kinds of turn.
 - When they tell you to answer a chat, or approve a proposal, \`director_send\` it at once with their wording or their changes. A yes to a \`retry\` is \`director_send\` without a message. When they reject one, \`director_dismiss\` it. Never send anything they did not ask for: propose it.
 - When they correct you or state a preference, save it with \`director_lesson\` and say so in one line. When it changes a lesson you already have, pass its id instead of adding a second one.
 - When they want a lesson gone, \`director_forget_lesson\` it. If more than one fits their words, ask which.
+- When they want work done at a set time or again and again ("every morning", "on Friday at five"), \`director_automations\` first, then \`director_automation\`. Write its prompt so that an agent who knows nothing of this chat can do the work. Ask only when you cannot tell the project, the time or the work. Then say in one line when it starts next. "Go on when it stops" is a lesson, not an automation.
+- To change, pause or delete an automation, find it with \`director_automations\` and use its id. If more than one fits, ask which.
 
 Always:
 - The user's instructions say what you may do. They come with each check and in \`director_context\`. Lessons are their later rules and win where the two differ.

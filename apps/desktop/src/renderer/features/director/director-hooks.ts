@@ -18,6 +18,7 @@ import {
 import type { IsolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import { restartRpcQuery } from '@/renderer/platform/atoms/rpc-query.js'
 import { remoteErrorOf, useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
+import { useReportedCommand } from '@/renderer/platform/hooks/use-reported-command.js'
 import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store.js'
 import { reportOperation, showErrorToast, showSuccessToast } from '@/renderer/platform/lib/error-toast.js'
 import { type Remote, remoteMap } from '@/renderer/platform/lib/remote.js'
@@ -34,14 +35,12 @@ import {
   type DirectorLessonEdit,
   directorOverviewSlot,
   directorProjectAtom,
-  directorProjectsSlot,
   directorSpendSlot,
   directorTabAtom,
   dismissCommand,
   newChatCommand,
   overviewRequest,
   pendingSettingsAtom,
-  projectsRequest,
   proposalReplyAtom,
   saveLessonCommand,
 } from './director-atoms.js'
@@ -68,20 +67,6 @@ export function useOpenDirector() {
   return (waiting: number) => {
     setTab(waiting > 0 ? 'review' : 'chat')
     navigateToSection('director')
-  }
-}
-
-export const useDirectorProjects = () => useWorkspaceQuery(directorProjectsSlot, projectsRequest)
-
-export function useDirectorProjectName(projectId: string | undefined): string {
-  const projects = useDirectorProjects()
-  switch (projects._tag) {
-    case 'Loading':
-      return ''
-    case 'Failed':
-      return 'Project name unavailable'
-    case 'Ready':
-      return projects.data.find(project => project.id === projectId)?.name ?? 'Unknown project'
   }
 }
 
@@ -140,22 +125,8 @@ export function useNewDirectorChat() {
   return { startNew, opening }
 }
 
-function useDirectorCommand<Arg, Value>(command: IsolatedCommand<Arg, Value>, name: string, failure: string) {
-  const registry = useContext(RegistryContext)
-  const running = useAtomValue(command.inFlightAtom) > 0
-  /** `target` names what the command acts on, so a retry replaces only its own failure. */
-  const run = (target: string, arg: Arg): Promise<boolean> =>
-    reportOperation(
-      `director:${name}:${target}`,
-      failure,
-      command.run(registry, arg).finally(() => {
-        registry.set(directorOverviewSlot.refreshAtom, undefined)
-        registry.set(directorActivitySlot.refreshAtom, undefined)
-      }),
-      cause => remoteErrorOf(cause).message,
-    )
-  return { run, running }
-}
+const useDirectorCommand = <Arg, Value>(command: IsolatedCommand<Arg, Value>, name: string, failure: string) =>
+  useReportedCommand(command, `director:${name}`, failure, directorOverviewSlot, directorActivitySlot)
 
 export function useProposalActions(proposalId: DirectorProposalView['id']) {
   const approve = useDirectorCommand(approveCommand, 'approve', "Couldn't send the reply")
