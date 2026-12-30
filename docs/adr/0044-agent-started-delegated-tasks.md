@@ -1,5 +1,7 @@
 # Agent-started Delegated Tasks as linked Tasks
 
+> **Amended by [ADR 0062](0062-director.md):** a Director message continues a chat whose last Run failed.
+
 Status: accepted
 Related: ADR 0039 (Task, Conversation and Run identity), ADR 0041 (per-dispatch loopback credentials), ADR 0042 (native delegated agents and side chats).
 

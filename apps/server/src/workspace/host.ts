@@ -6,6 +6,7 @@ import {
 import { ExecutionService, ExecutionServiceError } from '@watchtower/core/application/commands/execution-service'
 import { DelegationCoordinator } from '@watchtower/core/application/execution/delegation-coordinator'
 import { makeOutboxDispatcher, type OutboxDispatcher } from '@watchtower/core/application/execution/outbox-dispatcher'
+import { queuedHeadDisposition } from '@watchtower/core/application/execution/queued-follow-up'
 import { shutdownBudget } from '@watchtower/core/application/execution/shutdown-budget'
 import type { AgentMcpEndpoint, AgentSessionContext } from '@watchtower/core/ports/agent-driver'
 import {
@@ -56,11 +57,13 @@ import {
   discoverWorkspacePromptCatalog,
   inspectWorkspaceConnection,
 } from './connection-inspection.js'
+import { DIRECTOR_PROJECT_ID } from './director-project.js'
 import { withEventWatermark } from './event-watermark.js'
 import { withOutboxSignal } from './outbox-signal.js'
 import type { WorkspaceWorkerSupervisorOptions } from './supervisor.js'
 import { WorkspaceWorkerSupervisor, WorkspaceWorkerSupervisorLive } from './supervisor.js'
 
+const NO_ORCHESTRATOR: ReadonlySet<string> = new Set([COACH_PROJECT_ID, DIRECTOR_PROJECT_ID])
 const UNAVAILABLE = 'Workspace execution is unavailable until owned resources are confirmed closed.'
 const isHarnessKind = Schema.is(harnessKindSchema)
 
@@ -625,8 +628,8 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         ): Effect.Effect<AgentSessionContext, AgentDriverFailure, Scope.Scope> =>
           Effect.gen(function* () {
             const prepared = options.prepareSession ? yield* options.prepareSession(context) : context
-            // Coaching never delegates: a Coach session gets no orchestrator endpoint.
-            if (!context.runId || !options.runOrchestration || context.projectId === COACH_PROJECT_ID) return prepared
+            // Coach and Director never delegate or message chats through the orchestrator.
+            if (!context.runId || !options.runOrchestration || NO_ORCHESTRATOR.has(context.projectId)) return prepared
             const delegations = delegationBox.delegations
             const chats = delegationBox.chats
             if (!delegations || !chats)
@@ -817,21 +820,13 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
               const page = yield* owner.store.listQueuedFollowUpHeads({ afterPosition, limit: 50 })
               for (const head of page.items) {
                 afterPosition = head.position
-                if (!head.held) {
-                  const runStatus = head.context?.runStatus
-                  if (runStatus === 'completed') {
-                    hasEligibleQueue = true
-                    break
-                  }
-                  if (
-                    runStatus !== 'queued' &&
-                    runStatus !== 'starting' &&
-                    runStatus !== 'running' &&
-                    runStatus !== 'awaitingInput' &&
-                    runStatus !== 'interruptRequested'
-                  )
-                    yield* owner.store.holdQueuedFollowUps(head.conversationId, ownerEpoch)
+                if (head.held) continue
+                const disposition = queuedHeadDisposition(head.context?.runStatus, head.origin)
+                if (disposition === 'promote') {
+                  hasEligibleQueue = true
+                  break
                 }
+                if (disposition !== 'wait') yield* owner.store.holdQueuedFollowUps(head.conversationId, ownerEpoch)
               }
               if (hasEligibleQueue || !page.nextAfterPosition) break
             }

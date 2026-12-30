@@ -63,6 +63,7 @@ export const receiptFingerprint = (kind: ReceiptKind, command: object): string =
           ? {}
           : { repositoryIdentity: registration.project.repositoryIdentity }),
         ...(registration.project.isCoach ? { isCoach: true } : {}),
+        ...(registration.project.isDirector ? { isDirector: true } : {}),
       },
       mainCheckout: { path: registration.mainCheckout.path },
     }

@@ -10,6 +10,7 @@ import type { WorkspaceProjectDetail } from '@watchtower/shared/schemas/workspac
 import * as Effect from 'effect/Effect'
 
 import { COACH_PROJECT_ID } from './coach-project.js'
+import { DIRECTOR_PROJECT_ID } from './director-project.js'
 
 /** Git never runs below these roots, even when an old Git-backed folder still has a repository. */
 const MANAGED_ROOTS = [
@@ -22,6 +23,11 @@ const MANAGED_ROOTS = [
     projectId: COACH_PROJECT_ID,
     managed: (detail: WorkspaceProjectDetail) => detail.project.isCoach,
     name: 'Coach',
+  },
+  {
+    projectId: DIRECTOR_PROJECT_ID,
+    managed: (detail: WorkspaceProjectDetail) => detail.project.isDirector,
+    name: 'Director',
   },
 ] as const
 
@@ -66,13 +72,11 @@ export function withoutManagedRootGit(
   })
 }
 
-/** Null for any Project other than No project and Coach. */
+/** Null for any Project the user registered. */
 export function managedProjectGitRefusal(projectId: ProjectId): CheckoutResolverError | null {
-  return projectId === SCRATCH_PROJECT_ID || projectId === COACH_PROJECT_ID
-    ? new CheckoutResolverError({
-        code: 'not-a-repository',
-        message: `Git is unavailable for ${projectId === COACH_PROJECT_ID ? 'Coach' : 'No project'}.`,
-      })
+  const root = MANAGED_ROOTS.find(managed => managed.projectId === projectId)
+  return root
+    ? new CheckoutResolverError({ code: 'not-a-repository', message: `Git is unavailable for ${root.name}.` })
     : null
 }
 

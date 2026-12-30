@@ -432,6 +432,50 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
         },
         sweepCoachChats: () =>
           invoke('workspace-worker:sweepCoachChats', {}, client => client['workspace-worker:sweepCoachChats']({})),
+        getDirectorChat: () =>
+          invoke('workspace-worker:getDirectorChat', {}, client => client['workspace-worker:getDirectorChat']({})),
+        readDirectorSettings: () =>
+          invoke('workspace-worker:readDirectorSettings', {}, client =>
+            client['workspace-worker:readDirectorSettings']({}),
+          ),
+        saveDirectorSettings: settings =>
+          invoke('workspace-worker:saveDirectorSettings', settings, client =>
+            client['workspace-worker:saveDirectorSettings'](settings),
+          ),
+        listDirectorLessons: () =>
+          invoke('workspace-worker:listDirectorLessons', {}, client =>
+            client['workspace-worker:listDirectorLessons']({}),
+          ),
+        saveDirectorLesson: lesson =>
+          invoke('workspace-worker:saveDirectorLesson', lesson, client =>
+            client['workspace-worker:saveDirectorLesson'](lesson),
+          ),
+        deleteDirectorLesson: lessonId => {
+          const payload = { lessonId }
+          return invoke('workspace-worker:deleteDirectorLesson', payload, client =>
+            client['workspace-worker:deleteDirectorLesson'](payload),
+          )
+        },
+        listDirectorChats: query =>
+          invoke('workspace-worker:listDirectorChats', query, client =>
+            client['workspace-worker:listDirectorChats'](query),
+          ),
+        listDirectorProposals: query =>
+          invoke('workspace-worker:listDirectorProposals', query, client =>
+            client['workspace-worker:listDirectorProposals'](query),
+          ),
+        createDirectorProposal: command =>
+          invoke('workspace-worker:createDirectorProposal', command, client =>
+            client['workspace-worker:createDirectorProposal'](command),
+          ),
+        approveDirectorProposal: command =>
+          invoke('workspace-worker:approveDirectorProposal', command, client =>
+            client['workspace-worker:approveDirectorProposal'](command),
+          ),
+        dismissDirectorProposal: command =>
+          invoke('workspace-worker:dismissDirectorProposal', command, client =>
+            client['workspace-worker:dismissDirectorProposal'](command),
+          ),
         renameTask: (command: RenameTaskCommand) =>
           invoke('workspace-worker:renameTask', command, client => client['workspace-worker:renameTask'](command)),
         setTaskArchived: (command: SetTaskArchivedCommand) =>
@@ -476,8 +520,8 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
             client['workspace-worker:failDispatch'](payload),
           )
         },
-        requestInterrupt: (runId, ownerEpoch, requestedAt) => {
-          const payload = { runId, ownerEpoch, requestedAt }
+        requestInterrupt: (runId, ownerEpoch, requestedAt, shutdown) => {
+          const payload = { runId, ownerEpoch, requestedAt, ...(shutdown ? { shutdown } : {}) }
           return invoke('workspace-worker:requestInterrupt', payload, client =>
             client['workspace-worker:requestInterrupt'](payload),
           )

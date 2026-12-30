@@ -13,12 +13,19 @@ export type QueuedHeadDisposition =
   /** The first Run is still being started: its folder can be claimed after the enqueue. */
   | 'awaitFirstRun'
   | 'wait'
-  /** The last Run did not complete: the queue waits for the user (ADR 0044). */
+  /** The last Run did not complete: the queue waits for the user (ADR 0044), or for Director (ADR 0062). */
   | 'hold'
   | 'promote'
 
-export const queuedHeadDisposition = (runStatus: string | null | undefined): QueuedHeadDisposition =>
-  !runStatus ? 'awaitFirstRun' : isActiveQueueRun(runStatus) ? 'wait' : runStatus === 'completed' ? 'promote' : 'hold'
+export const queuedHeadDisposition = (
+  runStatus: string | null | undefined,
+  origin?: QueuedFollowUpHead['origin'],
+): QueuedHeadDisposition => {
+  if (!runStatus) return 'awaitFirstRun'
+  if (isActiveQueueRun(runStatus)) return 'wait'
+  if (runStatus === 'completed' || (runStatus === 'failed' && origin === 'director')) return 'promote'
+  return 'hold'
+}
 
 /**
  * Null when the head must be held. It resumes the native session only on the same checkout, driver and connection. A

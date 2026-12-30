@@ -16,6 +16,7 @@ import * as ManagedRuntime from 'effect/ManagedRuntime'
 import { describe, expect, it } from 'vitest'
 
 import { COACH_CHECKOUT_ID, COACH_PROJECT_ID, ensureCoachProject } from '../src/workspace/coach-project.js'
+import { DIRECTOR_CHECKOUT_ID, DIRECTOR_PROJECT_ID, ensureDirectorProject } from '../src/workspace/director-project.js'
 
 const at = '2026-11-23T08:00:00Z'
 const filesystem = Layer.merge(NodeFileSystem.layer, NodePath.layer)
@@ -66,6 +67,17 @@ describe('managed Coach checkout', () => {
         mainCheckout: first.mainCheckout,
         reused: true,
       })
+      expect((await run(store.listProjects())).total).toBe(0)
+    }))
+
+  it('keeps Director in its own hidden project', () =>
+    withCoach(async ({ run, ensure, profile, store }) => {
+      await run(ensure)
+      const directory = join(realpathSync.native(profile), 'workspace', 'director')
+      const first = await run(ensureDirectorProject(store, directory))
+      expect(first.project).toMatchObject({ id: DIRECTOR_PROJECT_ID, name: 'Director', isDirector: true })
+      expect(first.mainCheckout).toMatchObject({ id: DIRECTOR_CHECKOUT_ID, kind: 'directory', path: directory })
+      expect(await run(ensureDirectorProject(store, directory))).toMatchObject({ project: first.project, reused: true })
       expect((await run(store.listProjects())).total).toBe(0)
     }))
 

@@ -62,11 +62,14 @@ export function stripDelegations(
  * because Resume lives on its row. `queueIndex` is the place in the full queue, `number` in the shown list.
  */
 export function visibleQueuedFollowUps<
-  T extends { readonly origin?: 'user' | 'delegation' | 'chat' | undefined; readonly held?: boolean | undefined },
+  T extends {
+    readonly origin?: 'user' | 'delegation' | 'chat' | 'director' | undefined
+    readonly held?: boolean | undefined
+  },
 >(items: readonly T[]): readonly { readonly item: T; readonly queueIndex: number; readonly number: number }[] {
   const shown: { item: T; queueIndex: number; number: number }[] = []
   items.forEach((item, queueIndex) => {
-    if ((item.origin === 'delegation' || item.origin === 'chat') && item.held !== true) return
+    if (item.origin !== undefined && item.origin !== 'user' && item.held !== true) return
     shown.push({ item, queueIndex, number: shown.length + 1 })
   })
   return shown

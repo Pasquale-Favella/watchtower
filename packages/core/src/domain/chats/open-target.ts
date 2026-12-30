@@ -1,4 +1,5 @@
 import { effortLevelsOf } from '@watchtower/shared/agent-efforts'
+import { isHiddenProject } from '@watchtower/shared/schemas/workspace'
 
 /**
  * Resolves where a chat opened by an agent runs. A refusal lists the valid values so the agent can
@@ -12,6 +13,7 @@ export interface OpenTargetProject {
   readonly name: string
   readonly isScratch?: boolean | undefined
   readonly isCoach?: boolean | undefined
+  readonly isDirector?: boolean | undefined
   readonly archivedAt?: string | null | undefined
 }
 
@@ -88,15 +90,15 @@ const refuse = (code: OpenTargetRefusalCode, message: string): OpenTargetRefusal
 const projectName = (project: OpenTargetProject) => (project.isScratch ? NO_PROJECT_NAME : project.name)
 
 /**
- * By id or case-insensitive name, or the opener's when unnamed. The Coach project is never a
- * target.
+ * By id or case-insensitive name, or the opener's when unnamed. Hidden projects are never
+ * targets.
  */
 export function resolveOpenTargetProject(input: {
   readonly projects: ReadonlyArray<OpenTargetProject>
   readonly openerProjectId: string
   readonly requested?: string | undefined
 }): ProjectResolution {
-  const candidates = input.projects.filter(project => !project.isCoach)
+  const candidates = input.projects.filter(project => !isHiddenProject(project))
   const requested = input.requested?.trim()
   const usable = candidates.filter(project => !project.archivedAt)
   const valid = () => listValues(usable.map(project => `${projectName(project)} (${project.id})`))

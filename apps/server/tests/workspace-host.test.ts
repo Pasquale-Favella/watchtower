@@ -270,65 +270,83 @@ describe('lazy application WorkspaceHost', () => {
     }
   }, 15_000)
 
-  it('resumes an eligible durable queue during workspace opening without a mounted composer', async () => {
-    const suffix = 'durable-queue-recovery'
-    const input = workspace(suffix)
-    const first = fixture(
-      suffix,
-      undefined,
-      fakeRegistry([], [], Effect.void, {
-        events: () => Stream.succeed({ kind: 'turnCompleted', nativeTurnId: 'native-turn' }),
-      }),
-    )
-    try {
-      const host = await first.runtime.runPromise(WorkspaceHost)
-      await first.runtime.runPromise(
-        host.store.registerProject({ project: input.project, mainCheckout: input.checkout }),
-      )
-      await first.runtime.runPromise(host.store.createTask({ task: input.task, conversation: input.conversation }))
-      await first.runtime.runPromise(host.withExecution(service => service.start(beginCommand(suffix))))
-      await expect
-        .poll(
-          async () => (await first.runtime.runPromise(host.store.readTaskSnapshot(input.task.id, 10))).runs[0]?.status,
-          { timeout: 12_000 },
-        )
-        .toBe('completed')
-      await first.runtime.runPromise(
-        host.store.enqueueFollowUp({
-          commandId: `durable-queue-${suffix}`,
-          issuedAt: '2026-10-29T10:00:02Z',
-          taskId: input.task.id,
-          conversationId: input.conversation.id,
-          prompt: 'Resume this durable queue',
+  it.each([
+    { left: 'completed', message: {} },
+    {
+      left: 'failed',
+      message: { origin: 'director', director: { proposalId: 'proposal-1' as never, approvedBy: 'user' } },
+    },
+  ] as const)(
+    'resumes the durable queue of a $left chat during workspace opening',
+    async ({ left, message }) => {
+      const suffix = `durable-queue-${left}`
+      const input = workspace(suffix)
+      const first = fixture(
+        suffix,
+        undefined,
+        fakeRegistry([], [], Effect.void, {
+          events: () =>
+            Stream.succeed(
+              left === 'failed'
+                ? { kind: 'turnFailed' as const, message: 'boom' }
+                : { kind: 'turnCompleted' as const, nativeTurnId: 'native-turn' },
+            ),
         }),
       )
-    } finally {
-      await first.runtime.dispose()
-    }
-
-    const submissions: Array<string> = []
-    const second = fixture(
-      suffix,
-      undefined,
-      fakeRegistry(submissions, [], Effect.void, {
-        events: () => Stream.succeed({ kind: 'turnCompleted', nativeTurnId: 'native-turn' }),
-      }),
-    )
-    try {
-      const host = await second.runtime.runPromise(WorkspaceHost)
-      await second.runtime.runPromise(host.ensureOpen)
-      await expect.poll(() => submissions, { timeout: 12_000 }).toHaveLength(1)
-      expect(submissions[0]).toMatch(/^queued-run:durable-queue-/)
-      await expect
-        .poll(
-          async () => (await second.runtime.runPromise(host.store.readTaskSnapshot(input.task.id, 10))).runs[0]?.status,
-          { timeout: 12_000 },
+      try {
+        const host = await first.runtime.runPromise(WorkspaceHost)
+        await first.runtime.runPromise(
+          host.store.registerProject({ project: input.project, mainCheckout: input.checkout }),
         )
-        .toBe('completed')
-    } finally {
-      await second.runtime.dispose()
-    }
-  }, 20_000)
+        await first.runtime.runPromise(host.store.createTask({ task: input.task, conversation: input.conversation }))
+        await first.runtime.runPromise(host.withExecution(service => service.start(beginCommand(suffix))))
+        await expect
+          .poll(
+            async () =>
+              (await first.runtime.runPromise(host.store.readTaskSnapshot(input.task.id, 10))).runs[0]?.status,
+            { timeout: 12_000 },
+          )
+          .toBe(left)
+        await first.runtime.runPromise(
+          host.store.enqueueFollowUp({
+            commandId: `durable-queue-${suffix}`,
+            issuedAt: '2026-10-29T10:00:02Z',
+            taskId: input.task.id,
+            conversationId: input.conversation.id,
+            prompt: 'Resume this durable queue',
+            ...message,
+          }),
+        )
+      } finally {
+        await first.runtime.dispose()
+      }
+
+      const submissions: Array<string> = []
+      const second = fixture(
+        suffix,
+        undefined,
+        fakeRegistry(submissions, [], Effect.void, {
+          events: () => Stream.succeed({ kind: 'turnCompleted', nativeTurnId: 'native-turn' }),
+        }),
+      )
+      try {
+        const host = await second.runtime.runPromise(WorkspaceHost)
+        await second.runtime.runPromise(host.ensureOpen)
+        await expect.poll(() => submissions, { timeout: 12_000 }).toHaveLength(1)
+        expect(submissions[0]).toMatch(/^queued-run:durable-queue-/)
+        await expect
+          .poll(
+            async () =>
+              (await second.runtime.runPromise(host.store.readTaskSnapshot(input.task.id, 10))).runs[0]?.status,
+            { timeout: 12_000 },
+          )
+          .toBe('completed')
+      } finally {
+        await second.runtime.dispose()
+      }
+    },
+    20_000,
+  )
 
   it.each(['continue', 'new'] as const)(
     'starts a %s conversation after a retired owner left an uncertain dispatch',

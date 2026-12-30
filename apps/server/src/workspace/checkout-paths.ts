@@ -1,20 +1,16 @@
-import { SCRATCH_PROJECT_ID } from '@watchtower/core/application/commands/scratch-checkouts'
 import type { CheckoutScope } from '@watchtower/shared/schemas/checkout-inspection'
 import type { ProjectId, TaskId, WorkspaceCheckoutId } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
 
-import { COACH_PROJECT_ID } from './coach-project.js'
 import { WorkspaceHost } from './host.js'
+import { managedProjectGitRefusal } from './managed-roots.js'
 
 export type CheckoutPathFailure = 'not-found' | 'unavailable'
 
 export function guardGitCheckoutPath<R>(
   resolve: (request: CheckoutScope) => Effect.Effect<string, CheckoutPathFailure, R>,
 ): (request: CheckoutScope) => Effect.Effect<string, CheckoutPathFailure, R> {
-  return request =>
-    request.projectId === COACH_PROJECT_ID || request.projectId === SCRATCH_PROJECT_ID
-      ? Effect.fail('unavailable')
-      : resolve(request)
+  return request => (managedProjectGitRefusal(request.projectId) ? Effect.fail('unavailable') : resolve(request))
 }
 
 /** The main checkout when unnamed. Archived records do not resolve. */

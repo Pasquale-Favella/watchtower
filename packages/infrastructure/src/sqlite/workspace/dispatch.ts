@@ -457,7 +457,7 @@ export function makeDispatch(
               failure: null,
             }
             yield* sql`INSERT INTO workspace_agent_run (id, task_id, checkout_id, generation, status, submitted_at, payload) VALUES (${run.id}, ${run.taskId}, ${command.checkoutId}, ${run.generation}, 'queued', ${run.submittedAt}, ${encode(run)})`
-            yield* sql`INSERT INTO workspace_message (id, run_id, conversation_id, role, content, created_at, origin, delegation_id, chat_sender) VALUES (${`user:${run.id}`}, ${run.id}, ${command.conversationId}, 'user', ${command.prompt}, ${command.issuedAt}, ${command.origin ?? 'user'}, ${command.delegationId ?? null}, ${command.origin === 'chat' && command.chatSender ? encode(command.chatSender) : null})`
+            yield* sql`INSERT INTO workspace_message (id, run_id, conversation_id, role, content, created_at, origin, delegation_id, chat_sender, director) VALUES (${`user:${run.id}`}, ${run.id}, ${command.conversationId}, 'user', ${command.prompt}, ${command.issuedAt}, ${command.origin ?? 'user'}, ${command.delegationId ?? null}, ${command.origin === 'chat' && command.chatSender ? encode(command.chatSender) : null}, ${command.origin === 'director' && command.director ? encode(command.director) : null})`
             yield* sql`INSERT INTO workspace_dispatch_intent (run_id, task_id, provisional_session_id, conversation_id, driver_id, connection_id, checkout_id, generation, prompt, model_id, mode_id, access_mode, requested_native_session_id, state) VALUES (${run.id}, ${command.taskId}, ${command.provisionalAgentSessionId}, ${command.conversationId}, ${command.driverId}, ${command.connectionId}, ${command.checkoutId}, ${command.generation}, ${command.prompt}, ${command.modelId ?? null}, ${command.modeId ?? null}, ${command.accessMode ?? DEFAULT_AGENT_ACCESS_MODE}, ${command.nativeSessionId ?? null}, 'pending')`
             yield* sql`UPDATE workspace_dispatch_intent SET attachments = ${encode(command.attachments ?? [])}, config_values = ${encode(command.configValues ?? {})} WHERE run_id = ${run.id}`
             yield* sql`UPDATE workspace_message SET attachments = ${encode(command.attachments ?? [])} WHERE run_id = ${run.id}`
@@ -1093,6 +1093,7 @@ export function makeDispatch(
     runId: Parameters<WorkspaceStore['Service']['requestInterrupt']>[0],
     ownerEpoch: number,
     requestedAt: string,
+    shutdown = false,
   ) =>
     guard(
       Effect.gen(function* () {
@@ -1109,7 +1110,10 @@ export function makeDispatch(
             const interrupted = yield* transition(run, 'interruptRequested', requestedAt)
             yield* persistRun(interrupted)
             yield* syncDelegationLiveState(interrupted)
-            yield* appendEvent(interrupted, 'runInterruptRequested', requestedAt, { ownerEpoch })
+            yield* appendEvent(interrupted, 'runInterruptRequested', requestedAt, {
+              ownerEpoch,
+              ...(shutdown ? { shutdown } : {}),
+            })
           }),
         )
       }),

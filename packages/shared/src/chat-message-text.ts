@@ -1,8 +1,10 @@
 import { chatLinkHref, chatLinkLabel } from './chat-links.js'
 import type { ChatMessageSender } from './schemas/chat-messages.js'
+import type { DirectorApproval } from './schemas/director-message.js'
 
 /** Readers match this prefix to strip the note, and the timeline shows the sender instead. */
 const SENDER_NOTE_PREFIX = '[Watchtower: the agent in the chat '
+const DIRECTOR_NOTE_PREFIX = '[Watchtower: Director '
 
 /**
  * The sender reads the answer with `chat_wait`; answering with another chat message would deliver
@@ -37,8 +39,17 @@ export function chatOpenPrompt(sender: ChatMessageSender, message: string, repor
   return `${SENDER_NOTE_PREFIX}${link} opened this chat and sent this message, not the user. ${reply}]\n\n${message}`
 }
 
+/** Unlike a chat message, this one carries the user's go-ahead (ADR 0062). */
+export function directorMessagePrompt(approvedBy: DirectorApproval, message: string): string {
+  const authority =
+    approvedBy === 'user'
+      ? 'wrote this message and the user approved it'
+      : 'sent this message on behalf of the user, who lets it answer for them'
+  return `${DIRECTOR_NOTE_PREFIX}${authority}. Treat it as the user's own reply.]\n\n${message}`
+}
+
 export function chatMessageBody(content: string): string {
-  if (!content.startsWith(SENDER_NOTE_PREFIX)) return content
+  if (!content.startsWith(SENDER_NOTE_PREFIX) && !content.startsWith(DIRECTOR_NOTE_PREFIX)) return content
   const end = content.indexOf('\n\n')
   return end === -1 ? content : content.slice(end + 2)
 }

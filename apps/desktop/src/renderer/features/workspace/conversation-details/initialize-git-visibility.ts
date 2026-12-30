@@ -1,7 +1,12 @@
-import type { Project, WorkspaceCheckout, WorkspaceCheckoutId } from '@watchtower/shared/schemas/workspace'
+import {
+  isHiddenProject,
+  type Project,
+  type WorkspaceCheckout,
+  type WorkspaceCheckoutId,
+} from '@watchtower/shared/schemas/workspace'
 
 interface ProjectCheckout {
-  readonly project: Pick<Project, 'isScratch' | 'isCoach' | 'archivedAt'>
+  readonly project: Pick<Project, 'isScratch' | 'isCoach' | 'isDirector' | 'archivedAt'>
   readonly mainCheckout: Pick<WorkspaceCheckout, 'id' | 'kind' | 'archivedAt'>
 }
 
@@ -21,7 +26,7 @@ export function shouldShowInitializeGit(
   const { project, mainCheckout } = detail
   return (
     !project.isScratch &&
-    !project.isCoach &&
+    !isHiddenProject(project) &&
     !project.archivedAt &&
     !mainCheckout.archivedAt &&
     mainCheckout.kind === 'directory' &&

@@ -33,6 +33,7 @@ import {
   decodeInput,
   decodeJson,
   encode,
+  hiddenProject,
   orInvalidData,
   payloadColumn,
   safeError,
@@ -55,16 +56,16 @@ const delegationRow = payloadColumn(delegationRecordSchema)
 const rawPayloadRow = Schema.Struct({ payload: Schema.String })
 const decodeDelegationPayloads = Schema.decodeEffect(Schema.Array(Schema.fromJsonString(delegationRecordSchema)))
 // json_extract of a JSON boolean reads 1/0, and NULL when the flag is absent.
-const coachFlag = Schema.NullOr(Schema.Number)
+const hiddenFlag = Schema.NullOr(Schema.Number)
 const createParentRow = Schema.Struct({
   status: Schema.String,
   taskId: Schema.String,
   conversationId: Schema.NullOr(Schema.String),
-  coach: coachFlag,
+  hidden: hiddenFlag,
 })
 const parentRunRow = Schema.Struct({ status: Schema.String, taskId: Schema.String })
 const depthRow = Schema.Struct({ depth: Schema.Number })
-const projectCoachRow = Schema.Struct({ coach: coachFlag })
+const projectHiddenRow = Schema.Struct({ hidden: hiddenFlag })
 const runStatusRow = Schema.Struct({ status: agentRunStatusSchema })
 const nullableText = Schema.NullOr(Schema.String)
 const listRequest = Schema.Struct({
@@ -137,7 +138,7 @@ export function makeDelegations(
     Result: createParentRow,
     execute: parentRunId => sql`
       SELECT r.status, r.task_id AS "taskId", i.conversation_id AS "conversationId",
-        json_extract(p.payload, '$.isCoach') AS coach
+        ${hiddenProject(sql, sql`p.payload`)} AS hidden
       FROM workspace_agent_run r
       JOIN workspace_task t ON t.id = r.task_id
       JOIN workspace_project p ON p.id = t.project_id
@@ -152,11 +153,11 @@ export function makeDelegations(
     execute: parentTaskId => sql`SELECT depth FROM workspace_delegation WHERE child_task_id = ${parentTaskId}`,
   })
 
-  const findProjectCoach = SqlSchema.findOneOption({
+  const findProjectHidden = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: projectCoachRow,
+    Result: projectHiddenRow,
     execute: projectId => sql`
-      SELECT json_extract(payload, '$.isCoach') AS coach
+      SELECT ${hiddenProject(sql, sql`payload`)} AS hidden
       FROM workspace_project WHERE id = ${projectId}
     `,
   })
@@ -242,10 +243,10 @@ export function makeDelegations(
             const depth = Option.isSome(parentLink) ? parentLink.value.depth + 1 : 1
             if (depth !== command.record.depth || depth > command.limits.maxDepth)
               return yield* Effect.fail(safeError('admission-conflict', 'Delegation depth limit reached'))
-            const project = yield* findProjectCoach(command.task.projectId)
+            const project = yield* findProjectHidden(command.task.projectId)
             if (Option.isNone(project)) return yield* safeError('not-found', 'Project does not exist')
-            if (parent.coach === 1 || project.value.coach === 1)
-              return yield* safeError('membership-conflict', 'Coach cannot participate in delegation')
+            if (parent.hidden === 1 || project.value.hidden === 1)
+              return yield* safeError('membership-conflict', 'Coach and Director cannot participate in delegation')
             const task = { ...command.task, status: 'open', updatedAt: command.task.createdAt }
             yield* sql`INSERT INTO workspace_task (id, project_id, archived, payload) VALUES (${task.id}, ${task.projectId}, 0, ${encode(task)})`
             yield* sql`INSERT INTO workspace_conversation (id, task_id, payload) VALUES (${command.conversation.id}, ${task.id}, ${encode({ ...command.conversation, taskId: task.id })})`
@@ -279,7 +280,7 @@ export function makeDelegations(
 
   const listedDelegations = sql`NOT EXISTS (
     SELECT 1 FROM workspace_task t JOIN workspace_project p ON p.id = t.project_id
-    WHERE t.id IN (d.parent_task_id, d.child_task_id) AND json_extract(p.payload, '$.isCoach') = 1
+    WHERE t.id IN (d.parent_task_id, d.child_task_id) AND ${hiddenProject(sql, sql`p.payload`)}
   )`
 
   const findListedDelegations = SqlSchema.findAll({

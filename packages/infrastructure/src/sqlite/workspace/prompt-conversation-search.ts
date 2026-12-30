@@ -8,7 +8,7 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import * as SqlSchema from 'effect/sql/SqlSchema'
 
-import type { WorkspaceStoreContext } from './store-support.js'
+import { hiddenProject, type WorkspaceStoreContext } from './store-support.js'
 
 const decodePromptConversationMatches = Schema.decodeEffect(promptConversationMatchesSchema)
 
@@ -33,7 +33,7 @@ export function makePromptConversationSearch(ctx: WorkspaceStoreContext) {
       JOIN workspace_task t ON t.id = c.task_id
       JOIN workspace_project p ON p.id = t.project_id
       WHERE t.archived = 0 AND json_extract(p.payload, '$.archivedAt') IS NULL
-        AND COALESCE(json_extract(p.payload, '$.isCoach'), 0) = 0
+        AND NOT ${hiddenProject(sql, sql`p.payload`)}
         AND t.side_chat = 0
         AND NOT EXISTS (SELECT 1 FROM workspace_delegation d WHERE d.child_task_id = t.id)
         AND c.id != ${excludeConversationId}

@@ -1,7 +1,7 @@
 import { findProjectCheckout, SCRATCH_PROJECT_ID } from '@watchtower/core/application/commands/scratch-checkouts'
 import { TerminalRpcError, terminalRpcMessages } from '@watchtower/shared/rpc/terminal'
 import type { CheckoutScope } from '@watchtower/shared/schemas/checkout-inspection'
-import type { TaskId, WorkspaceCheckoutId } from '@watchtower/shared/schemas/workspace'
+import { isHiddenProject, type TaskId, type WorkspaceCheckoutId } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
 
 import { type CheckoutPathFailure, guardGitCheckoutPath, resolveTaskCheckoutPath } from './checkout-paths.js'
@@ -21,14 +21,14 @@ export const resolveRegisteredCheckout = Effect.fnUntraced(function* (request: C
   if (!checkout || detail.project.archivedAt) return yield* Effect.fail<CheckoutPathFailure>('not-found')
   return {
     path: checkout.path,
-    directory: checkout.kind === 'directory' || detail.project.isCoach === true || detail.project.isScratch === true,
+    directory: checkout.kind === 'directory' || isHiddenProject(detail.project) || detail.project.isScratch === true,
   }
 })
 
 export const resolveRegisteredCheckoutPath = (request: CheckoutScope) =>
   resolveRegisteredCheckout(request).pipe(Effect.map(checkout => checkout.path))
 
-/** Coach and No project never resolve: Git does not run there. */
+/** Coach, Director and No project never resolve: Git does not run there. */
 export const resolveGitCheckoutPath = guardGitCheckoutPath(resolveRegisteredCheckoutPath)
 
 /** A No project Task uses the folder of its latest Run or draft. */

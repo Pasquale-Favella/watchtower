@@ -1,5 +1,8 @@
 # Chat references and chat messages between agents
 
+> **Amended by [ADR 0062](0062-director.md):** a Director message uses the access mode the target chat last
+> had, and continues a chat whose last Run failed.
+
 Status: accepted
 Related: ADR 0041 (per-dispatch loopback credentials), ADR 0043 (side chat bring-back), ADR 0044 (Delegated Tasks).
 

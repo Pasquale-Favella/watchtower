@@ -1,6 +1,7 @@
 import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import { chatMessageSenderSchema } from '@watchtower/shared/schemas/chat-messages'
 import { delegationRecordSchema } from '@watchtower/shared/schemas/delegation'
+import { directorMessageSchema } from '@watchtower/shared/schemas/director-message'
 import { agentCapabilitiesSchema, agentDriverEventSchema } from '@watchtower/shared/schemas/execution'
 import { promptAttachmentsSchema } from '@watchtower/shared/schemas/prompt-context'
 import {
@@ -68,6 +69,7 @@ const conversationItemRow = Schema.Struct({
   messageAttachments: Schema.NullOr(Schema.String),
   messageOrigin: Schema.NullOr(Schema.String),
   messageChatSender: Schema.NullOr(Schema.String),
+  messageDirector: Schema.NullOr(Schema.String),
   messageDelegation: Schema.NullOr(Schema.String),
 })
 type ConversationItemRow = typeof conversationItemRow.Type
@@ -144,6 +146,8 @@ const messageOriginFields = Effect.fnUntraced(function* (row: ConversationItemRo
       origin: 'chat' as const,
       chatSender: yield* decodeJson(chatMessageSenderSchema)(row.messageChatSender),
     }
+  if (row.messageOrigin === 'director' && row.messageDirector != null)
+    return { origin: 'director' as const, director: yield* decodeJson(directorMessageSchema)(row.messageDirector) }
   if (row.messageOrigin !== 'delegation' || row.messageDelegation == null) return {}
   const record = yield* decodeJson(delegationRecordSchema)(row.messageDelegation)
   return {
@@ -308,7 +312,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
       SELECT e.sequence, e.schema_version AS "schemaVersion", e.kind, e.run_id AS "runId", e.task_id AS "taskId",
         e.generation, e.occurred_at AS "occurredAt", e.payload, m.id AS "messageId", m.content AS "messageContent",
         m.created_at AS "messageCreatedAt", m.attachments AS "messageAttachments", m.origin AS "messageOrigin",
-        m.chat_sender AS "messageChatSender", d.payload AS "messageDelegation"
+        m.chat_sender AS "messageChatSender", m.director AS "messageDirector", d.payload AS "messageDelegation"
       FROM workspace_execution_event e
       JOIN workspace_dispatch_intent i ON i.run_id = e.run_id
       LEFT JOIN workspace_message m ON m.run_id = e.run_id AND m.role = 'user' AND e.kind = 'runQueued'
@@ -325,7 +329,7 @@ export function makeConversationReads(ctx: WorkspaceStoreContext) {
       SELECT e.sequence, e.schema_version AS "schemaVersion", e.kind, e.run_id AS "runId", e.task_id AS "taskId",
         e.generation, e.occurred_at AS "occurredAt", e.payload, m.id AS "messageId", m.content AS "messageContent",
         m.created_at AS "messageCreatedAt", m.attachments AS "messageAttachments", m.origin AS "messageOrigin",
-        m.chat_sender AS "messageChatSender", d.payload AS "messageDelegation"
+        m.chat_sender AS "messageChatSender", m.director AS "messageDirector", d.payload AS "messageDelegation"
       FROM workspace_execution_event e
       JOIN workspace_dispatch_intent i ON i.run_id = e.run_id
       LEFT JOIN workspace_message m ON m.run_id = e.run_id AND m.role = 'user' AND e.kind = 'runQueued'

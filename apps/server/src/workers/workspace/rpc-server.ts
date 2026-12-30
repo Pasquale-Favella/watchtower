@@ -291,6 +291,53 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
       execute('workspace-worker:purgeCoachChat', request, () => options.store.purgeCoachChat(request.taskId), true),
     'workspace-worker:sweepCoachChats': request =>
       execute('workspace-worker:sweepCoachChats', request, () => options.store.sweepCoachChats(), true),
+    'workspace-worker:getDirectorChat': request =>
+      execute('workspace-worker:getDirectorChat', request, () => options.store.getDirectorChat()),
+    'workspace-worker:readDirectorSettings': request =>
+      execute('workspace-worker:readDirectorSettings', request, () => options.store.readDirectorSettings()),
+    'workspace-worker:saveDirectorSettings': settings =>
+      execute(
+        'workspace-worker:saveDirectorSettings',
+        settings,
+        () => options.store.saveDirectorSettings(settings),
+        true,
+      ),
+    'workspace-worker:listDirectorLessons': request =>
+      execute('workspace-worker:listDirectorLessons', request, () => options.store.listDirectorLessons()),
+    'workspace-worker:saveDirectorLesson': lesson =>
+      execute('workspace-worker:saveDirectorLesson', lesson, () => options.store.saveDirectorLesson(lesson), true),
+    'workspace-worker:deleteDirectorLesson': request =>
+      execute(
+        'workspace-worker:deleteDirectorLesson',
+        request,
+        () => options.store.deleteDirectorLesson(request.lessonId),
+        true,
+      ),
+    'workspace-worker:listDirectorChats': query =>
+      execute('workspace-worker:listDirectorChats', query, () => options.store.listDirectorChats(query)),
+    'workspace-worker:listDirectorProposals': query =>
+      execute('workspace-worker:listDirectorProposals', query, () => options.store.listDirectorProposals(query)),
+    'workspace-worker:createDirectorProposal': command =>
+      execute(
+        'workspace-worker:createDirectorProposal',
+        command,
+        () => options.store.createDirectorProposal(command),
+        true,
+      ),
+    'workspace-worker:approveDirectorProposal': command =>
+      execute(
+        'workspace-worker:approveDirectorProposal',
+        command,
+        () => options.store.approveDirectorProposal(command),
+        true,
+      ),
+    'workspace-worker:dismissDirectorProposal': command =>
+      execute(
+        'workspace-worker:dismissDirectorProposal',
+        command,
+        () => options.store.dismissDirectorProposal(command),
+        true,
+      ),
     'workspace-worker:renameTask': command =>
       execute('workspace-worker:renameTask', command, () => options.store.renameTask(command), true),
     'workspace-worker:setTaskArchived': command =>
@@ -339,11 +386,11 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
         () => options.store.failDispatch(runId, command),
         true,
       ),
-    'workspace-worker:requestInterrupt': ({ runId, ownerEpoch, requestedAt }) =>
+    'workspace-worker:requestInterrupt': ({ runId, ownerEpoch, requestedAt, shutdown }) =>
       execute(
         'workspace-worker:requestInterrupt',
-        { runId, ownerEpoch, requestedAt },
-        () => options.store.requestInterrupt(runId, ownerEpoch, requestedAt),
+        { runId, ownerEpoch, requestedAt, shutdown },
+        () => options.store.requestInterrupt(runId, ownerEpoch, requestedAt, shutdown),
         true,
       ),
     'workspace-worker:recoverWorker': ({ replacedEpoch, recoveredAt }) =>
