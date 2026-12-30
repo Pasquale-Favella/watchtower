@@ -1,5 +1,8 @@
+import type { AgentConfigOption } from '@watchtower/shared/schemas/execution'
 import type { WorkspaceConnection } from '@watchtower/shared/schemas/workspace-connections'
 import { createContext, useContext } from 'react'
+
+import { withoutModelSpecificConfigValues } from './config-values.js'
 
 /** Null ids mean the agent's own default. */
 export interface AgentSelection {
@@ -46,6 +49,31 @@ export function withAgentChange(
     ...('modelId' in change ? { modelId: change.modelId || null } : {}),
     ...('modeId' in change ? { modeId: change.modeId || null } : {}),
     ...('configValues' in change ? { configValues: change.configValues } : {}),
+  }
+}
+
+/**
+ * What a picker's callbacks do to the agent of a scope. The options start from the agent as it is then: one pick can
+ * change the connection first, and the options on screen still belong to the one before.
+ */
+export function scopedAgentChanges(
+  { update }: Pick<AgentScope, 'update'>,
+  connections: readonly WorkspaceConnection[],
+  declaredOptions: readonly AgentConfigOption[] = [],
+) {
+  const change = (next: (current: AgentSelection | null) => AgentSelectionChange) =>
+    update(current => withAgentChange(current, next(current), connections))
+  return {
+    connection: (connectionId: string) => change(() => ({ connectionId })),
+    model: (modelId: string) =>
+      change(current => ({
+        modelId,
+        modeId: '',
+        configValues: withoutModelSpecificConfigValues(current?.configValues ?? {}, declaredOptions),
+      })),
+    mode: (modeId: string, modelId: string) => change(() => ({ modelId, modeId })),
+    configValue: (id: string, value: string) =>
+      change(current => ({ configValues: { ...current?.configValues, [id]: value } })),
   }
 }
 
