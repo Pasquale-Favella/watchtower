@@ -28,6 +28,7 @@ describe('automatic check status', () => {
     [last({ status: 'started' }), 'read your stopped chats'],
     [last({ status: 'started', agentRunStatus: 'failed' }), "couldn't finish"],
     [last({ status: 'started', agentRunStatus: 'running' }), 'is still running'],
+    [last({ status: 'started', agentRunStatus: 'uncertain' }), "couldn't finish"],
     [last({ reason: 'nothing-to-do' }), 'found no stopped chat'],
     [last({ reason: 'busy' }), 'was skipped because Director was still working'],
     [last({ status: 'failed', reason: 'unavailable' }), "couldn't start"],

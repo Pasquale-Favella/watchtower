@@ -339,7 +339,6 @@ export class WorkspaceStore extends Context.Service<
     readonly listDirectorChats: (
       query: DirectorChatQuery,
     ) => Effect.Effect<ReadonlyArray<DirectorChatFacts>, WorkspaceStoreError>
-    /** Counts one more check for the last Run of each chat. */
     /** The turns an automatic check covers. */
     readonly recordDirectorCheck: (
       directorRunId: AgentRunId,

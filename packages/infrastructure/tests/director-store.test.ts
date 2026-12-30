@@ -41,7 +41,9 @@ const runOnce = Effect.fnUntraced(function* (
   runId: string,
   outcome: 'failed' | 'uncertain' | 'live',
   accessMode: AgentAccessMode = 'auto-accept-edits',
-  message: Partial<Pick<BeginRunCommand, 'origin' | 'chatSender' | 'director' | 'attachments'>> = {},
+  message: Partial<
+    Pick<BeginRunCommand, 'origin' | 'chatSender' | 'director' | 'attachments' | 'nativeSessionId'>
+  > = {},
 ) {
   yield* store.beginRun({
     commandId: `cmd-${runId}`,
@@ -349,6 +351,40 @@ describe('Director storage', () => {
         const ids = (yield* store.listDirectorLessons()).map(item => item.id)
         expect(ids).toContain('new')
         expect(ids).not.toContain('again')
+      }),
+    ),
+  )
+
+  it.effect('continues the session a failed launch asked for', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        yield* openChat(store)
+        yield* runOnce(store, 'run-0', 'live')
+        yield* store.claimDispatch('run-0' as never, EPOCH, ts)
+        yield* store.acknowledgeDispatch('run-0' as never, {
+          ownerEpoch: EPOCH,
+          nativeSessionId: 'native-1',
+          acknowledgedAt: ts,
+        })
+        yield* store.recordDriverEvent(
+          'run-0' as never,
+          {
+            ownerEpoch: EPOCH,
+            generation: 1,
+            eventId: 'end',
+            occurredAt: ts,
+            event: { kind: 'turnCompleted' },
+          } as never,
+        )
+        yield* runOnce(store, 'run-1', 'failed', 'auto', { nativeSessionId: 'native-1' })
+        yield* store.createDirectorProposal(proposal)
+        yield* store.approveDirectorProposal(approval)
+        expect((yield* store.listQueuedFollowUpHeads()).items[0]?.context).toMatchObject({
+          runStatus: 'failed',
+          nativeSessionId: 'native-1',
+          sessionStatus: 'active',
+          generation: 1,
+        })
       }),
     ),
   )

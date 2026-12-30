@@ -54,7 +54,7 @@ export function resultText({ status, queued, result, settledAt }: DirectorPropos
     case 'failed':
       return `The turn failed ${after(settledAt, result.finishedAt)}`
     case 'interrupted':
-      return 'You stopped the turn'
+      return 'The turn was stopped'
     case 'awaitingInput':
       return 'The chat asks you something'
     case 'uncertain':

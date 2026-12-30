@@ -50,7 +50,9 @@ export function DirectorChatTab({ overview }: { readonly overview: DirectorOverv
 }
 
 function TurnCards({ runId, overview }: { readonly runId: AgentRunId; readonly overview: DirectorOverview }) {
-  const proposals = overview.recent.filter(proposal => proposal.directorRunId === runId)
+  const proposals = [
+    ...new Map([...overview.recent, ...overview.waiting].map(proposal => [proposal.id, proposal])).values(),
+  ].filter(proposal => proposal.directorRunId === runId)
   const lessons = overview.lessons.filter(lesson => lesson.directorRunId === runId)
   if (proposals.length === 0 && lessons.length === 0) return null
   return (

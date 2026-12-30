@@ -38,6 +38,8 @@ const lastRunRow = Schema.Struct({ ...scheduleRunSchema.fields, agentRunStatus: 
 const queuedRunRow = Schema.Struct({
   id: scheduleRunIdSchema,
   action: Schema.fromJsonString(scheduleActionSchema),
+  timing: Schema.fromJsonString(scheduleTimingSchema),
+  claimedAt: Schema.String,
   current: Schema.BooleanFromBit,
 })
 const queuedIdRow = Schema.Struct({ id: scheduleRunIdSchema, owed: Schema.BooleanFromBit })
@@ -77,7 +79,7 @@ export function makeSchedules(ctx: WorkspaceStoreContext, deps: Pick<Outbox, 'en
     Request: scheduleRunIdSchema,
     Result: queuedRunRow,
     execute: id => sql`
-      SELECT r.id, s.action, r.revision = s.revision AS "current"
+      SELECT r.id, s.action, s.timing, r.created_at AS "claimedAt", r.revision = s.revision AS "current"
       FROM workspace_schedule_run r JOIN workspace_schedule s ON s.id = r.schedule_id
       WHERE r.id = ${id} AND r.status = 'queued'
     `,

@@ -43,6 +43,10 @@ export function correctedDueAt(
   }
 }
 
+/** A start claimed in time can still wait for an app that was quit before it ran. */
+export const staleStart = (timing: ScheduleTiming, claimedAt: number, now: number): boolean =>
+  timing._tag !== 'interval' && now - claimedAt > FIXED_TIME_GRACE_MS
+
 export interface DuePlan {
   /** False when the time passed while the app was closed or the computer asleep. */
   readonly start: boolean

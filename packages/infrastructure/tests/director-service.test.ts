@@ -375,12 +375,18 @@ describe('DirectorService', () => {
         yield* h.complete(run.runId, 'It needs you.')
         expect((yield* readDirectorOverview(h.store)).waiting).toHaveLength(1)
 
+        yield* h.stoppedChat('2', 'Done.')
+        yield* h.start({ run: 'r-2b', task: 't-2', conversation: 'c-2', checkout: 'co-1', prompt: 'And the docs' })
+        yield* h.nextSubmitted
         const caller = yield* h.userTurn('user-run', 'Tell it to use Watchtower')
         const sent = yield* h.director.toolSend(caller, { chat: 't-1', message: 'Use Watchtower.' })
         expect(sent).toMatchObject({ status: 'sent', message: 'Use Watchtower.' })
         expect((yield* readDirectorOverview(h.store)).waiting).toEqual([])
         const outside = yield* Effect.flip(h.director.toolSend(caller, { chat: 't-404', message: 'Hello.' }))
         expect(outside.code).toBe('not-found')
+        const working = yield* Effect.flip(h.director.toolSend(caller, { chat: 't-2', message: 'Hello.' }))
+        expect(working.code).toBe('chat-not-stopped')
+        yield* h.complete('r-2b', 'Documented.')
         yield* h.director.toolLesson(caller, { text: 'Names are Watchtower.', scope: 'chat', chat: 't-1' })
         expect((yield* readDirectorOverview(h.store)).lessons).toMatchObject([
           { text: 'Names are Watchtower.', scope: { _tag: 'chat', taskId: 't-1' }, directorRunId: 'user-run' },

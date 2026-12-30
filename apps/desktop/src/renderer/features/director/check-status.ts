@@ -18,9 +18,24 @@ export const nextCheckText = (nextCheckAt: number, now: number): string =>
 
 function lastCheckResult({ status, reason, agentRunStatus }: NonNullable<CheckTimes['lastCheck']>): string {
   if (status === 'started') {
-    if (agentRunStatus === 'failed') return "couldn't finish"
-    if (agentRunStatus === 'interrupted') return 'was stopped'
-    return agentRunStatus && agentRunStatus !== 'completed' ? 'is still running' : 'read your stopped chats'
+    switch (agentRunStatus) {
+      case 'failed':
+      case 'uncertain':
+      case 'recoveryRequired':
+        return "couldn't finish"
+      case 'interrupted':
+        return 'was stopped'
+      case 'completed':
+      case null:
+      case undefined:
+        return 'read your stopped chats'
+      case 'queued':
+      case 'starting':
+      case 'running':
+      case 'awaitingInput':
+      case 'interruptRequested':
+        return 'is still running'
+    }
   }
   if (status === 'queued') return 'is starting'
   switch (reason) {

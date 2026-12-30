@@ -56,6 +56,13 @@ describe('scopedAgentChanges', () => {
     expect(held.agent.configValues).toEqual({ 'session-mode': 'ask' })
   })
 
+  it('takes the connection on screen when no agent is saved yet', () => {
+    let agent: AgentSelection | null = null
+    const change = scopedAgentChanges({ update: next => (agent = next(agent)) }, connections, [], 'two')
+    change.model('model-b')
+    expect(agent).toMatchObject({ connectionId: 'two', modelId: 'model-b' })
+  })
+
   it('keeps the options of the agent when only its model changes', () => {
     const { held, change } = scope({ ...current, configValues: { 'session-mode': 'plan' } })
     change.model('model-b')
