@@ -16,6 +16,7 @@ import {
   type DirectorOverview,
   type DirectorProposalView,
   type DirectorSettings,
+  directorUnavailable,
   isDirectorCheckRun,
 } from '@watchtower/shared/schemas/director'
 import type { DirectorApproval, DirectorProposalId } from '@watchtower/shared/schemas/director-message'
@@ -25,7 +26,7 @@ import type {
   DirectorToolProposal,
   DirectorToolTranscript,
 } from '@watchtower/shared/schemas/director-tools'
-import { DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
+import { type AgentRun, DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
 import type { ScheduleRunId } from '@watchtower/shared/schemas/schedule'
 import type {
   AgentRunId,
@@ -34,7 +35,7 @@ import type {
   TaskId,
   WorkspaceCheckoutId,
 } from '@watchtower/shared/schemas/workspace'
-import { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
+import { type WorkspaceNativeAgentSession, WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
@@ -45,12 +46,17 @@ import * as Semaphore from 'effect/Semaphore'
 import { sendsByItself } from '../../domain/director/autonomy.js'
 import { DIRECTOR_CHECK_MAX_CHATS, directorCheckPrompt, lessonsForChat } from '../../domain/director/check-prompt.js'
 import { directorCheckSchedule } from '../../domain/director/check-schedule.js'
-import { DIRECTOR_MAX_IDLE_MS, directorSkip, stoppedChats } from '../../domain/director/stopped-chats.js'
+import {
+  automaticallyChecked,
+  DIRECTOR_MAX_IDLE_MS,
+  directorSkip,
+  stoppedChats,
+} from '../../domain/director/stopped-chats.js'
 import { IdGenerator } from '../../ports/id-generator.js'
 import { WorkspaceStore } from '../../ports/workspace-store.js'
 import { type ScheduleActionResult, skippedAction } from '../scheduling/schedule-runner.js'
 import { chatActivity, LIVE_CALLER_STATUSES } from './chat-message-service.js'
-import { boundedMessage, transcriptMessages } from './chat-transcript.js'
+import { boundedMessage, readTranscript } from './chat-transcript.js'
 import type { DelegationCallerScope } from './delegation-service.js'
 import { ExecutionService } from './execution-service.js'
 
@@ -64,7 +70,8 @@ export interface DirectorServiceOptions {
 }
 
 const RUN_SCAN = 200
-const READ_PAGE = 200
+/** The agent's last words can sit before a few messages of the user. */
+const EXCERPT_SCAN = 5
 const RECENT_PROPOSALS = 100
 const DIRECTOR_CHAT_TITLE = 'Director'
 const ORDER_REASON = 'You asked for this in the chat with Director.'
@@ -72,7 +79,6 @@ const NEXT_WAITING = 'The user decides in Review. Do not send it yourself.'
 
 const checkRunId = (key: string) => `${DIRECTOR_CHECK_RUN_PREFIX}${key}` as AgentRunId
 
-const unavailable = () => new DirectorError({ code: 'unavailable', message: 'Director is unavailable right now.' })
 const chatNotFound = () =>
   new DirectorError({
     code: 'not-found',
@@ -93,7 +99,21 @@ const storeFailure = (error: WorkspaceStoreError): DirectorError => {
         message: 'That proposal is already closed, or the turn did not fail.',
       })
     default:
-      return unavailable()
+      return directorUnavailable()
+  }
+}
+
+const lessonFailure = (error: WorkspaceStoreError): DirectorError => {
+  switch (error.code) {
+    case 'admission-conflict':
+      return new DirectorError({
+        code: 'lesson-limit',
+        message: 'Director already has the most lessons allowed. Delete one first.',
+      })
+    case 'invalid-data':
+      return new DirectorError({ code: 'invalid-request', message: 'That lesson is empty or too long.' })
+    default:
+      return storeFailure(error)
   }
 }
 
@@ -157,10 +177,7 @@ export class DirectorService extends Context.Service<
       message: string | null,
       lesson?: DirectorLessonDraft,
     ) => Effect.Effect<DirectorProposalView, DirectorError>
-    readonly dismiss: (
-      proposalId: DirectorProposalId,
-      lesson?: DirectorLessonDraft,
-    ) => Effect.Effect<DirectorProposalView, DirectorError>
+    readonly dismiss: (proposalId: DirectorProposalId) => Effect.Effect<DirectorProposalView, DirectorError>
     readonly saveLesson: (
       draft: DirectorLessonDraft & { readonly paused?: boolean | undefined },
       id?: DirectorLessonId,
@@ -264,7 +281,7 @@ export class DirectorService extends Context.Service<
         })
 
         const openChat = Effect.fn('DirectorService.openChat')(function* (fresh: boolean) {
-          const home = yield* options.prepareHome.pipe(Effect.mapError(unavailable))
+          const home = yield* options.prepareHome.pipe(Effect.mapError(directorUnavailable))
           const existing = fresh ? yield* store.getDirectorChat().pipe(Effect.mapError(storeFailure)) : null
           if (existing) {
             const snapshot = yield* store
@@ -287,34 +304,51 @@ export class DirectorService extends Context.Service<
           return yield* ensureChat(home).pipe(Effect.mapError(storeFailure))
         }, checking.withPermit)
 
-        const check = Effect.fn('DirectorService.check')(function* (key: string, idleMinutes?: number) {
+        /** The one the chat last used: an older session misses what was said since. */
+        const latestSession = Effect.fn('DirectorService.latestSession')(function* (
+          chat: DirectorChat,
+          runs: ReadonlyArray<AgentRun>,
+        ) {
+          const sessions = new Map<string, WorkspaceNativeAgentSession>()
+          let afterId: string | undefined
+          do {
+            const page = yield* store
+              .listNativeAgentSessions(chat.taskId, { limit: 50, ...(afterId ? { afterId } : {}) })
+              .pipe(Effect.mapError(storeFailure))
+            for (const session of page.items)
+              if (session.conversationId === chat.conversationId) sessions.set(session.id, session)
+            afterId = page.nextAfterId ?? undefined
+          } while (afterId)
+          const run = runs
+            .toSorted((left, right) => right.submittedAt.localeCompare(left.submittedAt))
+            .find(item => item.sessionId && sessions.has(item.sessionId))
+          return run?.sessionId ? sessions.get(run.sessionId) : undefined
+        })
+
+        const check = Effect.fn('DirectorService.check')(function* (key: string, startedBy: 'user' | 'schedule') {
           const settings = yield* settingsNow
           const { agent } = settings
           if (!agent) return { _tag: 'noAgent' as const }
           if (settings.projectIds.length === 0) return { _tag: 'noProjects' as const }
           const { at, chats } = yield* recentChats(settings)
-          const stopped = stoppedChats(chats, at, idleMinutes ?? settings.idleMinutes).slice(
-            0,
-            DIRECTOR_CHECK_MAX_CHATS,
-          )
+          const stopped = (
+            startedBy === 'user'
+              ? stoppedChats(chats, at, 0)
+              : automaticallyChecked(stoppedChats(chats, at, settings.idleMinutes))
+          ).slice(0, DIRECTOR_CHECK_MAX_CHATS)
           if (stopped.length === 0) return { _tag: 'nothingStopped' as const }
-          const home = yield* options.prepareHome.pipe(Effect.mapError(unavailable))
+          const home = yield* options.prepareHome.pipe(Effect.mapError(directorUnavailable))
           const chat = yield* ensureChat(home).pipe(Effect.mapError(storeFailure))
           const snapshot = yield* store.readTaskSnapshot(chat.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
           if (chatActivity(snapshot, chat.conversationId) !== 'idle') return { _tag: 'busy' as const }
-          const sessions = yield* store
-            .listNativeAgentSessions(chat.taskId, { limit: 50 })
-            .pipe(Effect.mapError(storeFailure))
-          const session = sessions.items
-            .filter(
-              item =>
-                item.conversationId === chat.conversationId &&
-                item.connectionId === agent.connectionId &&
-                (item.status === 'active' || item.status === 'suspended') &&
-                // Resuming a session the driver cannot load would fail, so the check starts fresh.
-                item.capabilities?.loadSession.support !== 'unsupported',
-            )
-            .sort((left, right) => right.generation - left.generation)[0]
+          const latest = yield* latestSession(chat, snapshot.runs)
+          const session =
+            latest?.connectionId === agent.connectionId &&
+            (latest.status === 'active' || latest.status === 'suspended') &&
+            // Resuming a session the driver cannot load would fail, so the check starts fresh.
+            latest.capabilities?.loadSession.support !== 'unsupported'
+              ? latest
+              : undefined
           const names = yield* projectNames(stopped.map(item => item.projectId))
           return yield* execution
             .start({
@@ -342,6 +376,7 @@ export class DirectorService extends Context.Service<
               retryOfRunId: null,
             })
             .pipe(
+              Effect.tap(() => store.recordDirectorCheck(stopped.map(facts => facts.runId)).pipe(Effect.ignore)),
               Effect.as({ _tag: 'started' as const, chats: stopped.length }),
               Effect.catch(error =>
                 error instanceof WorkspaceStoreError && error.code === 'admission-conflict'
@@ -351,22 +386,24 @@ export class DirectorService extends Context.Service<
                         event: 'director.check.refused',
                         code: error instanceof WorkspaceStoreError ? error.code : error.reason,
                       }),
-                      Effect.andThen(Effect.fail(unavailable())),
+                      Effect.andThen(Effect.fail(directorUnavailable())),
                     ),
               ),
             )
         }, checking.withPermit)
 
-        const checkNow = Effect.flatMap(ids.randomUuid, key => check(key, 0))
+        const checkNow = Effect.flatMap(ids.randomUuid, key => check(key, 'user'))
 
         const scheduledCheck = Effect.fn('DirectorService.scheduledCheck')(function* (startId: ScheduleRunId) {
           const started = { status: 'started' as const, reason: null, agentRunId: checkRunId(startId) }
+          // The outbox can hold a start prepared before the mode was turned off.
+          if ((yield* settingsNow).mode === 'off') return skippedAction('changed')
           const chat = yield* store.getDirectorChat().pipe(Effect.mapError(storeFailure))
           if (chat) {
             const { runs } = yield* store.readTaskSnapshot(chat.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
             if (runs.some(run => run.id === started.agentRunId)) return started
           }
-          const result = yield* check(startId)
+          const result = yield* check(startId, 'schedule')
           switch (result._tag) {
             case 'started':
               return started
@@ -380,73 +417,60 @@ export class DirectorService extends Context.Service<
           }
         })
 
-        const writeLesson = Effect.fn('DirectorService.writeLesson')(function* (lesson: DirectorLesson) {
-          yield* store.saveDirectorLesson(lesson).pipe(
-            Effect.mapError(error =>
-              error.code === 'admission-conflict'
-                ? new DirectorError({
-                    code: 'lesson-limit',
-                    message: 'Director already has the most lessons allowed. Delete one first.',
-                  })
-                : error.code === 'invalid-data'
-                  ? new DirectorError({ code: 'invalid-request', message: 'That lesson is empty or too long.' })
-                  : storeFailure(error),
-            ),
-          )
-          return lesson
+        const newLesson = Effect.fn('DirectorService.newLesson')(function* (
+          draft: DirectorLessonDraft,
+          origin: Pick<DirectorLesson, 'proposalId' | 'directorRunId'> = {},
+        ) {
+          const at = yield* now
+          return {
+            id: `lesson-${yield* ids.randomUuid}` as DirectorLessonId,
+            text: draft.text,
+            scope: draft.scope,
+            paused: false,
+            ...origin,
+            createdAt: at,
+            updatedAt: at,
+          } satisfies DirectorLesson
         })
 
         const saveLesson = Effect.fn('DirectorService.saveLesson')(function* (
           draft: DirectorLessonDraft & { readonly paused?: boolean | undefined },
           id?: DirectorLessonId,
-          origin: Pick<DirectorLesson, 'proposalId' | 'directorRunId'> = {},
+          origin?: Pick<DirectorLesson, 'directorRunId'>,
         ) {
-          const at = yield* now
-          const existing = id === undefined ? undefined : (yield* lessonsNow).find(lesson => lesson.id === id)
-          if (id !== undefined && !existing)
+          const existing =
+            id === undefined ? yield* newLesson(draft, origin) : (yield* lessonsNow).find(lesson => lesson.id === id)
+          if (!existing)
             return yield* new DirectorError({ code: 'not-found', message: 'That lesson no longer exists.' })
-          return yield* writeLesson({
-            ...(existing ?? {
-              id: `lesson-${yield* ids.randomUuid}` as DirectorLessonId,
-              createdAt: at,
-              ...origin,
-            }),
+          const lesson: DirectorLesson = {
+            ...existing,
             text: draft.text,
             scope: draft.scope,
-            paused: draft.paused ?? existing?.paused ?? false,
-            updatedAt: at,
-          })
+            paused: draft.paused ?? existing.paused,
+            updatedAt: yield* now,
+          }
+          yield* store.saveDirectorLesson(lesson).pipe(Effect.mapError(lessonFailure))
+          return lesson
         })
 
-        const send = Effect.fn('DirectorService.send')(function* (
-          proposalId: DirectorProposalId,
-          message: string | null,
-          approvedBy: DirectorApproval = 'user',
-        ) {
-          const proposal = yield* store
-            .approveDirectorProposal({ proposalId, approvedBy, message, approvedAt: yield* now })
-            .pipe(Effect.mapError(storeFailure))
-          if (proposal.status !== 'sent') return yield* movedOn()
-          return proposal
-        })
-
-        /** The lesson goes first: a full list must not lose the correction behind a message that already left. */
         const approve = Effect.fn('DirectorService.approve')(function* (
           proposalId: DirectorProposalId,
           message: string | null,
-          lesson?: DirectorLessonDraft,
+          {
+            draft,
+            approvedBy = 'user',
+          }: { readonly draft?: DirectorLessonDraft; readonly approvedBy?: DirectorApproval } = {},
         ) {
-          const saved = lesson ? yield* saveLesson(lesson, undefined, { proposalId }) : undefined
-          return yield* send(proposalId, message).pipe(
-            Effect.tapError(() => (saved ? store.deleteDirectorLesson(saved.id).pipe(Effect.ignore) : Effect.void)),
-          )
+          const lesson = draft ? yield* newLesson(draft, { proposalId }) : undefined
+          const proposal = yield* store
+            .approveDirectorProposal({ proposalId, approvedBy, message, approvedAt: yield* now, lesson })
+            .pipe(Effect.mapError(lesson ? lessonFailure : storeFailure))
+          // An earlier approval may have sent another text.
+          if (proposal.status !== 'sent' || proposal.sentMessage !== message) return yield* movedOn()
+          return proposal
         })
 
-        const dismiss = Effect.fn('DirectorService.dismiss')(function* (
-          proposalId: DirectorProposalId,
-          lesson?: DirectorLessonDraft,
-        ) {
-          if (lesson) yield* saveLesson(lesson, undefined, { proposalId })
+        const dismiss = Effect.fn('DirectorService.dismiss')(function* (proposalId: DirectorProposalId) {
           return yield* store
             .dismissDirectorProposal({ proposalId, dismissedAt: yield* now })
             .pipe(Effect.mapError(storeFailure))
@@ -472,8 +496,11 @@ export class DirectorService extends Context.Service<
 
         const findChat = Effect.fn('DirectorService.findChat')(function* (chatId: string) {
           const settings = yield* settingsNow
-          const { chats } = yield* recentChats(settings)
-          const facts = chats.find(item => item.taskId === chatId.trim())
+          const taskId = chatId.trim()
+          if (taskId === '') return yield* chatNotFound()
+          const [facts] = yield* store
+            .listDirectorChats({ projectIds: settings.projectIds, taskId: taskId as TaskId })
+            .pipe(Effect.mapError(storeFailure))
           if (!facts) return yield* chatNotFound()
           return facts
         })
@@ -534,20 +561,12 @@ export class DirectorService extends Context.Service<
         ) {
           yield* liveCaller(caller)
           const facts = yield* findChat(query.chat)
-          const [snapshot, page, lessons, names] = yield* Effect.all([
+          const [snapshot, { messages, before }, lessons, names] = yield* Effect.all([
             store.readTaskSnapshot(facts.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure)),
-            store
-              .readConversationPage(facts.conversationId, 0, READ_PAGE, undefined, {
-                direction: 'backward',
-                ...(query.before !== undefined ? { beforeSequence: query.before } : {}),
-              })
-              .pipe(Effect.mapError(storeFailure)),
+            readTranscript(store, facts.conversationId, query).pipe(Effect.mapError(storeFailure)),
             lessonsNow,
             projectNames([facts.projectId]),
           ])
-          const messages = transcriptMessages(page.items)
-          const kept = messages.slice(-query.limit)
-          const oldest = kept[0]
           const failure = snapshot.runs.find(run => run.id === facts.runId)?.failure
           return {
             chat: facts.taskId,
@@ -555,13 +574,13 @@ export class DirectorService extends Context.Service<
             project: names.get(facts.projectId) ?? '',
             link: chatLink(facts.title, facts),
             activity: chatActivity(snapshot, facts.conversationId),
-            messages: kept.map(boundedMessage).map(({ role, from, text, truncated }) => ({
+            messages: messages.map(boundedMessage).map(({ role, from, text, truncated }) => ({
               role,
               ...(from !== undefined ? { from } : {}),
               text,
               ...(truncated ? { truncated } : {}),
             })),
-            ...(oldest && (kept.length < messages.length || page.hasMore) ? { before: oldest.sequence } : {}),
+            ...(before !== undefined ? { before } : {}),
             ...(facts.runStatus === 'failed' && failure ? { failure } : {}),
             lessons: lessonsForChat(lessons, facts).map(({ id, text }) => ({ id, text })),
           }
@@ -577,10 +596,10 @@ export class DirectorService extends Context.Service<
             readonly lesson?: string | undefined
           },
         ) {
-          const page = yield* store
-            .readConversationPage(facts.conversationId, 0, READ_PAGE, undefined, { direction: 'backward' })
-            .pipe(Effect.mapError(storeFailure))
-          const excerpt = transcriptMessages(page.items)
+          const { messages } = yield* readTranscript(store, facts.conversationId, { limit: EXCERPT_SCAN }).pipe(
+            Effect.mapError(storeFailure),
+          )
+          const excerpt = messages
             .findLast(message => message.role === 'agent')
             ?.text.trim()
             .slice(-DIRECTOR_EXCERPT_MAX_CHARS)
@@ -630,8 +649,10 @@ export class DirectorService extends Context.Service<
             lesson,
           })
           const at = yield* Clock.currentTimeMillis
-          if (!sendsByItself(settings, facts, proposal, at)) return toolProposal(proposal)
-          return toolProposal(yield* send(proposal.id, proposal.message, 'director'))
+          // In a turn the user started, sending takes their order.
+          if (!isDirectorCheckRun(caller.runId) || !sendsByItself(settings, facts, proposal, at))
+            return toolProposal(proposal)
+          return toolProposal(yield* approve(proposal.id, proposal.message, { approvedBy: 'director' }))
         })
 
         const toolSend = Effect.fn('DirectorService.toolSend')(function* (
@@ -640,12 +661,13 @@ export class DirectorService extends Context.Service<
         ) {
           yield* orderedByUser(caller)
           const facts = yield* findChat(input.chat)
-          const recent = yield* store
-            .listDirectorProposals({ waitingOnly: false, limit: DIRECTOR_PROPOSALS_PAGE_MAX })
+          const [covering] = yield* store
+            .listDirectorProposals({
+              waitingOnly: false,
+              limit: 1,
+              turn: { conversationId: facts.conversationId, afterRunId: facts.runId },
+            })
             .pipe(Effect.mapError(storeFailure))
-          const covering = recent.find(
-            item => item.conversationId === facts.conversationId && item.afterRunId === facts.runId,
-          )
           if (covering?.status === 'sent') return yield* movedOn()
           const proposal =
             covering ??
@@ -654,7 +676,7 @@ export class DirectorService extends Context.Service<
               reason: input.reason ?? ORDER_REASON,
               message: input.message,
             }))
-          return toolProposal(yield* send(proposal.id, input.message))
+          return toolProposal(yield* approve(proposal.id, input.message))
         })
 
         const toolDismiss = Effect.fn('DirectorService.toolDismiss')(function* (
@@ -698,7 +720,7 @@ export class DirectorService extends Context.Service<
           openChat,
           checkNow,
           scheduledCheck,
-          approve,
+          approve: (proposalId, message, draft) => approve(proposalId, message, draft ? { draft } : {}),
           dismiss,
           saveLesson: (draft, id) => saveLesson(draft, id),
           deleteLesson: id => store.deleteDirectorLesson(id).pipe(Effect.mapError(storeFailure)),

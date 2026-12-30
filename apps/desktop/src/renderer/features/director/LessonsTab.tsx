@@ -7,6 +7,7 @@ import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
+import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/renderer/components/ui/empty'

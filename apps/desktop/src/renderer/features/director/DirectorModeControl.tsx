@@ -17,7 +17,7 @@ export function DirectorModeControl({ mode }: { readonly mode: DirectorMode }) {
       aria-label="Director mode"
       options={MODES}
       value={mode}
-      onChange={value => change({ mode: value as DirectorMode })}
+      onChange={value => void change({ mode: value as DirectorMode })}
     />
   )
 }

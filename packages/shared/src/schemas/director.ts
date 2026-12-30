@@ -160,6 +160,8 @@ export const approveDirectorProposalCommandSchema = Schema.Struct({
   /** Null starts the failed turn again; only a `retry` proposal allows it. */
   message: Schema.NullOr(messageText),
   approvedAt: timestamp,
+  /** Saved only with the approval, so neither is kept without the other. */
+  lesson: Schema.optional(directorLessonSchema),
 })
 export type ApproveDirectorProposalCommand = Schema.Schema.Type<typeof approveDirectorProposalCommandSchema>
 
@@ -171,13 +173,17 @@ export type DismissDirectorProposalCommand = Schema.Schema.Type<typeof dismissDi
 
 export const directorProposalQuerySchema = Schema.Struct({
   waitingOnly: Schema.Boolean,
+  /** Only the proposal for this turn. */
+  turn: Schema.optional(Schema.Struct({ conversationId: conversationIdSchema, afterRunId: agentRunIdSchema })),
   limit: count.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(DIRECTOR_PROPOSALS_PAGE_MAX)),
 })
 export type DirectorProposalQuery = Schema.Schema.Type<typeof directorProposalQuerySchema>
 
 export const directorChatQuerySchema = Schema.Struct({
   projectIds: Schema.Array(projectIdSchema),
-  stoppedAfter: timestamp,
+  /** Absent for any age. */
+  stoppedAfter: Schema.optional(timestamp),
+  taskId: Schema.optional(taskIdSchema),
 })
 export type DirectorChatQuery = Schema.Schema.Type<typeof directorChatQuerySchema>
 
@@ -191,11 +197,15 @@ export const directorChatFactsSchema = Schema.Struct({
   runStatus: agentRunStatusSchema,
   stoppedAt: timestamp,
   accessMode: agentAccessModeSchema,
+  /** The user asked the last Run to stop, however it ended. */
+  stoppedByUser: Schema.Boolean,
   pendingRequest: Schema.Boolean,
   queued: Schema.Boolean,
   activeDelegation: Schema.Boolean,
   /** A proposal already covers this Run. */
   handled: Schema.Boolean,
+  /** Checks that already covered this Run. */
+  checks: count,
   /** Messages Director sent by itself since the user last wrote in the chat or approved one. */
   directorMessages: count,
 })
@@ -232,6 +242,8 @@ export class DirectorError extends Schema.TaggedError<DirectorError>()('Director
   code: directorErrorCodeSchema,
   message: Schema.String,
 }) {}
+export const directorUnavailable = () =>
+  new DirectorError({ code: 'unavailable', message: 'Director is unavailable right now.' })
 
 export const directorLessonDraftSchema = Schema.Struct({
   text: directorLessonSchema.fields.text,

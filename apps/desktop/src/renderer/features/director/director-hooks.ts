@@ -63,9 +63,16 @@ export function useOpenDirector() {
 
 export const useDirectorProjects = () => useWorkspaceQuery(directorProjectsSlot, projectsRequest)
 
-/** Undefined for an archived Project. */
-export function useDirectorProjectName(projectId: string | undefined): string | undefined {
-  return remoteData(useDirectorProjects())?.find(project => project.id === projectId)?.name
+export function useDirectorProjectName(projectId: string | undefined): string {
+  const projects = useDirectorProjects()
+  switch (projects._tag) {
+    case 'Loading':
+      return ''
+    case 'Failed':
+      return 'Project name unavailable'
+    case 'Ready':
+      return projects.data.find(project => project.id === projectId)?.name ?? 'Unknown project'
+  }
 }
 
 /** Null until the ledger has read the agent's session files. */
@@ -86,7 +93,7 @@ export function useDirectorAgentScope(agent: AgentSelection | null): AgentScope 
   const registry = useContext(RegistryContext)
   return {
     agent,
-    update: change => changeDirectorSettings(registry, current => ({ ...current, agent: change(current.agent) })),
+    update: change => void changeDirectorSettings(registry, current => ({ ...current, agent: change(current.agent) })),
   }
 }
 
@@ -119,14 +126,16 @@ export function useDirectorChat() {
 
 function useDirectorCommand<Arg, Value>(command: IsolatedCommand<Arg, Value>, name: string, failure: string) {
   const registry = useContext(RegistryContext)
+  const running = useAtomValue(command.inFlightAtom) > 0
   /** `target` names what the command acts on, so a retry replaces only its own failure. */
-  return (target: string, arg: Arg): Promise<boolean> =>
+  const run = (target: string, arg: Arg): Promise<boolean> =>
     reportOperation(
       `director:${name}:${target}`,
       failure,
       command.run(registry, arg).finally(() => registry.set(directorOverviewSlot.refreshAtom, undefined)),
       cause => remoteErrorOf(cause).message,
     )
+  return { run, running }
 }
 
 export function useProposalActions(proposalId: DirectorProposalView['id']) {
@@ -134,8 +143,9 @@ export function useProposalActions(proposalId: DirectorProposalView['id']) {
   const dismiss = useDirectorCommand(dismissCommand, 'dismiss', "Couldn't skip the proposal")
   return {
     approve: (message: string | null, lesson?: DirectorLessonDraft) =>
-      approve(proposalId, { proposalId, message, lesson }),
-    dismiss: () => dismiss(proposalId, { proposalId }),
+      approve.run(proposalId, { proposalId, message, lesson }),
+    dismiss: () => dismiss.run(proposalId, { proposalId }),
+    settling: approve.running || dismiss.running,
   }
 }
 
@@ -143,8 +153,9 @@ export function useLessonActions() {
   const save = useDirectorCommand(saveLessonCommand, 'lesson', "Couldn't save the lesson")
   const remove = useDirectorCommand(deleteLessonCommand, 'delete-lesson', "Couldn't delete the lesson")
   return {
-    save: (lesson: DirectorLessonEdit) => save(lesson.id ?? 'new', lesson),
-    remove: (id: DirectorLesson['id']) => remove(id, id),
+    save: (lesson: DirectorLessonEdit) => save.run(lesson.id ?? 'new', lesson),
+    saving: save.running,
+    remove: (id: DirectorLesson['id']) => remove.run(id, id),
   }
 }
 

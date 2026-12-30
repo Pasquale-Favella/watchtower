@@ -17,6 +17,8 @@ const chat: DirectorChatFacts = {
   queued: false,
   activeDelegation: false,
   handled: false,
+  checks: 0,
+  stoppedByUser: false,
   directorMessages: 0,
 }
 const message = { outcome: 'message' as const, status: 'waiting' as const }

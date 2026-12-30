@@ -23,7 +23,8 @@ the app has serve one feature each and live in memory, so none survives a restar
    and owes `schedule.run` through the outbox. Two passes cannot start the same due time, and a crash loses none.
 6. **An edit wins.** Changing the timing, the action or the enabled state raises the revision, and a start still waiting
    from an older revision does nothing. A save that changes none of them keeps the due time.
-7. **No overlap.** A due time that finds the previous start still owed is skipped and recorded.
+7. **No overlap.** A due time that finds the previous start still owed is skipped and recorded. The delivery
+   is asked for again until it succeeds, so a start nobody took never blocks the later ones.
 8. **The scheduler does no work itself.** It sleeps until the nearest due time, reading the clock at least once a minute
    because a sleeping computer makes a long timer late. It reads the store only on a wake or a due time, and with no
    enabled schedule no timer runs. The execution owner opens only when a start is owed, and the first pass waits one
@@ -32,6 +33,10 @@ the app has serve one feature each and live in memory, so none survives a restar
    and a failure is recorded, not retried: the next due time tries again. The last 50 runs of each schedule are kept.
 10. **Director's check is the first action.** Its schedule is saved in the transaction that saves Director's settings,
     and it is enabled only with a mode, an agent and a Project. The Run it starts takes its id from the schedule run.
+    A turn is covered by at most two automatic checks, so a check that records nothing is not paid for at every due time;
+    the least checked chats come first.
+11. **The clock can move.** After the clock goes back or the time zone changes, an interval never waits longer than its
+    length and a cron is computed again.
 
 ## Consequences
 

@@ -4434,36 +4434,47 @@ describe('Coach chat storage', () => {
     })
   })
 
-  it('keeps Coach addressable while excluding it from paginated lists and conversation search', async () => {
-    await withStore(async (store, run) => {
-      await setup(store, run)
-      await createCoachChat(store, run)
-      await expect(run(store.getProject(coach.id))).resolves.toMatchObject({ project: { isCoach: true } })
-      await expect(run(store.listProjects({ limit: 1 }))).resolves.toMatchObject({
-        total: 1,
-        items: [{ id: project.id }],
-        nextAfterId: null,
-      })
-      await expect(run(store.listTasks(coach.id, { includeArchived: true, includeDelegated: true }))).resolves.toEqual({
-        total: 0,
-        items: [],
-        nextAfterId: null,
-      })
-      const search = store.searchPromptConversations
-      if (!search) throw new Error('Conversation search was not installed')
-      expect(await run(search({ query: 'Private coaching' }))).toEqual([])
-      expect(await run(search({ query: 'Conversation' }))).toMatchObject([{ conversationId: conversation.id }])
-      await expect(run(store.readTaskDetail(coachTask.id))).resolves.toMatchObject({ task: { id: coachTask.id } })
-      await expect(
-        run(
-          store.createTask({
-            task: { ...coachTask, id: 'second-coach-task' as never },
-            conversation: { ...coachConversation, id: 'second-coach-conversation' as never },
+  it.each(['isCoach', 'isDirector'] as const)(
+    'keeps an %s Project addressable while excluding it from paginated lists and conversation search',
+    async marker => {
+      await withStore(async (store, run) => {
+        await setup(store, run)
+        await run(
+          store.registerProject({
+            project: { ...coach, isCoach: false, [marker]: true },
+            mainCheckout: coachCheckout,
           }),
-        ),
-      ).rejects.toMatchObject({ code: 'admission-conflict' })
-    })
-  })
+        )
+        await run(store.createTask(creation))
+        await expect(run(store.getProject(coach.id))).resolves.toMatchObject({ project: { [marker]: true } })
+        await expect(run(store.listProjects({ limit: 1 }))).resolves.toMatchObject({
+          total: 1,
+          items: [{ id: project.id }],
+          nextAfterId: null,
+        })
+        await expect(
+          run(store.listTasks(coach.id, { includeArchived: true, includeDelegated: true })),
+        ).resolves.toEqual({
+          total: 0,
+          items: [],
+          nextAfterId: null,
+        })
+        const search = store.searchPromptConversations
+        if (!search) throw new Error('Conversation search was not installed')
+        expect(await run(search({ query: 'Private coaching' }))).toEqual([])
+        expect(await run(search({ query: 'Conversation' }))).toMatchObject([{ conversationId: conversation.id }])
+        await expect(run(store.readTaskDetail(coachTask.id))).resolves.toMatchObject({ task: { id: coachTask.id } })
+        await expect(
+          run(
+            store.createTask({
+              task: { ...coachTask, id: 'second-coach-task' as never },
+              conversation: { ...coachConversation, id: 'second-coach-conversation' as never },
+            }),
+          ),
+        ).rejects.toMatchObject({ code: 'admission-conflict' })
+      })
+    },
+  )
 
   it('reports no Coach chat before one exists, then its Task and Conversation, and ignores regular chats', async () => {
     await withStore(async (store, run) => {

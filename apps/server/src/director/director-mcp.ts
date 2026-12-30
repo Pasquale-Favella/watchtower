@@ -4,7 +4,7 @@ import type { DelegationCallerScope } from '@watchtower/core/application/command
 import type { DirectorService } from '@watchtower/core/application/commands/director-service'
 import type { AgentDriverFailure, AgentMcpEndpoint } from '@watchtower/core/ports/agent-driver'
 import { acquireLoopbackMcp } from '@watchtower/infrastructure/mcp/loopback-endpoint'
-import { DirectorError } from '@watchtower/shared/schemas/director'
+import { DirectorError, directorUnavailable } from '@watchtower/shared/schemas/director'
 import {
   directorToolChatsInputSchema,
   directorToolChatsOutputSchema,
@@ -136,7 +136,6 @@ const TOOLS: ReadonlyArray<Tool> = [
 const toolsByName = new Map(TOOLS.map(item => [item.name, item]))
 
 const toolError = ({ code, message }: Pick<DirectorError, 'code' | 'message'>) => toolErrorResult({ code, message })
-const UNAVAILABLE = { code: 'unavailable', message: 'Director is unavailable right now.' } as const
 const isDirectorError = Schema.is(DirectorError)
 
 async function callTool(scope: DirectorMcpScope, signal: AbortSignal, name: string, args: unknown) {
@@ -147,10 +146,10 @@ async function callTool(scope: DirectorMcpScope, signal: AbortSignal, name: stri
     .run(
       found.invoke(scope, args).pipe(
         Effect.map(toolResult),
-        Effect.catch(error => Effect.succeed(toolError(isDirectorError(error) ? error : UNAVAILABLE))),
+        Effect.catch(error => Effect.succeed(toolError(isDirectorError(error) ? error : directorUnavailable()))),
       ),
     )
-    .catch(() => toolError(UNAVAILABLE))
+    .catch(() => toolError(directorUnavailable()))
 }
 
 function createDirectorMcpServer(scope: DirectorMcpScope, signal: AbortSignal): Server {

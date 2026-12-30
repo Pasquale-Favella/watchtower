@@ -460,6 +460,10 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
           invoke('workspace-worker:listDirectorChats', query, client =>
             client['workspace-worker:listDirectorChats'](query),
           ),
+        recordDirectorCheck: runIds =>
+          invoke('workspace-worker:recordDirectorCheck', { runIds }, client =>
+            client['workspace-worker:recordDirectorCheck']({ runIds }),
+          ),
         listDirectorProposals: query =>
           invoke('workspace-worker:listDirectorProposals', query, client =>
             client['workspace-worker:listDirectorProposals'](query),
@@ -478,6 +482,10 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
           ),
         listSchedules: () =>
           invoke('workspace-worker:listSchedules', {}, client => client['workspace-worker:listSchedules']({})),
+        rearmSchedule: command =>
+          invoke('workspace-worker:rearmSchedule', command, client =>
+            client['workspace-worker:rearmSchedule'](command),
+          ),
         claimSchedule: command =>
           invoke('workspace-worker:claimSchedule', command, client =>
             client['workspace-worker:claimSchedule'](command),

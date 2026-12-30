@@ -26,6 +26,7 @@ import { IdGeneratorLive } from '../src/platform/id-generator-live.js'
 import { WorkspaceStoreLive } from '../src/sqlite/workspace/workspace-store.js'
 
 const AGENT = { id: 'connection-1', driverId: 'driver-1' }
+const OTHER_CONNECTION = 'connection-2'
 const home = { projectId: 'workspace-director-project' as never, checkoutId: 'workspace-director-checkout' as never }
 const supported = { support: 'supported' as const, restrictions: [], evidence: [{ source: 'driver' as const }] }
 const capabilities: AgentCapabilities = {
@@ -50,6 +51,7 @@ const harness = Effect.gen(function* () {
   yield* TestClock.setTime(Date.parse('2026-12-30T10:00:00Z'))
   const submitted = yield* Queue.unbounded<{ readonly runId: string; readonly prompt: string }>()
   const finished = yield* Queue.unbounded<string>()
+  const loaded: Array<string> = []
   const scripts = new Map<string, Queue.Queue<AgentDriverEvent>>()
   const scriptOf = (runId: string) =>
     Effect.gen(function* () {
@@ -76,13 +78,16 @@ const harness = Effect.gen(function* () {
   })
   const driver = AgentDriver.of({
     driverId: AGENT.driverId,
-    connect: () =>
+    connect: ({ connectionId }) =>
       Effect.succeed({
-        identity: { id: AGENT.id, driverId: AGENT.driverId, authentication: 'authenticated' },
+        identity: { id: connectionId, driverId: AGENT.driverId, authentication: 'authenticated' },
         discover: () => Effect.succeed(capabilities),
         openSession: context => Effect.succeed(sessionFor(context.runId ?? 'unknown')),
         loadSession: (context, request) =>
-          Effect.succeed(sessionFor(context.runId ?? 'unknown', request.nativeSessionId)),
+          Effect.sync(() => {
+            loaded.push(request.nativeSessionId)
+            return sessionFor(context.runId ?? 'unknown', request.nativeSessionId)
+          }),
         close: () => Effect.void,
       }),
   })
@@ -141,6 +146,17 @@ const harness = Effect.gen(function* () {
     mainCheckout: { id: 'co-1' as never, kind: 'directory', path: 'C:/one', createdAt: ts },
   })
   const nextSubmitted = Queue.take(submitted)
+  /** The tool calls keep the text events apart: consecutive ones are stored as one. */
+  const work = (runId: string, steps: number) =>
+    Effect.flatMap(scriptOf(runId), script =>
+      Queue.offerAll(
+        script,
+        Array.from({ length: steps }, (_, step) => [
+          { kind: 'textDelta' as const, text: `${step} ` },
+          { kind: 'toolStarted' as const, toolCallId: `tool-${step}`, name: 'Read' },
+        ]).flat(),
+      ),
+    )
   const complete = (runId: string, answer: string) =>
     Effect.gen(function* () {
       yield* Queue.offerAll(yield* scriptOf(runId), [{ kind: 'textDelta', text: answer }, { kind: 'turnCompleted' }])
@@ -152,21 +168,24 @@ const harness = Effect.gen(function* () {
     readonly conversation: string
     readonly checkout: string
     readonly prompt: string
+    readonly connection?: string
   }) =>
-    execution.start({
-      commandId: `cmd-${input.run}`,
-      issuedAt: ts,
-      runId: input.run as never,
-      taskId: input.task as never,
-      conversationId: input.conversation as never,
-      checkoutId: input.checkout as never,
-      provisionalAgentSessionId: `session-${input.run}`,
-      generation: 1,
-      driverId: AGENT.driverId,
-      connectionId: AGENT.id,
-      prompt: input.prompt,
-      accessMode: 'approval-required',
-    })
+    Effect.flatMap(Effect.map(DateTime.now, DateTime.formatIso), issuedAt =>
+      execution.start({
+        commandId: `cmd-${input.run}`,
+        issuedAt,
+        runId: input.run as never,
+        taskId: input.task as never,
+        conversationId: input.conversation as never,
+        checkoutId: input.checkout as never,
+        provisionalAgentSessionId: `session-${input.run}`,
+        generation: 1,
+        driverId: AGENT.driverId,
+        connectionId: input.connection ?? AGENT.id,
+        prompt: input.prompt,
+        accessMode: 'approval-required',
+      }),
+    )
   /** A chat whose agent finished its turn with `answer`. */
   const stoppedChat = (id: string, answer: string) =>
     Effect.gen(function* () {
@@ -202,15 +221,22 @@ const harness = Effect.gen(function* () {
     const run = yield* nextSubmitted
     return { ...run, caller: yield* callerOf(run.runId) }
   })
-  const userTurn = (run: string, prompt: string) =>
+  const userTurn = (run: string, prompt: string, connection?: string) =>
     Effect.gen(function* () {
       const chat = yield* store.getDirectorChat()
       if (!chat) return yield* Effect.die('Director has no chat.')
-      yield* start({ run, task: chat.taskId, conversation: chat.conversationId, checkout: home.checkoutId, prompt })
+      yield* start({
+        run,
+        task: chat.taskId,
+        conversation: chat.conversationId,
+        checkout: home.checkoutId,
+        prompt,
+        ...(connection ? { connection } : {}),
+      })
       yield* nextSubmitted
       return yield* callerOf(run)
     })
-  return { store, execution, director, nextSubmitted, complete, stoppedChat, check, userTurn }
+  return { store, execution, director, nextSubmitted, loaded, work, start, complete, stoppedChat, check, userTurn }
 })
 
 describe('DirectorService', () => {
@@ -253,6 +279,10 @@ describe('DirectorService', () => {
         expect(proposed).toMatchObject({ status: 'waiting', message: 'Yes, run them.' })
         const again = yield* Effect.flip(h.director.toolSend(run.caller, { chat: 't-1', message: 'Yes, run them.' }))
         expect(again.code).toBe('order-required')
+        const dismissal = yield* Effect.flip(h.director.toolDismiss(run.caller, proposed.proposal))
+        expect(dismissal.code).toBe('order-required')
+        const lesson = yield* Effect.flip(h.director.toolLesson(run.caller, { text: 'Go on.', scope: 'everywhere' }))
+        expect(lesson.code).toBe('order-required')
         yield* h.complete(run.runId, 'One proposal.')
 
         const [waiting] = (yield* readDirectorOverview(h.store)).waiting
@@ -264,6 +294,7 @@ describe('DirectorService', () => {
         const approve = h.director.approve(waiting!.id, 'Yes, run all of them.')
         expect(yield* approve).toMatchObject({ status: 'sent', sentMessage: 'Yes, run all of them.' })
         yield* approve
+        expect((yield* Effect.flip(h.director.approve(waiting!.id, 'No, wait.'))).code).toBe('chat-moved-on')
         yield* h.execution.wakeQueuedFollowUps()
         const delivered = yield* h.nextSubmitted
         expect(delivered.prompt).toContain('the user approved it')
@@ -291,7 +322,8 @@ describe('DirectorService', () => {
         })
         yield* h.complete(run.runId, 'Proposed.')
         const [waiting] = (yield* readDirectorOverview(h.store)).waiting
-        yield* h.director.dismiss(waiting!.id, {
+        yield* h.director.dismiss(waiting!.id)
+        yield* h.director.saveLesson({
           text: 'Ask for the changelog first.',
           scope: { _tag: 'project', projectId: 'p-1' as never },
         })
@@ -339,6 +371,96 @@ describe('DirectorService', () => {
         const delivered = yield* h.nextSubmitted
         expect(chatMessageBody(delivered.prompt)).toBe('Use Watchtower.')
         yield* h.complete(delivered.runId, 'Renamed.')
+      }),
+    ),
+  )
+
+  it.effect('reads past a turn longer than a page, with what the user wrote during it', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        yield* h.stoppedChat('1', 'Ready.')
+        yield* h.start({ run: 'r-long', task: 't-1', conversation: 'c-1', checkout: 'co-1', prompt: 'Ship it' })
+        yield* h.nextSubmitted
+        const watermark = Effect.map(h.store.readConversationPage('c-1' as never, 0, 1), page => page.highWatermark)
+        const stored = (yield* watermark) + 500
+        yield* h.work('r-long', 250)
+        while ((yield* watermark) < stored) yield* TestClock.adjust('10 millis')
+        yield* h.execution.steer({
+          commandId: 'steer-1',
+          issuedAt: DateTime.formatIso(yield* DateTime.now),
+          runId: 'r-long' as never,
+          ownerEpoch: 7 as never,
+          generation: 1,
+          message: 'Leave the README alone',
+        })
+        yield* h.complete('r-long', 'Shipped.')
+        yield* h.director.saveSettings(learning)
+        const run = yield* h.check
+        const read = (query: { limit: number; before?: number }) =>
+          h.director.toolRead(run.caller, { chat: 't-1', ...query })
+
+        const whole = yield* read({ limit: 10 })
+        expect(whole.messages.map(({ role, text }) => [role, text.slice(0, 22)])).toEqual([
+          ['user', 'Fix it'],
+          ['agent', 'Ready.'],
+          ['user', 'Ship it'],
+          ['agent', '0 1 2 3 4 5 6 7 8 9 10'],
+          ['user', 'Leave the README alone'],
+          ['agent', 'Shipped.'],
+        ])
+        expect(whole.messages[3]?.text.trim().endsWith(' 249')).toBe(true)
+        expect(whole.before).toBeUndefined()
+
+        const latest = yield* read({ limit: 2 })
+        expect(latest.messages.map(message => message.text)).toEqual(['Leave the README alone', 'Shipped.'])
+        const older = yield* read({ limit: 2, before: latest.before! })
+        expect(older.messages.map(message => message.text.slice(0, 7))).toEqual(['Ship it', '0 1 2 3'])
+        yield* h.complete(run.runId, 'Read.')
+      }),
+    ),
+  )
+
+  it.effect('continues the session its chat last used, and starts fresh after another connection', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        yield* h.stoppedChat('1', 'One?')
+        yield* h.director.saveSettings(learning)
+        const first = yield* h.check
+        yield* h.complete(first.runId, 'Done.')
+        yield* TestClock.adjust('1 second')
+        yield* h.userTurn('user-run', 'Start over')
+        yield* h.complete('user-run', 'Fresh.')
+        yield* TestClock.adjust('1 second')
+        const second = yield* h.check
+        expect(h.loaded).toEqual(['native-user-run'])
+        yield* h.complete(second.runId, 'Done.')
+        yield* TestClock.adjust('1 second')
+        yield* h.userTurn('other-run', 'Try the other one', OTHER_CONNECTION)
+        yield* h.complete('other-run', 'Hello.')
+        yield* TestClock.adjust('1 second')
+        const third = yield* h.check
+        expect(h.loaded).toEqual(['native-user-run'])
+        yield* h.complete(third.runId, 'Done.')
+      }),
+    ),
+  )
+
+  it.effect('follows an order for a chat too old for a check', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        yield* h.stoppedChat('1', 'Later?')
+        yield* h.director.saveSettings(learning)
+        yield* TestClock.adjust('10 days')
+        expect(yield* h.director.checkNow).toEqual({ _tag: 'nothingStopped' })
+        yield* h.director.openChat(false)
+        const caller = yield* h.userTurn('user-run', 'Tell it to go on')
+        expect(yield* h.director.toolSend(caller, { chat: 't-1', message: 'Go on.' })).toMatchObject({ status: 'sent' })
+        yield* h.complete('user-run', 'Sent.')
+        const delivered = yield* h.nextSubmitted
+        yield* h.complete(delivered.runId, 'Going.')
       }),
     ),
   )
@@ -403,6 +525,16 @@ describe('DirectorService', () => {
         expect(yield* start('s-4')).toMatchObject({ status: 'skipped', reason: 'busy' })
         yield* h.complete(run.runId, 'Nothing to propose.')
         expect(yield* start('s-3')).toEqual(started)
+
+        const second = yield* start('s-5')
+        yield* h.nextSubmitted
+        yield* h.complete(second.agentRunId!, 'Nothing again.')
+        expect(yield* start('s-6')).toMatchObject({ status: 'skipped', reason: 'nothing-to-do' })
+        yield* h.director.saveSettings({ ...learning, mode: 'off' })
+        expect(yield* start('s-7')).toMatchObject({ status: 'skipped', reason: 'changed' })
+        yield* h.director.saveSettings(learning)
+        const byUser = yield* h.check
+        yield* h.complete(byUser.runId, 'Read again.')
       }),
     ),
   )

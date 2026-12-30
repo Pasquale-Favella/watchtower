@@ -105,6 +105,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'sqlite_autoindex_workspace_director_checked_turn_1',
+    tbl_name: 'workspace_director_checked_turn',
+    sql: null,
+  },
+  {
+    type: 'index',
     name: 'sqlite_autoindex_workspace_director_lesson_1',
     tbl_name: 'workspace_director_lesson',
     sql: null,
@@ -348,6 +354,12 @@ export const workspaceSchemaSnapshot = [
     name: 'workspace_delegation',
     tbl_name: 'workspace_delegation',
     sql: "CREATE TABLE workspace_delegation (\n        id TEXT PRIMARY KEY,\n        command_id TEXT NOT NULL UNIQUE,\n        parent_task_id TEXT NOT NULL REFERENCES workspace_task(id),\n        parent_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        parent_run_id TEXT NOT NULL REFERENCES workspace_agent_run(id),\n        child_task_id TEXT NOT NULL UNIQUE REFERENCES workspace_task(id),\n        child_conversation_id TEXT NOT NULL REFERENCES workspace_conversation(id),\n        depth INTEGER NOT NULL CHECK (depth = 1),\n        status TEXT NOT NULL,\n        wake_state TEXT NOT NULL CHECK (wake_state IN ('notDue', 'pending', 'queued', 'delivered', 'disposed')),\n        payload TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        settled_at TEXT\n      )",
+  },
+  {
+    type: 'table',
+    name: 'workspace_director_checked_turn',
+    tbl_name: 'workspace_director_checked_turn',
+    sql: 'CREATE TABLE workspace_director_checked_turn (\n        run_id TEXT PRIMARY KEY REFERENCES workspace_agent_run(id) ON DELETE CASCADE,\n        checks INTEGER NOT NULL\n      )',
   },
   {
     type: 'table',

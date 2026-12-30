@@ -1,4 +1,4 @@
-import type { DirectorOverview } from '@watchtower/shared/schemas/director'
+import type { DirectorOverview, DirectorSettings } from '@watchtower/shared/schemas/director'
 import { Play, Settings, SquarePen } from 'lucide-react'
 
 import { DamagedDatabasePanel } from '@/renderer/components/blocks/DamagedDatabasePanel'
@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/renderer/components/
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { useWorkspaceDamage, useWorkspaceHotkeys } from '@/renderer/features/workspace/public'
 import { WorkspaceProjectDialog } from '@/renderer/features/workspace/public-ui'
+import { useTick } from '@/renderer/platform/hooks/use-tick'
 import { remoteData } from '@/renderer/platform/lib/remote'
 
 import { ActivityTab } from './ActivityTab.js'
@@ -31,6 +32,8 @@ import { ProposalCard } from './ProposalCard.js'
 
 const COLUMN = 'mx-auto w-full max-w-[780px] px-6'
 
+const isReady = (settings: DirectorSettings) => settings.agent !== null && settings.projectIds.length > 0
+
 export function DirectorView() {
   useWorkspaceHotkeys()
   const overview = useDirectorOverview()
@@ -38,6 +41,7 @@ export function DirectorView() {
   const { check, checking } = useCheckNow()
   const openSettings = useOpenDirectorSettings()
   const data = remoteData(overview)
+  const now = useTick(60_000)
   const nextCheckAt = data?.nextCheckAt ?? null
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label="Director">
@@ -49,7 +53,7 @@ export function DirectorView() {
         {data && <DirectorModeControl mode={data.settings.mode} />}
         {nextCheckAt !== null && (
           <span className="text-muted-foreground hidden truncate text-xs tabular-nums md:inline">
-            {nextCheckText(nextCheckAt)}
+            {nextCheckText(nextCheckAt, now)}
           </span>
         )}
         <Button variant="outline" size="sm" className="ml-auto" disabled={checking} onClick={() => void check()}>
@@ -70,8 +74,8 @@ export function DirectorView() {
       ) : (
         <RemoteBoundary remote={overview} loadingLabel="Loading Director…">
           {current =>
-            current.settings.agent && current.settings.projectIds.length > 0 ? (
-              <DirectorTabs overview={current} />
+            isReady(current.settings) || current.chat || current.recent.length > 0 || current.lessons.length > 0 ? (
+              <DirectorTabs overview={current} onOpenSettings={openSettings} />
             ) : (
               <DirectorSetup onOpenSettings={openSettings} />
             )
@@ -106,7 +110,13 @@ function Count({ value }: { readonly value: number }) {
   return <span className="bg-muted rounded-full px-1.5 text-[11px] leading-4.5 tabular-nums">{value}</span>
 }
 
-function DirectorTabs({ overview }: { readonly overview: DirectorOverview }) {
+function DirectorTabs({
+  overview,
+  onOpenSettings,
+}: {
+  readonly overview: DirectorOverview
+  readonly onOpenSettings: () => void
+}) {
   const [tab, setTab] = useDirectorTab()
   const { startNew, opening } = useDirectorChat()
   const record = approvalRecord(overview.recent)
@@ -138,6 +148,17 @@ function DirectorTabs({ overview }: { readonly overview: DirectorOverview }) {
           </Button>
         )}
       </div>
+      {!isReady(overview.settings) && (
+        <div className={`${COLUMN} text-muted-foreground flex items-center gap-2 py-2 text-xs`}>
+          <p>
+            Checks are off: choose{' '}
+            {overview.settings.agent ? 'the projects Director may read' : 'an agent for Director'}.
+          </p>
+          <Button variant="outline" size="xs" onClick={onOpenSettings}>
+            Open settings
+          </Button>
+        </div>
+      )}
       <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">
         <DirectorChatTab overview={overview} />
       </TabsContent>

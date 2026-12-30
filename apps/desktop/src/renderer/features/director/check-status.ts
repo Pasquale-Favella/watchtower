@@ -5,10 +5,23 @@ export type CheckTimes = Pick<DirectorOverview, 'nextCheckAt' | 'lastCheck'>
 export const clockTime = (at: number): string =>
   new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 
-export const nextCheckText = (nextCheckAt: number): string => `Next check at ${clockTime(nextCheckAt)}`
+/** Names the day too when it is not today. */
+const checkTime = (at: number, now: number): string => {
+  const date = new Date(at)
+  return date.toDateString() === new Date(now).toDateString()
+    ? clockTime(at)
+    : `${clockTime(at)} on ${date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`
+}
 
-function lastCheckResult({ status, reason }: NonNullable<CheckTimes['lastCheck']>): string {
-  if (status === 'started') return 'read your stopped chats'
+export const nextCheckText = (nextCheckAt: number, now: number): string =>
+  `Next check at ${checkTime(nextCheckAt, now)}`
+
+function lastCheckResult({ status, reason, agentRunStatus }: NonNullable<CheckTimes['lastCheck']>): string {
+  if (status === 'started') {
+    if (agentRunStatus === 'failed') return "couldn't finish"
+    if (agentRunStatus === 'interrupted') return 'was stopped'
+    return agentRunStatus && agentRunStatus !== 'completed' ? 'is still running' : 'read your stopped chats'
+  }
   if (status === 'queued') return 'is starting'
   switch (reason) {
     case 'nothing-to-do':
@@ -27,9 +40,9 @@ function lastCheckResult({ status, reason }: NonNullable<CheckTimes['lastCheck']
   }
 }
 
-export function automaticChecksText(mode: DirectorMode, { nextCheckAt, lastCheck }: CheckTimes): string {
+export function automaticChecksText(mode: DirectorMode, { nextCheckAt, lastCheck }: CheckTimes, now: number): string {
   if (mode === 'off') return 'Off: Director reads your chats only when you press Check now.'
   if (nextCheckAt === null) return 'Starts once you choose an agent and a project.'
-  const next = `${nextCheckText(nextCheckAt)}.`
-  return lastCheck ? `${next} The one at ${clockTime(lastCheck.dueAt)} ${lastCheckResult(lastCheck)}.` : next
+  const next = `${nextCheckText(nextCheckAt, now)}.`
+  return lastCheck ? `${next} The one at ${checkTime(lastCheck.dueAt, now)} ${lastCheckResult(lastCheck)}.` : next
 }

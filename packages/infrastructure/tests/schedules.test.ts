@@ -33,11 +33,15 @@ const harness = Effect.gen(function* () {
   const { ownerEpoch } = yield* store.acquireOwnerEpoch('2026-12-30T10:00:00Z')
   let listed = 0
   let delivered = 0
+  let broken = false
   const scheduler = yield* makeScheduler({
     store: { ...store, listSchedules: () => Effect.suspend(() => ((listed += 1), store.listSchedules())) },
     ids: Context.get(context, IdGenerator),
     timeZone: () => 'Europe/Rome',
-    deliver: Effect.sync(() => (delivered += 1)),
+    deliver: Effect.suspend(() => {
+      delivered += 1
+      return broken ? Effect.fail('The worker is gone.') : Effect.void
+    }),
   })
   const save = (settings: DirectorSettings) =>
     Effect.gen(function* () {
@@ -68,6 +72,7 @@ const harness = Effect.gen(function* () {
     run,
     reads: () => listed,
     deliveries: () => delivered,
+    breakDelivery: (value: boolean) => (broken = value),
   }
 })
 
@@ -150,6 +155,36 @@ describe('schedules', () => {
       })
       yield* h.pass(30)
       expect((yield* h.schedule)?.lastRun).toMatchObject({ status: 'queued', dueAt: START + 90 * MINUTE })
+    }),
+  )
+
+  it.effect('keeps trying to deliver a start until one works', () =>
+    Effect.gen(function* () {
+      const h = yield* harness
+      yield* h.save(learning)
+      h.breakDelivery(true)
+      yield* h.pass(30)
+      yield* h.pass(1)
+      expect(h.deliveries()).toBe(2)
+      h.breakDelivery(false)
+      yield* h.pass(1)
+      yield* h.pass(5)
+      expect(h.deliveries()).toBe(3)
+      // Nobody took the start, so the next due time asks again.
+      yield* h.pass(23)
+      expect((yield* h.schedule)?.lastRun).toMatchObject({ reason: 'overlap' })
+      expect(h.deliveries()).toBe(4)
+    }),
+  )
+
+  it.effect('brings the next check back when the clock went back', () =>
+    Effect.gen(function* () {
+      const h = yield* harness
+      yield* h.save(learning)
+      yield* TestClock.setTime(START - 600 * MINUTE)
+      yield* h.scheduler.wake
+      yield* h.settled
+      expect((yield* h.schedule)?.nextDueAt).toBe(START - 570 * MINUTE)
     }),
   )
 

@@ -18,18 +18,26 @@ const last = (check: Partial<NonNullable<DirectorOverview['lastCheck']>>) => ({
 
 describe('automatic check status', () => {
   it('says that nothing runs by itself while checks are off', () => {
-    expect(automaticChecksText('off', { nextCheckAt: null, lastCheck: last({}) })).toMatch(/^Off/)
-    expect(automaticChecksText('learning', { nextCheckAt: null, lastCheck: null })).toMatch(/agent and a project/)
+    expect(automaticChecksText('off', { nextCheckAt: null, lastCheck: last({}) }, at(10))).toMatch(/^Off/)
+    expect(automaticChecksText('learning', { nextCheckAt: null, lastCheck: null }, at(10))).toMatch(
+      /agent and a project/,
+    )
   })
 
   it.each([
     [last({ status: 'started' }), 'read your stopped chats'],
+    [last({ status: 'started', agentRunStatus: 'failed' }), "couldn't finish"],
+    [last({ status: 'started', agentRunStatus: 'running' }), 'is still running'],
     [last({ reason: 'nothing-to-do' }), 'found no stopped chat'],
     [last({ reason: 'busy' }), 'was skipped because Director was still working'],
     [last({ status: 'failed', reason: 'unavailable' }), "couldn't start"],
   ])('explains the last check', (lastCheck, text) => {
-    const status = automaticChecksText('learning', { nextCheckAt: at(10, 30), lastCheck })
+    const status = automaticChecksText('learning', { nextCheckAt: at(10, 30), lastCheck }, at(10))
     expect(status).toMatch(/^Next check at 10:30/)
     expect(status).toContain(text)
+  })
+
+  it('names the day of a check that is not today', () => {
+    expect(automaticChecksText('learning', { nextCheckAt: at(34), lastCheck: null }, at(10))).toMatch(/10:00.* on .*31/)
   })
 })
