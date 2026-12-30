@@ -1143,7 +1143,7 @@ const makeExecutionService = (input: ExecutionServiceOptions) =>
             Effect.gen(function* () {
               if (state.terminal) return
               const requested = yield* Effect.exit(
-                store.requestInterrupt(state.claim.runId, state.claim.ownerEpoch, yield* timestamp),
+                store.requestInterrupt(state.claim.runId, state.claim.ownerEpoch, yield* timestamp, true),
               )
               state.interruptRequested = true
               if (Exit.isFailure(requested) && !isSettledDispatchRefusal(requested.cause))
