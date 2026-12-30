@@ -7,7 +7,7 @@
 ### Every coding agent, one desktop workspace.
 
 Run Claude Code, Codex, Gemini CLI and more on your own projects. Let them hand work to each other,\
-review every change, and see what each pull request really cost.
+review every change, and see what your pull requests cost.
 
 [![Latest release](https://img.shields.io/github/v/release/Pasquale-Favella/watchtower?style=flat-square&color=1e3a8a&label=release)](https://github.com/Pasquale-Favella/watchtower/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
@@ -31,21 +31,21 @@ review every change, and see what each pull request really cost.
 
 Coding agents live in a dozen separate CLIs. Each has its own login, its own history and its own idea of what happened. Watchtower gives them one home:
 
-- **Run them.** Chat with any installed agent in your real projects, with a terminal, browser, file editor and diff review in every chat.
-- **Watch them.** See spend, tokens and retries for every session your tools save to disk, even the ones you ran outside Watchtower.
+- **Run them.** Chat with any supported agent in your real projects. Every chat has its own terminal, browser and file editor, plus diff review in Git projects.
+- **Watch them.** See spend, tokens and retries for every session your [supported tools](#supported-tools) save to disk, even the ones you ran outside Watchtower.
 - **Improve them.** Ask a coach about your own history, and turn the work you repeat into reusable `SKILL.md` files.
 
 **No account. No telemetry. No middleman.** Watchtower is free and open source, runs no model of its own and never proxies your traffic. Your agents keep the logins they already have.
 
 ## Quick start
 
-1. **[Install Watchtower](#install)** and open it. It finds the coding agents already on your machine and shows whether each one is signed in.
+1. **[Install Watchtower](#install)** and open it. It finds the supported coding agents already on your machine, and shows their sign-in status when they report it.
 2. **Add a project** with `Mod+O`. Any local folder works, with or without Git. For a quick idea, `Mod+Alt+N` starts a chat with no project.
 3. **Pick an agent, choose what it may do without asking, and send a message.** Approvals and questions appear in the chat.
 
 Already have months of agent sessions? Switch to **Analytics** in the sidebar. Watchtower imports the history it finds and keeps it current.
 
-> `Mod` is `⌘` on macOS and `Ctrl` on Windows and Linux. `Mod+K` opens the command palette from anywhere.
+> `Mod` is `⌘` on macOS and `Ctrl` on Windows and Linux. In Analytics, `Mod+K` opens the command palette.
 
 ## Features
 
@@ -54,13 +54,13 @@ Already have months of agent sessions? Switch to **Analytics** in the sidebar. W
 Start with one agent and let it bring in others, even on a different tool or model.
 
 - **Delegated tasks.** Each delegate works in its own conversation, and its result comes back to the agent that asked. A delegate never gets more access than the agent that started it.
-- **Side chats.** Explore a question without derailing the main chat, then **Bring back** what you found.
-- **Switch agents at any time.** The next one receives a bounded summary of the conversation so far.
+- **Side chats.** Explore a question without derailing the main chat, then **Bring back** what you found with your next message.
+- **Switch agents mid-chat.** Between replies, pick another agent. It receives a bounded summary of the conversation so far.
 - **One list for everything.** Chats from every project are grouped by status, so you see at once which agent needs you.
 
 ### See the work, not just the summary
 
-An agent can open your dev server inside the chat, try the page and fix what it finds. You watch the same tab, and you can stop the agent at any time.
+An agent can open your dev server inside the chat, try the page and fix what it finds. You watch the same tab, and you can take back control of it at any time.
 
 <p align="center">
 <picture>
@@ -72,8 +72,8 @@ An agent can open your dev server inside the chat, try the page and fix what it 
 - **Browser.** Pick an element or annotate a screenshot, and attach it to your prompt. [More](docs/workspace-browser.md)
 - **Diff review.** Read working-tree, staged, branch or commit changes, leave inline notes for the agent, then stage and commit.
 - **Terminals.** They open in the chat's checkout and keep running when you switch chats.
-- **Pull requests.** Create, review, comment on and merge GitHub pull requests, and check their CI, through your signed-in `gh` CLI.
-- **Mobile devices.** Drive Android devices and emulators (`adb`) or iOS simulators (`simctl`).
+- **Pull requests.** Create, review and merge them, and check their CI, on GitHub through the `gh` CLI. GitLab, Bitbucket, Azure DevOps and Forgejo work too, with the actions each one supports.
+- **Mobile devices.** Control Android devices and emulators (`adb`). On macOS, launch apps and take screenshots in iOS simulators (`simctl`).
 
 <details>
 <summary><b>Projects, checkouts and persistence</b></summary>
@@ -84,24 +84,24 @@ Register any local folder, create a new repository or clone one. Git projects su
 
 </details>
 
-### Know what every pull request cost
+### Know what your pull requests cost
 
-Watchtower matches your agent sessions to pull requests through your Git history. You see what each one took to ship, and which models did the work.
+When an agent creates or mentions a pull request, Watchtower links that session's spend to it from that point on. You see the cost of each one and which models did the work. Spend from before the first mention is shown separately.
 
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/pull-requests-dark.webp" />
-  <img src="assets/screenshots/pull-requests.webp" alt="The Pull requests section: spend for each of eleven pull requests over 30 days, with the sessions, calls and models behind it" width="100%" />
+  <img src="assets/screenshots/pull-requests.webp" alt="The Pull requests section: spend per pull request, eleven in the last 30 days, with the sessions, calls and models behind it" width="100%" />
 </picture>
 </p>
 
-That is one of eight Analytics sections. All of them share the same period and provider filters.
+That is one of eight Analytics sections. They share the same period and provider filters, except the coach, which can read your whole history. The shortcuts work while Analytics is open.
 
 | Section | Shortcut | What it answers |
 |---|---|---|
 | **Overview** | `Mod+1` | How much did I spend, and how efficiently? |
 | **Sessions** | `Mod+2` | What exactly happened, turn by turn, and what did each call cost? |
-| **Pull requests** | `Mod+3` | What did this pull request cost to ship? |
+| **Pull requests** | `Mod+3` | How much spend is linked to this pull request? |
 | **Spend** | `Mod+4` | Which models and projects is the money going to? |
 | **Optimize** | `Mod+5` | What should I change, and what is the evidence? |
 | **Models** | `Mod+6` | What does each model cost me, and which prices are missing? |
@@ -158,7 +158,7 @@ Download the installer for your platform. Each link fetches the file from the [l
 > [!IMPORTANT]
 > **macOS only:** Analytics needs **Full Disk Access** (System Settings → Privacy & Security) to read session files in protected locations. If a scan finds nothing, Settings links you to that pane. Windows and Linux need no such permission.
 
-Watchtower checks for updates and downloads them in the background; it installs one only when you ask. On macOS it only checks and links to the release page. You can turn automatic updates off in Settings. To build from source, see [Development](#development).
+Watchtower checks for updates and downloads them in the background; it installs one only when you ask. On macOS it only checks and links to the release page. The `.deb` package doesn't update itself, so download the new one from there. You can turn automatic updates off in Settings. To build from source, see [Development](#development).
 
 ## Supported tools
 
@@ -188,16 +188,16 @@ Usage is read from the SQLite, JSONL and JSON files these tools write, so no API
 
 - **Analytics only reads.** It reads files your tools already wrote and never modifies, intercepts or proxies them. The ledger (`ledger.db`) and Workspace records live in Electron's `userData` directory.
 - **Agents talk to their own providers.** A chat in Workspace or Coach & Skills uses the agent's own sign-in, and that agent sends your prompts and context (in a coaching chat, ledger results too) to its model provider, as it would in a terminal.
-- **Other network traffic is small and visible.** It is limited to LiteLLM pricing and Frankfurter exchange-rate refreshes, the optional Vercel AI Gateway source, automatic update checks for Watchtower and your agents, and Watchtower's own downloads (which you can turn off), pages you open in the Task browser, and the `git`, `gh` and update actions you start.
+- **Other network traffic is small and visible.** It is limited to LiteLLM pricing and Frankfurter exchange-rate refreshes, the optional Vercel AI Gateway source, automatic update checks for Watchtower and your agents, and Watchtower's own downloads (which you can turn off), pages you open in the Task browser, the agent registry and the agents you install from it, your code host for the pull requests you view, and the `git`, `gh` and update actions you start.
 - **No account, no telemetry.** The operational log stays on your machine and holds no prompts or ledger data.
-- **Local MCP is opt-in.** Settings → Local MCP lets other MCP clients on this computer read the ledger through a token-protected loopback endpoint.
+- **You choose who reads the ledger.** The local MCP endpoint accepts only this computer and requires a token. Settings → Local MCP gives you the configuration to connect another client.
 
 ## FAQ
 
 <details>
 <summary><b>Do I need Git?</b></summary>
 
-No. Any folder can be a project, and No project chats need no folder of your own. Branches, worktrees and diffs need a Git checkout, and pull request actions also need a GitHub remote and a signed-in `gh`.
+No. Any folder can be a project, and No project chats need no folder of your own. Branches, worktrees and diffs need a Git checkout, and pull request actions also need a remote on GitHub, GitLab, Bitbucket, Azure DevOps or Forgejo and a sign-in for it. GitHub also needs the `gh` CLI.
 
 </details>
 
@@ -250,7 +250,7 @@ pnpm test        # Vitest, every workspace package
 pnpm lint
 ```
 
-Watchtower is an Electron app written in TypeScript on [Effect](https://effect.website), with a sandboxed React interface. Agents, scans, terminals and the SQLite ledger run in their own server process, and the two sides talk only through versioned, schema-validated RPC.
+Watchtower is an Electron app written in TypeScript on [Effect](https://effect.website), with a sandboxed React interface. Agents, scans, terminals and the SQLite ledger run in their own server process. The interface, the Electron shell and the server talk through versioned, schema-validated RPC.
 
 The code is a pnpm workspace: the desktop shell in `apps/desktop`, the server in `apps/server` and the engine in `packages/`. The [development guide](docs/development.md) covers scripts and layout. The [architecture](docs/architecture.md) and [ADRs](docs/adr) explain the reasoning behind each boundary.
 

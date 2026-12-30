@@ -180,8 +180,9 @@ tools, skills, subagents, and token/cost detail.
 
 ### Pull Requests
 
-Sessions are correlated with the project's git history so spend lands on the
-PR that shipped it, turn by turn, with the branch context each turn recorded.
+Sessions are linked to pull requests through the PR links that appear in them,
+such as the output of `gh pr create`. Spend lands on a PR turn by turn, from its
+first mention on; what a session spent before that counts as unattributed.
 Rows show per-PR cost, calls, sessions, and time span, and a PR opens in your
 browser with one click. **Check status** in an expanded row asks the PR's forge
 for its title, state and size, with the credentials in Settings > Workspace >
