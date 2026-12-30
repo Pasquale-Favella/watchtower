@@ -162,7 +162,7 @@ function DesignCover({
             <ScreenImage screensUrl={screensUrl} screen={screen} />
           ) : (
             <span className="block origin-top-left" style={{ transform: `scale(${scale})` }}>
-              <ScreenFrame screensUrl={screensUrl} screen={screen} />
+              <ScreenFrame screensUrl={screensUrl} screen={screen} version={screen.version} />
             </span>
           )}
         </span>

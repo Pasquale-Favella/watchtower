@@ -3,9 +3,13 @@ import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import { IdGeneratorLive } from '@watchtower/infrastructure/platform/id-generator-live'
 import { WorkspaceStoreLive } from '@watchtower/infrastructure/sqlite/workspace/workspace-store'
 import { HostCapabilityError } from '@watchtower/shared/rpc/host'
+import type { DesignId, DesignOperation, DesignPageId } from '@watchtower/shared/schemas/design'
 import { describe, expect, it } from '@watchtower/test-support/effect'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
+import * as Stream from 'effect/Stream'
 
 import { HostCapabilities } from '../src/host/host-capabilities.js'
 import { DesignScreens } from '../src/transport/design-screens.js'
@@ -23,6 +27,19 @@ const withThumbnails = (capture: HostCapabilities['Service']['captureDesignScree
     Layer.provide(Layer.mock(HostCapabilities, { captureDesignScreen: capture })),
   )
 
+const screen = (id: string, pageId: DesignPageId): DesignOperation => ({
+  _tag: 'addScreen',
+  screenId: id as never,
+  pageId,
+  name: id,
+  x: 0,
+  y: 0,
+  width: 390,
+  height: 844,
+  html: '<p>Cart</p>',
+  summary: 'First version',
+})
+
 const createDesign = Effect.gen(function* () {
   const store = yield* WorkspaceStore
   const at = '2026-12-30T10:00:00.000Z'
@@ -33,46 +50,48 @@ const createDesign = Effect.gen(function* () {
   const designs = yield* WorkspaceDesigns
   yield* (yield* DesignScreens).listening(4000)
   const { design, pages } = yield* designs.create({ projectId, name: 'Checkout' })
+  const pageId = pages[0]?.id as DesignPageId
   yield* designs.apply({
     designId: design.id,
     author: { _tag: 'user' },
-    operations: Array.from({ length: COUNT }, (_, index) => ({
-      _tag: 'addScreen' as const,
-      screenId: `s-${index}` as never,
-      pageId: pages[0]?.id as never,
-      name: `Screen ${index}`,
-      x: 0,
-      y: 0,
-      width: 390,
-      height: 844,
-      html: '<p>Cart</p>',
-      summary: 'First version',
-    })),
+    operations: Array.from({ length: COUNT }, (_, index) => screen(`s-${index}`, pageId)),
   })
-  return design.id
+  return { designId: design.id, pageId }
 })
 
-const drawnCount = (designId: never) =>
-  Effect.flatMap(WorkspaceDesigns, designs => designs.read(designId)).pipe(
-    Effect.map(({ screens }) => screens.filter(screen => screen.thumbnailVersion !== null).length),
+const addScreen = (designId: DesignId, pageId: DesignPageId, id: string) =>
+  Effect.flatMap(WorkspaceDesigns, designs =>
+    designs.apply({ designId, author: { _tag: 'user' }, operations: [screen(id, pageId)] }),
   )
 
-const waitForDrawn = (designId: never, count: number) =>
-  Effect.gen(function* () {
-    while ((yield* drawnCount(designId)) < count) yield* Effect.sleep('5 millis')
-  }).pipe(Effect.timeout('5 seconds'))
+const drawnCount = (designId: DesignId) =>
+  Effect.flatMap(WorkspaceDesigns, designs => designs.read(designId)).pipe(
+    Effect.map(({ screens }) => screens.filter(({ thumbnailVersion }) => thumbnailVersion !== null).length),
+  )
+
+/** Ends with the change that announces the last of `count` images. */
+const whenDrawn = (count: number) =>
+  Effect.flatMap(WorkspaceDesigns, designs =>
+    designs.changes.pipe(
+      Stream.mapEffect(({ designId }) => (designId === null ? Effect.succeed(0) : drawnCount(designId))),
+      Stream.takeUntil(drawn => drawn === count),
+      Stream.runDrain,
+      Effect.forkChild({ startImmediately: true }),
+    ),
+  )
 
 describe('design thumbnails', () => {
   it.live('draws every screen, and tries one that fails only once', () => {
     const asked: string[] = []
     return Effect.gen(function* () {
-      const designId = (yield* createDesign) as never
-      yield* waitForDrawn(designId, COUNT - 1)
-      yield* (yield* DesignThumbnails).request(designId)
-      yield* Effect.sleep('30 millis')
-      expect(yield* drawnCount(designId)).toBe(COUNT - 1)
-      expect(asked).toHaveLength(COUNT)
-      expect(new Set(asked).size).toBe(COUNT)
+      const drawn = yield* whenDrawn(COUNT - 1)
+      const { designId, pageId } = yield* createDesign
+      yield* Fiber.join(drawn)
+      const drawnLater = yield* whenDrawn(COUNT)
+      yield* addScreen(designId, pageId, 'later')
+      yield* Fiber.join(drawnLater)
+      expect(asked).toHaveLength(COUNT + 1)
+      expect(new Set(asked).size).toBe(COUNT + 1)
     }).pipe(
       Effect.provide(
         withThumbnails(({ url }) => {
@@ -86,19 +105,26 @@ describe('design thumbnails', () => {
   })
 
   it.live('tries again on the next request when no shell was attached', () => {
+    const asked = Deferred.makeUnsafe<boolean>()
     let attached = false
     return Effect.gen(function* () {
-      const designId = (yield* createDesign) as never
-      yield* Effect.sleep('30 millis')
+      const { designId } = yield* createDesign
+      yield* Deferred.await(asked)
       expect(yield* drawnCount(designId)).toBe(0)
       attached = true
+      const drawn = yield* whenDrawn(COUNT)
       yield* (yield* DesignThumbnails).request(designId)
-      yield* waitForDrawn(designId, COUNT)
+      yield* Fiber.join(drawn)
     }).pipe(
       Effect.provide(
         withThumbnails(() =>
           Effect.suspend(() =>
-            attached ? Effect.succeed('AAAA') : Effect.fail(new HostCapabilityError({ code: 'unavailable' })),
+            attached
+              ? Effect.succeed('AAAA')
+              : Effect.andThen(
+                  Deferred.succeed(asked, true),
+                  Effect.fail(new HostCapabilityError({ code: 'unavailable' })),
+                ),
           ),
         ),
       ),

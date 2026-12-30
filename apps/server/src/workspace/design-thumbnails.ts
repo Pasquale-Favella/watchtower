@@ -1,6 +1,6 @@
 import { WorkspaceDesigns } from '@watchtower/core/application/commands/designs'
-import { DESIGN_THUMBNAIL_SIDE, type DesignId } from '@watchtower/shared/schemas/design'
 import { designScreenUrl } from '@watchtower/shared/rpc/design'
+import { DESIGN_THUMBNAIL_SIDE, type DesignId } from '@watchtower/shared/schemas/design'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'

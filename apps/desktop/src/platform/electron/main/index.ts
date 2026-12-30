@@ -48,8 +48,8 @@ import {
   backgroundShellLayer,
 } from '@/platform/electron/main/background-shell.js'
 import { dependencyRoot } from '@/platform/electron/main/dependency-root.js'
-import { loadDesktopConfig } from '@/platform/electron/main/desktop-config.js'
 import { makeDesignCapture } from '@/platform/electron/main/design-capture.js'
+import { loadDesktopConfig } from '@/platform/electron/main/desktop-config.js'
 import { electronSecretCipherLayer } from '@/platform/electron/main/electron-secret-cipher.js'
 import { acquireElectronUpdates } from '@/platform/electron/main/electron-updates.js'
 import { armExitWatchdog } from '@/platform/electron/main/exit-probe.js'

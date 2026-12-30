@@ -8,11 +8,11 @@ import { cn } from '@/renderer/platform/lib/utils'
 export function ScreenFrame({
   screensUrl,
   screen,
-  version = screen.version,
+  version,
 }: {
   readonly screensUrl: string
   readonly screen: DesignScreen
-  readonly version?: number
+  readonly version: number
 }) {
   const url = designScreenUrl(screensUrl, screen.id, version)
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null)
