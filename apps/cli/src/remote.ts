@@ -36,11 +36,12 @@ export function remoteInvocation(args: readonly string[]): RemoteInvocation | nu
   if (flag === undefined) return null
   const separate = flag === '--on'
   const host = separate ? args[index + 1] : flag.slice('--on='.length)
-  if (!host) return null
-  return { host, args: args.toSpliced(index, separate ? 2 : 1) }
+  // An empty host, as from an unset variable, must not run the command here.
+  return { host: host ?? '', args: args.toSpliced(index, separate ? 2 : 1) }
 }
 
-const quoted = (arg: string): string => `'${arg.replaceAll("'", "'\\''")}'`
+/** Literal in sh and in fish, which reads a backslash inside single quotes. */
+const quoted = (arg: string): string => `'${arg.replace(/['\\]/g, char => `'\\${char}'`)}'`
 
 export function sshArguments({ host, args }: RemoteInvocation, terminal: boolean): readonly string[] {
   return [
@@ -54,6 +55,7 @@ export function sshArguments({ host, args }: RemoteInvocation, terminal: boolean
 /** Runs the command on another machine through the user's own SSH setup: its names, keys and known hosts. */
 export const runRemote = Effect.fn('Remote.run')(function* (invocation: RemoteInvocation) {
   const { host, args } = invocation
+  if (!host) return yield* CliFailure.failed('Write the machine after --on, as you would after ssh.')
   const stdio = yield* Stdio.Stdio
   const terminal = (yield* stdio.stdinIsTerminal) && (yield* stdio.stdoutIsTerminal)
   const ssh = yield* ChildProcess.make('ssh', sshArguments(invocation, terminal), {

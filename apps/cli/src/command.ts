@@ -19,10 +19,11 @@ import { follow } from './follow.js'
 import { plainText } from './plain-text.js'
 import { answerApproval, requestSummary } from './requests.js'
 import { runHistory } from './run-events.js'
-import { type OutputFormat, printActivity, printHint, printJson, printLine } from './run-output.js'
+import { type OutputFormat, printHint } from './run-output.js'
 import { serve } from './serve.js'
 import { installService, serviceStatus, uninstallService } from './service.js'
 import { continueChat, type SentMessage, startChat } from './start-chat.js'
+import { printActivity, printJson, printLine } from './terminal.js'
 import { WorkspaceClient, WorkspaceClientLive } from './workspace-client.js'
 
 const watchtower = Command.make('watchtower').pipe(
@@ -241,6 +242,8 @@ const runCommand = Command.make(
     const continuing = reference !== null || options.continueLast
     if (continuing && Option.isSome(options.agent))
       return yield* CliFailure.failed('A chat keeps its agent. Leave out --agent, or start a new chat.')
+    if (continuing && Option.isSome(options.directory))
+      return yield* CliFailure.failed('A chat keeps its project. Leave out --dir, or start a new chat.')
     const choice = { model: Option.getOrNull(options.model), accessMode: Option.getOrNull(options.access) }
     const format = formatOf(options.json)
     yield* connected(
@@ -261,7 +264,7 @@ const runCommand = Command.make(
         if (sent._tag === 'Queued')
           return yield* printHint(format, sent.chatId, id => `Chat ${id} is working. Your message runs next.`)
         yield* printHint(format, sent.chatId, id => `Chat ${id}`)
-        if (!options.detach) yield* follow({ ...sent, format, settled: new Set() })
+        if (!options.detach) yield* follow({ ...sent, format, settled: new Set(), refused: new Set() })
       }),
     )
   }),

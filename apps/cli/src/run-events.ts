@@ -1,3 +1,4 @@
+import type { WorkspaceRpcError } from '@watchtower/shared/rpc/workspace'
 import {
   type AgentDriverEvent,
   agentDriverEventSchema,
@@ -6,18 +7,22 @@ import {
 } from '@watchtower/shared/schemas/execution'
 import type { AgentRunId, ConversationId } from '@watchtower/shared/schemas/workspace'
 import {
+  deliveryOutcomeSchema,
   type WorkspaceConversationPage,
   type WorkspaceExecutionEvent,
   workspaceExecutionEventSchema,
   type WorkspacePayloadReference,
 } from '@watchtower/shared/schemas/workspace-store'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Ref from 'effect/Ref'
+import type { RpcClientError } from 'effect/rpc/RpcClientError'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
 import { isActive } from './chats.js'
+import { CliFailure } from './failure.js'
 import { WorkspaceClient } from './workspace-client.js'
 
 export type RunOutcome = 'completed' | 'failed' | 'interrupted' | 'uncertain'
@@ -90,6 +95,8 @@ const fullEvent = Effect.fnUntraced(function* (reference: WorkspacePayloadRefere
   return yield* decodeExecutionEventJson(json)
 })
 
+const connectionLost = CliFailure.failed('The connection to the server was lost.')
+
 /**
  * The Run's updates after a sequence, up to and including its end. When the server drops a slow reader the stream
  * resumes from the last event it received.
@@ -112,6 +119,11 @@ export const followRun = (runId: AgentRunId, afterSequence: number) =>
         ),
       )
       return resumed.pipe(
+        // A server that stops interrupts the call, which must not read as this command being interrupted.
+        Stream.catchCause((cause): Stream.Stream<never, CliFailure | WorkspaceRpcError | RpcClientError> =>
+          Cause.hasInterruptsOnly(cause) ? Stream.fail(connectionLost) : Stream.failCause(cause),
+        ),
+        Stream.concat(Stream.fail(connectionLost)),
         Stream.filter(event => event.runId === runId),
         Stream.mapEffect(event => (event.payloadRef ? fullEvent(event.payloadRef) : Effect.succeed(event))),
         Stream.map(runUpdate),
@@ -123,11 +135,17 @@ export const followRun = (runId: AgentRunId, afterSequence: number) =>
 
 const HISTORY_PAGE_LIMIT = 500
 
-const decodeResponseRecord = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.String }))
+const decodeDelivery = Schema.decodeUnknownOption(
+  Schema.Struct({ requestId: Schema.String, outcome: deliveryOutcomeSchema.fields.outcome }),
+)
+
+function delivery(event: WorkspaceExecutionEvent) {
+  return event.kind === 'requestResponseSettled' ? Option.getOrNull(decodeDelivery(event.data)) : null
+}
 
 function answeredRequest(event: WorkspaceExecutionEvent): string | null {
-  if (event.kind === 'requestResponseRecorded')
-    return Option.match(decodeResponseRecord(event.data), { onNone: () => null, onSome: data => data.requestId })
+  const settled = delivery(event)
+  if (settled) return settled.outcome === 'accepted' ? settled.requestId : null
   const update = runUpdate(event)
   return update?._tag === 'RequestResolved' ? update.requestId : null
 }
@@ -141,6 +159,7 @@ function pendingRequest(event: WorkspaceExecutionEvent): string | null {
 export const runHistory = Effect.fn('RunEvents.history')(function* (conversationId: ConversationId, run: AgentRun) {
   const client = yield* WorkspaceClient
   const settled = new Set<string>()
+  const refused = new Set<string>()
   let beforeSequence: number | undefined
   while (true) {
     const page: WorkspaceConversationPage = yield* client['workspace:readConversationPage']({
@@ -154,10 +173,12 @@ export const runHistory = Effect.fn('RunEvents.history')(function* (conversation
     for (const event of events) {
       const requestId = isActive(run) ? answeredRequest(event) : pendingRequest(event)
       if (requestId !== null) settled.add(requestId)
+      const answer = delivery(event)
+      if (answer && answer.outcome !== 'accepted') refused.add(answer.requestId)
     }
     const first = events.find(event => event.kind === 'runQueued')
-    if (first) return { afterSequence: first.sequence - 1, settled }
-    if (!page.hasMore || page.nextBeforeSequence == null) return { afterSequence: 0, settled }
+    if (first) return { afterSequence: first.sequence - 1, settled, refused }
+    if (!page.hasMore || page.nextBeforeSequence == null) return { afterSequence: 0, settled, refused }
     beforeSequence = page.nextBeforeSequence
   }
 })

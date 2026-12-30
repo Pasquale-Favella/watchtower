@@ -12,6 +12,8 @@ export const LAUNCHD_LABEL = 'com.watchtower.server'
 /** Longer than `serve` waits for the server. */
 const STOP_TIMEOUT_SECONDS = 20
 const RESTART_SECONDS = 10
+/** How `serve` exits after a clean stop. */
+const STOPPED_BY_SIGNAL = 130
 
 const serveArguments = ({ node, entry, dataDir }: ServiceSettings) => [node, entry, 'serve', '--data-dir', dataDir]
 
@@ -28,6 +30,7 @@ ExecStart=${serveArguments(settings)
 Environment=${systemdQuoted(`PATH=${settings.path}`)}
 Restart=on-failure
 RestartSec=${RESTART_SECONDS}
+SuccessExitStatus=${STOPPED_BY_SIGNAL}
 KillMode=mixed
 TimeoutStopSec=${STOP_TIMEOUT_SECONDS}
 
@@ -73,7 +76,10 @@ export const LAUNCHER_MARK = '# Installed by "watchtower service install".'
 
 const shellQuoted = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
 
-export const launcherScript = ({ node, entry }: ServiceSettings): string => `#!/bin/sh
+export const launcherScript = ({ node, entry, dataDir }: ServiceSettings): string => `#!/bin/sh
 ${LAUNCHER_MARK}
+# The service's data folder, which an SSH command could not know.
+[ -n "$WATCHTOWER_DATA_DIR" ] || WATCHTOWER_DATA_DIR=${shellQuoted(dataDir)}
+export WATCHTOWER_DATA_DIR
 exec ${shellQuoted(node)} ${shellQuoted(entry)} "$@"
 `
