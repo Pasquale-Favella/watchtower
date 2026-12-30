@@ -80,7 +80,7 @@ const serverFrameSchema = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal('Pong') }),
 ])
 
-const MAX_FRAME_CHARS = 16 * 1024 * 1024
+export const MAX_FRAME_CHARS = 16 * 1024 * 1024
 const INBOX_CAPACITY = 64
 const MAX_ACTIVE_REQUESTS_PER_PORT = 64
 const json = RpcSerialization.json

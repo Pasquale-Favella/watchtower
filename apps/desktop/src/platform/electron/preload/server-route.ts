@@ -1,5 +1,5 @@
 import type { RpcBridge, RpcConnectionResult } from '@watchtower/shared/rpc/bridge'
-import { SERVER_RPC_PROTOCOL } from '@watchtower/shared/rpc/host'
+import { SERVER_RPC_PATH, SERVER_RPC_PROTOCOL } from '@watchtower/shared/rpc/host'
 import { rpcRouteFor, type RpcWindowRole } from '@watchtower/shared/rpc/routing'
 
 import type { DesktopRpcBridge, DesktopServerEndpoint } from '@/platform/electron/preload/rpc.js'
@@ -17,8 +17,8 @@ const OPEN = 1
 /** Request ids whose Interrupt must reach the process that runs them; the oldest are dropped past this many. */
 const MAX_ROUTED_REQUESTS = 4_096
 const unavailable: RpcConnectionResult = { _tag: 'Failed', code: 'unavailable' }
-/** Reads the request id without decoding a possibly large frame. */
-const EXIT_PREFIX = /^\{"_tag":"Exit","requestId":"?([^",]+)"?,/
+/** Reads what a frame answers without decoding a possibly large one. */
+const ANSWER_PREFIX = /^\{"_tag":"(Exit|Chunk)","requestId":"?([^",]+)"?,/
 
 function safely(callback: () => void): void {
   try {
@@ -33,6 +33,16 @@ interface ClientFrame {
   readonly id?: unknown
   readonly tag?: unknown
   readonly requestId?: unknown
+}
+
+/** Another machine's frames are decoded in full: it could write one that only looks like the server's own. */
+function answeredBy(frame: string, isOtherMachine: boolean): { readonly tag: unknown; readonly id: string } {
+  if (!isOtherMachine) {
+    const [, tag, id = ''] = ANSWER_PREFIX.exec(frame) ?? []
+    return { tag, id }
+  }
+  const message = JSON.parse(frame) as ClientFrame
+  return { tag: message._tag, id: String(message.requestId) }
 }
 
 interface ActiveRoute {
@@ -130,11 +140,17 @@ export function createServerRoutedBridge(
     active = route
     route.stops.push(desktop.onMessage(frame => deliver(generation, frame), generation))
     route.stops.push(desktop.onClose(() => closeActive(route), generation))
+    const isOtherMachine = new URL(server.url).pathname !== SERVER_RPC_PATH
     socket.addEventListener('message', event => {
-      if (active !== route) return
-      if (typeof event.data === 'string') {
-        const exit = EXIT_PREFIX.exec(event.data)
-        if (exit?.[1] !== undefined) route.routes.delete(exit[1])
+      if (active !== route || typeof event.data !== 'string') return
+      try {
+        const answer = answeredBy(event.data, isOtherMachine)
+        // Only the shell may answer what the window asked the shell.
+        if (route.routes.get(answer.id) === 'desktop') return
+        if (answer.tag === 'Exit') route.routes.delete(answer.id)
+      } catch {
+        closeActive(route)
+        return
       }
       deliver(generation, event.data)
     })

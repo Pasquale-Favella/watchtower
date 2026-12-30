@@ -65,4 +65,14 @@ describe('a connection to another machine (ADR 0068)', () => {
       expect(yield* Deferred.await(closed)).toBe(true)
     }).pipe(Effect.scoped, Effect.provide(nodeServices)),
   )
+
+  it.live.skipIf(process.platform === 'win32')('hangs up on a line that never ends', () =>
+    Effect.gen(function* () {
+      sshRuns(`${GREETING}\nexec tr '\\0' a < /dev/zero`)
+      const port = yield* connectMachine('workstation', '1.0.0')
+      const closed = yield* Deferred.make<boolean>()
+      yield* port.subscribeClose(() => Deferred.doneUnsafe(closed, Effect.succeed(true)))
+      expect(yield* Deferred.await(closed)).toBe(true)
+    }).pipe(Effect.scoped, Effect.provide(nodeServices)),
+  )
 })

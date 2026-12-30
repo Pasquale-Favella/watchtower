@@ -1,3 +1,5 @@
+import { machineStorageKey } from '@/renderer/platform/lib/window-machine.js'
+
 import {
   emptyPendingStartStore,
   PENDING_START_SAVE_FAILED,
@@ -20,7 +22,7 @@ export {
   type PendingStartStore,
 } from './pending-start-machine.js'
 
-const STORAGE_KEY = 'watchtower.workspace.pending-starts.v1'
+const STORAGE_KEY = machineStorageKey('watchtower.workspace.pending-starts.v1')
 
 export type PendingStartStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 

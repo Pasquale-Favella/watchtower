@@ -4,8 +4,10 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 
-const DRAFT_CONTEXTS = 'watchtower.workspace.draft-panel-contexts.v1'
-const TASK_RESOURCES = 'watchtower.workspace.task-panel-resources.v1'
+import { machineStorageKey } from '@/renderer/platform/lib/window-machine.js'
+
+const DRAFT_CONTEXTS = machineStorageKey('watchtower.workspace.draft-panel-contexts.v1')
+const TASK_RESOURCES = machineStorageKey('watchtower.workspace.task-panel-resources.v1')
 const mapSchema = Schema.Record(Schema.String, Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)))
 const decodeMap = Schema.decodeUnknownOption(mapSchema)
 

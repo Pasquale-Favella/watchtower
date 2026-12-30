@@ -10,6 +10,10 @@ export function storedWindowMachine(): string | null {
   }
 }
 
+/** Chats, projects and agents exist on one machine only, so each keeps its own copy of what a window saves about them. */
+export const machineStorageKey = (key: string, machine: string | null = storedWindowMachine()): string =>
+  machine === null ? key : `${key}:${machine}`
+
 export function storeWindowMachine(host: string | null): void {
   try {
     if (host === null) window.sessionStorage.removeItem(KEY)

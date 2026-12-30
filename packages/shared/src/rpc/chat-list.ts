@@ -9,10 +9,13 @@ import type { WorkspaceRpcGroup } from './workspace.js'
 export type WorkspaceRpcClient = RpcClient.FromGroup<typeof WorkspaceRpcGroup, RpcClientError>
 
 const PAGE_LIMIT = 50
+/** Another machine answers these reads, so its pages must end even when it never says so. */
+const MAX_PAGES = 40
 
 const listProjects = Effect.fn('ChatList.projects')(function* (client: WorkspaceRpcClient) {
   const projects: Array<{ readonly id: ProjectId; readonly name: string }> = []
   let afterId: ProjectId | null = null
+  let pages = 0
   do {
     const page: Effect.Success<ReturnType<WorkspaceRpcClient['workspace:listProjects']>> = yield* client[
       'workspace:listProjects'
@@ -21,7 +24,7 @@ const listProjects = Effect.fn('ChatList.projects')(function* (client: Workspace
       if (!project.isCoach && !project.archivedAt)
         projects.push({ id: project.id, name: project.isScratch ? 'No project' : project.name })
     afterId = page.nextAfterId
-  } while (afterId)
+  } while (afterId && ++pages < MAX_PAGES)
   return projects
 })
 
@@ -31,6 +34,7 @@ const listProjectChats = Effect.fnUntraced(function* (
 ) {
   const chats: ChatSummary[] = []
   let afterId: TaskId | null = null
+  let pages = 0
   do {
     const page: Effect.Success<ReturnType<WorkspaceRpcClient['workspace:listTasks']>> = yield* client[
       'workspace:listTasks'
@@ -47,7 +51,7 @@ const listProjectChats = Effect.fnUntraced(function* (
         lastActivityAt: runtime.lastActivityAt ?? task.updatedAt,
       })
     afterId = page.nextAfterId
-  } while (afterId)
+  } while (afterId && ++pages < MAX_PAGES)
   return chats
 })
 

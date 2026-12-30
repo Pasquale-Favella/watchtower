@@ -32,7 +32,7 @@ const encodeMachinesFile = Schema.encodeEffect(Schema.fromJsonString(machinesFil
 const FIRST_RETRY = Duration.seconds(5)
 const LONGEST_RETRY = Duration.minutes(5)
 /** An agent at work sends many events; the list needs only their outcome. */
-const CHATS_QUIET_TIME = '1 second'
+const CHATS_PAUSE = '1 second'
 
 export class Machines extends Context.Service<
   Machines,
@@ -91,8 +91,8 @@ export const MachinesLive = (options: MachinesOptions) =>
         )
         yield* publishChats
         yield* client['workspace:events']({ afterSequence: highWatermark }).pipe(
-          Stream.debounce(CHATS_QUIET_TIME),
-          Stream.runForEach(() => publishChats),
+          Stream.buffer({ capacity: 1, strategy: 'sliding' }),
+          Stream.runForEach(() => Effect.andThen(publishChats, Effect.sleep(CHATS_PAUSE))),
         )
       }, Effect.scoped)
 
