@@ -4,9 +4,11 @@ import { Separator } from '@/renderer/components/ui/separator'
 import { Switch } from '@/renderer/components/ui/switch'
 import { AboutSection } from '@/renderer/features/settings/AboutSection'
 import { AccentPicker, ThemePicker } from '@/renderer/features/settings/appearance-parts'
+import { NotificationsSection } from '@/renderer/features/settings/NotificationsSection'
 import { PaneHeader } from '@/renderer/features/settings/pane-parts'
 import { useAppearanceSettingsStore } from '@/renderer/features/settings/use-appearance-settings-store'
 import { accentOption } from '@/renderer/platform/lib/appearance'
+import { isBrowser } from '@/renderer/platform/lib/browser-api'
 
 function SectionHeading({
   title,
@@ -40,6 +42,8 @@ export function GeneralPane(): React.JSX.Element {
           Reset
         </Button>
       </div>
+
+      {isBrowser() && <NotificationsSection />}
 
       <section>
         <SectionHeading

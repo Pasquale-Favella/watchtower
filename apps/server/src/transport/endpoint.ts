@@ -17,6 +17,7 @@ import * as Option from 'effect/Option'
 import type * as Path from 'effect/Path'
 import type * as Scope from 'effect/Scope'
 
+import type { PushNotifications } from '../notifications/push-notifications.js'
 import { PairedBrowsers } from '../web/paired-browsers.js'
 import { isSameOrigin, pairedBrowser, serveWebApp } from '../web/web-app.js'
 import { socketMessagePort } from './socket-port.js'
@@ -74,7 +75,11 @@ const logFailure =
  */
 export const serveEndpoint = Effect.fnUntraced(function* <R>(
   options: ServerEndpointOptions<R>,
-): Effect.fn.Return<number, ServeError, R | PairedBrowsers | FileSystem.FileSystem | Path.Path | Scope.Scope> {
+): Effect.fn.Return<
+  number,
+  ServeError,
+  R | PairedBrowsers | PushNotifications | FileSystem.FileSystem | Path.Path | Scope.Scope
+> {
   const server = yield* NodeHttpServer.make(() => createServer(), {
     host: '127.0.0.1',
     port: options.port,

@@ -1,4 +1,5 @@
 import { PAIR_PATH } from '@watchtower/shared/rpc/web'
+import { PUSH_PATH, pushSubscriptionSchema } from '@watchtower/shared/schemas/push'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import type * as HttpServerRequest from 'effect/http/HttpServerRequest'
@@ -7,12 +8,14 @@ import * as Option from 'effect/Option'
 import * as Path from 'effect/Path'
 import * as Schema from 'effect/Schema'
 
+import { PushNotifications } from '../notifications/push-notifications.js'
 import { PAIR_PAGE, PAIR_SCRIPT } from './pair-page.js'
 import { PairedBrowsers } from './paired-browsers.js'
 
 const COOKIE = 'watchtower-browser'
 const COOKIE_LIFETIME = '400 days'
 const MAX_PAIR_BODY = 1_024
+const MAX_PUSH_BODY = 4_096
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.css': 'text/css; charset=utf-8',
@@ -75,10 +78,13 @@ export const pairedBrowser = Effect.fn('WebApp.pairedBrowser')(function* (
 
 const isLoopback = (host: string | undefined): boolean => /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host ?? '')
 
+/** A body of unknown length is refused. */
+const isBodyWithin = (request: HttpServerRequest.HttpServerRequest, limit: number): boolean =>
+  Number(request.headers['content-length']) <= limit
+
 const pair = Effect.fn('WebApp.pair')(function* (request: HttpServerRequest.HttpServerRequest) {
   if (!isSameOrigin(request)) return respond(HttpServerResponse.empty({ status: 403 }))
-  if (!(Number(request.headers['content-length']) <= MAX_PAIR_BODY))
-    return respond(HttpServerResponse.empty({ status: 413 }))
+  if (!isBodyWithin(request, MAX_PAIR_BODY)) return respond(HttpServerResponse.empty({ status: 413 }))
   const body = yield* Effect.option(Effect.flatMap(request.text, decodePairBody))
   if (Option.isNone(body)) return respond(HttpServerResponse.empty({ status: 400 }))
   const token = yield* (yield* PairedBrowsers).redeem(body.value.code, body.value.name)
@@ -93,6 +99,28 @@ const pair = Effect.fn('WebApp.pair')(function* (request: HttpServerRequest.Http
   })
 })
 
+const decodePushBody = Schema.decodeUnknownEffect(Schema.fromJsonString(pushSubscriptionSchema))
+
+/** Not an RPC: the cookie says which browser asks. */
+const push = Effect.fn('WebApp.push')(function* (request: HttpServerRequest.HttpServerRequest) {
+  const browser = yield* pairedBrowser(request)
+  if (Option.isNone(browser)) return respond(HttpServerResponse.empty({ status: 401 }))
+  const notifications = yield* PushNotifications
+  if (request.method === 'GET')
+    return respond(HttpServerResponse.jsonUnsafe(yield* notifications.status(browser.value.id)))
+  if (!isSameOrigin(request)) return respond(HttpServerResponse.empty({ status: 403 }))
+  if (request.method === 'DELETE') {
+    yield* notifications.unsubscribe(browser.value.id)
+    return respond(HttpServerResponse.empty())
+  }
+  if (request.method !== 'PUT') return respond(HttpServerResponse.empty({ status: 405 }))
+  if (!isBodyWithin(request, MAX_PUSH_BODY)) return respond(HttpServerResponse.empty({ status: 413 }))
+  const subscription = yield* Effect.option(Effect.flatMap(request.text, decodePushBody))
+  if (Option.isNone(subscription)) return respond(HttpServerResponse.empty({ status: 400 }))
+  yield* notifications.subscribe(browser.value.id, subscription.value)
+  return respond(HttpServerResponse.empty())
+})
+
 /** The renderer's build, for paired browsers. `root` is absent when there is no build next to the server. */
 export const serveWebApp = Effect.fn('WebApp.serve')(function* (
   root: string | undefined,
@@ -101,6 +129,7 @@ export const serveWebApp = Effect.fn('WebApp.serve')(function* (
 ) {
   if (root === undefined) return HttpServerResponse.empty({ status: 404 })
   if (request.method === 'POST' && pathname === PAIR_PATH) return yield* pair(request)
+  if (pathname === PUSH_PATH) return yield* push(request)
   if (request.method !== 'GET' && request.method !== 'HEAD') return HttpServerResponse.empty({ status: 405 })
   if (pathname === '/pair.js') return page(PAIR_SCRIPT, 'text/javascript; charset=utf-8')
   const isPage = pathname === '/' || pathname === PAIR_PATH

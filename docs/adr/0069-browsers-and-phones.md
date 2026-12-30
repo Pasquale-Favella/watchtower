@@ -22,10 +22,16 @@ account and a hosted service for sign-in and delivery. The renderer already talk
 4. **The page must come from this server.** Pairing and WebSockets require an `Origin` that matches the host the request
    was sent to, so another site open in the same browser cannot use the cookie.
 5. **Removing a browser ends its connections.** `watchtower browsers remove` does not wait for the page to close.
+6. **Notifications use Web Push, sent by the server itself.** While a browser wants them, the server follows its own
+   chats and those of the other machines, and tells it when one waits for the user, finishes or fails. Each server makes
+   its own keys, so there is no account and no service of ours. The browser maker's push service delivers the message
+   and cannot read it. A tap opens the chat.
 
 ## Consequences
 
 - A paired browser can do what the app can, including commands in the terminal.
 - The computer must be on, and the phone must be able to reach it.
 - The desktop app does not serve browsers: only the standalone server does.
+- A push service learns that a message was sent to a device, and when.
+- On iOS notifications work in the installed app only.
 - On iOS an installed app does not share Safari's cookies, so it is installed first and paired afterwards.

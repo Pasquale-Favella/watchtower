@@ -366,6 +366,7 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
         (
           SELECT json_object(
             'runId', r.id,
+            'status', r.status,
             'driverId', COALESCE(i.driver_id, s.driver_id),
             'connectionId', COALESCE(i.connection_id, s.connection_id),
             'modelId', i.model_id,

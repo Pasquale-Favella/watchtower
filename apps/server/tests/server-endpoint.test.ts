@@ -5,6 +5,7 @@ import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as Layer from 'effect/Layer'
 import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
@@ -12,6 +13,7 @@ import * as RpcServer from 'effect/rpc/RpcServer'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 
+import { PushNotificationsLive } from '../src/notifications/push-notifications.js'
 import { serveEndpoint } from '../src/transport/endpoint.js'
 import type { ServerConnectionRole } from '../src/transport/tokens.js'
 import { PairedBrowsersLive } from '../src/web/paired-browsers.js'
@@ -19,7 +21,10 @@ import { PairedBrowsersLive } from '../src/web/paired-browsers.js'
 const tokens = { app: 'app-token', panel: 'panel-token', beacon: 'beacon-token', host: 'host-token' }
 
 /** Nothing here pairs a browser, so the file is never written. */
-const dependencies = Layer.provideMerge(PairedBrowsersLive('browsers-unused.json'), NodeServices.layer)
+const dependencies = PushNotificationsLive('notifications-unused.json').pipe(
+  Layer.provideMerge(PairedBrowsersLive('browsers-unused.json')),
+  Layer.provideMerge(Layer.merge(NodeServices.layer, FetchHttpClient.layer)),
+)
 
 const attempt = (port: number, path: string, protocols: readonly string[]) =>
   Effect.callback<boolean>(resume => {

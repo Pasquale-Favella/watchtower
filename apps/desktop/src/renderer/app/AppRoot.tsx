@@ -1,5 +1,6 @@
 import { Outlet } from '@tanstack/react-router'
 
+import { isOpenedOnChat } from '@/renderer/app/open-linked-chat'
 import { useAppBootstrap } from '@/renderer/app/use-app-bootstrap'
 import { Button } from '@/renderer/components/ui/button'
 import { SidebarInset, SidebarProvider } from '@/renderer/components/ui/sidebar'
@@ -40,7 +41,7 @@ export function AppRoot() {
     <>
       <TooltipProvider delay={0}>
         <SettingsDialog />
-        <SidebarProvider className="h-dvh" resize={sidebarWidth} defaultOpenMobile={isBrowser()}>
+        <SidebarProvider className="h-dvh" resize={sidebarWidth} defaultOpenMobile={isBrowser() && !isOpenedOnChat}>
           <SidebarToggleShortcut />
           <AppSidebar />
           <SidebarInset className="min-h-0 min-w-0 md:peer-data-[state=collapsed]:[--titlebar-row-start:var(--sidebar-width-icon)] md:peer-data-[state=expanded]:[--titlebar-row-start:var(--sidebar-width)]">

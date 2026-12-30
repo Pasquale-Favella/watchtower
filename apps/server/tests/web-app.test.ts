@@ -6,9 +6,13 @@ import { NodeServices } from '@effect/platform-node'
 import { SERVER_RPC_PROTOCOL } from '@watchtower/shared/rpc/host'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
+import * as HttpClient from 'effect/http/HttpClient'
+import * as HttpClientResponse from 'effect/http/HttpClientResponse'
 import * as Layer from 'effect/Layer'
 import WebSocket from 'ws'
 
+import { PushNotifications, PushNotificationsLive } from '../src/notifications/push-notifications.js'
+import { makePushKeys } from '../src/notifications/web-push.js'
 import { serveEndpoint } from '../src/transport/endpoint.js'
 import { PairedBrowsers, PairedBrowsersLive } from '../src/web/paired-browsers.js'
 
@@ -26,8 +30,15 @@ const socketStatus = (url: string, headers: Record<string, string>) =>
     socket.on('error', () => undefined)
   })
 
+const noNetwork = HttpClient.make(() => Effect.die('No request was expected.'))
+
 const withServer = <A, E>(
-  use: (server: { origin: string; port: number; directory: string }) => Effect.Effect<A, E, PairedBrowsers>,
+  use: (server: {
+    origin: string
+    port: number
+    directory: string
+  }) => Effect.Effect<A, E, PairedBrowsers | PushNotifications>,
+  options: { readonly http?: HttpClient.HttpClient } = {},
 ) => {
   const directory = mkdtempSync(join(tmpdir(), 'watchtower-web-'))
   const root = join(directory, 'web')
@@ -49,7 +60,13 @@ const withServer = <A, E>(
     return yield* use({ origin: `http://127.0.0.1:${port}`, port, directory })
   }).pipe(
     Effect.scoped,
-    Effect.provide(Layer.provideMerge(PairedBrowsersLive(join(directory, 'browsers.json')), NodeServices.layer)),
+    Effect.provide(
+      PushNotificationsLive(join(directory, 'notifications.json')).pipe(
+        Layer.provideMerge(PairedBrowsersLive(join(directory, 'browsers.json'))),
+        Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, options.http ?? noNetwork)),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
     Effect.ensuring(Effect.sync(() => rmSync(directory, { recursive: true, force: true }))),
   )
 }
@@ -151,4 +168,53 @@ describe('Watchtower in a browser (ADR 0069)', () => {
       }),
     ),
   )
+
+  it.live('sends notifications to a browser that asked, until it withdraws', () => {
+    const sent: Array<{ url: string; headers: Record<string, string | undefined> }> = []
+    let answer = 201
+    const http = HttpClient.make(request => {
+      sent.push({ url: request.url, headers: request.headers })
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: answer })))
+    })
+    return withServer(
+      ({ origin }) =>
+        Effect.gen(function* () {
+          const { cookie } = yield* redeem(origin, (yield* (yield* PairedBrowsers).pair).code)
+          const signedIn = { cookie: cookie.split(';')[0] ?? '' }
+          const change = (method: string, body?: object, from = origin) =>
+            Effect.promise(async () => {
+              const init = { method, headers: { ...signedIn, origin: from } }
+              return (await fetch(`${origin}/push`, body ? { ...init, body: JSON.stringify(body) } : init)).status
+            })
+          const isSubscribed = Effect.map(get(`${origin}/push`, signedIn), ({ body }) => JSON.parse(body).subscribed)
+          const keys = makePushKeys()
+          const subscription = {
+            endpoint: 'https://push.example/device',
+            p256dh: keys.publicKey,
+            auth: 'BTBZMqHH6r4Tts7J_aSIgg',
+          }
+          const push = yield* PushNotifications
+          const message = { title: 'Fix the login', body: 'Waiting for you', tag: ':1', url: '/' }
+
+          expect((yield* get(`${origin}/push`)).status).toBe(401)
+          expect(yield* change('PUT', subscription, 'https://example.com')).toBe(403)
+          expect(yield* change('PUT', { ...subscription, endpoint: 'http://push.example/device' })).toBe(400)
+          yield* push.send(message)
+          expect(sent).toHaveLength(0)
+
+          expect(yield* change('PUT', subscription)).toBe(204)
+          expect(yield* isSubscribed).toBe(true)
+          yield* push.send(message)
+          expect(sent[0]).toMatchObject({
+            url: subscription.endpoint,
+            headers: { 'content-encoding': 'aes128gcm', authorization: expect.stringMatching(/^vapid t=/) },
+          })
+
+          answer = 410
+          yield* push.send(message)
+          expect(yield* isSubscribed).toBe(false)
+        }),
+      { http },
+    )
+  })
 })

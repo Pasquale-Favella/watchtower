@@ -159,6 +159,11 @@ computer: install Tailscale on both, run the `tailscale serve` command that
 `pair` prints, then scan the QR code. On an iPhone or iPad choose Share > Add to
 Home Screen first, and enter the code in the installed app.
 
+Turn on **Settings > General > Notifications** to know when an agent waits for you
+or finishes, also when Watchtower is closed. It needs the HTTPS address, and on an
+iPhone or iPad the installed app. The message names the chat, its project and its
+machine, and is encrypted so that only your device can read it.
+
 A paired browser can do everything the app can, including running commands in the
 terminal, so pair only your own devices. On a touch keyboard Enter adds a line,
 and holding a chat in the sidebar opens its menu.

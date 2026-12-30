@@ -669,6 +669,7 @@ export type WorkspaceProjectListItem = Schema.Schema.Type<typeof workspaceProjec
 export const workspaceCheckoutReadSchema = Schema.Struct({ ...workspaceCheckoutSchema.fields, ...payloadSummaryFields })
 export const workspaceTaskLatestRunSchema = Schema.Struct({
   runId: agentRunIdSchema,
+  status: Schema.optionalKey(agentRunStatusSchema),
   driverId: Schema.NullOr(text),
   connectionId: Schema.NullOr(text),
   modelId: Schema.NullOr(Schema.String),
