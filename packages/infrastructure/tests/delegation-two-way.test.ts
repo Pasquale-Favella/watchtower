@@ -191,6 +191,7 @@ const harness = Effect.gen(function* () {
         handlers: {
           'delegation.wake': effect => coordinator.deliverWake(effect.delegationId, effect.settledAt),
           'followUp.pump': () => executionService.wakeQueuedFollowUps(),
+          'schedule.run': () => Effect.void,
         },
       }),
       dispatcher => dispatcher.drain,

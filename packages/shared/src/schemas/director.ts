@@ -2,6 +2,7 @@ import * as Schema from 'effect/Schema'
 
 import { directorApprovalSchema, directorProposalIdSchema } from './director-message.js'
 import { agentAccessModeSchema, agentConfigValuesSchema, agentRunStatusSchema } from './execution.js'
+import { intervalMinutesSchema, saveScheduleCommandSchema, scheduleIdSchema, scheduleRunSchema } from './schedule.js'
 import { agentRunIdSchema, conversationIdSchema, projectIdSchema, taskIdSchema } from './workspace.js'
 
 export const DIRECTOR_MESSAGE_MAX_CHARS = 4_000
@@ -36,6 +37,7 @@ export type DirectorAgent = Schema.Schema.Type<typeof directorAgentSchema>
 
 export const DIRECTOR_INSTRUCTIONS_MAX_CHARS = 2_000
 export const DIRECTOR_DEFAULT_IDLE_MINUTES = 3
+export const DIRECTOR_DEFAULT_CHECK_MINUTES = 30
 export const DIRECTOR_DEFAULT_INSTRUCTIONS =
   'Keep chats moving on work I already asked for. Leave deploys, releases, merges, pushes to shared branches, deletions, payments, messages to other people and wider permissions to me.'
 
@@ -45,6 +47,7 @@ export const directorSettingsSchema = Schema.Struct({
   projectIds: Schema.Array(projectIdSchema),
   /** Null until the user picks one. */
   agent: Schema.NullOr(directorAgentSchema),
+  checkEveryMinutes: intervalMinutesSchema,
   idleMinutes: count.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(24 * 60)),
   instructions: text.check(Schema.isMaxLength(DIRECTOR_INSTRUCTIONS_MAX_CHARS)),
 })
@@ -53,9 +56,19 @@ export const DEFAULT_DIRECTOR_SETTINGS: DirectorSettings = {
   mode: 'off',
   projectIds: [],
   agent: null,
+  checkEveryMinutes: DIRECTOR_DEFAULT_CHECK_MINUTES,
   idleMinutes: DIRECTOR_DEFAULT_IDLE_MINUTES,
   instructions: DIRECTOR_DEFAULT_INSTRUCTIONS,
 }
+
+export const DIRECTOR_CHECK_SCHEDULE_ID = scheduleIdSchema.make('director-check')
+
+/** Saved together, so the timer never disagrees with the settings. */
+export const saveDirectorSettingsCommandSchema = Schema.Struct({
+  settings: directorSettingsSchema,
+  schedule: saveScheduleCommandSchema,
+})
+export type SaveDirectorSettingsCommand = Schema.Schema.Type<typeof saveDirectorSettingsCommandSchema>
 
 export const directorLessonIdSchema = text.pipe(Schema.brand('DirectorLessonId'))
 export type DirectorLessonId = Schema.Schema.Type<typeof directorLessonIdSchema>
@@ -183,6 +196,10 @@ export const directorChatFactsSchema = Schema.Struct({
   activeDelegation: Schema.Boolean,
   /** A proposal already covers this Run. */
   handled: Schema.Boolean,
+  /** Automatic checks that covered this Run, without the failed ones: most of those read nothing. */
+  checks: count,
+  /** The failed ones too. */
+  checkAttempts: count,
   /** Director messages since the user last wrote in the chat. */
   directorMessages: count,
 })
@@ -240,5 +257,9 @@ export const directorOverviewSchema = Schema.Struct({
   /** The latest proposals of any status, for the cards in Director's chat. */
   recent: Schema.Array(directorProposalViewSchema),
   lessons: Schema.Array(directorLessonSchema),
+  /** Epoch milliseconds; null while no automatic check is due. */
+  nextCheckAt: Schema.NullOr(Schema.Number),
+  /** Automatic checks only. */
+  lastCheck: Schema.NullOr(scheduleRunSchema),
 })
 export type DirectorOverview = Schema.Schema.Type<typeof directorOverviewSchema>

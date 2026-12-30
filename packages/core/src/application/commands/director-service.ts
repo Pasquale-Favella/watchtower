@@ -1,6 +1,7 @@
 import { chatLink } from '@watchtower/shared/chat-links'
 import {
   DIRECTOR_CHECK_RUN_PREFIX,
+  DIRECTOR_CHECK_SCHEDULE_ID,
   DIRECTOR_EXCERPT_MAX_CHARS,
   DIRECTOR_PROPOSALS_PAGE_MAX,
   type DirectorChat,
@@ -26,6 +27,7 @@ import type {
   DirectorToolTranscript,
 } from '@watchtower/shared/schemas/director-tools'
 import { type AgentRun, DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
+import type { ScheduleRunId } from '@watchtower/shared/schemas/schedule'
 import type {
   AgentRunId,
   ConversationId,
@@ -42,7 +44,9 @@ import * as Layer from 'effect/Layer'
 import * as Semaphore from 'effect/Semaphore'
 
 import { DIRECTOR_CHECK_MAX_CHATS, directorCheckPrompt, lessonsForChat } from '../../domain/director/check-prompt.js'
+import { directorCheckSchedule } from '../../domain/director/check-schedule.js'
 import {
+  automaticallyChecked,
   DIRECTOR_MAX_IDLE_MS,
   type DirectorSkip,
   directorSkip,
@@ -50,6 +54,7 @@ import {
 } from '../../domain/director/stopped-chats.js'
 import { IdGenerator } from '../../ports/id-generator.js'
 import { WorkspaceStore } from '../../ports/workspace-store.js'
+import { type ScheduleActionResult, skippedAction } from '../scheduling/schedule-runner.js'
 import { chatActivity, LIVE_CALLER_STATUSES } from './chat-message-service.js'
 import { boundedMessage, readTranscript } from './chat-transcript.js'
 import type { DelegationCallerScope } from './delegation-service.js'
@@ -71,6 +76,8 @@ const RECENT_PROPOSALS = 50
 const DIRECTOR_CHAT_TITLE = 'Director'
 const ORDER_REASON = 'You asked for this in the chat with Director.'
 const NEXT_WAITING = 'The user decides in Review. Do not send it yourself.'
+
+const checkRunId = (key: string) => `${DIRECTOR_CHECK_RUN_PREFIX}${key}` as AgentRunId
 
 const chatNotFound = () =>
   new DirectorError({
@@ -132,14 +139,24 @@ const toolProposal = (proposal: DirectorProposalView): DirectorToolProposal => {
 export const readDirectorOverview = Effect.fn('DirectorService.readDirectorOverview')(function* (
   store: WorkspaceStore['Service'],
 ): Effect.fn.Return<DirectorOverview, DirectorError> {
-  const [settings, chat, waiting, recent, lessons] = yield* Effect.all([
+  const [settings, chat, waiting, recent, lessons, schedules] = yield* Effect.all([
     store.readDirectorSettings(),
     store.getDirectorChat(),
     store.listDirectorProposals({ waitingOnly: true, limit: DIRECTOR_PROPOSALS_PAGE_MAX }),
     store.listDirectorProposals({ waitingOnly: false, limit: RECENT_PROPOSALS }),
     store.listDirectorLessons(),
+    store.listSchedules(),
   ]).pipe(Effect.mapError(storeFailure))
-  return { settings, chat, waiting, recent, lessons }
+  const schedule = schedules.find(item => item.id === DIRECTOR_CHECK_SCHEDULE_ID)
+  return {
+    settings,
+    chat,
+    waiting,
+    recent,
+    lessons,
+    nextCheckAt: schedule?.nextDueAt ?? null,
+    lastCheck: schedule?.lastRun ?? null,
+  }
 })
 
 /** The caller of a tool is the Run bound to its endpoint, never a tool argument (ADR 0062). */
@@ -151,6 +168,9 @@ export class DirectorService extends Context.Service<
     readonly openChat: (fresh: boolean) => Effect.Effect<DirectorChat, DirectorError>
     /** The user asked, so it does not wait `idleMinutes`. */
     readonly checkNow: Effect.Effect<DirectorCheckResult, DirectorError>
+    readonly findScheduledCheck: (startId: ScheduleRunId) => Effect.Effect<AgentRunId | null, DirectorError>
+    /** An automatic check. Ask `findScheduledCheck` first: a start that already has its Run must not check again. */
+    readonly scheduledCheck: (startId: ScheduleRunId) => Effect.Effect<ScheduleActionResult, DirectorError>
     readonly approve: (
       proposalId: DirectorProposalId,
       message: string,
@@ -303,13 +323,17 @@ export class DirectorService extends Context.Service<
           return run?.sessionId ? sessions.get(run.sessionId) : undefined
         })
 
-        const checkNow = Effect.gen(function* () {
+        const check = Effect.fn('DirectorService.check')(function* (key: string, startedBy: 'user' | 'schedule') {
           const settings = yield* settingsNow
           const { agent } = settings
           if (!agent) return { _tag: 'noAgent' as const }
           if (settings.projectIds.length === 0) return { _tag: 'noProjects' as const }
           const { at, chats } = yield* recentChats(settings)
-          const stopped = stoppedChats(chats, at, 0).slice(0, DIRECTOR_CHECK_MAX_CHATS)
+          const stopped = (
+            startedBy === 'user'
+              ? stoppedChats(chats, at, 0)
+              : automaticallyChecked(stoppedChats(chats, at, settings.idleMinutes))
+          ).slice(0, DIRECTOR_CHECK_MAX_CHATS)
           if (stopped.length === 0) return { _tag: 'nothingStopped' as const }
           const home = yield* options.prepareHome.pipe(Effect.mapError(directorUnavailable))
           const chat = yield* ensureChat(home).pipe(Effect.mapError(storeFailure))
@@ -324,12 +348,11 @@ export class DirectorService extends Context.Service<
               ? latest
               : undefined
           const names = yield* projectNames(stopped.map(item => item.projectId))
-          const key = yield* ids.randomUuid
           return yield* execution
             .start({
               commandId: `director-check:${key}`,
               issuedAt: yield* now,
-              runId: `${DIRECTOR_CHECK_RUN_PREFIX}${key}` as AgentRunId,
+              runId: checkRunId(key),
               taskId: chat.taskId,
               conversationId: chat.conversationId,
               checkoutId: home.checkoutId,
@@ -351,6 +374,16 @@ export class DirectorService extends Context.Service<
               retryOfRunId: null,
             })
             .pipe(
+              Effect.tap(() =>
+                startedBy === 'schedule'
+                  ? store
+                      .recordDirectorCheck(
+                        checkRunId(key),
+                        stopped.map(facts => facts.runId),
+                      )
+                      .pipe(Effect.ignore)
+                  : Effect.void,
+              ),
               Effect.as({ _tag: 'started' as const, chats: stopped.length }),
               Effect.catch(error =>
                 error instanceof WorkspaceStoreError && error.code === 'admission-conflict'
@@ -364,7 +397,33 @@ export class DirectorService extends Context.Service<
                     ),
               ),
             )
-        }).pipe(checking.withPermit)
+        }, checking.withPermit)
+
+        const checkNow = Effect.flatMap(ids.randomUuid, key => check(key, 'user'))
+
+        const findScheduledCheck = Effect.fn('DirectorService.findScheduledCheck')(function* (startId: ScheduleRunId) {
+          const chat = yield* store.getDirectorChat().pipe(Effect.mapError(storeFailure))
+          if (!chat) return null
+          const { runs } = yield* store.readTaskSnapshot(chat.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
+          return runs.find(run => run.id === checkRunId(startId))?.id ?? null
+        })
+
+        const scheduledCheck = Effect.fn('DirectorService.scheduledCheck')(function* (startId: ScheduleRunId) {
+          // The outbox can hold a start prepared before the mode was turned off.
+          if ((yield* settingsNow).mode === 'off') return skippedAction('changed')
+          const result = yield* check(startId, 'schedule')
+          switch (result._tag) {
+            case 'started':
+              return { status: 'started' as const, reason: null, agentRunId: checkRunId(startId) }
+            case 'nothingStopped':
+              return skippedAction('nothing-to-do')
+            case 'busy':
+              return skippedAction('busy')
+            case 'noAgent':
+            case 'noProjects':
+              return skippedAction('not-set-up')
+          }
+        })
 
         const newLesson = Effect.fn('DirectorService.newLesson')(function* (
           draft: DirectorLessonDraft,
@@ -653,9 +712,14 @@ export class DirectorService extends Context.Service<
         })
 
         return DirectorService.of({
-          saveSettings: settings => store.saveDirectorSettings(settings).pipe(Effect.mapError(storeFailure)),
+          saveSettings: settings =>
+            Effect.flatMap(Clock.currentTimeMillis, at =>
+              store.saveDirectorSettings({ settings, schedule: directorCheckSchedule(settings, at) }),
+            ).pipe(Effect.mapError(storeFailure)),
           openChat,
           checkNow,
+          findScheduledCheck,
+          scheduledCheck,
           approve,
           dismiss,
           saveLesson: (draft, id) => saveLesson(draft, id),

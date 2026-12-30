@@ -1,7 +1,12 @@
 import type { DirectorChatFacts } from '@watchtower/shared/schemas/director'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 
-import { DIRECTOR_MAX_IDLE_MS, directorSkip, stoppedChats } from '../src/domain/director/stopped-chats.js'
+import {
+  automaticallyChecked,
+  DIRECTOR_MAX_IDLE_MS,
+  directorSkip,
+  stoppedChats,
+} from '../src/domain/director/stopped-chats.js'
 
 const IDLE_MS = 3 * 60_000
 const now = Date.parse('2026-12-30T10:00:00Z')
@@ -20,6 +25,8 @@ const chat = {
   queued: false,
   activeDelegation: false,
   handled: false,
+  checks: 0,
+  checkAttempts: 0,
   directorMessages: 0,
 } as unknown as DirectorChatFacts
 
@@ -46,5 +53,16 @@ describe('chats Director may look at', () => {
     const skipped = { ...chat, ...change } as DirectorChatFacts
     expect(directorSkip(skipped, now)).toBe(reason)
     expect(stoppedChats([skipped, chat], now)).toEqual([chat])
+  })
+
+  it('gives up on a turn after two automatic checks, and takes the least tried chats first', () => {
+    const checked = (taskId: string, checks: number, failed = 0) => ({
+      ...chat,
+      taskId: taskId as never,
+      checks,
+      checkAttempts: checks + failed,
+    })
+    const order = automaticallyChecked([checked('t-a', 0, 3), checked('t-b', 2), checked('t-c', 0), checked('t-d', 1)])
+    expect(order.map(item => item.taskId)).toEqual(['t-c', 't-d', 't-a'])
   })
 })

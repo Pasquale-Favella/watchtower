@@ -26,6 +26,7 @@ import { makeProjects } from './projects.js'
 import { makePromptConversationSearch } from './prompt-conversation-search.js'
 import { makeReceipts } from './receipts.js'
 import { makeRuntimeIntents } from './runtime-intents.js'
+import { makeSchedules } from './schedules.js'
 import { makeSideChats } from './side-chats.js'
 import { makeGuard, safeError, type WorkspaceStoreContext } from './store-support.js'
 import { makeTasks } from './tasks.js'
@@ -66,7 +67,8 @@ const makeService = Effect.gen(function* () {
   const workerRecovery = makeWorkerRecovery(ctx, { ...delegations, ...sideChats, ...outbox })
   const runtimeIntents = makeRuntimeIntents(ctx, { ...receipts, ...dispatchOwnership })
   const followUps = makeFollowUps(ctx, { ...receipts, ...followUpRows, ...dispatch, ...delegations })
-  const director = makeDirector(ctx, { ...followUps, ...outbox })
+  const schedules = makeSchedules(ctx, outbox)
+  const director = makeDirector(ctx, { ...followUps, ...outbox, ...schedules })
   const promptConversationSearch = makePromptConversationSearch(ctx)
 
   return WorkspaceStore.of({
@@ -142,6 +144,7 @@ const makeService = Effect.gen(function* () {
     getDirectorChat: director.getDirectorChat,
     readDirectorSettings: director.readDirectorSettings,
     saveDirectorSettings: director.saveDirectorSettings,
+    recordDirectorCheck: director.recordDirectorCheck,
     listDirectorLessons: director.listDirectorLessons,
     saveDirectorLesson: director.saveDirectorLesson,
     deleteDirectorLesson: director.deleteDirectorLesson,
@@ -150,6 +153,11 @@ const makeService = Effect.gen(function* () {
     createDirectorProposal: director.createDirectorProposal,
     approveDirectorProposal: director.approveDirectorProposal,
     dismissDirectorProposal: director.dismissDirectorProposal,
+    listSchedules: schedules.listSchedules,
+    claimSchedule: schedules.claimSchedule,
+    rearmSchedule: schedules.rearmSchedule,
+    getQueuedScheduleRun: schedules.getQueuedScheduleRun,
+    settleScheduleRun: schedules.settleScheduleRun,
   })
 })
 

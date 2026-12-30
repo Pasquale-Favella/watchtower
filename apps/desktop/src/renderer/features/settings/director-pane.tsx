@@ -7,6 +7,7 @@ import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 
 import { RemoteBoundary, RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
+import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import {
   DropdownMenu,
@@ -17,12 +18,15 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { Textarea } from '@/renderer/components/ui/textarea'
 import {
+  automaticChecksText,
+  type CheckTimes,
   useDirectorAgentScope,
   useDirectorOverview,
   useDirectorProjects,
   useDirectorSettings,
 } from '@/renderer/features/director/public'
 import { ScopedAgentPicker } from '@/renderer/features/workspace/public-ui'
+import { useTick } from '@/renderer/platform/hooks/use-tick'
 import { remoteData } from '@/renderer/platform/lib/remote'
 
 import {
@@ -37,20 +41,35 @@ import {
 } from './settings-row'
 
 const IDLE_MINUTES = [1, 3, 5, 10, 30, 60]
-const minutes = (value: number) => (value === 1 ? '1 minute' : `${value} minutes`)
+const CHECK_MINUTES = [5, 15, 30, 60, 120, 240, 1440]
+const minutes = (value: number) => {
+  if (value < 60 || value % 60 !== 0) return value === 1 ? '1 minute' : `${value} minutes`
+  return value === 60 ? '1 hour' : `${value / 60} hours`
+}
+const MODES = [
+  { value: 'off', label: 'Off' },
+  { value: 'learning', label: 'Learning' },
+]
 
 export function DirectorPane(): React.JSX.Element {
   const overview = useDirectorOverview()
   return (
     <RemoteBoundary remote={overview} loadingLabel="Loading Director settings…">
-      {({ settings }) => <DirectorSettingsForm settings={settings} />}
+      {data => <DirectorSettingsForm settings={data.settings} times={data} />}
     </RemoteBoundary>
   )
 }
 
-function DirectorSettingsForm({ settings }: { readonly settings: DirectorSettings }) {
+function DirectorSettingsForm({
+  settings,
+  times,
+}: {
+  readonly settings: DirectorSettings
+  readonly times: CheckTimes
+}) {
   const { change } = useDirectorSettings()
   const scope = useDirectorAgentScope(settings.agent)
+  const now = useTick(60_000)
   return (
     <div className="flex flex-col gap-5">
       <SettingsSection title="How it works">
@@ -63,6 +82,39 @@ function DirectorSettingsForm({ settings }: { readonly settings: DirectorSetting
           </SettingsRowContent>
           <SettingsRowControl className="rounded-md border">
             <ScopedAgentPicker scope={scope} />
+          </SettingsRowControl>
+        </SettingsRow>
+      </SettingsSection>
+      <SettingsSection title="Automatic checks">
+        <SettingsRow>
+          <SettingsRowContent>
+            <SettingsRowLabel>Mode</SettingsRowLabel>
+            <SettingsRowDescription>
+              In Learning, Director reads your stopped chats by itself and drafts replies. You approve each one.
+            </SettingsRowDescription>
+          </SettingsRowContent>
+          <SettingsRowControl>
+            <SegTabs
+              aria-label="Director mode"
+              options={MODES}
+              value={settings.mode}
+              onChange={mode => void change({ mode: mode as DirectorSettings['mode'] })}
+            />
+          </SettingsRowControl>
+        </SettingsRow>
+        <SettingsRow>
+          <SettingsRowContent>
+            <SettingsRowLabel htmlFor="settings-director-every">Check every</SettingsRowLabel>
+            <SettingsRowDescription>{automaticChecksText(settings.mode, times, now)}</SettingsRowDescription>
+          </SettingsRowContent>
+          <SettingsRowControl>
+            <MinutesSelect
+              id="settings-director-every"
+              options={CHECK_MINUTES}
+              value={settings.checkEveryMinutes}
+              disabled={settings.mode === 'off'}
+              onChange={checkEveryMinutes => void change({ checkEveryMinutes })}
+            />
           </SettingsRowControl>
         </SettingsRow>
       </SettingsSection>
@@ -82,23 +134,12 @@ function DirectorSettingsForm({ settings }: { readonly settings: DirectorSetting
             <SettingsRowDescription>Gives you time to answer first.</SettingsRowDescription>
           </SettingsRowContent>
           <SettingsRowControl>
-            <Select
-              value={String(settings.idleMinutes)}
-              onValueChange={value => {
-                if (value) void change({ idleMinutes: Number(value) })
-              }}
-            >
-              <SelectTrigger id="settings-director-idle" size="sm" className="w-32">
-                <SelectValue>{minutes(settings.idleMinutes)}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {IDLE_MINUTES.map(value => (
-                  <SelectItem key={value} value={String(value)}>
-                    {minutes(value)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <MinutesSelect
+              id="settings-director-idle"
+              options={IDLE_MINUTES}
+              value={settings.idleMinutes}
+              onChange={idleMinutes => void change({ idleMinutes })}
+            />
           </SettingsRowControl>
         </SettingsRow>
       </SettingsSection>
@@ -106,6 +147,41 @@ function DirectorSettingsForm({ settings }: { readonly settings: DirectorSetting
         <InstructionsRow value={settings.instructions} onSave={instructions => change({ instructions })} />
       </SettingsSection>
     </div>
+  )
+}
+
+function MinutesSelect({
+  id,
+  options,
+  value,
+  disabled,
+  onChange,
+}: {
+  readonly id: string
+  readonly options: ReadonlyArray<number>
+  readonly value: number
+  readonly disabled?: boolean
+  readonly onChange: (value: number) => void
+}) {
+  return (
+    <Select
+      value={String(value)}
+      disabled={disabled}
+      onValueChange={next => {
+        if (next) onChange(Number(next))
+      }}
+    >
+      <SelectTrigger id={id} size="sm" className="w-32">
+        <SelectValue>{minutes(value)}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {options.map(option => (
+          <SelectItem key={option} value={String(option)}>
+            {minutes(option)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 

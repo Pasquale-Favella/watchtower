@@ -180,6 +180,7 @@ const drainOutbox = (h: Harness, ownerEpoch = 7) =>
         handlers: {
           'delegation.wake': effect => h.coordinator.deliverWake(effect.delegationId, effect.settledAt),
           'followUp.pump': () => Effect.void,
+          'schedule.run': () => Effect.void,
         },
       }),
       dispatcher => dispatcher.drain,
@@ -722,6 +723,7 @@ describe('DelegationCoordinator wake of a resumed Delegation', () => {
             return Effect.fail('parent queue unavailable')
           },
           'followUp.pump': () => Effect.void,
+          'schedule.run': () => Effect.void,
         },
       })
 

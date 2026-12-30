@@ -6,7 +6,7 @@ import { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 
-import { OUTBOX_WRITES, withOutboxSignal } from '../src/workspace/outbox-signal.js'
+import { OUTBOX_WRITES, SCHEDULE_WRITES, withWriteSignal } from '../src/workspace/outbox-signal.js'
 
 const storeDirectory = join(import.meta.dirname, '../../../packages/infrastructure/src/sqlite/workspace')
 
@@ -29,8 +29,9 @@ describe('workspace outbox signal', () => {
     Effect.gen(function* () {
       for (const operation of OUTBOX_WRITES) {
         let signals = 0
-        const store = withOutboxSignal(
+        const store = withWriteSignal(
           fakeStore(),
+          OUTBOX_WRITES,
           Effect.sync(() => (signals += 1)),
         )
         yield* call(store, operation)
@@ -43,9 +44,9 @@ describe('workspace outbox signal', () => {
     Effect.gen(function* () {
       let signals = 0
       const signal = Effect.sync(() => (signals += 1))
-      const failing = withOutboxSignal(fakeStore(new Set(OUTBOX_WRITES)), signal)
+      const failing = withWriteSignal(fakeStore(new Set(OUTBOX_WRITES)), OUTBOX_WRITES, signal)
       for (const operation of OUTBOX_WRITES) yield* Effect.flip(call(failing, operation))
-      const store = withOutboxSignal(fakeStore(), signal)
+      const store = withWriteSignal(fakeStore(), OUTBOX_WRITES, signal)
       for (const operation of [
         'beginRun',
         'claimDispatch',
@@ -57,6 +58,15 @@ describe('workspace outbox signal', () => {
       expect(signals).toBe(0)
     }),
   )
+
+  it('lists every store operation that writes a schedule', () => {
+    const callers = readdirSync(storeDirectory).filter(
+      file =>
+        file.endsWith('.ts') && readFileSync(join(storeDirectory, file), 'utf8').includes('yield* writeSchedule('),
+    )
+    expect(callers).toEqual(['director.ts'])
+    expect(SCHEDULE_WRITES).toEqual(['saveDirectorSettings'])
+  })
 
   it('lists every store operation that enqueues outbox entries', () => {
     // A new call site means a new outbox-writing operation: add it to OUTBOX_WRITES, then update
@@ -78,6 +88,8 @@ describe('workspace outbox signal', () => {
       'outbox.ts': 1,
       // releaseGitInitialization.
       'projects.ts': 1,
+      // claimSchedule.
+      'schedules.ts': 1,
       // releaseSideChatBringBacks, reached from failDispatch and from owner acquisition.
       'side-chats.ts': 1,
       // acquireOwnerEpoch: a promoted wake that never launched.
@@ -85,6 +97,7 @@ describe('workspace outbox signal', () => {
     })
     expect([...OUTBOX_WRITES].sort()).toEqual([
       'approveDirectorProposal',
+      'claimSchedule',
       'failDispatch',
       'releaseGitInitialization',
       'settleDelegation',

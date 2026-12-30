@@ -168,6 +168,7 @@ const PROCESS_ENV_READS: Readonly<Record<string, string>> = {
   'packages/infrastructure/src/terminal/terminal-host.ts': 'environment of terminal shells',
   'packages/infrastructure/src/workspace/devices.ts': 'Android SDK lookup and the environment of adb/emulator',
   'apps/server/src/main-runtime.ts': "the server's one ConfigProvider",
+  'apps/server/src/workspace/computer-time-zone.ts': 'makes Node read the time zone of the computer again',
   'apps/server/src/bin.ts': 'drops the run-as-node flag so no child process inherits it',
   'apps/desktop/src/platform/electron/main/desktop-config.ts': "the shell's one ConfigProvider",
 }
