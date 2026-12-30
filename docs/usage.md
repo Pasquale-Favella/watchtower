@@ -181,8 +181,9 @@ tools, skills, subagents, and token/cost detail.
 ### Pull Requests
 
 Sessions are linked to pull requests through the PR links that appear in them:
-in your messages, the agent's replies and its commands, and for Claude Code also
-in command output such as that of `gh pr create`. Azure DevOps links are not
+in your messages and the agent's commands, for some tools (such as Claude Code,
+Codex and OpenCode) also in the agent's replies, and for Claude Code also in
+command output such as that of `gh pr create`. Azure DevOps links are not
 recognized yet. Spend lands on a PR turn by turn, from the turn that first links
 it; what a session spent before that counts as unattributed. A session with no
 link of its own is counted in full when a linked session launched it, or when it
