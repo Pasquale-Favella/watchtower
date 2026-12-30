@@ -1,0 +1,84 @@
+name: Bug report
+description: Something is broken, wrong or slow.
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search the [existing issues](https://github.com/Pasquale-Favella/watchtower/issues?q=is%3Aissue) first, and report one problem at a time.
+        For a security problem, use the [private form](https://github.com/Pasquale-Favella/watchtower/security/advisories/new) instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Say what you saw and what you expected instead. Screenshots and recordings help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start from opening the app. If it happens only sometimes, say how often.
+      placeholder: |
+        1. Open a chat with Codex in a Git project
+        2. Send a message, then press Stop
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      options:
+        - Workspace (chats, agents, terminals, diffs, pull requests)
+        - Workspace browser or devices
+        - Analytics (scans, sessions, costs, models)
+        - Coach & Skills
+        - Settings
+        - Tray, orb or notifications
+        - Install or update
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Watchtower version
+      description: Shown in Settings › Appearance & updates. For a source build, give the commit.
+      placeholder: 0.3.1
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux (AppImage)
+        - Linux (deb)
+        - Linux (other)
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: Operating system version
+      placeholder: Windows 11 24H2, macOS 26.1, Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent or tool involved
+      description: Its name and version, if the problem involves one.
+      placeholder: Claude Code 2.1.0
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Paste the lines from around the time of the problem. The files are `operational.log` and `operational-shell.log`, in the `logs` folder of the data folder shown in Settings › Privacy & data.
+        Check them for private paths and names before you post.
+      render: text

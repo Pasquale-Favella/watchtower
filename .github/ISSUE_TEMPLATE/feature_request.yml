@@ -1,0 +1,39 @@
+name: Feature request
+description: Suggest an improvement, a new agent or a new analytics source.
+labels: [enhancement, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search the [existing issues](https://github.com/Pasquale-Favella/watchtower/issues?q=is%3Aissue) first. If someone already asked, add a 👍 and your own case there.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the problem and when you run into it.
+      placeholder: When three agents finish at the same time, I can't tell which one to review first.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to happen?
+      description: A rough idea is fine. Sketches and screenshots from other apps help.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today?
+      description: Any workaround, or another tool that solves it.
+  - type: textarea
+    id: source
+    attributes:
+      label: For a new agent or analytics source
+      description: Link to the tool. Say whether it supports the Agent Client Protocol, and where it stores its sessions on disk. Don't attach real session files.
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to work on this myself.
