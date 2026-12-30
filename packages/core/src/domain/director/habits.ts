@@ -1,4 +1,4 @@
-import type { DirectorLesson, DirectorLessonId, DirectorLessonScope } from '@watchtower/shared/schemas/director'
+import { type DirectorLesson, type DirectorLessonId, lessonScopeCovers } from '@watchtower/shared/schemas/director'
 import {
   DIRECTOR_HABIT_MIN_CHATS,
   DIRECTOR_QUOTE_MAX_CHARS,
@@ -21,24 +21,19 @@ export type Habit = Omit<DirectorSuggestion, 'id' | 'createdAt'>
 /** Above it two rules share most of their words, such as "Run the tests" and "Run the tests first". */
 const SIMILAR_WORDS = 0.6
 
+/** Keeps the signs that tell "C++" from "C#", and the vowel marks of scripts that write them apart. */
 const words = (text: string): ReadonlyArray<string> =>
   text
     .normalize('NFKC')
     .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
+    .split(/[^\p{L}\p{M}\p{N}+#]+/u)
     .filter(word => word !== '')
 
 const sameText = (left: string, right: string) => words(left).join(' ') === words(right).join(' ')
 
-function covers(wide: DirectorLessonScope, narrow: DirectorLessonScope): boolean {
-  if (wide._tag === 'everywhere') return true
-  if (wide._tag === 'project') return narrow._tag === 'project' && wide.projectId === narrow.projectId
-  return narrow._tag === 'chat' && wide.taskId === narrow.taskId
-}
-
 /** `rule` says what one of `rules` already says, wherever it would apply. */
 export const alreadySaid = (rules: ReadonlyArray<Rule>, rule: Rule): boolean =>
-  rules.some(known => sameText(known.text, rule.text) && covers(known.scope, rule.scope))
+  rules.some(known => sameText(known.text, rule.text) && lessonScopeCovers(known.scope, rule.scope))
 
 function sharedWords(left: string, right: string): number {
   const [first, second] = [new Set(words(left)), new Set(words(right))]
@@ -48,9 +43,12 @@ function sharedWords(left: string, right: string): number {
 }
 
 function similarLesson(lessons: ReadonlyArray<DirectorLesson>, habit: FoundHabit): DirectorLessonId | undefined {
-  const named = lessons.find(lesson => lesson.id === habit.similarTo)
+  const meeting = lessons.filter(
+    ({ scope }) => lessonScopeCovers(scope, habit.scope) || lessonScopeCovers(habit.scope, scope),
+  )
+  const named = meeting.find(lesson => lesson.id === habit.similarTo)
   if (named) return named.id
-  const [closest] = lessons
+  const [closest] = meeting
     .map(lesson => ({ id: lesson.id, shared: sharedWords(lesson.text, habit.text) }))
     .filter(({ shared }) => shared >= SIMILAR_WORDS)
     .sort((left, right) => right.shared - left.shared)
@@ -79,7 +77,7 @@ export function habitsWorthAsking(
     readonly rejected: ReadonlyArray<Rule>
   },
 ): { readonly habits: ReadonlyArray<Habit>; readonly leftOut: DirectorLeftOut } {
-  const habits: Array<Habit> = []
+  let habits: ReadonlyArray<Habit> = []
   const leftOut = { saved: 0, rejected: 0, unproven: 0 }
   for (const habit of found) {
     const { text, scope } = habit
@@ -94,7 +92,8 @@ export function habitsWorthAsking(
     else if (chats < DIRECTOR_HABIT_MIN_CHATS || !quote) leftOut.unproven++
     else if (!alreadySaid(habits, habit)) {
       const similarTo = similarLesson(known.lessons, habit)
-      habits.push({ text, scope, chats, quote, ...(similarTo ? { similarTo } : {}) })
+      const wider = { text, scope, chats, quote, ...(similarTo ? { similarTo } : {}) }
+      habits = [...habits.filter(narrower => !alreadySaid([wider], narrower)), wider]
     }
   }
   return { habits, leftOut }

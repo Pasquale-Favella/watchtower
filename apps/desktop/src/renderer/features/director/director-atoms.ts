@@ -60,6 +60,10 @@ export const proposalReplyAtom = Atom.family((_: DirectorProposal['id']) =>
   Atom.keepAlive(Atom.make<ProposalReplyDraft | null>(null)),
 )
 
+export const suggestionDraftAtom = Atom.family((_: DirectorSuggestion['id']) =>
+  Atom.keepAlive(Atom.make<DirectorLessonDraft | null>(null)),
+)
+
 /** Shown instead of the stored settings until they catch up. */
 export const pendingSettingsAtom = Atom.keepAlive(Atom.make<DirectorSettings | null>(null))
 /** Resolves to false when the save failed. Null while nothing is being saved. */

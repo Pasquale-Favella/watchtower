@@ -73,6 +73,12 @@ export const directorLessonScopeSchema = Schema.Union([
 ])
 export type DirectorLessonScope = Schema.Schema.Type<typeof directorLessonScopeSchema>
 
+export function lessonScopeCovers(wide: DirectorLessonScope, narrow: DirectorLessonScope): boolean {
+  if (wide._tag === 'everywhere') return true
+  if (wide._tag === 'project') return narrow._tag === 'project' && wide.projectId === narrow.projectId
+  return narrow._tag === 'chat' && wide.taskId === narrow.taskId
+}
+
 export const directorLessonSchema = Schema.Struct({
   id: directorLessonIdSchema,
   text: text.check(Schema.isMaxLength(DIRECTOR_LESSON_MAX_CHARS)),

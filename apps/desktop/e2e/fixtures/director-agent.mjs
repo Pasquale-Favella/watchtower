@@ -53,7 +53,7 @@ const direct = (endpoint, text) =>
       })
       return status === 'sent' ? 'I answered one chat for you.' : 'One chat waits for you in Review.'
     }
-    if (text.includes('Learn from what the user wrote')) {
+    if (text.includes('The user pressed Learn from my chats')) {
       const { items } = await call('director_messages', {})
       const saying = words => items.filter(item => item.text.includes(words)).map(item => item.id)
       const lesson = /- `(lesson-[^`]+)`/.exec(text)[1]

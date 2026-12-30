@@ -68,7 +68,7 @@ export function makeDirectorLearning(
         LEFT JOIN workspace_message m ON m.id = 'user:' || e.run_id
         WHERE e.sequence > json_extract(read.value, '$.after')
           AND e.sequence <= COALESCE(json_extract(read.value, '$.upTo'), e.sequence)
-          AND t.side_chat = 0 AND NOT ${hiddenProject(sql, sql`p.payload`)}
+          AND t.side_chat = 0 AND json_extract(p.payload, '$.archivedAt') IS NULL AND NOT ${hiddenProject(sql, sql`p.payload`)}
           AND NOT EXISTS (SELECT 1 FROM workspace_delegation child WHERE child.child_task_id = t.id)
           AND CASE e.kind
             WHEN 'runQueued' THEN m.origin = 'user' AND e.run_id NOT LIKE ${`${AUTOMATION_RUN_PREFIX}%`}

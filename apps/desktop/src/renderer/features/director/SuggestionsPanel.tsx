@@ -2,10 +2,10 @@ import {
   DIRECTOR_LESSON_MAX_CHARS,
   type DirectorLesson,
   type DirectorLessonScope,
+  lessonScopeCovers,
 } from '@watchtower/shared/schemas/director'
 import type { DirectorLearning, DirectorSuggestion } from '@watchtower/shared/schemas/director-learning'
 import { Check, Pencil } from 'lucide-react'
-import { useState } from 'react'
 
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
@@ -14,10 +14,24 @@ import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { compactElapsedTime, useProjectName } from '@/renderer/features/workspace/public'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
 
-import { useOpenProposalChat, useRejectSuggestions, useSuggestionActions } from './director-hooks.js'
+import {
+  useOpenProposalChat,
+  useRejectSuggestions,
+  useSuggestionActions,
+  useSuggestionDraft,
+} from './director-hooks.js'
 import { DirectorMascot } from './DirectorMascot.js'
 import { LessonScope } from './LessonScope.js'
 import { leftOutText, readText, suggestionsTitle } from './suggestion-view.js'
+
+type Reading = NonNullable<DirectorLearning['reading']>
+
+/** An answer removes the focused button, so the focus moves to the next suggestion or to the panel. */
+function focusNextSuggestion(button: HTMLElement) {
+  const item = button.closest('li')
+  const next = item?.nextElementSibling ?? item?.previousElementSibling ?? button.closest('[data-suggestions]')
+  if (next instanceof HTMLElement) next.focus()
+}
 
 export function SuggestionsPanel({
   learning: { reading, suggestions },
@@ -28,34 +42,55 @@ export function SuggestionsPanel({
   readonly lessons: ReadonlyArray<DirectorLesson>
   readonly onRetry: () => void
 }) {
-  const now = useTick(60_000)
-  const { reject, rejecting } = useRejectSuggestions()
   if (!reading) return null
-  const leftOut = leftOutText(reading.leftOut)
+  const asking = reading.status !== 'reading' && suggestions.length > 0
+  return (
+    <div data-suggestions tabIndex={-1} className="outline-none">
+      <div role="status" className={asking ? 'sr-only' : undefined}>
+        {asking ? suggestionsTitle(suggestions.length) : <ReadingStatus reading={reading} onRetry={onRetry} />}
+      </div>
+      {asking && <Suggestions reading={reading} suggestions={suggestions} lessons={lessons} />}
+    </div>
+  )
+}
+
+function ReadingStatus({ reading, onRetry }: { readonly reading: Reading; readonly onRetry: () => void }) {
+  const now = useTick(60_000)
   if (reading.status === 'reading')
     return (
-      <p role="status" className="bg-card flex items-center gap-2.5 rounded-lg border px-4 py-3 text-sm">
+      <p className="bg-card flex items-center gap-2.5 rounded-lg border px-4 py-3 text-sm">
         <DirectorMascot mood="working" className="size-5 shrink-0" />
         Looking for habits in what you wrote in {readText(reading)}…
       </p>
     )
-  if (reading.status === 'failed' && suggestions.length === 0)
+  if (reading.status === 'failed')
     return (
-      <div role="status" className="bg-card flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm">
+      <div className="bg-card flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm">
         <p className="min-w-0 flex-1">Director stopped before it had finished reading your chats.</p>
         <Button size="sm" variant="outline" onClick={onRetry}>
           Try again
         </Button>
       </div>
     )
-  if (suggestions.length === 0) {
-    const age = compactElapsedTime(reading.startedAt, now)
-    return (
-      <p role="status" className="text-muted-foreground text-xs">
-        Nothing to approve. Director read {readText(reading)}, {age === 'now' ? 'just now' : `${age} ago`}. {leftOut}
-      </p>
-    )
-  }
+  const age = compactElapsedTime(reading.startedAt, now)
+  return (
+    <p className="text-muted-foreground text-xs">
+      Nothing to approve. Director read {readText(reading)}, {age === 'now' ? 'just now' : `${age} ago`}.{' '}
+      {leftOutText(reading.leftOut)}
+    </p>
+  )
+}
+
+function Suggestions({
+  reading,
+  suggestions,
+  lessons,
+}: {
+  readonly reading: Reading
+  readonly suggestions: DirectorLearning['suggestions']
+  readonly lessons: ReadonlyArray<DirectorLesson>
+}) {
+  const { reject, rejecting } = useRejectSuggestions()
   return (
     <section aria-labelledby="director-suggestions" className="bg-card rounded-lg border">
       <header className="flex items-center gap-3 border-b px-4 py-3">
@@ -64,7 +99,7 @@ export function SuggestionsPanel({
             {suggestionsTitle(suggestions.length)}
           </h2>
           <p className="text-muted-foreground text-xs">
-            Read {readText(reading)}. {leftOut}
+            Read {readText(reading)}. {leftOutText(reading.leftOut)}
           </p>
         </div>
         {suggestions.length > 1 && (
@@ -73,7 +108,10 @@ export function SuggestionsPanel({
             variant="ghost"
             className="text-muted-foreground"
             disabled={rejecting}
-            onClick={() => void reject(suggestions.map(suggestion => suggestion.id))}
+            onClick={event => {
+              focusNextSuggestion(event.currentTarget)
+              void reject(suggestions.map(suggestion => suggestion.id))
+            }}
           >
             Reject all
           </Button>
@@ -81,7 +119,12 @@ export function SuggestionsPanel({
       </header>
       <ul className="divide-y">
         {suggestions.map(suggestion => (
-          <li key={suggestion.id} aria-label={suggestion.text} className="px-4 py-3">
+          <li
+            key={suggestion.id}
+            tabIndex={-1}
+            aria-label={suggestion.text}
+            className="focus-visible:ring-ring px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-inset"
+          >
             <Suggestion suggestion={suggestion} similar={lessons.find(lesson => lesson.id === suggestion.similarTo)} />
           </li>
         ))}
@@ -98,18 +141,27 @@ function Suggestion({
   readonly similar: DirectorLesson | undefined
 }) {
   const { approve, reject, settling } = useSuggestionActions(suggestion.id)
-  const [edited, setEdited] = useState<{ readonly text: string; readonly scope: DirectorLessonScope } | null>(null)
+  const [edited, setEdited] = useSuggestionDraft(suggestion.id)
   const { text, scope } = edited ?? suggestion
   const lesson = { text: text.trim(), scope }
   const ready = !settling && lesson.text !== ''
+  const replaces = similar && lessonScopeCovers(scope, similar.scope) ? similar.id : undefined
+  const accept = (from: HTMLElement, replaced?: DirectorLesson['id']) => {
+    focusNextSuggestion(from)
+    void approve(lesson, replaced)
+  }
+  const stopEditing = (from: HTMLElement) => {
+    from.closest('li')?.focus()
+    setEdited(null)
+  }
   const answers = (
     <>
-      <Button size="sm" disabled={!ready} onClick={() => void approve(lesson, similar?.id)}>
+      <Button size="sm" disabled={!ready} onClick={event => accept(event.currentTarget, replaces)}>
         <Check />
-        {similar ? 'Replace it' : 'Approve'}
+        {replaces ? 'Replace it' : similar ? 'Keep both' : 'Approve'}
       </Button>
-      {similar && (
-        <Button size="sm" variant="outline" disabled={!ready} onClick={() => void approve(lesson)}>
+      {replaces && (
+        <Button size="sm" variant="outline" disabled={!ready} onClick={event => accept(event.currentTarget)}>
           Keep both
         </Button>
       )}
@@ -134,7 +186,11 @@ function Suggestion({
         variant="ghost"
         className="text-muted-foreground"
         disabled={settling}
-        onClick={() => (edited ? setEdited(null) : void reject())}
+        onClick={event => {
+          if (edited) return stopEditing(event.currentTarget)
+          focusNextSuggestion(event.currentTarget)
+          void reject()
+        }}
       >
         {edited ? 'Cancel' : 'Reject'}
       </Button>
@@ -153,8 +209,9 @@ function Suggestion({
               maxLength={DIRECTOR_LESSON_MAX_CHARS}
               onChange={event => setEdited({ ...edited, text: event.target.value })}
               onKeyDown={event => {
-                if (event.key === 'Enter' && ready && !similar) void approve(lesson)
-                else if (event.key === 'Escape') setEdited(null)
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Enter' && ready && !similar) accept(event.currentTarget)
+                else if (event.key === 'Escape') stopEditing(event.currentTarget)
               }}
             />
           ) : (
@@ -175,10 +232,13 @@ function Suggestion({
       </div>
       {similar && (
         <div className="bg-warning/10 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-3 py-2">
-          <p className="min-w-48 flex-1 break-words">
-            <span className="text-warning font-medium">Close to a lesson you have:</span> “{similar.text}”
-            {similar.paused && <span className="text-muted-foreground"> (paused)</span>}
-          </p>
+          <div className="flex min-w-48 flex-1 flex-col gap-1">
+            <p className="break-words">
+              <span className="text-warning font-medium">Close to a lesson you have:</span> “{similar.text}”
+              {similar.paused && <span className="text-muted-foreground"> (paused)</span>}
+            </p>
+            <LessonScope scope={similar.scope} />
+          </div>
           <div className="flex items-center gap-1">{answers}</div>
         </div>
       )}

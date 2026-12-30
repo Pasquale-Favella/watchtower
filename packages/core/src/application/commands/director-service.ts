@@ -18,6 +18,7 @@ import {
   type DirectorSettings,
   directorUnavailable,
   isDirectorCheckRun,
+  isDirectorLearnRun,
   isDirectorOwnRun,
 } from '@watchtower/shared/schemas/director'
 import type { DirectorApproval, DirectorProposalId } from '@watchtower/shared/schemas/director-message'
@@ -688,6 +689,11 @@ export class DirectorService extends Context.Service<
           },
         ) {
           yield* liveCaller(caller)
+          if (isDirectorLearnRun(caller.runId))
+            return yield* new DirectorError({
+              code: 'order-required',
+              message: 'This turn only looks for habits. Leave the chats as they are.',
+            })
           const facts = yield* findStoppedChat(input.chat)
           const settings = yield* settingsNow
           const lesson = (yield* lessonsNow).find(item => item.id === input.lesson)

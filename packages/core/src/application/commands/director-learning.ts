@@ -5,6 +5,7 @@ import {
   type DirectorLessonDraft,
   type DirectorLessonId,
   type DirectorSettings,
+  lessonScopeCovers,
 } from '@watchtower/shared/schemas/director'
 import {
   DIRECTOR_HABIT_MIN_CHATS,
@@ -156,6 +157,11 @@ export function makeDirectorLearning(options: DirectorLearningOptions) {
     const replaced = lessons.find(lesson => lesson.id === replaces)
     if (replaces !== undefined && !replaced)
       return yield* new DirectorError({ code: 'not-found', message: 'That lesson no longer exists.' })
+    if (replaced && !lessonScopeCovers(draft.scope, replaced.scope))
+      return yield* new DirectorError({
+        code: 'invalid-request',
+        message: 'The new lesson applies in fewer places than the one it would replace.',
+      })
     const lesson: DirectorLesson = replaced ? { ...fresh, id: replaced.id, createdAt: replaced.createdAt } : fresh
     yield* answer({ _tag: 'approve', suggestionId, lesson }).pipe(Effect.mapError(lessonFailure))
   })

@@ -21,6 +21,8 @@ export const migration: SqliteMigration = {
       );
       CREATE INDEX IF NOT EXISTS index_director_suggestion_by_status
         ON workspace_director_suggestion (status);
+      CREATE INDEX IF NOT EXISTS index_workspace_execution_event_by_user_message
+        ON workspace_execution_event (task_id, sequence) WHERE kind IN ('runQueued', 'steerRecorded');
     `)
   }),
 }

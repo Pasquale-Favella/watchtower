@@ -23,7 +23,8 @@ first.
 5. **No duplicates.** The code drops a habit that says what a lesson, a paused lesson, a rejected suggestion or another
    habit of the same reading says, ignoring case and punctuation, when that rule already covers its scope. The agent
    gets the same lists, to leave out the same rule in other words. A habit close to a lesson is shown next to it, and
-   the user replaces the lesson, keeps both or rejects.
+   the user replaces the lesson, keeps both or rejects. Replacing is offered only when the new rule applies wherever the
+   old one did, so no project loses a rule unseen.
 6. **Each reading continues from the last.** It stores the range it covers per Project as event sequences. Only a
    finished one moves the next forward, so a failed one loses nothing.
 7. **Bounded cost.** One reading covers the latest 300 messages, 20 per chat and 300 characters each, and returns 8

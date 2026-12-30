@@ -45,6 +45,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'index_workspace_execution_event_by_user_message',
+    tbl_name: 'workspace_execution_event',
+    sql: "CREATE INDEX index_workspace_execution_event_by_user_message\n        ON workspace_execution_event (task_id, sequence) WHERE kind IN ('runQueued', 'steerRecorded')",
+  },
+  {
+    type: 'index',
     name: 'sqlite_autoindex_workspace_agent_run_1',
     tbl_name: 'workspace_agent_run',
     sql: null,

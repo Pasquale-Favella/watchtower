@@ -49,6 +49,7 @@ import {
   proposalReplyAtom,
   rejectSuggestionsCommand,
   saveLessonCommand,
+  suggestionDraftAtom,
 } from './director-atoms.js'
 import { changeDirectorSettings } from './director-settings.js'
 
@@ -163,6 +164,8 @@ export function useLessonActions() {
     remove: (id: DirectorLesson['id']) => remove.run(id, id),
   }
 }
+
+export const useSuggestionDraft = (id: DirectorSuggestion['id']) => useAtom(suggestionDraftAtom(id))
 
 export function useSuggestionActions(id: DirectorSuggestion['id']) {
   const approve = useDirectorCommand(approveSuggestionCommand, 'approve-suggestion', "Couldn't save the lesson")

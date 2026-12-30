@@ -97,6 +97,8 @@ describe('Director learning', () => {
         const said = items.slice(0, 2).map(item => item.id)
         const save = yield* Effect.flip(h.director.toolLesson(run.caller, { text: 'Go on.', scope: 'everywhere' }))
         expect(save.code).toBe('order-required')
+        const propose = h.director.toolPropose(run.caller, { chat: 't-1', outcome: 'message', reason: 'It waits.' })
+        expect((yield* Effect.flip(propose)).code).toBe('order-required')
         const suggest = h.director.learning.toolSuggest(run.caller, {
           habits: [
             { text: 'Run the tests and the type check.', messages: said, similar: old.id },
@@ -120,6 +122,12 @@ describe('Director learning', () => {
         expect(yield* h.director.learning.learn).toEqual({ _tag: 'answerFirst' })
 
         const [first, second] = suggestions
+        const inOneProject = {
+          text: 'Run every check.',
+          scope: { _tag: 'project' as const, projectId: 'p-1' as never },
+        }
+        const narrower = yield* Effect.flip(h.director.learning.approve(first!.id, inOneProject, old.id))
+        expect(narrower.code).toBe('invalid-request')
         const approve = h.director.learning.approve(first!.id, { text: 'Run every check.', scope: everywhere }, old.id)
         yield* approve
         yield* approve

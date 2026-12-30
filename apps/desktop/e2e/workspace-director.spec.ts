@@ -249,10 +249,19 @@ test('Director finds habits in the chats, and the user decides which become less
     await window.evaluate(() => document.documentElement.classList.toggle('dark'))
     await shot('learn-other-theme')
     await window.evaluate(() => document.documentElement.classList.toggle('dark'))
+    await director.getByRole('tab', { name: 'Review', exact: true }).click()
+    await director.getByRole('tab', { name: 'Lessons 3 new', exact: true }).click()
+    await expect(text).toHaveValue('One change per pull request.')
+    await text.press('Escape')
+    await expect(single).toBeFocused()
+    await single.getByRole('button', { name: /^Edit suggestion/ }).click()
+    await text.fill('One change per pull request.')
+    await single.getByRole('tab', { name: 'repository', exact: true }).click()
     await text.press('Enter')
     await expect(director.getByRole('switch', { name: 'Use lesson: One change per pull request.' })).toBeVisible()
 
     const two = director.getByRole('region', { name: '2 suggestions from your chats', exact: true })
+    await expect(two.locator('li:focus')).toHaveCount(1)
     await two.getByRole('button', { name: 'Replace it', exact: true }).click()
     await expect(
       director.getByRole('switch', { name: 'Use lesson: Run the tests and the type check.', exact: true }),
@@ -260,6 +269,7 @@ test('Director finds habits in the chats, and the user decides which become less
     await expect(director.getByRole('switch', { name: 'Use lesson: Run the tests.', exact: true })).toHaveCount(0)
     await director.getByRole('button', { name: 'Reject', exact: true }).click()
     await expect(director.getByText(/^Nothing to approve\. Director read 2 chats in 1 project/)).toBeVisible()
+    await expect(director.locator('[data-suggestions]')).toBeFocused()
     await shot('learn-answered')
     await learn.click()
     await expect(window.getByText(/^Nothing new to learn from yet/)).toBeVisible()

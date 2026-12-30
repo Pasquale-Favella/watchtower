@@ -95,6 +95,28 @@ describe('habitsWorthAsking', () => {
     expect(ask([habit(), habit({ text: 'run the type check' })]).habits).toHaveLength(1)
   })
 
+  it.each([
+    ['Write it in C++.', 'Write it in C#.'],
+    ['की', 'कि'],
+  ])('tells %s from %s', (text, other) => {
+    expect(ask([habit({ text })], { rejected: [{ text: other, scope: everywhere }] }).habits).toHaveLength(1)
+  })
+
+  it('keeps the wider of two equal rules, in any order', () => {
+    const [wide, narrow] = [habit(), habit({ scope: inProject('p-1') })]
+    for (const found of [
+      [wide, narrow],
+      [narrow, wide],
+    ])
+      expect(ask(found).habits.map(({ scope }) => scope)).toEqual([everywhere])
+  })
+
+  it('does not compare with a lesson of another project', () => {
+    const lessons = [lesson('l-1', 'Run the type check.', { scope: inProject('p-2') })]
+    const found = habit({ scope: inProject('p-1'), similarTo: 'l-1' })
+    expect(ask([found], { lessons }).habits[0]).not.toHaveProperty('similarTo')
+  })
+
   it('names the lesson that shares most of its words, or the one Director named', () => {
     const lessons = [lesson('l-1', 'Write in English.'), lesson('l-2', 'Run the type check first.')]
     expect(ask([habit()], { lessons }).habits[0]?.similarTo).toBe('l-2')
