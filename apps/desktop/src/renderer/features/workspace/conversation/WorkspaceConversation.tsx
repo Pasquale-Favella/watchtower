@@ -3,7 +3,7 @@ import { chatMessageBody } from '@watchtower/shared/chat-message-text'
 import type { ChatMessageSender } from '@watchtower/shared/schemas/chat-messages'
 import type { CheckoutScope } from '@watchtower/shared/schemas/checkout-inspection'
 import type { ConversationFork } from '@watchtower/shared/schemas/conversation-forks'
-import { isDirectorCheckRun } from '@watchtower/shared/schemas/director'
+import { isDirectorLearnRun, isDirectorOwnRun } from '@watchtower/shared/schemas/director'
 import type { DirectorMessage } from '@watchtower/shared/schemas/director-message'
 import type { AgentRunId, ConversationId, ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
 import type {
@@ -376,8 +376,8 @@ function WorkspaceConversationView({
               )
             if (row.kind === 'user') {
               const entry = row.entry
-              if (entry.runId && isDirectorCheckRun(entry.runId))
-                return <DirectorCheckNotice at={entry.message.createdAt} />
+              if (entry.runId && isDirectorOwnRun(entry.runId))
+                return <DirectorRunNotice learning={isDirectorLearnRun(entry.runId)} at={entry.message.createdAt} />
               const reference = messagePayloadReference(entry.message)
               return (
                 <UserMessageEntry
@@ -523,11 +523,11 @@ interface PayloadProps {
   readonly onLoadPayload: (reference: WorkspacePayloadReference, owner: string) => void
 }
 
-function DirectorCheckNotice({ at }: { readonly at: string }): React.JSX.Element {
+function DirectorRunNotice({ learning, at }: { readonly learning: boolean; readonly at: string }): React.JSX.Element {
   return (
     <p className="text-muted-foreground flex items-center gap-1.5 py-2 text-xs">
       <Clock aria-hidden className="size-3 shrink-0" />
-      Check of your stopped chats
+      {learning ? 'Looking for habits in what you wrote' : 'Check of your stopped chats'}
       <MessageActionsTime timestamp={at} />
     </p>
   )

@@ -6,6 +6,7 @@ import type {
   DirectorProposalView,
   DirectorSettings,
 } from '@watchtower/shared/schemas/director'
+import type { DirectorLearnResult, DirectorSuggestion } from '@watchtower/shared/schemas/director-learning'
 import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import { useContext } from 'react'
 
@@ -27,21 +28,26 @@ import { navigateToSection } from '@/renderer/platform/navigation.js'
 
 import {
   approveCommand,
+  approveSuggestionCommand,
   chatRequest,
   checkCommand,
   deleteLessonCommand,
   directorActivitySlot,
   directorChatSlot,
+  directorLearningSlot,
   type DirectorLessonEdit,
   directorOverviewSlot,
   directorProjectAtom,
   directorSpendSlot,
   directorTabAtom,
   dismissCommand,
+  learnCommand,
+  learningRequest,
   newChatCommand,
   overviewRequest,
   pendingSettingsAtom,
   proposalReplyAtom,
+  rejectSuggestionsCommand,
   saveLessonCommand,
 } from './director-atoms.js'
 import { changeDirectorSettings } from './director-settings.js'
@@ -53,6 +59,8 @@ export function useDirectorOverview() {
   const overview = useWorkspaceQuery(directorOverviewSlot, overviewRequest)
   return remoteMap(overview, value => (pending ? { ...value, settings: pending } : value))
 }
+
+export const useDirectorLearning = () => useWorkspaceQuery(directorLearningSlot, learningRequest)
 
 export const useDirectorTab = () => useAtom(directorTabAtom)
 export const useProposalReply = (id: DirectorProposalView['id']) => useAtom(proposalReplyAtom(id))
@@ -126,7 +134,14 @@ export function useNewDirectorChat() {
 }
 
 const useDirectorCommand = <Arg, Value>(command: IsolatedCommand<Arg, Value>, name: string, failure: string) =>
-  useReportedCommand(command, `director:${name}`, failure, directorOverviewSlot, directorActivitySlot)
+  useReportedCommand(
+    command,
+    `director:${name}`,
+    failure,
+    directorOverviewSlot,
+    directorActivitySlot,
+    directorLearningSlot,
+  )
 
 export function useProposalActions(proposalId: DirectorProposalView['id']) {
   const approve = useDirectorCommand(approveCommand, 'approve', "Couldn't send the reply")
@@ -147,6 +162,60 @@ export function useLessonActions() {
     saving: save.running,
     remove: (id: DirectorLesson['id']) => remove.run(id, id),
   }
+}
+
+export function useSuggestionActions(id: DirectorSuggestion['id']) {
+  const approve = useDirectorCommand(approveSuggestionCommand, 'approve-suggestion', "Couldn't save the lesson")
+  const { reject, rejecting } = useRejectSuggestions()
+  return {
+    approve: (lesson: DirectorLessonDraft, replaces?: DirectorLesson['id']) =>
+      approve.run(id, { id, lesson, replaces }),
+    reject: () => reject([id]),
+    settling: approve.running || rejecting,
+  }
+}
+
+export function useRejectSuggestions() {
+  const { run, running } = useDirectorCommand(
+    rejectSuggestionsCommand,
+    'reject-suggestions',
+    "Couldn't reject the suggestion",
+  )
+  return { reject: (ids: ReadonlyArray<DirectorSuggestion['id']>) => run(ids.join(), ids), rejecting: running }
+}
+
+const LEARN_TOAST = 'director:learn'
+
+function learnMessage(result: DirectorLearnResult): string {
+  switch (result._tag) {
+    case 'started':
+      return `Director is reading what you wrote in ${result.chats} chats`
+    case 'nothingNew':
+      return 'Nothing new to learn from yet. Write in at least two chats of the projects Director follows.'
+    case 'answerFirst':
+      return 'Answer the suggestions you have first'
+    case 'busy':
+    case 'noAgent':
+    case 'noProjects':
+      return checkMessage(result)
+  }
+}
+
+export function useLearnFromChats() {
+  const registry = useContext(RegistryContext)
+  const openSettings = useOpenDirectorSettings()
+  const starting = useAtomValue(learnCommand.inFlightAtom) > 0
+  const learn = () =>
+    learnCommand
+      .run(registry, undefined)
+      .finally(() => registry.set(directorLearningSlot.refreshAtom, undefined))
+      .then(result => {
+        if (result._tag === 'noAgent' || result._tag === 'noProjects')
+          showErrorToast(LEARN_TOAST, learnMessage(result), null, { label: 'Open settings', onClick: openSettings })
+        else showSuccessToast(LEARN_TOAST, learnMessage(result))
+      })
+      .catch((cause: unknown) => showErrorToast(LEARN_TOAST, "Couldn't read your chats", remoteErrorOf(cause).message))
+  return { learn, starting }
 }
 
 const CHECK_TOAST = 'director:check'

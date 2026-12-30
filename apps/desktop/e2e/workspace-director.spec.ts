@@ -1,10 +1,25 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { dismissOnboarding, launchApp, type LaunchedApp } from './app'
 import { addProjectAndSelectAgent, createSideChatFixture, removeSideChatFixture } from './side-chat-fixture'
+
+async function setUpDirector(window: Page, director: Locator, projects: ReadonlyArray<string>) {
+  await director.getByRole('button', { name: 'Set up Director', exact: true }).click()
+  const settings = window.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings.getByRole('button', { name: 'Agent and model', exact: true }).click()
+  await window.getByRole('button', { name: 'Gemini CLI', exact: true }).click()
+  const model = window.getByRole('option', { name: /^Fixture model/ })
+  await model.click()
+  await expect(model).toHaveCount(0)
+  await settings.getByRole('button', { name: 'Choose projects', exact: true }).click()
+  for (const name of projects) await window.getByRole('menuitemcheckbox', { name, exact: true }).click()
+  await window.keyboard.press('Escape')
+  await window.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
+}
 
 test('Director drafts a reply for a stopped chat, and sends one the user orders', async () => {
   const fixture = createSideChatFixture('e2e/fixtures/director-agent.mjs')
@@ -124,19 +139,7 @@ test('Review and Activity can show one project', async () => {
 
     await sidebar.getByRole('button', { name: 'Director', exact: true }).click()
     const director = window.getByRole('main', { name: 'Director', exact: true })
-    await director.getByRole('button', { name: 'Set up Director', exact: true }).click()
-    const settings = window.getByRole('dialog', { name: 'Settings', exact: true })
-    await settings.getByRole('button', { name: 'Agent and model', exact: true }).click()
-    await window.getByRole('button', { name: 'Gemini CLI', exact: true }).click()
-    const model = window.getByRole('option', { name: /^Fixture model/ })
-    await model.click()
-    await expect(model).toHaveCount(0)
-    await settings.getByRole('button', { name: 'Choose projects', exact: true }).click()
-    await window.getByRole('menuitemcheckbox', { name: 'repository', exact: true }).click()
-    await window.getByRole('menuitemcheckbox', { name: 'website', exact: true }).click()
-    await window.keyboard.press('Escape')
-    await window.keyboard.press('Escape')
-    await expect(settings).toHaveCount(0)
+    await setUpDirector(window, director, ['repository', 'website'])
 
     for (const waiting of [1, 2]) {
       await director.getByRole('button', { name: 'Check now', exact: true }).click()
@@ -176,6 +179,94 @@ test('Review and Activity can show one project', async () => {
     await window.screenshot({ path: test.info().outputPath('director-activity-project.png'), animations: 'disabled' })
     await window.getByRole('option', { name: 'All projects', exact: true }).click()
     await expect(director.getByRole('listitem')).toHaveCount(2)
+    expect(launched.pageErrors).toEqual([])
+  } finally {
+    await launched?.close()
+    removeSideChatFixture(fixture.directory)
+  }
+})
+
+test('Director finds habits in the chats, and the user decides which become lessons', async () => {
+  const fixture = createSideChatFixture('e2e/fixtures/director-agent.mjs')
+  let launched: LaunchedApp | undefined
+  try {
+    launched = await launchApp(fixture.directory, undefined, fixture.harness)
+    const { window } = launched
+    const shot = (name: string) =>
+      window.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' })
+    await window.setViewportSize({ width: 1280, height: 800 })
+    await dismissOnboarding(window)
+    const sidebar = window.getByRole('region', { name: 'Chats', exact: true })
+    const chat = window.getByRole('region', { name: 'Main conversation', exact: true })
+    for (const [index, task] of [
+      'Split this, one thing per PR, and run the type check. Make the answer shorter.',
+      'Only one thing in this PR please. You forgot the type check, and shorter answers.',
+    ].entries()) {
+      if (index === 0) await addProjectAndSelectAgent(window, fixture.repository)
+      else {
+        await sidebar.getByRole('button', { name: 'New chat', exact: true }).click()
+        await window.getByRole('combobox', { name: 'Project', exact: true }).click()
+        await window.getByRole('option', { name: /^repository/ }).click()
+      }
+      const prompt = window
+        .getByRole('region', { name: 'New chat', exact: true })
+        .getByRole('textbox', { name: 'Prompt', exact: true })
+      await prompt.fill(task)
+      await prompt.press('Enter')
+      await expect(chat.getByText('Done.', { exact: true })).toBeVisible()
+    }
+
+    await sidebar.getByRole('button', { name: 'Director', exact: true }).click()
+    const director = window.getByRole('main', { name: 'Director', exact: true })
+    await setUpDirector(window, director, ['repository'])
+
+    await director.getByRole('tab', { name: 'Lessons', exact: true }).click()
+    await director.getByRole('button', { name: 'Add lesson', exact: true }).click()
+    await director.getByRole('textbox', { name: 'Lesson', exact: true }).fill('Run the tests.')
+    await director.getByRole('button', { name: 'Save', exact: true }).click()
+    const learn = director.getByRole('button', { name: 'Learn from my chats', exact: true })
+    await learn.click()
+    const suggestions = director.getByRole('region', { name: '3 suggestions from your chats', exact: true })
+    await expect(suggestions).toBeVisible()
+    await expect(suggestions.getByText('Left out: 1 not said in two chats.')).toBeVisible()
+    await expect(director.getByRole('tab', { name: 'Lessons 3 new', exact: true })).toBeVisible()
+    const similar = suggestions.getByRole('listitem', { name: 'Run the tests and the type check.', exact: true })
+    const single = suggestions.getByRole('listitem', { name: 'Keep each pull request to one change.', exact: true })
+    await expect(similar.getByText('“Run the tests.”')).toBeVisible()
+    await expect(single.getByText('one thing per PR', { exact: true })).toBeVisible()
+    await shot('learn-suggestions')
+    await learn.click()
+    await expect(window.getByText('Answer the suggestions you have first')).toBeVisible()
+
+    await single.getByRole('button', { name: /^Edit suggestion/ }).click()
+    const text = single.getByRole('textbox', { name: 'Lesson', exact: true })
+    await text.fill('One change per pull request.')
+    await single.getByRole('tab', { name: 'repository', exact: true }).click()
+    await shot('learn-edit')
+    await window.setViewportSize({ width: 860, height: 800 })
+    await shot('learn-narrow')
+    await window.setViewportSize({ width: 1280, height: 800 })
+    await window.evaluate(() => document.documentElement.classList.toggle('dark'))
+    await shot('learn-other-theme')
+    await window.evaluate(() => document.documentElement.classList.toggle('dark'))
+    await text.press('Enter')
+    await expect(director.getByRole('switch', { name: 'Use lesson: One change per pull request.' })).toBeVisible()
+
+    const two = director.getByRole('region', { name: '2 suggestions from your chats', exact: true })
+    await two.getByRole('button', { name: 'Replace it', exact: true }).click()
+    await expect(
+      director.getByRole('switch', { name: 'Use lesson: Run the tests and the type check.', exact: true }),
+    ).toBeVisible()
+    await expect(director.getByRole('switch', { name: 'Use lesson: Run the tests.', exact: true })).toHaveCount(0)
+    await director.getByRole('button', { name: 'Reject', exact: true }).click()
+    await expect(director.getByText(/^Nothing to approve\. Director read 2 chats in 1 project/)).toBeVisible()
+    await shot('learn-answered')
+    await learn.click()
+    await expect(window.getByText(/^Nothing new to learn from yet/)).toBeVisible()
+    await director.getByRole('tab', { name: 'Chat', exact: true }).click()
+    await expect(director.getByText('Looking for habits in what you wrote')).toBeVisible()
+    await expect(director.getByText('I found 3 habits.')).toBeVisible()
+    await shot('learn-chat')
     expect(launched.pageErrors).toEqual([])
   } finally {
     await launched?.close()

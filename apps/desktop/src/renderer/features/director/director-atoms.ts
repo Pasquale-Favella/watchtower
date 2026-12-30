@@ -5,6 +5,7 @@ import type {
   DirectorProposal,
   DirectorSettings,
 } from '@watchtower/shared/schemas/director'
+import type { DirectorSuggestion } from '@watchtower/shared/schemas/director-learning'
 import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import * as Atom from 'effect/reactivity/Atom'
 
@@ -27,6 +28,13 @@ export const directorActivitySlot = createRpcQuerySlot({
     ApplicationClient.query('director:activity', request, { serializationKey }),
 })
 
+export const learningRequest = {}
+export const directorLearningSlot = createRpcQuerySlot({
+  key: () => 'director-learning',
+  query: (_: typeof learningRequest, serializationKey) =>
+    ApplicationClient.query('director:learning', {}, { serializationKey }),
+})
+
 export const chatRequest = {}
 /** Opens the chat on its first read. Not polled: only New chat replaces it. */
 export const directorChatSlot = createRpcQuerySlot({
@@ -35,7 +43,7 @@ export const directorChatSlot = createRpcQuerySlot({
     ApplicationClient.query('director:openChat', { fresh: false }, { serializationKey }),
 })
 
-registerScopedWorkspaceQueries([directorOverviewSlot, directorActivitySlot])
+registerScopedWorkspaceQueries([directorOverviewSlot, directorActivitySlot, directorLearningSlot])
 
 export type DirectorTab = 'chat' | 'review' | 'activity' | 'lessons'
 export const directorTabAtom = Atom.keepAlive(Atom.make<DirectorTab>('chat'))
@@ -74,6 +82,12 @@ export interface DirectorLessonEdit extends DirectorLessonDraft {
   readonly paused?: boolean | undefined
 }
 
+export interface DirectorSuggestionApproval {
+  readonly id: DirectorSuggestion['id']
+  readonly lesson: DirectorLessonDraft
+  readonly replaces?: DirectorLesson['id'] | undefined
+}
+
 export const saveSettingsCommand = applicationCommand((rpc, settings: DirectorSettings) =>
   rpc('director:saveSettings', settings),
 )
@@ -88,4 +102,11 @@ export const saveLessonCommand = applicationCommand((rpc, lesson: DirectorLesson
 )
 export const deleteLessonCommand = applicationCommand((rpc, id: DirectorLesson['id']) =>
   rpc('director:deleteLesson', { id }),
+)
+export const learnCommand = applicationCommand(rpc => rpc('director:learn', {}))
+export const approveSuggestionCommand = applicationCommand((rpc, approval: DirectorSuggestionApproval) =>
+  rpc('director:approveSuggestion', approval),
+)
+export const rejectSuggestionsCommand = applicationCommand((rpc, ids: ReadonlyArray<DirectorSuggestion['id']>) =>
+  rpc('director:rejectSuggestions', { ids }),
 )
