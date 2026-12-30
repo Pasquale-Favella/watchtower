@@ -16,7 +16,7 @@ export interface SideChatFixture {
   readonly protocolLog: string
 }
 
-export function createSideChatFixture(): SideChatFixture {
+export function createSideChatFixture(agent = 'e2e/fixtures/workspace-agent.mjs'): SideChatFixture {
   const directory = mkdtempSync(join(tmpdir(), DIRECTORY_PREFIX))
   const repository = join(directory, 'repository')
   const harness = join(directory, 'bin')
@@ -41,7 +41,7 @@ export function createSideChatFixture(): SideChatFixture {
       ],
       { cwd: repository, windowsHide: true, stdio: 'pipe' },
     )
-    const script = resolve('e2e/fixtures/workspace-agent.mjs')
+    const script = resolve(agent)
     const shim = join(harness, process.platform === 'win32' ? 'gemini.cmd' : 'gemini')
     writeFileSync(
       shim,

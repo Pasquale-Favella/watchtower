@@ -1,6 +1,7 @@
 import { useAtomSet } from '@effect/atom-react'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 
+import { navigateToSection } from '@/renderer/platform/navigation'
 import { SHORTCUTS } from '@/renderer/platform/shortcuts'
 
 import { useWorkspaceProjectDialog } from '../projects/use-project-dialog.js'
@@ -45,6 +46,7 @@ export function useWorkspaceHotkeys(): void {
             break
           case 'newChatWithoutProject':
             updateNavigation({ projectId: null, taskId: null, conversationId: null })
+            navigateToSection('workspace')
             break
           case 'overview':
           case 'sessions':
@@ -55,6 +57,7 @@ export function useWorkspaceHotkeys(): void {
           case 'compare':
           case 'coachSkills':
           case 'workspace':
+          case 'director':
           case 'settings':
           case 'refresh':
           case 'toggleSidebar':

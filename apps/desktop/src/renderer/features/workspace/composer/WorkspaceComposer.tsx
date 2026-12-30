@@ -28,6 +28,12 @@ import {
   useWorkspaceTaskSnapshot,
 } from '../hooks.js'
 import { useWorkspaceAgentPreferences } from '../model-picker/agent-preferences.js'
+import {
+  agentPreference,
+  type AgentSelectionChange,
+  useAgentScope,
+  withAgentChange,
+} from '../model-picker/agent-scope.js'
 import { useAgentChoice } from '../model-picker/use-agent-choice.js'
 import { canClearCapturedDraft } from '../pending-start/pending-start-state.js'
 import { usePendingStart, useUncertainStartRecovery } from '../pending-start/use-pending-start.js'
@@ -80,6 +86,8 @@ const snapshotRequest = (taskId: Task['id']): WorkspaceRequest<'workspace:readTa
   runLimit: 100,
 })
 
+const AGENT_KEYS: readonly (keyof AgentSelectionChange)[] = ['connectionId', 'modelId', 'modeId', 'configValues']
+
 type WorkspaceComposerProps = {
   readonly onOpenFile?: ((path: string) => void) | undefined
   readonly task: Task
@@ -87,6 +95,7 @@ type WorkspaceComposerProps = {
   readonly allowInitialCheckoutChoice?: boolean | undefined
   /** Hides folder-bound controls, side chats and delegations. */
   readonly coach?: boolean | undefined
+  readonly placeholder?: string | undefined
   readonly onSideChatCreated?: ((id: string) => void) | undefined
   /** A side chat's composer: it shares the parent's checkout, starts no side chat and takes no focus. */
   readonly embedded?: boolean | undefined
@@ -110,10 +119,27 @@ function WorkspaceComposerContent({
   onOpenFile,
   embedded = false,
   coach,
+  placeholder,
 }: WorkspaceComposerProps) {
   const isCoach = Boolean(coach)
   const scope = { taskId: task.id, conversationId }
-  const { draft, setDraft, preferences, setPreferences } = useWorkspaceDraft(conversationId)
+  const {
+    draft,
+    setDraft,
+    preferences: savedPreferences,
+    setPreferences: savePreferences,
+  } = useWorkspaceDraft(conversationId)
+  const agentScope = useAgentScope()
+  const connections = useWorkspaceConnections()
+  const connectionsData = remoteData(connections)
+  const preferences = agentScope?.agent
+    ? { ...savedPreferences, updatedAt: savedPreferences?.updatedAt ?? 0, ...agentPreference(agentScope.agent) }
+    : savedPreferences
+  const setPreferences: typeof savePreferences = change => {
+    if (agentScope && AGENT_KEYS.some(key => key in change))
+      agentScope.update(current => withAgentChange(current, change, connectionsData?.items ?? []))
+    savePreferences(change)
+  }
   const { accessMode: defaultAccessMode } = useWorkspaceAgentPreferences()
   const attachments = usePromptAttachments(conversationId)
   const reviewComments = useReviewComments(conversationId)
@@ -142,8 +168,6 @@ function WorkspaceComposerContent({
   const sessionsData = remoteData(sessions)
   const followUps = useWorkspaceQueuedFollowUps({ conversationId, options: { limit: 50 } })
   const followUpsData = remoteData(followUps)
-  const connections = useWorkspaceConnections()
-  const connectionsData = remoteData(connections)
   const createSideChat = useCreateSideChat()
   const deleteSideChat = useDeleteSideChat()
   const interrupt = useInterruptRun()
@@ -179,11 +203,14 @@ function WorkspaceComposerContent({
     connections: connectionsData?.items ?? null,
     preferences,
     createdCheckout: initialCheckout.createdCheckout,
-    picked: {
-      connectionId: agentSelection.connectionId,
-      modelId: agentSelection.modelId,
-      modeId: agentSelection.modeId,
-    },
+    // A scoped agent can also change outside this composer, so the local copy of a pick must not win.
+    picked: agentScope
+      ? { connectionId: '', modelId: null, modeId: null }
+      : {
+          connectionId: agentSelection.connectionId,
+          modelId: agentSelection.modelId,
+          modeId: agentSelection.modeId,
+        },
   })
   const { activeRun, activeCheckout, checkoutId, connectionId, handoffTarget } = target
   const branches = useWorkspaceBranches(target.branchRequest)
@@ -615,7 +642,7 @@ function WorkspaceComposerContent({
           reviewOwnerKey={coach ? undefined : conversationId}
           onOpenFile={onOpenFile}
           autoFocus={!embedded}
-          placeholder={controls.placeholder}
+          placeholder={(!busy && placeholder) || controls.placeholder}
         >
           <ComposerInput>
             <ComposerAgentPicker

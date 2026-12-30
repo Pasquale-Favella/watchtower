@@ -1,14 +1,17 @@
 import type { ChatLinkTarget } from '@watchtower/shared/chat-links'
 import { chatMessageBody } from '@watchtower/shared/chat-message-text'
+import type { ChatMessageSender } from '@watchtower/shared/schemas/chat-messages'
 import type { CheckoutScope } from '@watchtower/shared/schemas/checkout-inspection'
 import type { ConversationFork } from '@watchtower/shared/schemas/conversation-forks'
-import type { ConversationId, ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
+import { isDirectorCheckRun } from '@watchtower/shared/schemas/director'
+import type { DirectorMessage } from '@watchtower/shared/schemas/director-message'
+import type { AgentRunId, ConversationId, ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
 import type {
   WorkspaceExecutionEvent,
   WorkspacePayloadReference,
   WorkspaceRunContext,
 } from '@watchtower/shared/schemas/workspace-store'
-import { ArrowUpRight, BotIcon, GitFork } from 'lucide-react'
+import { ArrowUpRight, BotIcon, Clock, GitFork } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { LoadingRegion, SkeletonLines } from '@/renderer/components/blocks/skeletons'
@@ -53,7 +56,7 @@ import { TimelineScroller } from '../timeline/TimelineScroller.js'
 import { turnCopyText } from '../timeline/turn-segments.js'
 import { isTurnRevealed, useTurnHoverGroup } from '../timeline/use-turn-hover-group.js'
 import { TurnFoldRow, WorkGroupRow } from '../timeline/WorkLog.js'
-import { ChatMessageBubble } from './ChatMessageBubble.js'
+import { AgentMessageBubble } from './ChatMessageBubble.js'
 import {
   payloadCacheKey,
   payloadReferenceKey,
@@ -83,6 +86,12 @@ function renderChatLink(target: ChatLinkTarget, label: string): React.ReactNode 
   return <ChatReferenceChip target={target} label={label} />
 }
 
+/** What a hidden Project's page adds to its chat. */
+export interface ConversationExtras {
+  readonly assistantAction?: ((markdown: string) => React.ReactNode) | undefined
+  readonly turnCards?: ((runId: AgentRunId) => React.ReactNode) | undefined
+}
+
 export function WorkspaceConversation({
   conversationId,
   workspacePath,
@@ -106,7 +115,7 @@ export function WorkspaceConversation({
   /** The first timeline row, for example a side chat's context divider. */
   readonly leading?: React.ReactNode | undefined
   readonly onOpenParentTask?: ((taskId: TaskId) => void) | undefined
-  readonly coach?: { readonly assistantAction: (markdown: string) => React.ReactNode } | undefined
+  readonly coach?: ConversationExtras | undefined
   /** Reply and fork under finished responses, and the chat's fork links (ADR 0056). */
   readonly turnActions?: ConversationTurnActions | undefined
 }): React.JSX.Element {
@@ -155,7 +164,7 @@ function WorkspaceConversationView({
   readonly promptCommands?: readonly string[]
   readonly leading?: React.ReactNode
   readonly onOpenParentTask?: ((taskId: TaskId) => void) | undefined
-  readonly coach?: { readonly assistantAction: (markdown: string) => React.ReactNode } | undefined
+  readonly coach?: ConversationExtras | undefined
   readonly turnActions?: ConversationTurnActions | undefined
 }): React.JSX.Element {
   const { stream } = useWorkspaceEvents()
@@ -180,6 +189,7 @@ function WorkspaceConversationView({
   const parentTask = useParentTaskLink(projectId ?? null, leading == null ? taskId : null, onOpenParentTask)
   const forkOrigin = turnActions?.origin ?? null
   const hasLeading = leading != null || parentTask !== null || forkOrigin !== null
+  const turnCards = coach?.turnCards
   const delegationsById = useChatDelegationsById(coach ? null : taskId)
   const [expandedFolds, setExpandedFolds] = useState<ReadonlySet<string>>(() => readExpandedFolds(conversationId))
   const [disclosureChoices, setDisclosureChoices] = useState<Readonly<Record<string, boolean>>>({})
@@ -211,6 +221,7 @@ function WorkspaceConversationView({
       connectionLabels,
       harnessKinds,
       turnActions,
+      turnCards,
       hoveredTurn,
       focusedTurn,
     }),
@@ -227,6 +238,7 @@ function WorkspaceConversationView({
       connectionLabels,
       harnessKinds,
       turnActions,
+      turnCards,
       hoveredTurn,
       focusedTurn,
     ],
@@ -364,6 +376,8 @@ function WorkspaceConversationView({
               )
             if (row.kind === 'user') {
               const entry = row.entry
+              if (entry.runId && isDirectorCheckRun(entry.runId))
+                return <DirectorCheckNotice at={entry.message.createdAt} />
               const reference = messagePayloadReference(entry.message)
               return (
                 <UserMessageEntry
@@ -391,6 +405,7 @@ function WorkspaceConversationView({
               return (
                 <AssistantTurnEnd
                   entry={row.turn}
+                  cards={turnCards?.(row.turn.runId)}
                   assistantAction={coach?.assistantAction}
                   actions={turnActions}
                   revealed={isTurnRevealed({ hovered: hoveredTurn, focused: focusedTurn }, row.turn.id)}
@@ -508,6 +523,21 @@ interface PayloadProps {
   readonly onLoadPayload: (reference: WorkspacePayloadReference, owner: string) => void
 }
 
+function DirectorCheckNotice({ at }: { readonly at: string }): React.JSX.Element {
+  return (
+    <p className="text-muted-foreground flex items-center gap-1.5 py-2 text-xs">
+      <Clock aria-hidden className="size-3 shrink-0" />
+      Checked your chats
+      <MessageActionsTime timestamp={at} />
+    </p>
+  )
+}
+
+function messageLabel(sender: ChatMessageSender | undefined, director: DirectorMessage | undefined): string {
+  if (sender) return `Message from chat ${sender.title}`
+  return director ? 'Message from Director' : 'User message'
+}
+
 function UserMessageEntry({
   entry,
   promptCommands,
@@ -536,23 +566,24 @@ function UserMessageEntry({
   }
   // The timeline names the sending chat instead of the note the agent reads.
   const sender = message.origin === 'chat' ? message.chatSender : undefined
-  if (sender && content !== undefined) content = chatMessageBody(content)
+  const director = message.origin === 'director' ? message.director : undefined
+  if ((sender || director) && content !== undefined) content = chatMessageBody(content)
   return (
     <article
-      className={`group/message relative mb-6 max-w-[85%] space-y-1 ${sender ? 'mr-auto' : 'ml-auto'}`}
-      aria-label={sender ? `Message from chat ${sender.title}` : 'User message'}
-      data-chat-message={sender ? '' : undefined}
+      className={`group/message relative mb-6 max-w-[85%] space-y-1 ${sender || director ? 'mr-auto' : 'ml-auto'}`}
+      aria-label={messageLabel(sender, director)}
+      data-chat-message={sender || director ? '' : undefined}
     >
       {/* Another chat's agent wrote this, so it shows on the agent side. */}
-      {sender ? (
-        <ChatMessageBubble sender={sender}>
+      {sender || director ? (
+        <AgentMessageBubble sender={sender} director={director}>
           <PromptMessageContent
             content={content}
             attachments={message.attachments}
             commands={promptCommands}
             bodyClassName="bg-muted rounded-lg px-3 py-2"
           />
-        </ChatMessageBubble>
+        </AgentMessageBubble>
       ) : (
         <PromptMessageContent content={content} attachments={message.attachments} commands={promptCommands} />
       )}
@@ -596,11 +627,13 @@ interface HydratedTurnProps {
 
 export function AssistantTurnEnd({
   entry,
+  cards,
   assistantAction,
   actions,
   revealed = false,
 }: {
   readonly entry: ConversationAssistantTurn
+  readonly cards?: React.ReactNode
   readonly assistantAction?: ((markdown: string) => React.ReactNode) | undefined
   readonly actions?: ConversationTurnActions | undefined
   /** Pointer or keyboard focus is on another row of this response. */
@@ -620,6 +653,7 @@ export function AssistantTurnEnd({
   return (
     <article className="group/message w-full space-y-3 px-1 py-1" aria-label="Assistant turn" data-turn-id={entry.id}>
       <span className="sr-only">Durable event sequences {entry.audit.map(event => event.sequence).join(', ')}</span>
+      {cards}
       <MessageActions className="data-[turn-hover]:opacity-100" data-turn-hover={revealed ? '' : undefined}>
         <MessageActionsTime timestamp={entry.occurredAt} />
         <MessageActionsCopy text={copyText} label="Copy response" />

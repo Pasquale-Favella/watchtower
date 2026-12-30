@@ -1,7 +1,7 @@
 import type { ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceProjectReadPage } from '@watchtower/shared/schemas/workspace-store'
 import { FolderPlus, MessageCircle, Search, SquarePen, X } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { type ReactNode, useCallback, useMemo, useState } from 'react'
 
 import { ErrorPanel } from '@/renderer/components/blocks/ErrorPanel'
 import { RefreshFailedNotice, RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
@@ -9,6 +9,7 @@ import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { Kbd } from '@/renderer/components/ui/kbd'
+import { SidebarMenu } from '@/renderer/components/ui/sidebar'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
@@ -55,6 +56,7 @@ export interface WorkspaceProjectsProps {
   onSelectProject: (projectId: ProjectId | null) => void
   onSelectTask: (taskId: TaskId | null) => void
   onNewChat?: (projectId: ProjectId | null) => void
+  pages?: ReactNode
 }
 
 function withRequestedTaskCursor(
@@ -76,6 +78,7 @@ export function WorkspaceProjects({
   onSelectProject,
   onSelectTask,
   onNewChat,
+  pages,
 }: WorkspaceProjectsProps) {
   const [projectRequest, setProjectRequest] = useState(FIRST_PROJECT_PAGE)
   const projectsQuery = useWorkspaceProjects(projectRequest)
@@ -315,6 +318,7 @@ export function WorkspaceProjects({
           </TooltipContent>
         </Tooltip>
       </header>
+      {pages != null && <SidebarMenu className="mb-2 px-2">{pages}</SidebarMenu>}
 
       {searching && (
         <p role="status" className="text-sidebar-muted-foreground px-3 pb-2 text-[10px]">

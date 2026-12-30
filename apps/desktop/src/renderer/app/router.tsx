@@ -6,6 +6,7 @@ import { AnalyticsProvider } from '@/renderer/app/AnalyticsProvider'
 import { AppRoot } from '@/renderer/app/AppRoot'
 import { CoachSkillsView } from '@/renderer/features/coach-skills/CoachSkillsView'
 import { CompareView } from '@/renderer/features/compare/CompareView'
+import { DirectorView } from '@/renderer/features/director/DirectorView'
 import { ModelsView } from '@/renderer/features/models/ModelsView'
 import { OptimizeView } from '@/renderer/features/optimize/OptimizeView'
 import { OverviewView } from '@/renderer/features/overview/OverviewView'
@@ -52,6 +53,8 @@ const coachSkillsRoute = createRoute({
 
 const workspaceRoute = createRoute({ getParentRoute: () => rootRoute, path: '/workspace', component: WorkspaceView })
 
+const directorRoute = createRoute({ getParentRoute: () => rootRoute, path: '/director', component: DirectorView })
+
 const routeTree = rootRoute.addChildren([
   analyticsRoute.addChildren([
     dashboardRoute.addChildren([
@@ -67,6 +70,7 @@ const routeTree = rootRoute.addChildren([
     ]),
   ]),
   workspaceRoute,
+  directorRoute,
 ])
 
 export const router = createRouter({

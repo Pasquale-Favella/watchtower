@@ -19,6 +19,7 @@ export const SETTINGS_PANES = {
     { id: 'workspace', label: 'Agent defaults' },
     { id: 'harnesses', label: 'Providers' },
     { id: 'source-control', label: 'Source control' },
+    { id: 'director', label: 'Director' },
   ],
 } as const
 

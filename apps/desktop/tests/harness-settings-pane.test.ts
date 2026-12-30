@@ -105,7 +105,12 @@ describe('settings navigation', () => {
   it('lists Providers in the Workspace group and calls the analytics sources pane Sources', () => {
     expect(SETTINGS_PANES.workspace.find(pane => pane.id === 'harnesses')?.label).toBe('Providers')
     expect(SETTINGS_PANES.analytics.find(pane => pane.id === 'providers')?.label).toBe('Sources')
-    expect(SETTINGS_PANES.workspace.map(pane => pane.label)).toEqual(['Agent defaults', 'Providers', 'Source control'])
+    expect(SETTINGS_PANES.workspace.map(pane => pane.label)).toEqual([
+      'Agent defaults',
+      'Providers',
+      'Source control',
+      'Director',
+    ])
   })
 })
 

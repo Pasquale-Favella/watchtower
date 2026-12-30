@@ -1,5 +1,6 @@
 import type { ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
 import { FolderKanban } from 'lucide-react'
+import type { ReactNode } from 'react'
 
 import {
   SidebarGroup,
@@ -9,16 +10,31 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/renderer/components/ui/sidebar'
+import { navigateToSection } from '@/renderer/platform/navigation'
 
 import { useWorkspaceNavigation } from '../navigation/use-workspace-navigation.js'
 import { WorkspaceProjects } from '../projects/WorkspaceProjects.js'
 
-export function WorkspaceSidebar({ onNewChat }: { readonly onNewChat?: (projectId: ProjectId | null) => void }) {
+export function WorkspaceSidebar({
+  onNewChat,
+  pages,
+  pageOpen = false,
+}: {
+  readonly onNewChat?: (projectId: ProjectId | null) => void
+  /** Menu items of the Workspace pages other than the chats. */
+  readonly pages?: ReactNode
+  /** One of those pages is open, so no chat is shown as selected. */
+  readonly pageOpen?: boolean
+}) {
   const { navigation, selectProject, selectTask } = useWorkspaceNavigation()
   const { setOpen, setOpenMobile } = useSidebar()
+  const showChats = () => {
+    navigateToSection('workspace')
+    setOpenMobile(false)
+  }
   const selectTaskFromSidebar = (taskId: TaskId | null) => {
     selectTask(taskId)
-    setOpenMobile(false)
+    showChats()
   }
 
   return (
@@ -31,16 +47,18 @@ export function WorkspaceSidebar({ onNewChat }: { readonly onNewChat?: (projectI
               <span>Chats</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
+          {pages}
         </SidebarMenu>
         <div className="flex min-h-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
           <WorkspaceProjects
             selectedProjectId={navigation.projectId}
-            selectedTaskId={navigation.taskId}
+            pages={pages}
+            selectedTaskId={pageOpen ? null : navigation.taskId}
             onSelectProject={selectProject}
             onSelectTask={selectTaskFromSidebar}
             onNewChat={projectId => {
               selectProject(projectId)
-              setOpenMobile(false)
+              showChats()
               onNewChat?.(projectId)
             }}
           />

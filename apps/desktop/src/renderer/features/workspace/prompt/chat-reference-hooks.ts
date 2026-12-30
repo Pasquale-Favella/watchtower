@@ -1,6 +1,8 @@
 import type { ChatLinkTarget } from '@watchtower/shared/chat-links'
 import type { ConversationId, TaskId } from '@watchtower/shared/schemas/workspace'
 
+import { navigateToSection } from '@/renderer/platform/navigation'
+
 import { useWorkspaceChatReferenceTask } from '../hooks.js'
 import { useWorkspaceNavigation } from '../navigation/use-workspace-navigation.js'
 
@@ -25,11 +27,13 @@ export function useChatReference(target: ChatLinkTarget): ChatReferenceState {
   return {
     status: 'ready',
     title: conversation?.title || detail.task.title,
-    open: () =>
+    open: () => {
       openChat({
         projectId: detail.task.projectId,
         taskId: detail.task.id,
         conversationId: (target.conversationId as ConversationId | undefined) ?? null,
-      }),
+      })
+      navigateToSection('workspace')
+    },
   }
 }

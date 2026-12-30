@@ -7,6 +7,7 @@ import {
   setSettingsOpenAtom,
   settingsDialogAtom,
 } from '../atoms/settings-dialog-atoms.js'
+import type { SettingsGroup, SettingsPane } from '../lib/settings-dialog-navigation.js'
 
 export function useSettingsDialogStore() {
   const state = useAtomValue(settingsDialogAtom)
@@ -14,5 +15,13 @@ export function useSettingsDialogStore() {
   const selectGroup = useAtomSet(selectSettingsGroupAtom)
   const selectPane = useAtomSet(selectSettingsPaneAtom)
   const showSettings = useCallback(() => setOpen(true), [setOpen])
-  return { ...state, setOpen, showSettings, selectGroup, selectPane }
+  const showPane = useCallback(
+    (group: SettingsGroup, pane: SettingsPane) => {
+      selectGroup(group)
+      selectPane(pane)
+      setOpen(true)
+    },
+    [selectGroup, selectPane, setOpen],
+  )
+  return { ...state, setOpen, showSettings, showPane, selectGroup, selectPane }
 }
