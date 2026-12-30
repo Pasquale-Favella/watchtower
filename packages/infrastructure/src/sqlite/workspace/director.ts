@@ -73,7 +73,6 @@ const proposalView = (row: typeof proposalRow.Type): DirectorProposalView => ({
   chatTitle: row.chatTitle,
 })
 
-/** Director's settings, lessons and proposals, and the chats it may look at (ADR 0062). */
 export function makeDirector(
   ctx: WorkspaceStoreContext,
   deps: Pick<FollowUps, 'enqueueFollowUp'> & Pick<Outbox, 'enqueueFollowUpPump'>,
@@ -339,10 +338,7 @@ export function makeDirector(
       }),
     )
 
-  /**
-   * Settles the proposal and queues its message together, so an approval is delivered once. A chat
-   * that moved on keeps the proposal unsent and returns it as `expired`.
-   */
+  /** Settles the proposal and queues its message in one transaction, so an approval is delivered once. */
   const approveDirectorProposal: WorkspaceStore['Service']['approveDirectorProposal'] = input =>
     guard(
       Effect.gen(function* () {

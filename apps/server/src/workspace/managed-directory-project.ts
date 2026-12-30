@@ -7,9 +7,8 @@ import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 
 /**
- * Registers a hidden Project in a folder Watchtower owns. Never runs Git: the folder is a plain
- * directory checkout even inside a repository. A Git-backed record from an older install is
- * accepted as it is.
+ * Never runs Git: the folder is a plain directory checkout even inside a repository. An older install may hold a
+ * Git-backed record, accepted as it is.
  */
 export const managedDirectoryProject = (identity: {
   readonly projectId: ProjectId
@@ -30,7 +29,6 @@ export const managedDirectoryProject = (identity: {
     })
     if (existing && (!existing.project[flag] || existing.mainCheckout.id !== checkoutId)) return yield* invalidIdentity
     yield* fs.makeDirectory(directory, { recursive: true })
-    // Directory mode canonicalizes without invoking Git.
     const root = (yield* resolver.resolve(directory, 'directory')).canonicalPath
     if (existing) {
       if (existing.mainCheckout.path !== root) return yield* invalidIdentity

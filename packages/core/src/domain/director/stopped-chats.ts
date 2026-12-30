@@ -2,7 +2,6 @@ import type { DirectorChatFacts } from '@watchtower/shared/schemas/director'
 
 /** A chat needs this long without activity before Director looks at it. */
 export const DIRECTOR_MIN_IDLE_MS = 3 * 60_000
-/** Older chats are left alone. */
 export const DIRECTOR_MAX_IDLE_MS = 7 * 24 * 60 * 60_000
 
 export type DirectorSkip =

@@ -68,8 +68,8 @@ export const directorOutcomeSchema = Schema.Literals(['message', 'retry', 'needs
 export type DirectorOutcome = Schema.Schema.Type<typeof directorOutcomeSchema>
 
 /**
- * `expired` is never stored: a read reports it for a waiting proposal whose chat moved on. `noted`
- * asks nothing of the user.
+ * `expired` is never stored: a read reports it for a waiting proposal whose chat moved on.
+ * `noted` asks nothing of the user.
  */
 export const directorProposalStatusSchema = Schema.Literals(['waiting', 'sent', 'dismissed', 'noted', 'expired'])
 export type DirectorProposalStatus = Schema.Schema.Type<typeof directorProposalStatusSchema>
@@ -78,7 +78,7 @@ export const directorProposalSchema = Schema.Struct({
   id: directorProposalIdSchema,
   taskId: taskIdSchema,
   conversationId: conversationIdSchema,
-  /** The Run the chat stopped on. A newer Run makes the proposal stale. */
+  /** A newer Run makes the proposal stale. */
   afterRunId: agentRunIdSchema,
   outcome: directorOutcomeSchema,
   reason: reasonText,
@@ -92,7 +92,6 @@ export const directorProposalSchema = Schema.Struct({
 })
 export type DirectorProposal = Schema.Schema.Type<typeof directorProposalSchema>
 
-/** A proposal with what the user needs to recognise its chat. */
 export const directorProposalViewSchema = Schema.Struct({
   ...directorProposalSchema.fields,
   projectId: projectIdSchema,
