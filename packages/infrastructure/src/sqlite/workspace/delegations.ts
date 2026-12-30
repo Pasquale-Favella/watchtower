@@ -33,6 +33,7 @@ import {
   decodeInput,
   decodeJson,
   encode,
+  hiddenProject,
   orInvalidData,
   payloadColumn,
   safeError,
@@ -137,7 +138,7 @@ export function makeDelegations(
     Result: createParentRow,
     execute: parentRunId => sql`
       SELECT r.status, r.task_id AS "taskId", i.conversation_id AS "conversationId",
-        COALESCE(json_extract(p.payload, '$.isCoach'), json_extract(p.payload, '$.isDirector')) AS hidden
+        ${hiddenProject(sql, sql`p.payload`)} AS hidden
       FROM workspace_agent_run r
       JOIN workspace_task t ON t.id = r.task_id
       JOIN workspace_project p ON p.id = t.project_id
@@ -156,7 +157,7 @@ export function makeDelegations(
     Request: Schema.String,
     Result: projectHiddenRow,
     execute: projectId => sql`
-      SELECT COALESCE(json_extract(payload, '$.isCoach'), json_extract(payload, '$.isDirector')) AS hidden
+      SELECT ${hiddenProject(sql, sql`payload`)} AS hidden
       FROM workspace_project WHERE id = ${projectId}
     `,
   })
@@ -279,7 +280,7 @@ export function makeDelegations(
 
   const listedDelegations = sql`NOT EXISTS (
     SELECT 1 FROM workspace_task t JOIN workspace_project p ON p.id = t.project_id
-    WHERE t.id IN (d.parent_task_id, d.child_task_id) AND COALESCE(json_extract(p.payload, '$.isCoach'), json_extract(p.payload, '$.isDirector')) = 1
+    WHERE t.id IN (d.parent_task_id, d.child_task_id) AND ${hiddenProject(sql, sql`p.payload`)}
   )`
 
   const findListedDelegations = SqlSchema.findAll({

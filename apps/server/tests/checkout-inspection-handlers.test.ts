@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { checkoutInspectionHandlers } from '../src/rpc/checkout-inspection-handlers.js'
 import { guardGitCheckoutPath } from '../src/workspace/checkout-paths.js'
 import { COACH_PROJECT_ID } from '../src/workspace/coach-project.js'
+import { DIRECTOR_PROJECT_ID } from '../src/workspace/director-project.js'
 
 const projectId = Schema.decodeUnknownSync(projectIdSchema)('project-1')
 const missingCheckout = Schema.decodeUnknownSync(workspaceCheckoutIdSchema)('missing')
@@ -65,10 +66,10 @@ function run<A, E>(
 }
 
 describe('checkout inspection RPC handlers', () => {
-  it('refuses Git actions and pull requests for both managed Project IDs before resolving the path', async () => {
+  it('refuses Git actions and pull requests for every managed Project ID before resolving the path', async () => {
     const resolve = vi.fn(() => Effect.succeed('/canonical/checkout'))
     const guarded = guardGitCheckoutPath(resolve)
-    for (const managed of [SCRATCH_PROJECT_ID, COACH_PROJECT_ID]) {
+    for (const managed of [SCRATCH_PROJECT_ID, COACH_PROJECT_ID, DIRECTOR_PROJECT_ID]) {
       expect(await Effect.runPromise(Effect.flip(guarded({ projectId: managed, checkoutId: siblingCheckout })))).toBe(
         'unavailable',
       )

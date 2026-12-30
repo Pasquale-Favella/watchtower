@@ -56,7 +56,7 @@ no imports from `infrastructure` or `platform` (lint enforces it).
   command ids (`dlg-<key>`, `delegation:<key>`, `chat-steer:<key>`, `chat-message:<key>`, `chat-open:<key>`, ...), so the derivation
   and the seed formats (`<runId>:<clientRequestId>`, `<runId>:send:<id>`, `<runId>:chat:<id>`, `<runId>:open:<id>`) must never change:
   a retry after an upgrade would no longer find its first attempt.
-- Deterministic ids built from another command id (`promote:<commandId>`, `queued-run:<commandId>`) and the
+- Deterministic ids built from another command id (`promote:<commandId>`, `queued-run:<commandId>`, `director-message:<proposalId>`) and the
   ids a key builds (`task-`/`conv-`/`run-<key>`, `chat-open-run:`, `chat-open-session:`, `chat-message-start:`,
   `chat-message-run:`, `chat-message-session:<key>`) are persisted
   too. Treat every such prefix as part of the storage format.
