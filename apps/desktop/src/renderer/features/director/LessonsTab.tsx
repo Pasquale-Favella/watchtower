@@ -1,5 +1,6 @@
 import type { DirectorLessonView } from '@watchtower/shared/schemas/director'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import type { DirectorLearning } from '@watchtower/shared/schemas/director-learning'
+import { GraduationCap, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
@@ -10,9 +11,10 @@ import { Switch } from '@/renderer/components/ui/switch'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/platform/lib/utils'
 
-import { useLessonActions } from './director-hooks.js'
+import { useLearnFromChats, useLessonActions } from './director-hooks.js'
 import { LessonForm } from './LessonForm.js'
 import { LessonScope } from './LessonScope.js'
+import { SuggestionsPanel } from './SuggestionsPanel.js'
 
 type Filter = 'all' | 'everywhere' | 'narrow'
 const FILTERS: ReadonlyArray<{ readonly value: Filter; readonly label: string }> = [
@@ -21,7 +23,15 @@ const FILTERS: ReadonlyArray<{ readonly value: Filter; readonly label: string }>
   { value: 'narrow', label: 'One project or chat' },
 ]
 
-export function LessonsTab({ lessons }: { readonly lessons: readonly DirectorLessonView[] }) {
+export function LessonsTab({
+  lessons,
+  learning,
+}: {
+  readonly lessons: readonly DirectorLessonView[]
+  /** Null until it is read. */
+  readonly learning: DirectorLearning | null
+}) {
+  const { learn, starting } = useLearnFromChats()
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [editing, setEditing] = useState<DirectorLessonView['id'] | 'new' | null>(null)
@@ -33,12 +43,13 @@ export function LessonsTab({ lessons }: { readonly lessons: readonly DirectorLes
   )
   return (
     <div className="flex flex-col gap-4">
+      {learning && <SuggestionsPanel learning={learning} lessons={lessons} onRetry={() => void learn()} />}
       <div className="flex flex-wrap items-center gap-2">
         <Input
           type="search"
           aria-label="Search lessons"
           placeholder="Search lessons"
-          className="h-8 w-56 text-xs"
+          className="h-8 min-w-32 flex-1 text-xs"
           value={search}
           onChange={event => setSearch(event.target.value)}
         />
@@ -48,7 +59,16 @@ export function LessonsTab({ lessons }: { readonly lessons: readonly DirectorLes
           value={filter}
           onChange={value => setFilter(value as Filter)}
         />
-        <Button size="sm" className="ml-auto" disabled={editing === 'new'} onClick={() => setEditing('new')}>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={starting || learning?.reading?.status === 'reading'}
+          onClick={() => void learn()}
+        >
+          <GraduationCap />
+          Learn from my chats
+        </Button>
+        <Button size="sm" disabled={editing === 'new'} onClick={() => setEditing('new')}>
           <Plus />
           Add lesson
         </Button>
@@ -73,7 +93,8 @@ export function LessonsTab({ lessons }: { readonly lessons: readonly DirectorLes
               <EmptyTitle>{lessons.length === 0 ? 'No lessons yet' : 'No lesson matches'}</EmptyTitle>
               {lessons.length === 0 && (
                 <EmptyDescription>
-                  Correct a proposal, tell Director a rule in its chat, or add one here. It applies from the next check.
+                  Correct a proposal, tell Director a rule in its chat, or let it look for your habits in what you
+                  wrote. Lessons apply from the next check.
                 </EmptyDescription>
               )}
             </EmptyHeader>

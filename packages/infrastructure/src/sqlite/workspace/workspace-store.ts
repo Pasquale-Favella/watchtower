@@ -17,6 +17,7 @@ import { makeConversationForks } from './conversation-forks.js'
 import { makeConversationReads } from './conversation-reads.js'
 import { makeDelegations } from './delegations.js'
 import { makeDirector } from './director.js'
+import { makeDirectorLearning } from './director-learning.js'
 import { makeDispatch } from './dispatch.js'
 import { makeDispatchOwnership } from './dispatch-ownership.js'
 import { makeFollowUpRows } from './follow-up-rows.js'
@@ -73,6 +74,7 @@ const makeService = Effect.gen(function* () {
   const schedules = makeSchedules(ctx, outbox)
   const automations = makeAutomations(ctx, schedules)
   const director = makeDirector(ctx, { ...followUps, ...outbox, ...schedules })
+  const learning = makeDirectorLearning(ctx, director)
   const promptConversationSearch = makePromptConversationSearch(ctx)
 
   return WorkspaceStore.of({
@@ -158,6 +160,12 @@ const makeService = Effect.gen(function* () {
     createDirectorProposal: director.createDirectorProposal,
     approveDirectorProposal: director.approveDirectorProposal,
     dismissDirectorProposal: director.dismissDirectorProposal,
+    listDirectorUserMessages: learning.listDirectorUserMessages,
+    getDirectorReading: learning.getDirectorReading,
+    startDirectorReading: learning.startDirectorReading,
+    readDirectorLearning: learning.readDirectorLearning,
+    finishDirectorReading: learning.finishDirectorReading,
+    answerDirectorSuggestions: learning.answerDirectorSuggestions,
     listSchedules: schedules.listSchedules,
     claimSchedule: schedules.claimSchedule,
     rearmSchedule: schedules.rearmSchedule,

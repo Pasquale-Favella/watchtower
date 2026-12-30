@@ -347,6 +347,33 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
         () => options.store.dismissDirectorProposal(command),
         true,
       ),
+    'workspace-worker:getDirectorReading': request =>
+      execute('workspace-worker:getDirectorReading', request, () => options.store.getDirectorReading(request.runId)),
+    'workspace-worker:readDirectorLearning': request =>
+      execute('workspace-worker:readDirectorLearning', request, () => options.store.readDirectorLearning()),
+    'workspace-worker:listDirectorUserMessages': query =>
+      execute('workspace-worker:listDirectorUserMessages', query, () => options.store.listDirectorUserMessages(query)),
+    'workspace-worker:startDirectorReading': reading =>
+      execute(
+        'workspace-worker:startDirectorReading',
+        reading,
+        () => options.store.startDirectorReading(reading),
+        true,
+      ),
+    'workspace-worker:finishDirectorReading': command =>
+      execute(
+        'workspace-worker:finishDirectorReading',
+        command,
+        () => options.store.finishDirectorReading(command),
+        true,
+      ),
+    'workspace-worker:answerDirectorSuggestions': command =>
+      execute(
+        'workspace-worker:answerDirectorSuggestions',
+        command,
+        () => options.store.answerDirectorSuggestions(command),
+        true,
+      ),
     'workspace-worker:listSchedules': request =>
       execute('workspace-worker:listSchedules', request, () => options.store.listSchedules()),
     'workspace-worker:rearmSchedule': command =>

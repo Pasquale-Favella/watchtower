@@ -24,6 +24,7 @@ import { migration as migration022 } from './022_conversation_forks.js'
 import { migration as migration023 } from './023_director.js'
 import { migration as migration024 } from './024_schedules.js'
 import { migration as migration025 } from './025_automations.js'
+import { migration as migration026 } from './026_director_learning.js'
 
 // A recorded migration is identified by its version and name: never rename, reorder or remove an entry, only append.
 export const workspaceMigrations: readonly SqliteMigration[] = [
@@ -52,4 +53,5 @@ export const workspaceMigrations: readonly SqliteMigration[] = [
   migration023,
   migration024,
   migration025,
+  migration026,
 ]

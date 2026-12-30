@@ -484,6 +484,30 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
           invoke('workspace-worker:dismissDirectorProposal', command, client =>
             client['workspace-worker:dismissDirectorProposal'](command),
           ),
+        getDirectorReading: runId =>
+          invoke('workspace-worker:getDirectorReading', { runId }, client =>
+            client['workspace-worker:getDirectorReading']({ runId }),
+          ),
+        readDirectorLearning: () =>
+          invoke('workspace-worker:readDirectorLearning', {}, client =>
+            client['workspace-worker:readDirectorLearning']({}),
+          ),
+        listDirectorUserMessages: query =>
+          invoke('workspace-worker:listDirectorUserMessages', query, client =>
+            client['workspace-worker:listDirectorUserMessages'](query),
+          ),
+        startDirectorReading: reading =>
+          invoke('workspace-worker:startDirectorReading', reading, client =>
+            client['workspace-worker:startDirectorReading'](reading),
+          ),
+        finishDirectorReading: command =>
+          invoke('workspace-worker:finishDirectorReading', command, client =>
+            client['workspace-worker:finishDirectorReading'](command),
+          ),
+        answerDirectorSuggestions: command =>
+          invoke('workspace-worker:answerDirectorSuggestions', command, client =>
+            client['workspace-worker:answerDirectorSuggestions'](command),
+          ),
         listSchedules: () =>
           invoke('workspace-worker:listSchedules', {}, client => client['workspace-worker:listSchedules']({})),
         rearmSchedule: command =>

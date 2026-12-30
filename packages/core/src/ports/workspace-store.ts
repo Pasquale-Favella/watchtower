@@ -27,6 +27,14 @@ import type {
 } from '@watchtower/shared/schemas/director'
 import type { ChatActivity, ChatActivityQuery } from '@watchtower/shared/schemas/orb-chats'
 import type {
+  AnswerDirectorSuggestionsCommand,
+  DirectorLearningRecord,
+  DirectorReading,
+  DirectorUserMessage,
+  DirectorUserMessageQuery,
+  FinishDirectorReadingCommand,
+} from '@watchtower/shared/schemas/director-learning'
+import type {
   promptConversationMatchesSchema,
   promptConversationSearchSchema,
 } from '@watchtower/shared/schemas/prompt-context'
@@ -369,6 +377,18 @@ export class WorkspaceStore extends Context.Service<
     readonly dismissDirectorProposal: (
       command: DismissDirectorProposalCommand,
     ) => Effect.Effect<DirectorProposalView, WorkspaceStoreError>
+    /** What the user wrote, newest first: never the words of an agent, another chat or an automation. */
+    readonly listDirectorUserMessages: (
+      query: DirectorUserMessageQuery,
+    ) => Effect.Effect<ReadonlyArray<DirectorUserMessage>, WorkspaceStoreError>
+    readonly getDirectorReading: (runId: AgentRunId) => Effect.Effect<DirectorReading | null, WorkspaceStoreError>
+    readonly startDirectorReading: (reading: DirectorReading) => Effect.Effect<void, WorkspaceStoreError>
+    readonly readDirectorLearning: () => Effect.Effect<DirectorLearningRecord, WorkspaceStoreError>
+    readonly finishDirectorReading: (command: FinishDirectorReadingCommand) => Effect.Effect<void, WorkspaceStoreError>
+    /** A rejection skips the ones already answered. */
+    readonly answerDirectorSuggestions: (
+      command: AnswerDirectorSuggestionsCommand,
+    ) => Effect.Effect<void, WorkspaceStoreError>
     readonly listSchedules: () => Effect.Effect<ReadonlyArray<Schedule>, WorkspaceStoreError>
     /** Records the due start and arms the next one. Null when the schedule changed or was already claimed. */
     readonly claimSchedule: (command: ClaimScheduleCommand) => Effect.Effect<ScheduleRun | null, WorkspaceStoreError>

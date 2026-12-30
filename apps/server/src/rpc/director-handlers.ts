@@ -1,6 +1,7 @@
 import {
   type DirectorService,
   readDirectorActivity,
+  readDirectorLearning,
   readDirectorOverview,
 } from '@watchtower/core/application/commands/director-service'
 import { rpcBoundary } from '@watchtower/infrastructure/rpc/rpc-boundary'
@@ -45,6 +46,11 @@ export const directorHandlers = Layer.unwrap(
         call(director => director.approve(proposalId, message, lesson)),
       'director:dismiss': ({ proposalId }) => call(director => director.dismiss(proposalId)),
       'director:saveLesson': ({ id, ...draft }) => call(director => director.saveLesson(draft, id)),
+      'director:learning': () => safe(Effect.andThen(host.ensureOpen, readDirectorLearning(host.store))),
+      'director:learn': () => call(director => director.learning.learn),
+      'director:approveSuggestion': ({ id, lesson, replaces }) =>
+        call(director => director.learning.approve(id, lesson, replaces)),
+      'director:rejectSuggestions': ({ ids }) => call(director => director.learning.reject(ids)),
       'director:deleteLesson': ({ id }) => call(director => director.deleteLesson(id)),
     })
   }),

@@ -2,6 +2,7 @@ import { Rpc } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
 import * as Director from '../schemas/director.js'
+import * as Learning from '../schemas/director-learning.js'
 import { agentRunIdSchema } from '../schemas/workspace.js'
 import * as Store from '../schemas/workspace-store.js'
 
@@ -66,6 +67,36 @@ export const workspaceDirectorWorkerRpcs = [
   Rpc.make('workspace-worker:dismissDirectorProposal', {
     payload: Director.dismissDirectorProposalCommandSchema,
     success: Director.directorProposalViewSchema,
+    error,
+  }),
+  Rpc.make('workspace-worker:listDirectorUserMessages', {
+    payload: Learning.directorUserMessageQuerySchema,
+    success: Schema.Array(Learning.directorUserMessageSchema),
+    error,
+  }),
+  Rpc.make('workspace-worker:getDirectorReading', {
+    payload: Schema.Struct({ runId: agentRunIdSchema }),
+    success: Schema.NullOr(Learning.directorReadingSchema),
+    error,
+  }),
+  Rpc.make('workspace-worker:startDirectorReading', {
+    payload: Learning.directorReadingSchema,
+    success: Schema.Void,
+    error,
+  }),
+  Rpc.make('workspace-worker:readDirectorLearning', {
+    payload: Schema.Struct({}),
+    success: Learning.directorLearningRecordSchema,
+    error,
+  }),
+  Rpc.make('workspace-worker:finishDirectorReading', {
+    payload: Learning.finishDirectorReadingCommandSchema,
+    success: Schema.Void,
+    error,
+  }),
+  Rpc.make('workspace-worker:answerDirectorSuggestions', {
+    payload: Learning.answerDirectorSuggestionsCommandSchema,
+    success: Schema.Void,
     error,
   }),
 ] as const

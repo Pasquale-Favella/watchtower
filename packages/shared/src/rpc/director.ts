@@ -2,6 +2,7 @@ import { Rpc, RpcGroup } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
 import * as Director from '../schemas/director.js'
+import * as Learning from '../schemas/director-learning.js'
 import { directorProposalIdSchema } from '../schemas/director-message.js'
 import { projectIdSchema } from '../schemas/workspace.js'
 
@@ -57,6 +58,31 @@ export const DirectorRpcGroup = RpcGroup.make(
       paused: Schema.optional(Schema.Boolean),
     }),
     success: Director.directorLessonSchema,
+    error,
+  }),
+  Rpc.make('director:learning', {
+    payload: Schema.Struct({}),
+    success: Learning.directorLearningSchema,
+    error,
+  }),
+  Rpc.make('director:learn', {
+    payload: Schema.Struct({}),
+    success: Learning.directorLearnResultSchema,
+    error,
+  }),
+  Rpc.make('director:approveSuggestion', {
+    payload: Schema.Struct({
+      id: Learning.directorSuggestionIdSchema,
+      lesson: Director.directorLessonDraftSchema,
+      /** The lesson that takes the new rule, instead of a second one. */
+      replaces: Schema.optional(Director.directorLessonIdSchema),
+    }),
+    success: Schema.Void,
+    error,
+  }),
+  Rpc.make('director:rejectSuggestions', {
+    payload: Schema.Struct({ ids: Schema.Array(Learning.directorSuggestionIdSchema) }),
+    success: Schema.Void,
     error,
   }),
   Rpc.make('director:deleteLesson', {
