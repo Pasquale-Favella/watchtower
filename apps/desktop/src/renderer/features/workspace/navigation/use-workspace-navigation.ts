@@ -5,7 +5,7 @@ import { useCallback, useMemo } from 'react'
 import { remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 
 import { useWorkspaceProject } from '../hooks.js'
-import { updateWorkspaceNavigationAtom, workspaceNavigationAtom } from './navigation-atoms.js'
+import { selectChatOnMachineAtom, updateWorkspaceNavigationAtom, workspaceNavigationAtom } from './navigation-atoms.js'
 
 export function useWorkspaceNavigation() {
   const navigation = useAtomValue(workspaceNavigationAtom)
@@ -32,6 +32,10 @@ export function useWorkspaceNavigation() {
   )
 
   return { navigation, selectProject, selectTask, selectConversation, openChat }
+}
+
+export function useSelectChatOnMachine() {
+  return useAtomSet(selectChatOnMachineAtom)
 }
 
 /**

@@ -17,7 +17,7 @@ describe('the endpoint file of a standalone server (ADR 0067)', () => {
       const path = yield* Path.Path
       const dataDir = yield* fs.makeTempDirectoryScoped()
       const file = path.join(dataDir, SERVER_ENDPOINT_FILE)
-      const endpoint = { version: 1, pid: 42, port: 5000, token: 'app-token' } as const
+      const endpoint = { version: 1, pid: 42, port: 5000, token: 'app-token', appVersion: '1.0.0' } as const
 
       yield* publishEndpoint(dataDir, endpoint)
       expect(yield* fs.readFileString(file).pipe(Effect.flatMap(decodeEndpointFile))).toEqual(endpoint)

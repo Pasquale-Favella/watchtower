@@ -2,6 +2,11 @@ import { conversationIdSchema, projectIdSchema, taskIdSchema } from '@watchtower
 import * as Schema from 'effect/Schema'
 
 export const WORKSPACE_NAVIGATION_STORAGE_KEY = 'watchtower.workspace.navigation.v1'
+
+/** Chats exist on one machine only, so each keeps its own selection. Null is this computer. */
+export const workspaceNavigationKey = (machine: string | null): string =>
+  machine === null ? WORKSPACE_NAVIGATION_STORAGE_KEY : `${WORKSPACE_NAVIGATION_STORAGE_KEY}:${machine}`
+
 export const workspaceNavigationStateSchema = Schema.Struct({
   projectId: Schema.NullOr(projectIdSchema),
   taskId: Schema.NullOr(taskIdSchema),

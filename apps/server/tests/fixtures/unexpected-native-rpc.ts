@@ -8,6 +8,7 @@ import { HarnessAuthRpcGroup } from '@watchtower/shared/rpc/harness-auth'
 import { HarnessMaintenanceRpcGroup } from '@watchtower/shared/rpc/harness-maintenance'
 import { HarnessSettingsRpcGroup } from '@watchtower/shared/rpc/harness-settings'
 import { LedgerRpcGroup } from '@watchtower/shared/rpc/ledger'
+import { MachinesRpcGroup, WindowMachineRpcGroup } from '@watchtower/shared/rpc/machines'
 import { ShellRpcGroup } from '@watchtower/shared/rpc/shell'
 import { SourceControlRpcGroup } from '@watchtower/shared/rpc/source-control'
 import { TerminalRpcGroup } from '@watchtower/shared/rpc/terminal'
@@ -41,6 +42,15 @@ export const unexpectedCheckoutInspectionHandlers = CheckoutInspectionRpcGroup.t
   'checkout:listEntries': unexpected,
   'checkout:readFile': unexpected,
   'checkout:writeFile': unexpected,
+})
+
+export const unexpectedMachinesHandlers = MachinesRpcGroup.merge(WindowMachineRpcGroup).toLayer({
+  'machines:watch': () => Stream.die(new Error('Unexpected machines subscription in a data-query test')),
+  'machines:add': unexpected,
+  'machines:remove': unexpected,
+  'machines:retry': unexpected,
+  'window:machine': unexpected,
+  'window:use-machine': unexpected,
 })
 
 export const unexpectedLedgerHandlers = LedgerRpcGroup.toLayer({

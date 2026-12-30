@@ -26,6 +26,13 @@ export const DESKTOP_APPLICATION_TAGS = [
   'updates:check',
   'updates:download',
   'updates:install',
+  // Always about the machines this computer knows, whichever one the window works on.
+  'machines:watch',
+  'machines:add',
+  'machines:remove',
+  'machines:retry',
+  'window:machine',
+  'window:use-machine',
 ] as const
 
 export const DESKTOP_ORB_TAGS = ['shell:events', 'shell:notice', 'orb:placement', 'orb:command'] as const

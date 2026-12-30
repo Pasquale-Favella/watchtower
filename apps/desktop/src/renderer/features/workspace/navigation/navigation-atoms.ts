@@ -1,20 +1,37 @@
 import * as Atom from 'effect/reactivity/Atom'
 
-import { persistedAtom } from '@/renderer/platform/atoms/persisted.js'
+import { persistedAtom, persistedStorageAtom, writePersisted } from '@/renderer/platform/atoms/persisted.js'
+import { storedWindowMachine } from '@/renderer/platform/lib/window-machine.js'
 
 import {
   defaultWorkspaceNavigationState,
   mergeWorkspaceNavigation,
-  WORKSPACE_NAVIGATION_STORAGE_KEY,
+  workspaceNavigationKey,
   type WorkspaceNavigationState,
   workspaceNavigationStateSchema,
 } from './workspace-navigation.js'
 
 /** Read from storage on first use and saved on every change. */
 export const workspaceNavigationAtom = persistedAtom(
-  WORKSPACE_NAVIGATION_STORAGE_KEY,
+  workspaceNavigationKey(storedWindowMachine()),
   workspaceNavigationStateSchema,
   defaultWorkspaceNavigationState,
+)
+
+/** For the window's next load on that machine. */
+export const selectChatOnMachineAtom = Atom.writable(
+  () => undefined,
+  (
+    context,
+    {
+      machine,
+      chat,
+    }: { readonly machine: string; readonly chat: Pick<WorkspaceNavigationState, 'projectId' | 'taskId'> },
+  ) =>
+    writePersisted(context.get(persistedStorageAtom), workspaceNavigationKey(machine), workspaceNavigationStateSchema, {
+      ...defaultWorkspaceNavigationState,
+      ...chat,
+    }),
 )
 
 export const updateWorkspaceNavigationAtom = Atom.writable(

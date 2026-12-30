@@ -66,6 +66,7 @@ import { HostUpdateStatus } from './host/host-updates.js'
 import { LedgerMcpPrewarmLive } from './ledger-mcp-prewarm.js'
 import { ledgerUnavailableCause, LedgerWorker } from './ledger-worker.js'
 import { LifecycleEvents, LifecycleRelayLive } from './lifecycle-events.js'
+import { MachinesLive } from './machines/machines.js'
 import { capturePromiseRunner, type MainServices, makeMainRuntime } from './main-runtime.js'
 import { acquireLedgerMcp, ledgerMcpWithStdio } from './mcp/ledger-endpoint.js'
 import { createLedgerMcpQueries } from './mcp/query-api.js'
@@ -513,6 +514,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
           // The launch prewarms the ledger MCP endpoint; this prewarms it again after a rebuild.
           LedgerMcpPrewarmLive,
           hostCapabilitiesLayer,
+          MachinesLive({ file: join(dataDir, 'machines.json'), appVersion: bootstrap.appVersion }),
         ),
       ),
       Layer.provideMerge(ledgerWorkerLayer),

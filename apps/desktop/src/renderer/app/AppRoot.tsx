@@ -1,8 +1,10 @@
 import { Outlet } from '@tanstack/react-router'
 
 import { useAppBootstrap } from '@/renderer/app/use-app-bootstrap'
+import { Button } from '@/renderer/components/ui/button'
 import { SidebarInset, SidebarProvider } from '@/renderer/components/ui/sidebar'
 import { TooltipProvider } from '@/renderer/components/ui/tooltip'
+import { machineStatusLabel, useMachines } from '@/renderer/features/machines/public'
 import { SettingsDialog } from '@/renderer/features/settings/SettingsView'
 import { useSettingsHotkey } from '@/renderer/features/settings/use-settings-hotkey'
 import { AppSidebar } from '@/renderer/features/shell/app-sidebar'
@@ -24,7 +26,8 @@ export function AppRoot() {
   if (!hydrated) {
     return (
       <>
-        <div className="fixed inset-x-0 top-0 z-50">
+        {/* Above the splash, and below the row that drags the window. */}
+        <div className="fixed inset-x-0 top-(--titlebar-height) z-101">
           <ApplicationConnectionNotice />
         </div>
         <Splash />
@@ -59,6 +62,23 @@ export function AppRoot() {
 
 function ApplicationConnectionNotice() {
   const { connectionMessage: message } = useShellStore()
+  const { machines, current, retry, moveTo } = useMachines()
+  const machine = machines?.find(item => item.host === current)
+  // Without this, a window whose machine is off could not be brought back.
+  if (current !== null && (message || machine?.state._tag === 'Unavailable'))
+    return (
+      <div role="status" className="bg-background flex items-center gap-2 border-b px-4 py-2 text-xs">
+        <p className="text-destructive min-w-0 truncate">
+          {current}: {machine?.state._tag === 'Unavailable' ? machineStatusLabel(machine) : 'reconnecting…'}
+        </p>
+        <Button type="button" variant="outline" size="xs" onClick={() => void retry(current)}>
+          Retry
+        </Button>
+        <Button type="button" variant="outline" size="xs" onClick={() => void moveTo(null)}>
+          Back to this computer
+        </Button>
+      </div>
+    )
   if (!message) return null
   return (
     <p role="status" className="bg-background text-destructive border-b px-4 py-2 text-xs">

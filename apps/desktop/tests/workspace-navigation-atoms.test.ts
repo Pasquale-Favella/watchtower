@@ -5,6 +5,7 @@ import { AtomRegistry } from 'effect/reactivity'
 import * as Schema from 'effect/Schema'
 
 import {
+  selectChatOnMachineAtom,
   updateWorkspaceNavigationAtom,
   workspaceNavigationAtom,
 } from '@/renderer/features/workspace/navigation/navigation-atoms.js'
@@ -41,6 +42,19 @@ const windowWith = (storage: MemoryStorage | null) =>
   AtomRegistry.make({ initialValues: [[persistedStorageAtom, storage]] })
 
 describe('workspace navigation atoms', () => {
+  it.effect('stores a chat of another machine without touching the selection of this one', () =>
+    Effect.sync(() => {
+      const storage = new MemoryStorage()
+      const registry = windowWith(storage)
+      const { projectId, taskId } = storedSelection
+      expect(registry.get(workspaceNavigationAtom)).toEqual(defaultWorkspaceNavigationState)
+      registry.set(selectChatOnMachineAtom, { machine: 'workstation', chat: { projectId, taskId } })
+      expect(registry.get(workspaceNavigationAtom).taskId).toBeNull()
+      expect(storage.writes.map(write => write.key)).toEqual([`${WORKSPACE_NAVIGATION_STORAGE_KEY}:workstation`])
+      expect(JSON.parse(storage.writes[0]?.value ?? 'null')).toMatchObject({ projectId, taskId })
+    }),
+  )
+
   it.effect('reads the saved selection on first use and persists subsequent updates', () =>
     Effect.sync(() => {
       const storage = new MemoryStorage()
