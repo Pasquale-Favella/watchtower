@@ -24,6 +24,8 @@ const BATCH = 50
 const AT_ONCE = 2
 /** Doubled after each failure of the same version, so a short outage heals and a screen that never draws costs little. */
 const RETRY_AFTER = Duration.seconds(30)
+/** A screen is taken as blank only when it still shows nothing after this many failures. */
+const BLANK_AFTER = 2
 
 interface Failure {
   readonly count: number
@@ -103,7 +105,14 @@ export class DesignThumbnails extends Context.Service<
           function* (screen: DesignScreen) {
             const { id: screenId, version, width, height } = screen
             const url = designScreenUrl(base, screenId, version)
-            const jpeg = yield* host.captureDesignScreen({ url, width, height, longSide: DESIGN_THUMBNAIL_SIDE })
+            const acceptBlank = (failed.get(attempt(screen))?.count ?? 0) >= BLANK_AFTER
+            const jpeg = yield* host.captureDesignScreen({
+              url,
+              width,
+              height,
+              longSide: DESIGN_THUMBNAIL_SIDE,
+              acceptBlank,
+            })
             yield* designs.saveThumbnail({ screenId, version, width, height, jpeg })
             saved += 1
           },

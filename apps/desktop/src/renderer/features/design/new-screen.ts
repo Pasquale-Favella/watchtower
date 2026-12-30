@@ -24,6 +24,7 @@ const BLANK_HTML = `<!doctype html>
     <style>
       body {
         margin: 0;
+        background: #fff;
         font-family: system-ui, sans-serif;
       }
     </style>

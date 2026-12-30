@@ -101,7 +101,11 @@ export function useCanvasCamera({
       const onKeyUp = (event: KeyboardEvent) => {
         if (event.key === ' ') holdSpace(false)
       }
-      const onBlur = () => holdSpace(false)
+      const onBlur = () => {
+        holdSpace(false)
+        // The window losing focus leaves the canvas the active element.
+        if (document.activeElement !== canvas) canvas.removeAttribute('data-pointer')
+      }
 
       // Only a press that starts and ends on the background, without a drag, clears the selection.
       let backgroundPress = false
@@ -111,6 +115,8 @@ export function useCanvasCamera({
 
       const onPointerDown = (event: PointerEvent) => {
         if (event.button === 0) canvas.focus({ preventScroll: true })
+        // The browser shows the ring for a click too when a key was used before it.
+        canvas.toggleAttribute('data-pointer', true)
         const onScreen = event.target instanceof Element && event.target.closest('[data-screen]') !== null
         backgroundPress = event.button === 0 && !onScreen && !spaceHeld
         if (event.button !== 1 && !spaceHeld && !backgroundPress) return

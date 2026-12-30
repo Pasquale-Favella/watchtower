@@ -35,7 +35,7 @@ test('small images show their screens, and the app survives when the process tha
     clearTimeout(deadline)
     expect({ code, signal }, output).toEqual({ code: 0, signal: null })
     const result: unknown = JSON.parse(/^RESULT (.*)$/m.exec(output)?.[1] ?? 'null')
-    expect(result).toMatchObject({ problems: [], missing: 'Failure', survivors: true })
+    expect(result).toMatchObject({ problems: [], missing: 'Failure', refused: 'blank', survivors: true })
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

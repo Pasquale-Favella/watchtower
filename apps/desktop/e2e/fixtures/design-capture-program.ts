@@ -70,15 +70,25 @@ const run = Effect.gen(function* () {
   yield* Effect.promise(() => once(server, 'listening'))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/design`
   const capture = yield* makeDesignCapture
-  const draw = (screen: (typeof SCREENS)[number], index: number) =>
-    capture({ url: `${base}/${screen.path}/${index}`, width: screen.width, height: screen.height, longSide: 480 })
+  const draw = (screen: (typeof SCREENS)[number], index: number, acceptBlank = true) =>
+    capture({
+      url: `${base}/${screen.path}/${index}`,
+      width: screen.width,
+      height: screen.height,
+      longSide: 480,
+      acceptBlank,
+    })
 
   const problems = yield* Effect.forEach(
     ORDER,
     (screen, index) => Effect.map(draw(screen, index), jpeg => problemOf(screen, jpeg)),
     { concurrency: 2 },
   )
-  const missing = yield* Effect.exit(capture({ url: `${base}/missing/0`, width: 390, height: 844, longSide: 480 }))
+  const missing = yield* Effect.exit(
+    capture({ url: `${base}/missing/0`, width: 390, height: 844, longSide: 480, acceptBlank: true }),
+  )
+  const [blank] = SCREENS.filter(({ path }) => path === 'blank')
+  const refused = blank && (yield* Effect.flip(draw(blank, 1, false)))
 
   let loads = 0
   app.on('web-contents-created', (_event, contents) => {
@@ -107,6 +117,7 @@ const run = Effect.gen(function* () {
   return {
     problems: problems.filter(problem => problem !== null),
     missing: missing._tag,
+    refused: refused?.code,
     survivors: killed.filter(result => result._tag === 'Success').length >= KILLED_CAPTURES / 4,
     loads,
   }

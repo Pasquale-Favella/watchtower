@@ -38,6 +38,7 @@ and a design can hold hundreds of screens that must all stay visible at once.
 - A screen that relies on script or on remote images and fonts looks different here than in a browser.
 - The first time a large design opens, distant screens stay blank until their image is drawn, except the 40 nearest to
   the middle.
-- A small image shows a screen after its first second at most, so an entrance animation that starts later is missing.
+- A small image is taken once a screen has been still for 50 milliseconds, or after a second if it never is, so content
+  that enters after a pause can be missing. An image that shows nothing is drawn again twice before it is kept.
 - A server without a desktop shell has no images, so there the canvas shows only those 40 screens.
 - Gestures, handles and guides are ours to write and maintain.

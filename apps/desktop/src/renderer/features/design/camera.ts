@@ -91,6 +91,17 @@ const LABEL_WIDTH_MIN = 48
 export const hidesLabels = (screens: readonly Size[], zoom: number): boolean =>
   screens.every(screen => screen.width * zoom < LABEL_WIDTH_MIN)
 
+/** What a name and the space under it take, in pixels. */
+export const LABEL_HEIGHT = 20
+
+/** The free space above a screen, in page units. A screen that overlaps it from above does not count. */
+export const gapAbove = (box: Box, others: readonly Box[]): number =>
+  others.reduce((gap, other) => {
+    const beside = other.x >= box.x + box.width || other.x + other.width <= box.x
+    const distance = box.y - (other.y + other.height)
+    return beside || distance < 0 ? gap : Math.min(gap, distance)
+  }, Infinity)
+
 interface LiveCandidate<Id extends string> extends Box {
   readonly id: Id
   /** False when only the page itself can show the screen. */

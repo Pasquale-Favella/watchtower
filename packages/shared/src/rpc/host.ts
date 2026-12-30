@@ -20,11 +20,12 @@ const hostCapabilityMessages = {
   unavailable: 'The desktop shell is not available.',
   cancelled: 'The desktop shell cancelled the request.',
   failed: 'The desktop shell could not complete the request.',
+  blank: 'The screen shows nothing.',
 } as const
 
 /** Only the code crosses; the shell logs the cause. */
 export class HostCapabilityError extends Schema.TaggedError<HostCapabilityError>()('HostCapabilityError', {
-  code: Schema.Literals(['unavailable', 'cancelled', 'failed']),
+  code: Schema.Literals(['unavailable', 'cancelled', 'failed', 'blank']),
 }) {
   override get message(): string {
     return hostCapabilityMessages[this.code]
@@ -67,6 +68,8 @@ export const hostDesignCaptureSchema = Schema.Struct({
   height: Schema.Int,
   /** The image is scaled down until its longer side fits. */
   longSide: Schema.Int,
+  /** Without it an image that shows nothing fails as `blank`, because a busy computer can take long to draw a screen. */
+  acceptBlank: Schema.Boolean,
 })
 export type HostDesignCapture = Schema.Schema.Type<typeof hostDesignCaptureSchema>
 

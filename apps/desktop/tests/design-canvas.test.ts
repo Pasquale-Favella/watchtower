@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   boundsOf,
   fitCamera,
+  gapAbove,
   isNear,
   LIVE_MAX,
   liveScreens,
@@ -18,6 +19,13 @@ import { addScreenOperation, blankScreen, DEVICES, nextName } from '../src/rende
 const viewport = { width: 1000, height: 600 }
 
 describe('canvas camera', () => {
+  it('measures the free space above a screen, where its name goes', () => {
+    const box = { x: 0, y: 500, width: 100, height: 100 }
+    const above = (x: number, y: number) => ({ x, y, width: 100, height: 100 })
+    expect(gapAbove(box, [box, above(50, 380), above(0, 0), above(100, 390), above(0, 700)])).toBe(20)
+    expect(gapAbove(box, [box, above(100, 390), above(0, 450)])).toBe(Infinity)
+  })
+
   it('keeps the point under the pointer still while zooming', () => {
     const camera = { x: 40, y: -20, zoom: 0.5 }
     const at = { x: 300, y: 200 }

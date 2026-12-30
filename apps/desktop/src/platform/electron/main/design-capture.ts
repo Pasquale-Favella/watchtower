@@ -13,11 +13,11 @@ const CAPTURE_TIMEOUT = Duration.seconds(10)
 const JPEG_QUALITY = 80
 /** The default of 60 makes each image wait longer for its frames. */
 const FRAME_RATE = 240
-/** A screen that has stopped painting for this long is complete. */
+/** A screen that has stopped painting for this long is taken as complete. */
 const QUIET_MS = 50
 /** An animated screen never stops. */
 const SETTLE_MAX_MS = 1000
-/** For a screen that is blank itself. */
+/** After this long without content the screen counts as blank. */
 const EMPTY_WAIT_MS = 1500
 /** The rows under the screen: a mark that names the capture, and the background of the page. */
 const MARK_ROWS = 2
@@ -32,6 +32,7 @@ interface CaptureWindow {
 }
 
 const failed = () => new HostCapabilityError({ code: 'failed' })
+const blank = () => new HostCapabilityError({ code: 'blank' })
 
 const isScreenAddress = (value: string): boolean => {
   const url = URL.parse(value)
@@ -89,10 +90,11 @@ function readFrame(image: NativeImage, { width, height }: Size, mark: number): '
   return 'empty'
 }
 
-/** The screen once it has stopped changing, or the empty page when nothing ever shows. */
-const nextImage = (page: WebContents, size: Size, mark: number): Promise<NativeImage> =>
-  new Promise(resolve => {
+/** The screen once it has stopped changing. */
+const nextImage = (page: WebContents, size: Size, mark: number, acceptBlank: boolean): Promise<NativeImage> =>
+  new Promise((resolve, reject) => {
     let last: NativeImage | undefined
+    let shows = false
     let overdue = false
     let quiet: NodeJS.Timeout | undefined
     const finish = () => {
@@ -101,13 +103,15 @@ const nextImage = (page: WebContents, size: Size, mark: number): Promise<NativeI
       clearTimeout(quiet)
       clearTimeout(limit)
       page.off('paint', onPaint)
-      resolve(last.crop({ x: 0, y: 0, ...size }))
+      if (shows || acceptBlank) resolve(last.crop({ x: 0, y: 0, ...size }))
+      else reject(blank())
     }
     let limit = setTimeout(finish, EMPTY_WAIT_MS)
     const onPaint = (_event: unknown, _dirty: unknown, image: NativeImage) => {
       const content = readFrame(image, size, mark)
       if (content === null) return
       last = image
+      if (content === 'screen') shows = true
       if (overdue) return finish()
       if (content === 'empty') return
       if (!quiet) {
@@ -149,7 +153,7 @@ async function capture(target: CaptureWindow, request: HostDesignCapture): Promi
     window.setContentSize(image.width, image.height + MARK_ROWS)
     await Promise.race([page.loadURL(wrapperOf(request, image, scale, mark)), gone])
     if (status !== 200) throw new Error(`The screen answered ${status}`)
-    const drawn = await Promise.race([nextImage(page, image, mark), gone])
+    const drawn = await Promise.race([nextImage(page, image, mark, request.acceptBlank), gone])
     return drawn.toJPEG(JPEG_QUALITY).toString('base64')
   } finally {
     if (!window.isDestroyed()) {
@@ -184,9 +188,12 @@ export const makeDesignCapture = Effect.gen(function* () {
       if (BrowserWindow.getAllWindows().every(window => captureWindows.has(window)))
         return yield* new HostCapabilityError({ code: 'unavailable' })
       const target = yield* Pool.get(windows)
-      return yield* Effect.tryPromise({ try: () => capture(target, request), catch: failed }).pipe(
+      return yield* Effect.tryPromise({
+        try: () => capture(target, request),
+        catch: error => (error instanceof HostCapabilityError ? error : failed()),
+      }).pipe(
         Effect.timeoutOrElse({ duration: CAPTURE_TIMEOUT, orElse: () => Effect.fail(failed()) }),
-        Effect.tapError(() => Pool.invalidate(windows, target)),
+        Effect.tapError(error => (error.code === 'blank' ? Effect.void : Pool.invalidate(windows, target))),
       )
     },
     Effect.scoped,

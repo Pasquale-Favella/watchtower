@@ -1,12 +1,12 @@
 import type { DesignPageId, DesignScreen, DesignScreenId } from '@watchtower/shared/schemas/design'
 import { Maximize, Minus, Plus } from 'lucide-react'
-import { memo, type Ref, useDeferredValue, useImperativeHandle } from 'react'
+import { memo, type Ref, useDeferredValue, useImperativeHandle, useMemo } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/platform/lib/utils'
 
-import { type Box, type Camera, type Direction, screenToward } from './camera.js'
+import { type Box, type Camera, type Direction, gapAbove, LABEL_HEIGHT, screenToward } from './camera.js'
 import { screenStatus } from './design-text'
 import { ScreenFrame, ScreenImage } from './ScreenFrame'
 import { StatusBadge } from './StatusBadge'
@@ -58,6 +58,7 @@ export function DesignCanvas({
   // Zooming out can bring hundreds of screens in at once, and the camera must not wait for them.
   const nearIds = useDeferredValue(canvas.nearIds)
   useImperativeHandle(ref, () => ({ pageId, focus, frame }), [pageId, focus, frame])
+  const gaps = useMemo(() => new Map(screens.map(screen => [screen.id, gapAbove(screen, screens)])), [screens])
   const selected = screens.find(screen => screen.id === selectedId)
   const zoomIn = () => zoomBy(ZOOM_STEP)
   const zoomOut = () => zoomBy(1 / ZOOM_STEP)
@@ -96,7 +97,7 @@ export function DesignCanvas({
         aria-label="Canvas"
         aria-activedescendant={selected && nearIds.has(selected.id) ? elementId(selected.id) : undefined}
         tabIndex={0}
-        className="bg-muted/30 focus-visible:ring-ring absolute inset-0 touch-none overflow-clip bg-[radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] outline-none focus-visible:ring-2 focus-visible:ring-inset data-grab:cursor-grab data-grab:**:cursor-grab"
+        className="bg-muted/30 focus-visible:ring-ring absolute inset-0 touch-none overflow-clip bg-[radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] outline-none focus-visible:ring-2 focus-visible:ring-inset data-grab:cursor-grab data-grab:**:cursor-grab data-pointer:ring-0!"
         onKeyDown={onKeyDown}
         onClick={event => {
           if (event.target === event.currentTarget) onSelect(null)
@@ -111,6 +112,7 @@ export function DesignCanvas({
                 key={screen.id}
                 screen={screen}
                 screensUrl={screensUrl}
+                gap={gaps.get(screen.id) ?? Infinity}
                 previewVersion={preview?.screenId === screen.id ? preview.version : null}
                 live={liveIds.has(screen.id)}
                 selected={screen.id === selectedId}
@@ -217,6 +219,7 @@ function CanvasButton({
 const CanvasScreen = memo(function CanvasScreen({
   screen,
   screensUrl,
+  gap,
   previewVersion,
   live,
   selected,
@@ -225,6 +228,8 @@ const CanvasScreen = memo(function CanvasScreen({
 }: {
   readonly screen: DesignScreen
   readonly screensUrl: string
+  /** Free space above the screen, in page units. */
+  readonly gap: number
   readonly previewVersion: number | null
   readonly live: boolean
   readonly selected: boolean
@@ -238,10 +243,17 @@ const CanvasScreen = memo(function CanvasScreen({
       style={{ left: screen.x, top: screen.y, width: screen.width, height: screen.height }}
     >
       <div
-        className="@container absolute bottom-full left-0 origin-bottom-left in-data-overview:hidden"
-        style={{ width: `calc(${screen.width}px / var(--canvas-unit))`, transform: 'scale(var(--canvas-unit))' }}
+        // As tall as the space above allows, so a name that does not fit hides instead of covering another screen.
+        className="[container-type:size] absolute bottom-full left-0 flex origin-bottom-left items-end in-data-overview:hidden"
+        style={{
+          width: `calc(${screen.width}px / var(--canvas-unit))`,
+          height: Number.isFinite(gap)
+            ? `min(${LABEL_HEIGHT}px, calc(${gap}px / var(--canvas-unit)))`
+            : `${LABEL_HEIGHT}px`,
+          transform: 'scale(var(--canvas-unit))',
+        }}
       >
-        <div className="hidden items-center gap-2 pb-2 @min-[3rem]:flex">
+        <div className="hidden min-w-0 items-center gap-2 pb-1 [@container(min-width:3rem)_and_(min-height:19.5px)]:flex">
           <button
             type="button"
             // The button over the screen does the same and carries the name for assistive technology.

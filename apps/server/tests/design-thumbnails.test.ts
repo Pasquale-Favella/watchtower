@@ -151,6 +151,33 @@ describe('design thumbnails', () => {
     )
   })
 
+  it.effect('takes a screen as blank only after it showed nothing twice', () => {
+    const asked: boolean[] = []
+    const refused = [Deferred.makeUnsafe<boolean>(), Deferred.makeUnsafe<boolean>()] as const
+    return Effect.gen(function* () {
+      yield* createDesign
+      yield* Deferred.await(refused[0])
+      yield* TestClock.adjust('31 seconds')
+      yield* Deferred.await(refused[1])
+      const drawn = yield* whenDrawn(COUNT)
+      yield* TestClock.adjust('61 seconds')
+      yield* Fiber.join(drawn)
+      expect(asked).toEqual([false, false, true])
+    }).pipe(
+      Effect.provide(
+        withThumbnails(({ url, acceptBlank }) =>
+          Effect.suspend(() => {
+            if (!url.includes('/s-3/')) return Effect.succeed('AAAA')
+            asked.push(acceptBlank)
+            if (acceptBlank) return Effect.succeed('AAAA')
+            Deferred.doneUnsafe(refused[asked.length - 1] ?? refused[1], Effect.succeed(true))
+            return Effect.fail(new HostCapabilityError({ code: 'blank' }))
+          }),
+        ),
+      ),
+    )
+  })
+
   it.live('draws the named screens first', () => {
     const asked: string[] = []
     let attached = false
