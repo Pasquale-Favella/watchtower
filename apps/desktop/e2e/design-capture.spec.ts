@@ -8,7 +8,7 @@ import electron from 'electron'
 import { build } from 'vite'
 
 // Playwright fails by itself when a page it watches dies, so this program runs without it.
-test('the app survives when the process that draws the small images keeps dying', async () => {
+test('small images show their screens, and the app survives when the process that draws them keeps dying', async () => {
   test.setTimeout(90_000)
   const directory = mkdtempSync(join(resolve('.'), '.watchtower-design-'))
   try {
@@ -16,7 +16,7 @@ test('the app survives when the process that draws the small images keeps dying'
       configFile: false,
       logLevel: 'error',
       build: {
-        ssr: resolve('e2e/fixtures/design-capture-kills.ts'),
+        ssr: resolve('e2e/fixtures/design-capture-program.ts'),
         outDir: directory,
         emptyOutDir: true,
         rollupOptions: { external: ['electron'], output: { format: 'es', entryFileNames: 'main.mjs' } },
@@ -34,6 +34,8 @@ test('the app survives when the process that draws the small images keeps dying'
     const [code, signal] = (await once(program, 'exit')) as [number | null, string | null]
     clearTimeout(deadline)
     expect({ code, signal }, output).toEqual({ code: 0, signal: null })
+    const result: unknown = JSON.parse(/^RESULT (.*)$/m.exec(output)?.[1] ?? 'null')
+    expect(result).toMatchObject({ problems: [], missing: 'Failure', survivors: true })
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

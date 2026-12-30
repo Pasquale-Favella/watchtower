@@ -157,6 +157,7 @@ function OpenDesign({
         <div className="relative flex w-72 shrink-0 flex-col border-l">
           {/* Only hidden under the selected screen, so its list keeps its place. */}
           <PagePanel
+            key={page.id}
             name={page.name}
             screens={pageScreens}
             hidden={selected !== undefined}

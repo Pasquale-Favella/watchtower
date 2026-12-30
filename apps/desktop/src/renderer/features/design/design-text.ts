@@ -16,6 +16,9 @@ export const STATUS_LABEL: Readonly<Record<DesignStatus, string>> = {
   changed: 'Changed since approval',
 }
 
+/** The status colours mix in some of the text colour, because alone they are too light for small text on the light theme. */
+export const WARNING_TEXT = 'text-[color-mix(in_oklab,var(--warning)_70%,var(--foreground))]'
+
 export const screenStatus = (screen: DesignScreen): DesignStatus =>
   designScreenChanged(screen) ? 'changed' : screen.status
 

@@ -15,7 +15,7 @@ import { useTick } from '@/renderer/platform/hooks/use-tick'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { DeleteDialog } from './DeleteDialog'
-import { authorLabel, editedLabel, screenStatus, STATUS_LABEL } from './design-text'
+import { authorLabel, editedLabel, screenStatus, STATUS_LABEL, WARNING_TEXT } from './design-text'
 import { RenameDialog } from './RenameDialog'
 import { useRetryScreenVersions, useScreenVersions } from './use-designs'
 
@@ -146,7 +146,7 @@ export function ScreenPanel({
           </div>
         )}
         {previewed === screen.version && screenStatus(screen) === 'changed' && (
-          <div className="text-warning flex items-center justify-between gap-2 text-xs">
+          <div className={cn(WARNING_TEXT, 'flex items-center justify-between gap-2 text-xs')}>
             You approved version {screen.approvedVersion}.
             <Button type="button" variant="outline" size="xs" onClick={() => void approve()}>
               Approve version {screen.version}

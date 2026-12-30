@@ -196,11 +196,12 @@ describe('isolatedCommand', () => {
 })
 
 describe('RemoteBoundary', () => {
-  const boundary = (remote: Remote<string>) =>
+  const boundary = (remote: Remote<string>, onRetry?: () => void) =>
     renderToStaticMarkup(
       createElement(RemoteBoundary<string>, {
         remote,
         loadingLabel: 'Loading chats…',
+        ...(onRetry && { onRetry }),
         children: (data: string, refreshing: boolean) => createElement('span', null, `${data}${refreshing ? '…' : ''}`),
       }),
     )
@@ -220,6 +221,18 @@ describe('RemoteBoundary', () => {
       })
       expect(stale).toContain('Refresh failed: Reconnecting.')
       expect(stale).toContain('<span>chats</span>')
+    }),
+  )
+
+  it.effect('offers to try again only when the reader can, and not for a damaged ledger', () =>
+    Effect.sync(() => {
+      const failed: Remote<string> = { _tag: 'Failed', error: { kind: 'failed', message: 'boom' } }
+      const retry = () => undefined
+      expect(boundary(failed)).not.toContain('Try again')
+      expect(boundary(failed, retry)).toContain('Try again')
+      expect(boundary({ _tag: 'Failed', error: { kind: 'ledger-unavailable', message: 'boom' } }, retry)).not.toContain(
+        'boom',
+      )
     }),
   )
 })
