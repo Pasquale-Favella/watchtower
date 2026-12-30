@@ -76,7 +76,7 @@ export function ActivityTab({ overview }: { readonly overview: DirectorOverview 
         />
         {choices.length > 0 && <ProjectFilter choices={choices} />}
         <p role="status" className="sr-only">
-          {project !== null && `${matching.length} shown`}
+          {project !== null && loaded && `${matching.length} shown`}
         </p>
         {spend && (
           <p className="text-muted-foreground ml-auto text-xs tabular-nums">
