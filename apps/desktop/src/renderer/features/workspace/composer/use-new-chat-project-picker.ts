@@ -1,3 +1,4 @@
+import { isHiddenProject } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceProjectReadPage } from '@watchtower/shared/schemas/workspace-store'
 import { useMemo, useState } from 'react'
 
@@ -8,7 +9,7 @@ import { useNewChatProjects } from '../new-chat/new-chat-hooks.js'
 
 type ProjectItem = WorkspaceProjectReadPage['items'][number]
 
-/** The selected Project is listed even before its page loads. A Coach chat lists none. */
+/** The selected Project is listed even before its page loads. A chat in a hidden Project lists none. */
 export function useNewChatProjectPicker(selectedProject: ProjectItem | null, enabled: boolean) {
   const [projectCursor, setProjectCursor] = useState<string | undefined>()
   const [priorProjectPages, setPriorProjectPages] = useState<WorkspaceProjectReadPage['items']>([])
@@ -21,7 +22,8 @@ export function useNewChatProjectPicker(selectedProject: ProjectItem | null, ena
   const registeredProjects = useMemo(() => {
     const byId = new Map<string, ProjectItem>()
     for (const candidate of [...priorProjectPages, ...(projectsPage?.items ?? [])]) {
-      if (!candidate.isScratch && !candidate.isCoach && !candidate.archivedAt) byId.set(candidate.id, candidate)
+      if (!candidate.isScratch && !isHiddenProject(candidate) && !candidate.archivedAt)
+        byId.set(candidate.id, candidate)
     }
     return [...byId.values()]
   }, [priorProjectPages, projectsPage])
