@@ -170,6 +170,8 @@ export const directorChatFactsSchema = Schema.Struct({
   runStatus: agentRunStatusSchema,
   stoppedAt: timestamp,
   accessMode: agentAccessModeSchema,
+  /** The user asked the last Run to stop, however it ended. */
+  stoppedByUser: Schema.Boolean,
   pendingRequest: Schema.Boolean,
   queued: Schema.Boolean,
   activeDelegation: Schema.Boolean,
