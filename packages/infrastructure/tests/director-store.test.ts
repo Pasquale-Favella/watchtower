@@ -191,6 +191,7 @@ describe('Director storage', () => {
             activeDelegation: false,
             handled: false,
             checks: 0,
+            checkAttempts: 0,
             directorMessages: 0,
           },
         ])

@@ -12,7 +12,7 @@ const clockTime = (at: number, now: number): string => {
 }
 
 export const nextCheckText = (nextCheckAt: number, now: number): string =>
-  `Next check at ${clockTime(nextCheckAt, now)}`
+  nextCheckAt <= now ? 'Next check in a moment' : `Next check at ${clockTime(nextCheckAt, now)}`
 
 function lastCheckResult({ status, reason, agentRunStatus }: NonNullable<CheckTimes['lastCheck']>): string {
   if (status === 'started') {

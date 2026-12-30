@@ -26,6 +26,7 @@ const chat = {
   activeDelegation: false,
   handled: false,
   checks: 0,
+  checkAttempts: 0,
   directorMessages: 0,
 } as unknown as DirectorChatFacts
 
@@ -54,9 +55,14 @@ describe('chats Director may look at', () => {
     expect(stoppedChats([skipped, chat], now)).toEqual([chat])
   })
 
-  it('gives up on a turn after two automatic checks, and takes the least checked chats first', () => {
-    const checked = (taskId: string, checks: number) => ({ ...chat, taskId: taskId as never, checks })
-    const order = automaticallyChecked([checked('t-a', 1), checked('t-b', 2), checked('t-c', 0), checked('t-d', 1)])
-    expect(order.map(item => item.taskId)).toEqual(['t-c', 't-a', 't-d'])
+  it('gives up on a turn after two automatic checks, and takes the least tried chats first', () => {
+    const checked = (taskId: string, checks: number, failed = 0) => ({
+      ...chat,
+      taskId: taskId as never,
+      checks,
+      checkAttempts: checks + failed,
+    })
+    const order = automaticallyChecked([checked('t-a', 0, 3), checked('t-b', 2), checked('t-c', 0), checked('t-d', 1)])
+    expect(order.map(item => item.taskId)).toEqual(['t-c', 't-d', 't-a'])
   })
 })

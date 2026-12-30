@@ -38,6 +38,12 @@ describe('automatic check status', () => {
     expect(status).toContain(text)
   })
 
+  it('names no past time for a check that is overdue', () => {
+    expect(automaticChecksText('learning', { nextCheckAt: at(9), lastCheck: null }, at(10))).toBe(
+      'Next check in a moment.',
+    )
+  })
+
   it('names the day of a check that is not today', () => {
     expect(automaticChecksText('learning', { nextCheckAt: at(34), lastCheck: null }, at(10))).toMatch(/10:00.* on .*31/)
   })
