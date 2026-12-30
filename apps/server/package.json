@@ -1,6 +1,6 @@
 {
   "name": "watchtower-server",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "The Watchtower server: the usage ledger, the Workspace engine, harnesses and MCP endpoints behind one loopback Effect RPC endpoint.",
   "license": "MIT",

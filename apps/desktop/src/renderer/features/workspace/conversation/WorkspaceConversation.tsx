@@ -604,7 +604,7 @@ function UserMessageEntry({
         </p>
       )}
       <MessageActions
-        className={`bg-popover absolute -bottom-6 z-20 rounded-md px-1 shadow-sm ${sender ? 'left-9.5 justify-start' : 'right-0 justify-end'}`}
+        className={`bg-popover absolute -bottom-6 z-20 rounded-md px-1 shadow-sm ${sender || director ? 'left-9.5 justify-start' : 'right-0 justify-end'}`}
       >
         <MessageActionsTime timestamp={message.createdAt} />
         <MessageActionsCopy text={content ?? ''} label="Copy message" />
