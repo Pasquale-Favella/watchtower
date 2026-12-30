@@ -22,6 +22,7 @@ import {
   proposalLabel,
   type ProposalTone,
   resultText,
+  shownMessage,
 } from './proposal-view.js'
 
 const FILTERS: ReadonlyArray<{ readonly value: ActivityFilter; readonly label: string }> = [
@@ -58,7 +59,9 @@ export function ActivityTab({ overview }: { readonly overview: DirectorOverview 
           onChange={value => setFilter(value as ActivityFilter)}
         />
         {spend && (
-          <p className="text-muted-foreground ml-auto text-xs tabular-nums">This chat with Director has cost {spend}</p>
+          <p className="text-muted-foreground ml-auto text-xs tabular-nums">
+            Director’s current session has cost {spend}
+          </p>
         )}
       </div>
       {days.map(day => (
@@ -119,7 +122,7 @@ function Detail({ label, children }: { readonly label: string; readonly children
 function ActivityDetail({ proposal }: { readonly proposal: DirectorProposalView }) {
   const openChat = useOpenProposalChat()
   const [correcting, setCorrecting] = useState(false)
-  const message = proposal.sentMessage ?? proposal.message
+  const message = shownMessage(proposal)
   const result = resultText(proposal)
   return (
     <div className="flex flex-col gap-3 px-4 pb-3 text-sm sm:pl-23">

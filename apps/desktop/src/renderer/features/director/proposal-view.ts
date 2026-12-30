@@ -27,6 +27,10 @@ export function proposalLabel(proposal: DirectorProposalView): ProposalLabel {
   }
 }
 
+/** The text that left, or the draft. A turn started again sent no text, whatever the draft was. */
+export const shownMessage = ({ status, message, sentMessage }: DirectorProposalView): string | null =>
+  status === 'sent' ? sentMessage : message
+
 export function matchesFilter({ status }: DirectorProposalView, filter: ActivityFilter): boolean {
   switch (filter) {
     case 'all':

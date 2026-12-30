@@ -97,7 +97,7 @@ const storeFailure = (error: WorkspaceStoreError): DirectorError => {
     case 'invalid-transition':
       return new DirectorError({
         code: 'invalid-request',
-        message: 'That proposal is already closed, or the turn did not fail.',
+        message: 'That proposal is already closed, or its turn did not fail and needs a message.',
       })
     default:
       return directorUnavailable()
@@ -119,7 +119,7 @@ const lessonFailure = (error: WorkspaceStoreError): DirectorError => {
 }
 
 const toolProposal = (proposal: DirectorProposalView): DirectorToolProposal => {
-  const message = proposal.sentMessage ?? proposal.message
+  const message = proposal.status === 'sent' ? proposal.sentMessage : proposal.message
   return {
     proposal: proposal.id,
     chat: proposal.taskId,
@@ -384,7 +384,16 @@ export class DirectorService extends Context.Service<
               retryOfRunId: null,
             })
             .pipe(
-              Effect.tap(() => store.recordDirectorCheck(stopped.map(facts => facts.runId)).pipe(Effect.ignore)),
+              Effect.tap(() =>
+                startedBy === 'schedule'
+                  ? store
+                      .recordDirectorCheck(
+                        checkRunId(key),
+                        stopped.map(facts => facts.runId),
+                      )
+                      .pipe(Effect.ignore)
+                  : Effect.void,
+              ),
               Effect.as({ _tag: 'started' as const, chats: stopped.length }),
               Effect.catch(error =>
                 error instanceof WorkspaceStoreError && error.code === 'admission-conflict'

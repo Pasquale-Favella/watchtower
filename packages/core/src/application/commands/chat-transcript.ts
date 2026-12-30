@@ -38,9 +38,9 @@ export interface TranscriptMessage {
   sequence: number
 }
 
-/** A message the user approved, or their own started again, stays theirs. */
+/** A message the user wrote or approved stays theirs when it starts again. */
 const sentByDirector = (director: DirectorMessage | undefined) =>
-  director?.approvedBy === 'director' && !director.retry ? { from: 'Director' } : {}
+  director && (director.retry ? director.author : director.approvedBy) === 'director' ? { from: 'Director' } : {}
 
 function transcriptMessages(
   items: ReadonlyArray<{

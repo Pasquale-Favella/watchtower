@@ -33,8 +33,8 @@ the app has serve one feature each and live in memory, so none survives a restar
    and a failure is recorded, not retried: the next due time tries again. The last 50 runs of each schedule are kept.
 10. **Director's check is the first action.** Its schedule is saved in the transaction that saves Director's settings,
     and it is enabled only with a mode, an agent and a Project. The Run it starts takes its id from the schedule run.
-    A turn is covered by at most two automatic checks, so a check that records nothing is not paid for at every due time;
-    the least checked chats come first.
+    A turn is covered by at most two automatic checks, so a check that records nothing is not paid for at every due time.
+    A check whose Run failed does not count, because it read nothing. The least checked chats come first.
 11. **The clock can move.** After the clock goes back or the time zone changes, an interval never waits longer than its
     length and a cron is computed again.
 

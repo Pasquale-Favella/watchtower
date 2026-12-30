@@ -41,7 +41,7 @@ const runOnce = Effect.fnUntraced(function* (
   runId: string,
   outcome: 'failed' | 'uncertain' | 'live',
   accessMode: AgentAccessMode = 'auto-accept-edits',
-  message: Partial<Pick<BeginRunCommand, 'origin' | 'chatSender' | 'attachments'>> = {},
+  message: Partial<Pick<BeginRunCommand, 'origin' | 'chatSender' | 'director' | 'attachments'>> = {},
 ) {
   yield* store.beginRun({
     commandId: `cmd-${runId}`,
@@ -287,13 +287,37 @@ describe('Director storage', () => {
     ),
   )
 
+  it.effect.each([
+    [{ origin: 'user' }, {}],
+    [{ origin: 'delegation' }, { author: 'delegation' }],
+    [{ origin: 'director', approval: { approvedBy: 'user' } }, {}],
+    [{ origin: 'director', approval: { approvedBy: 'director' } }, { author: 'director' }],
+    [{ origin: 'director', approval: { approvedBy: 'user', retry: true, author: 'director' } }, { author: 'director' }],
+  ] as const)('keeps who wrote the message it starts again: %j', ([written, author]) =>
+    withStore(store =>
+      Effect.gen(function* () {
+        yield* openChat(store)
+        yield* runOnce(store, 'run-1', 'failed', undefined, {
+          origin: written.origin,
+          ...('approval' in written ? { director: { proposalId: 'proposal-0' as never, ...written.approval } } : {}),
+        })
+        yield* store.createDirectorProposal({ ...proposal, outcome: 'retry', message: null })
+        yield* store.approveDirectorProposal({ ...approval, message: null })
+        const [queued] = (yield* store.listQueuedFollowUps(conversationId)).items
+        expect(queued?.director).toEqual({ proposalId: proposal.id, approvedBy: 'user', retry: true, ...author })
+      }),
+    ),
+  )
+
   it.effect('refuses to approve a message proposal without a message', () =>
     withStore(store =>
       Effect.gen(function* () {
         yield* openChat(store)
         yield* runOnce(store, 'run-1', 'failed')
         yield* store.createDirectorProposal(proposal)
-        expect(yield* Effect.flip(store.approveDirectorProposal({ ...approval, message: null }))).toMatchObject({
+        expect(
+          yield* Effect.flip(store.approveDirectorProposal({ ...approval, approvedBy: 'director', message: null })),
+        ).toMatchObject({
           code: 'invalid-transition',
         })
       }),
@@ -346,7 +370,11 @@ describe('Director storage', () => {
     ),
   )
 
-  it.effect.each(['turnCompleted', 'turnFailed'] as const)('leaves a chat the user stopped alone after %s', kind =>
+  it.effect.each([
+    ['turnCompleted', false],
+    ['turnFailed', false],
+    ['turnCompleted', true],
+  ] as const)('leaves a chat the user stopped alone after %s, not one the app closed on: %s', ([kind, shutdown]) =>
     withStore(store =>
       Effect.gen(function* () {
         yield* openChat(store)
@@ -357,7 +385,7 @@ describe('Director storage', () => {
           nativeSessionId: 'native-1',
           acknowledgedAt: ts,
         })
-        yield* store.requestInterrupt('run-1' as never, EPOCH, ts)
+        yield* store.requestInterrupt('run-1' as never, EPOCH, ts, shutdown)
         yield* store.recordDriverEvent(
           'run-1' as never,
           {
@@ -369,9 +397,13 @@ describe('Director storage', () => {
           } as never,
         )
         expect(yield* chats(store)).toMatchObject([
-          { runStatus: kind === 'turnCompleted' ? 'completed' : 'failed', stoppedByUser: true },
+          { runStatus: kind === 'turnCompleted' ? 'completed' : 'failed', stoppedByUser: !shutdown },
         ])
-        expect(yield* Effect.flip(store.createDirectorProposal(proposal))).toMatchObject({ code: 'stale-request' })
+        const refused = yield* store.createDirectorProposal(proposal).pipe(
+          Effect.as(null),
+          Effect.catch(error => Effect.succeed(error.code)),
+        )
+        expect(refused).toBe(shutdown ? null : 'stale-request')
       }),
     ),
   )

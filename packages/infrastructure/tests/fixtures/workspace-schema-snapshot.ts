@@ -15,6 +15,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'index_dispatch_intent_by_conversation',
+    tbl_name: 'workspace_dispatch_intent',
+    sql: 'CREATE INDEX index_dispatch_intent_by_conversation\n        ON workspace_dispatch_intent (conversation_id)',
+  },
+  {
+    type: 'index',
     name: 'index_schedule_run_by_schedule',
     tbl_name: 'workspace_schedule_run',
     sql: 'CREATE INDEX index_schedule_run_by_schedule\n        ON workspace_schedule_run (schedule_id, created_at)',
@@ -359,7 +365,7 @@ export const workspaceSchemaSnapshot = [
     type: 'table',
     name: 'workspace_director_checked_turn',
     tbl_name: 'workspace_director_checked_turn',
-    sql: 'CREATE TABLE workspace_director_checked_turn (\n        run_id TEXT PRIMARY KEY REFERENCES workspace_agent_run(id) ON DELETE CASCADE,\n        checks INTEGER NOT NULL\n      )',
+    sql: 'CREATE TABLE workspace_director_checked_turn (\n        run_id TEXT NOT NULL REFERENCES workspace_agent_run(id) ON DELETE CASCADE,\n        director_run_id TEXT NOT NULL REFERENCES workspace_agent_run(id) ON DELETE CASCADE,\n        PRIMARY KEY (run_id, director_run_id)\n      )',
   },
   {
     type: 'table',

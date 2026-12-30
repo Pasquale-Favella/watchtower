@@ -109,10 +109,17 @@ function ChatMessageBubble({
   )
 }
 
-function directorRole({ approvedBy, retry, sender }: DirectorMessage): string {
+function retriedMessage({ author, sender }: DirectorMessage): string {
+  if (sender) return `the message from ${sender.title}`
+  if (author === 'director') return 'its message'
+  return author === 'delegation' ? 'the turn for a delegated task' : 'your message'
+}
+
+function directorRole(director: DirectorMessage): string {
+  const { approvedBy, retry } = director
   const authority = approvedBy === 'user' ? 'approved by you' : 'sent for you'
   if (!retry) return authority
-  return `started ${sender ? `the message from ${sender.title}` : 'your message'} again, ${authority}`
+  return `started ${retriedMessage(director)} again, ${authority}`
 }
 
 function DirectorMessageBubble({

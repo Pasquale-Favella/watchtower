@@ -21,7 +21,7 @@ import {
   dismissDirectorProposalCommandSchema,
   saveDirectorSettingsCommandSchema,
 } from '@watchtower/shared/schemas/director'
-import { directorMessageSchema } from '@watchtower/shared/schemas/director-message'
+import { type DirectorMessage, directorMessageSchema } from '@watchtower/shared/schemas/director-message'
 import { agentAccessModeSchema, agentRunStatusSchema } from '@watchtower/shared/schemas/execution'
 import { promptAttachmentsSchema } from '@watchtower/shared/schemas/prompt-context'
 import { agentRunIdSchema, projectIdSchema } from '@watchtower/shared/schemas/workspace'
@@ -73,6 +73,7 @@ const chatStateRow = Schema.Struct({
   failed: Schema.BooleanFromBit,
   prompt: Schema.String,
   attachments: Schema.fromJsonString(promptAttachmentsSchema),
+  origin: Schema.String,
   chatSender: Schema.NullOr(Schema.fromJsonString(chatMessageSenderSchema)),
   director: Schema.NullOr(Schema.fromJsonString(directorMessageSchema)),
 })
@@ -84,6 +85,23 @@ const chatFactsRow = Schema.Struct({
   activeDelegation: Schema.BooleanFromBit,
   handled: Schema.BooleanFromBit,
 })
+
+/** Kept through every retry, so another agent's words never become the user's. */
+function writtenBy({
+  origin,
+  chatSender,
+  director,
+}: typeof chatStateRow.Type): Pick<DirectorMessage, 'sender' | 'author'> {
+  if (chatSender) return { sender: chatSender }
+  if (origin === 'delegation') return { author: 'delegation' }
+  if (!director) return {}
+  if (director.retry)
+    return {
+      ...(director.sender ? { sender: director.sender } : {}),
+      ...(director.author ? { author: director.author } : {}),
+    }
+  return director.approvedBy === 'director' ? { author: 'director' } : {}
+}
 
 const proposalView = (row: typeof proposalRow.Type): DirectorProposalView => ({
   ...row.payload,
@@ -115,6 +133,7 @@ export function makeDirector(
   /** The final status does not say it: a turn can complete or fail after the user pressed Stop. */
   const stoppedByUser = (runId: Fragment) => sql`EXISTS (
     SELECT 1 FROM workspace_execution_event e WHERE e.run_id = ${runId} AND e.kind = 'runInterruptRequested'
+      AND json_extract(e.payload, '$.shutdown') IS NULL
   )`
 
   const findDirectorChat = SqlSchema.findOneOption({
@@ -211,7 +230,7 @@ export function makeDirector(
       SELECT r.id AS "runId", i.access_mode AS "accessMode",
         (r.status IN ('completed', 'failed') AND NOT ${stoppedByUser(sql`r.id`)} AND ${openChat}) AS open,
         r.status = 'failed' AS failed, i.prompt, i.attachments,
-        m.chat_sender AS "chatSender", m.director
+        COALESCE(m.origin, 'user') AS origin, m.chat_sender AS "chatSender", m.director
       FROM workspace_agent_run r
       JOIN workspace_dispatch_intent i ON i.run_id = r.id
       LEFT JOIN workspace_message m ON m.id = 'user:' || r.id
@@ -259,7 +278,11 @@ export function makeDirector(
           SELECT 1 FROM workspace_director_proposal d
           WHERE d.conversation_id = facts.conversation_id AND d.after_run_id = facts.run_id
         ) AS handled,
-        COALESCE((SELECT c.checks FROM workspace_director_checked_turn c WHERE c.run_id = facts.run_id), 0) AS checks,
+        (
+          SELECT COUNT(*) FROM workspace_director_checked_turn c
+          JOIN workspace_agent_run own ON own.id = c.director_run_id
+          WHERE c.run_id = facts.run_id AND own.status = 'completed'
+        ) AS checks,
         (
           SELECT COUNT(*) FROM workspace_message m
           WHERE m.conversation_id = facts.conversation_id AND m.origin = 'director'
@@ -279,12 +302,11 @@ export function makeDirector(
     `,
   })
 
-  const recordDirectorCheck: WorkspaceStore['Service']['recordDirectorCheck'] = runIds =>
+  const recordDirectorCheck: WorkspaceStore['Service']['recordDirectorCheck'] = (directorRunId, runIds) =>
     guard(
       sql`
-        INSERT INTO workspace_director_checked_turn (run_id, checks)
-        SELECT value, 1 FROM json_each(${encode(runIds)}) WHERE true
-        ON CONFLICT (run_id) DO UPDATE SET checks = checks + 1
+        INSERT OR IGNORE INTO workspace_director_checked_turn (run_id, director_run_id)
+        SELECT value, ${directorRunId} FROM json_each(${encode(runIds)})
       `.pipe(Effect.asVoid),
     )
 
@@ -431,8 +453,8 @@ export function makeDirector(
             const chat = yield* storedData(findChatState(proposal))
             if (row.stale || Option.isNone(chat) || !chat.value.open) return proposalView({ ...row, stale: true })
             const retry = message === null
-            const sender = retry ? (chat.value.chatSender ?? chat.value.director?.sender) : undefined
-            if (retry && (proposal.outcome !== 'retry' || !chat.value.failed))
+            // The user may order it whatever Director had concluded.
+            if (retry && (!chat.value.failed || (proposal.outcome !== 'retry' && approvedBy !== 'user')))
               return yield* safeError('invalid-transition', 'Director approval needs a message')
             if (lesson) yield* writeLesson(lesson)
             yield* enqueueFollowUp({
@@ -448,8 +470,7 @@ export function makeDirector(
               director: {
                 proposalId: proposal.id,
                 approvedBy,
-                ...(retry ? { retry } : {}),
-                ...(sender ? { sender } : {}),
+                ...(retry ? { retry, ...writtenBy(chat.value) } : {}),
               },
             })
             yield* enqueueFollowUpPump('director-message')

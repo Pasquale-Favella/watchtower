@@ -544,6 +544,12 @@ describe('DirectorService', () => {
         yield* h.complete(run.runId, 'Nothing to propose.')
         expect(yield* start('s-3')).toEqual(started)
 
+        const byHand = yield* h.check
+        yield* h.complete(byHand.runId, 'Nothing by hand.')
+        const failed = yield* start('s-failed')
+        yield* h.nextSubmitted
+        yield* h.fail(failed.agentRunId!)
+
         const second = yield* start('s-5')
         yield* h.nextSubmitted
         yield* h.complete(second.agentRunId!, 'Nothing again.')
@@ -589,6 +595,7 @@ describe('DirectorService', () => {
             lesson: lesson.id,
           })
           yield* h.complete(run.runId, 'Done.')
+          yield* TestClock.adjust('1 minute')
           return proposed
         })
         const deliver = Effect.gen(function* () {
@@ -658,9 +665,11 @@ describe('DirectorService', () => {
         const again = yield* h.nextSubmitted
         expect(chatMessageBody(again.prompt)).toBe('Run the tests')
         yield* h.fail(again.runId)
+        const next = yield* h.check
+        yield* h.director.toolPropose(next.caller, { chat: 't-1', outcome: 'needsUser', reason: 'It failed twice.' })
+        yield* h.complete(next.runId, 'It needs you.')
 
         const caller = yield* h.userTurn('user-run', 'Look at chat 1')
-        expect(yield* h.director.toolPropose(caller, retry)).toMatchObject({ status: 'waiting' })
         expect(yield* h.director.toolSend(caller, { chat: 't-1' })).toMatchObject({ status: 'sent' })
         yield* h.complete('user-run', 'Started again.')
         yield* h.complete((yield* h.nextSubmitted).runId, 'All pass.')

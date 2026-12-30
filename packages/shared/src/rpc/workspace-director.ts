@@ -44,7 +44,7 @@ export const workspaceDirectorWorkerRpcs = [
     error,
   }),
   Rpc.make('workspace-worker:recordDirectorCheck', {
-    payload: Schema.Struct({ runIds: Schema.Array(agentRunIdSchema) }),
+    payload: Schema.Struct({ directorRunId: agentRunIdSchema, runIds: Schema.Array(agentRunIdSchema) }),
     success: Schema.Void,
     error,
   }),

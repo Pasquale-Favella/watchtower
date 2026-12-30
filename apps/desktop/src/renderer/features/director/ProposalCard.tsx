@@ -17,7 +17,7 @@ import { useTick } from '@/renderer/platform/hooks/use-tick'
 
 import { useOpenProposalChat, useProposalActions } from './director-hooks.js'
 import { ProjectLabel } from './LessonScope.js'
-import { proposalLabel } from './proposal-view.js'
+import { proposalLabel, shownMessage } from './proposal-view.js'
 
 type Remember = 'no' | DirectorLessonScope['_tag']
 const REMEMBER_OPTIONS: ReadonlyArray<{ readonly value: Remember; readonly label: string }> = [
@@ -48,7 +48,7 @@ export function ProposalCard({ proposal }: { readonly proposal: DirectorProposal
   const openChat = useOpenProposalChat()
   const now = useTick(60_000)
   const waiting = proposal.status === 'waiting'
-  const message = proposal.sentMessage ?? proposal.message
+  const message = shownMessage(proposal)
   const age = compactElapsedTime(proposal.createdAt, now)
   return (
     <article

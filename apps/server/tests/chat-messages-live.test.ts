@@ -314,17 +314,21 @@ describe('chat messages over the orchestrator endpoint', () => {
     expect(chatMessageBody(steers.at(-1)?.message ?? '')).toBe('Also mention the fix.')
   })
 
-  it('stops a chain of chat messages at the hop limit', async () => {
-    await runtime.runPromise(store.createTask(task('t-c', 'Relay chat')))
-    const relay = runCommand('t-c', 'run-c', 'Relay', {
-      origin: 'chat',
-      chatSender: {
-        taskId: 't-a' as never,
-        conversationId: 'c-t-a' as never,
-        runId: 'run-a' as never,
-        title: 'Release coordination',
-        hop: CHAT_MESSAGE_MAX_HOPS,
-      },
+  it.each(['chat', 'director'] as const)('stops a chain at the hop limit, started by %s', async origin => {
+    const sender = {
+      taskId: 't-a' as never,
+      conversationId: 'c-t-a' as never,
+      runId: 'run-a' as never,
+      title: 'Release coordination',
+      hop: CHAT_MESSAGE_MAX_HOPS,
+    }
+    const chat = `t-relay-${origin}`
+    await runtime.runPromise(store.createTask(task(chat, 'Relay chat')))
+    const relay = runCommand(chat, `run-relay-${origin}`, 'Relay', {
+      origin,
+      ...(origin === 'chat'
+        ? { chatSender: sender }
+        : { director: { proposalId: 'proposal-1' as never, approvedBy: 'director', retry: true, sender } }),
     })
     await runtime.runPromise(acceptRun(store, relay))
     const relayClient = await clientFor(callerOf(relay))
