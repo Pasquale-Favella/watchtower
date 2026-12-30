@@ -59,5 +59,7 @@ export function automaticChecksText(mode: DirectorMode, { nextCheckAt, lastCheck
   if (mode === 'off') return 'Off: Director reads your chats only when you press Check now.'
   if (nextCheckAt === null) return 'Starts once you choose an agent and a project.'
   const next = `${nextCheckText(nextCheckAt, now)}.`
-  return lastCheck ? `${next} The one at ${checkTime(lastCheck.dueAt, now)} ${lastCheckResult(lastCheck)}.` : next
+  return lastCheck
+    ? `${next} The one at ${checkTime(Date.parse(lastCheck.createdAt), now)} ${lastCheckResult(lastCheck)}.`
+    : next
 }

@@ -31,7 +31,8 @@ the app has serve one feature each and live in memory, so none survives a restar
    enabled schedule no timer runs. The execution owner opens only when a start is owed, and the first pass waits one
    minute after the Workspace opens. A start claimed before the app quit is owed already, so it is delivered as the
    Workspace opens.
-9. **Actions are typed.** `schedule.run` calls the handler of the action's tag. A handler is idempotent on the run id,
+9. **Actions are typed.** `schedule.run` calls the handler of the action's tag. A handler is idempotent on the run id and
+   says whether an earlier delivery already started an agent, which counts even when the start is late or edited,
    and a failure is recorded, not retried: the next due time tries again. The last 50 runs of each schedule are kept.
 10. **Director's check is the first action.** Its schedule is saved in the transaction that saves Director's settings,
     and it is enabled only with a mode, an agent and a Project. The Run it starts takes its id from the schedule run.
@@ -39,7 +40,7 @@ the app has serve one feature each and live in memory, so none survives a restar
     A check whose Run failed does not count, because it usually read nothing. The least tried chats come first,
     failed checks included.
 11. **The clock can move.** After the clock goes back or the time zone changes, an interval never waits longer than its
-    length and a cron is computed again.
+    length and a cron is computed again. A fixed time that a new time zone jumps over does not start that day.
 
 ## Consequences
 
