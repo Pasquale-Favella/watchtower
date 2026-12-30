@@ -15,6 +15,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'index_dispatch_intent_by_conversation',
+    tbl_name: 'workspace_dispatch_intent',
+    sql: 'CREATE INDEX index_dispatch_intent_by_conversation\n        ON workspace_dispatch_intent (conversation_id)',
+  },
+  {
+    type: 'index',
     name: 'index_side_chat_bring_back_pending',
     tbl_name: 'workspace_side_chat_bring_back',
     sql: "CREATE UNIQUE INDEX index_side_chat_bring_back_pending\n        ON workspace_side_chat_bring_back (parent_conversation_id) WHERE status = 'pending'",

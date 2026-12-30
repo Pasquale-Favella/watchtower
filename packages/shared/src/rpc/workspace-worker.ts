@@ -185,7 +185,12 @@ export const WorkspaceWorkerRpcGroup = RpcGroup.make(
     error,
   }),
   Rpc.make('workspace-worker:requestInterrupt', {
-    payload: Schema.Struct({ runId: agentRunIdSchema, ownerEpoch: workerEpochSchema, requestedAt: timestamp }),
+    payload: Schema.Struct({
+      runId: agentRunIdSchema,
+      ownerEpoch: workerEpochSchema,
+      requestedAt: timestamp,
+      shutdown: Schema.optional(Schema.Boolean),
+    }),
     success: Schema.Void,
     error,
   }),
