@@ -52,7 +52,7 @@ import { AgentDriverRegistry } from '../../ports/agent-driver-registry.js'
 import { IdGenerator } from '../../ports/id-generator.js'
 import { WorkspaceStore } from '../../ports/workspace-store.js'
 import { queuedHeadDisposition } from '../execution/queued-follow-up.js'
-import { boundedMessage, type ChatMessageView, transcriptMessages } from './chat-transcript.js'
+import { boundedMessage, type ChatMessageView, readTranscript } from './chat-transcript.js'
 import { type DelegationCallerScope, matchesModelSearch } from './delegation-service.js'
 import { ExecutionService } from './execution-service.js'
 import {
@@ -178,6 +178,8 @@ export const LIVE_CALLER_STATUSES: ReadonlyArray<AgentRunStatus> = ['starting', 
 const RUNNING_STATUSES: ReadonlyArray<AgentRunStatus> = ['starting', 'running', 'interruptRequested']
 const RUN_SCAN = 200
 const READ_PAGE = 200
+/** Latest messages searched for the answer to a message. */
+const ANSWER_SCAN = 50
 const LIST_SCAN_MAX = 500
 
 const NEXT_SENT =
@@ -450,19 +452,6 @@ export class ChatMessageService extends Context.Service<
           }
         })
 
-        const messagesOf = Effect.fn('ChatMessageService.messagesOf')(function* (
-          conversationId: ConversationId,
-          before?: number,
-        ) {
-          const page = yield* store
-            .readConversationPage(conversationId, 0, READ_PAGE, undefined, {
-              direction: 'backward',
-              ...(before !== undefined ? { beforeSequence: before } : {}),
-            })
-            .pipe(Effect.mapError(storeFailure))
-          return { messages: transcriptMessages(page.items), more: page.hasMore }
-        })
-
         const list = Effect.fn('ChatMessageService.list')(function* (
           caller: DelegationCallerScope,
           query: {
@@ -540,13 +529,13 @@ export class ChatMessageService extends Context.Service<
         ) {
           const { delegation } = yield* liveCaller(caller)
           const target = yield* resolve((yield* addressFor(query, delegation)).address, 'read')
-          const { messages, more } = yield* messagesOf(target.summary.conversation, query.before)
-          const kept = messages.slice(-query.limit)
-          const oldest = kept[0]
+          const { messages, before } = yield* readTranscript(store, target.summary.conversation, query).pipe(
+            Effect.mapError(storeFailure),
+          )
           return {
             ...target.summary,
-            messages: kept.map(boundedMessage),
-            ...(oldest && (kept.length < messages.length || more) ? { before: oldest.sequence } : {}),
+            messages: messages.map(boundedMessage),
+            ...(before !== undefined ? { before } : {}),
           } satisfies ChatTranscript
         })
 
@@ -955,7 +944,9 @@ export class ChatMessageService extends Context.Service<
             } satisfies ChatWaitResult
           }
           const timedOut = activity === 'running' || activity === 'queued'
-          const { messages } = yield* messagesOf(conversationId)
+          const { messages } = yield* readTranscript(store, conversationId, { limit: ANSWER_SCAN }).pipe(
+            Effect.mapError(storeFailure),
+          )
           // Only what the chat said after the caller's latest message is an answer to the caller.
           const askedIndex = messages.findLastIndex(
             message => message.role === 'user' && message.senderTaskId === caller.taskId,

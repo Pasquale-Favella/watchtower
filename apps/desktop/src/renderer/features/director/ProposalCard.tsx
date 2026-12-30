@@ -55,7 +55,7 @@ function closedLabel(proposal: DirectorProposalView): string {
 }
 
 function Label({ children }: { readonly children: ReactNode }) {
-  return <p className="text-muted-foreground mb-1.5 text-xs font-medium">{children}</p>
+  return <span className="text-muted-foreground mb-1.5 block text-xs font-medium">{children}</span>
 }
 
 export function ProposalCard({ proposal }: { readonly proposal: DirectorProposalView }) {
@@ -99,16 +99,8 @@ export function ProposalCard({ proposal }: { readonly proposal: DirectorProposal
 }
 
 function ProposalAnswer({ proposal }: { readonly proposal: DirectorProposalView }) {
-  const { approve, dismiss } = useProposalActions(proposal.id)
+  const { approve, dismiss, settling } = useProposalActions(proposal.id)
   const [editing, setEditing] = useState(false)
-  const [settling, setSettling] = useState(false)
-  // A settled proposal leaves this view, so only a failure gives the buttons back.
-  const settle = (answer: Promise<boolean>) => {
-    setSettling(true)
-    void answer.then(ok => {
-      if (!ok) setSettling(false)
-    })
-  }
   const { message } = proposal
   if (editing)
     return (
@@ -116,7 +108,7 @@ function ProposalAnswer({ proposal }: { readonly proposal: DirectorProposalView 
         proposal={proposal}
         disabled={settling}
         onCancel={() => setEditing(false)}
-        onSend={(reply, lesson) => settle(approve(reply, lesson))}
+        onSend={(reply, lesson) => void approve(reply, lesson)}
       />
     )
   return (
@@ -128,7 +120,7 @@ function ProposalAnswer({ proposal }: { readonly proposal: DirectorProposalView 
         </Button>
       ) : (
         <>
-          <Button size="sm" disabled={settling} onClick={() => settle(approve(message))}>
+          <Button size="sm" disabled={settling} onClick={() => void approve(message)}>
             <Check />
             Approve and send
           </Button>
@@ -143,7 +135,7 @@ function ProposalAnswer({ proposal }: { readonly proposal: DirectorProposalView 
         variant="ghost"
         className="text-muted-foreground"
         disabled={settling}
-        onClick={() => settle(dismiss())}
+        onClick={() => void dismiss()}
       >
         <SkipForward />
         Skip

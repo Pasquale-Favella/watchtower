@@ -6,7 +6,7 @@ import {
 import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 
-import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
+import { RemoteBoundary, RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
 import {
   DropdownMenu,
@@ -73,7 +73,7 @@ function DirectorSettingsForm({ settings }: { readonly settings: DirectorSetting
             <SettingsRowDescription>Director reads only the projects you choose.</SettingsRowDescription>
           </SettingsRowContent>
           <SettingsRowControl>
-            <ProjectsMenu selected={settings.projectIds} onChange={projectIds => change({ projectIds })} />
+            <ProjectsMenu selected={settings.projectIds} onChange={projectIds => void change({ projectIds })} />
           </SettingsRowControl>
         </SettingsRow>
         <SettingsRow>
@@ -85,7 +85,7 @@ function DirectorSettingsForm({ settings }: { readonly settings: DirectorSetting
             <Select
               value={String(settings.idleMinutes)}
               onValueChange={value => {
-                if (value) change({ idleMinutes: Number(value) })
+                if (value) void change({ idleMinutes: Number(value) })
               }}
             >
               <SelectTrigger id="settings-director-idle" size="sm" className="w-32">
@@ -103,11 +103,7 @@ function DirectorSettingsForm({ settings }: { readonly settings: DirectorSetting
         </SettingsRow>
       </SettingsSection>
       <SettingsSection title="Instructions">
-        <InstructionsRow
-          key={settings.instructions}
-          value={settings.instructions}
-          onSave={instructions => change({ instructions })}
-        />
+        <InstructionsRow value={settings.instructions} onSave={instructions => change({ instructions })} />
       </SettingsSection>
     </div>
   )
@@ -120,7 +116,8 @@ function ProjectsMenu({
   readonly selected: DirectorSettings['projectIds']
   readonly onChange: (projectIds: DirectorSettings['projectIds']) => void
 }) {
-  const projects = remoteData(useDirectorProjects()) ?? []
+  const remote = useDirectorProjects()
+  const projects = remoteData(remote)?.filter(project => !project.archivedAt || selected.includes(project.id))
   const label =
     selected.length === 0 ? 'Choose projects' : selected.length === 1 ? '1 project' : `${selected.length} projects`
   return (
@@ -130,8 +127,9 @@ function ProjectsMenu({
         <ChevronDown className="text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-h-72 min-w-56 overflow-y-auto">
-        {projects.length === 0 && <p className="text-muted-foreground px-2 py-1.5 text-xs">No projects yet</p>}
-        {projects.map(project => (
+        <RemoteNotice remote={remote} />
+        {projects?.length === 0 && <p className="text-muted-foreground px-2 py-1.5 text-xs">No projects yet</p>}
+        {projects?.map(project => (
           <DropdownMenuCheckboxItem
             key={project.id}
             checked={selected.includes(project.id)}
@@ -140,7 +138,7 @@ function ProjectsMenu({
               onChange(checked ? [...selected, project.id] : selected.filter(id => id !== project.id))
             }
           >
-            {project.name}
+            {project.archivedAt ? `${project.name} (archived)` : project.name}
           </DropdownMenuCheckboxItem>
         ))}
       </DropdownMenuContent>
@@ -148,8 +146,20 @@ function ProjectsMenu({
   )
 }
 
-function InstructionsRow({ value, onSave }: { readonly value: string; readonly onSave: (value: string) => void }) {
-  const [draft, setDraft] = useState(value)
+function InstructionsRow({
+  value,
+  onSave,
+}: {
+  readonly value: string
+  readonly onSave: (value: string) => Promise<boolean>
+}) {
+  /** Null while it shows the saved text. A failed save keeps what the user typed. */
+  const [draft, setDraft] = useState<string | null>(null)
+  const save = () => {
+    const next = draft?.trim()
+    if (!next || next === value) setDraft(null)
+    else void onSave(next).then(ok => ok && setDraft(latest => (latest === draft ? null : latest)))
+  }
   return (
     <SettingsRow layout="stacked">
       <SettingsRowHeader>
@@ -160,20 +170,22 @@ function InstructionsRow({ value, onSave }: { readonly value: string; readonly o
           </SettingsRowDescription>
         </SettingsRowContent>
         {value !== DIRECTOR_DEFAULT_INSTRUCTIONS && (
-          <SettingsRowReset label="Reset instructions" onReset={() => onSave(DIRECTOR_DEFAULT_INSTRUCTIONS)} />
+          <SettingsRowReset
+            label="Reset instructions"
+            onReset={() => {
+              setDraft(null)
+              void onSave(DIRECTOR_DEFAULT_INSTRUCTIONS)
+            }}
+          />
         )}
       </SettingsRowHeader>
       <Textarea
         id="settings-director-instructions"
         className="min-h-20 text-xs md:text-xs"
-        value={draft}
+        value={draft ?? value}
         maxLength={DIRECTOR_INSTRUCTIONS_MAX_CHARS}
         onChange={event => setDraft(event.target.value)}
-        onBlur={() => {
-          const next = draft.trim()
-          if (next === '') setDraft(value)
-          else if (next !== value) onSave(next)
-        }}
+        onBlur={save}
       />
     </SettingsRow>
   )

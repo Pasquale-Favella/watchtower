@@ -40,7 +40,6 @@ export const DirectorRpcGroup = RpcGroup.make(
   Rpc.make('director:dismiss', {
     payload: Schema.Struct({
       proposalId: directorProposalIdSchema,
-      lesson: Schema.optional(Director.directorLessonDraftSchema),
     }),
     success: Director.directorProposalViewSchema,
     error,

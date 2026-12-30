@@ -7,6 +7,7 @@ import { chatMessageBody } from '@watchtower/shared/chat-message-text'
 import {
   type CreateDirectorProposalCommand,
   DEFAULT_DIRECTOR_SETTINGS,
+  DIRECTOR_LESSONS_MAX,
   type DirectorLesson,
 } from '@watchtower/shared/schemas/director'
 import type { AgentAccessMode } from '@watchtower/shared/schemas/execution'
@@ -246,6 +247,35 @@ describe('Director storage', () => {
           message: 'Leave the docs alone.',
         })
         expect((yield* chats(store))[0]).toMatchObject({ directorMessages: 0 })
+      }),
+    ),
+  )
+
+  it.effect('keeps the lesson of an approval only when the message leaves', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        const lesson = (id: string): DirectorLesson => ({
+          id: id as never,
+          text: `Rule ${id}`,
+          scope: { _tag: 'everywhere' },
+          paused: false,
+          createdAt: ts,
+          updatedAt: ts,
+        })
+        yield* openChat(store)
+        yield* runOnce(store, 'run-1', 'failed')
+        yield* store.createDirectorProposal(proposal)
+        for (let index = 0; index < DIRECTOR_LESSONS_MAX; index++) yield* store.saveDirectorLesson(lesson(`l-${index}`))
+        const full = yield* Effect.flip(store.approveDirectorProposal({ ...approval, lesson: lesson('new') }))
+        expect(full.code).toBe('admission-conflict')
+        expect((yield* store.listQueuedFollowUps(conversationId)).items).toEqual([])
+        yield* store.deleteDirectorLesson('l-0' as never)
+        const taught = { ...approval, lesson: lesson('new') }
+        expect(yield* store.approveDirectorProposal(taught)).toMatchObject({ status: 'sent' })
+        yield* store.approveDirectorProposal({ ...approval, lesson: lesson('again') })
+        const ids = (yield* store.listDirectorLessons()).map(item => item.id)
+        expect(ids).toContain('new')
+        expect(ids).not.toContain('again')
       }),
     ),
   )

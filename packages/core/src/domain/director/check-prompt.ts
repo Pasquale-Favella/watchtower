@@ -29,7 +29,7 @@ export function directorCheckPrompt(
   lessons: ReadonlyArray<DirectorLesson>,
   instructions: string,
 ): string {
-  const everywhere = lessonsForChat(lessons, { taskId: '' as never, projectId: '' as never })
+  const everywhere = lessons.filter(({ paused, scope }) => !paused && scope._tag === 'everywhere')
   const items = chats.map(({ facts, projectName }) => {
     const own = lessonsForChat(lessons, facts).filter(lesson => lesson.scope._tag !== 'everywhere')
     return [
