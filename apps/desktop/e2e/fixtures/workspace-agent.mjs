@@ -126,6 +126,7 @@ createInterface({ input: process.stdin }).on('line', line => {
       status: 'completed',
       rawOutput: 'Fixture repository',
     })
+    if (prompt.some(part => part.text?.includes('Keep working until stopped'))) return
     const requestId = `permission-${randomUUID()}`
     permissions.set(requestId, sessionId)
     send({
