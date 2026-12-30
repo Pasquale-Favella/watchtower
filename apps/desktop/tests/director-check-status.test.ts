@@ -44,6 +44,11 @@ describe('automatic check status', () => {
     )
   })
 
+  it('gives the time a late check really started', () => {
+    const lastCheck = last({ status: 'started', dueAt: at(-6), createdAt: new Date(at(9, 1)).toISOString() })
+    expect(automaticChecksText('learning', { nextCheckAt: at(10, 30), lastCheck }, at(10))).toMatch(/The one at 0?9:01/)
+  })
+
   it('names the day of a check that is not today', () => {
     expect(automaticChecksText('learning', { nextCheckAt: at(34), lastCheck: null }, at(10))).toMatch(/10:00.* on .*31/)
   })
