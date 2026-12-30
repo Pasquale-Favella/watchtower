@@ -2,7 +2,7 @@ import { WorkspaceDesigns, WorkspaceDesignsLive } from '@watchtower/core/applica
 import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import { IdGeneratorLive } from '@watchtower/infrastructure/platform/id-generator-live'
 import { WorkspaceStoreLive } from '@watchtower/infrastructure/sqlite/workspace/workspace-store'
-import { type DesignChange, designScreenUrl } from '@watchtower/shared/rpc/design'
+import { type DesignChange, designScreenUrl, designThumbnailUrl } from '@watchtower/shared/rpc/design'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
@@ -38,7 +38,7 @@ const createScreen = Effect.gen(function* () {
       {
         _tag: 'addScreen',
         screenId,
-        pageId: pages[0]!.id,
+        pageId: pages[0]?.id as never,
         name: 'Cart',
         x: 0,
         y: 0,
@@ -75,6 +75,15 @@ describe('design screens', () => {
       expect(policy).toContain('sandbox')
       expect(policy?.some(rule => rule.startsWith('script-src'))).toBe(false)
       expect(response.headers.get('access-control-allow-origin')).toBeNull()
+
+      const size = { width: 390, height: 844 }
+      const image = designThumbnailUrl(url, { id: screenId, ...size }, 1)
+      expect((yield* get(image)).status).toBe(404)
+      const designs = yield* WorkspaceDesigns
+      yield* designs.saveThumbnail({ screenId, version: 1, ...size, webp: 'AAEC' })
+      const drawn = yield* get(image)
+      expect(drawn.headers.get('content-type')).toBe('image/webp')
+      expect(new Uint8Array(yield* Effect.promise(() => drawn.arrayBuffer()))).toEqual(new Uint8Array([0, 1, 2]))
 
       expect((yield* get(designScreenUrl(url, screenId, 2))).status).toBe(404)
       expect((yield* get(`${url}/${screenId}/1/more`)).status).toBe(404)

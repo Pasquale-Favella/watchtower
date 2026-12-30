@@ -6,9 +6,11 @@ export const DESIGN_NAME_MAX_CHARS = 120
 /** Leaves room for JSON escaping inside the worker's request limit. */
 export const DESIGN_HTML_MAX_CHARS = 400_000
 export const DESIGN_OPERATIONS_MAX = 100
-export const DESIGN_SCREENS_MAX = 500
+export const DESIGN_SCREENS_MAX = 1000
 export const DESIGN_PAGES_MAX = 50
 export const DESIGN_SCREEN_SIZE_MAX = 10_000
+/** The longer side of a screen's small image, in pixels. */
+export const DESIGN_THUMBNAIL_SIDE = 480
 const DESIGN_COORDINATE_MAX = 1_000_000
 
 const text = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1))
@@ -78,6 +80,8 @@ export const designScreenSchema = Schema.Struct({
   version: designVersionNumberSchema,
   /** The version the user approved, kept when a newer one is written. */
   approvedVersion: Schema.NullOr(designVersionNumberSchema),
+  /** The version its small image shows, which can be an older one; null when there is no image. */
+  thumbnailVersion: Schema.NullOr(designVersionNumberSchema),
   updatedAt: timestamp,
 })
 export type DesignScreen = Schema.Schema.Type<typeof designScreenSchema>
@@ -178,6 +182,16 @@ export const designScreenVersionRefSchema = Schema.Struct({
   version: designVersionNumberSchema,
 })
 export type DesignScreenVersionRef = Schema.Schema.Type<typeof designScreenVersionRefSchema>
+
+/** The size it was drawn at; a screen resized meanwhile drops the image. */
+export const saveDesignThumbnailSchema = Schema.Struct({
+  ...designScreenVersionRefSchema.fields,
+  width: size,
+  height: size,
+  /** Base64. */
+  webp: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(600_000)),
+})
+export type SaveDesignThumbnail = Schema.Schema.Type<typeof saveDesignThumbnailSchema>
 
 /** An approved or implemented screen that was edited afterwards. */
 export const designScreenChanged = (screen: Pick<DesignScreen, 'status' | 'version' | 'approvedVersion'>): boolean =>

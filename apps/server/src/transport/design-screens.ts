@@ -13,7 +13,7 @@ import * as Schema from 'effect/Schema'
 const decodeRef = Schema.decodeUnknownOption(designScreenVersionRefSchema)
 
 /** Agents and imported files write screens: they get no script, no network, and an origin of their own. */
-const SCREEN_HEADERS = {
+const SCREEN_POLICY = {
   'content-security-policy': [
     "default-src 'none'",
     "style-src 'unsafe-inline'",
@@ -23,6 +23,8 @@ const SCREEN_HEADERS = {
     "base-uri 'none'",
     'sandbox',
   ].join('; '),
+}
+const COMMON_HEADERS = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'cache-control': 'private, max-age=31536000, immutable',
@@ -50,11 +52,19 @@ export class DesignScreens extends Context.Service<
         listening: value => Effect.asVoid(Deferred.succeed(port, value)),
         respond: Effect.fn('DesignScreens.respond')(function* (pathname) {
           if (!pathname.startsWith(`${root}/`)) return null
-          const [screenId, version, ...rest] = pathname.slice(root.length + 1).split('/')
+          const [screenId, version, kind, ...rest] = pathname.slice(root.length + 1).split('/')
           const ref = decodeRef({ screenId, version: Number(version) })
-          if (Option.isNone(ref) || rest.length > 0) return null
-          return yield* designs.html(ref.value).pipe(
-            Effect.map(html => HttpServerResponse.html(html).pipe(HttpServerResponse.setHeaders(SCREEN_HEADERS))),
+          if (Option.isNone(ref) || rest.length > 0 || (kind !== undefined && kind !== 'thumbnail')) return null
+          const body =
+            kind === undefined
+              ? Effect.map(designs.html(ref.value), html =>
+                  HttpServerResponse.html(html).pipe(HttpServerResponse.setHeaders(SCREEN_POLICY)),
+                )
+              : Effect.map(designs.thumbnail(ref.value), webp =>
+                  HttpServerResponse.uint8Array(Buffer.from(webp, 'base64'), { contentType: 'image/webp' }),
+                )
+          return yield* body.pipe(
+            Effect.map(HttpServerResponse.setHeaders(COMMON_HEADERS)),
             Effect.catchTag('WorkspaceStoreError', error =>
               Effect.succeed(HttpServerResponse.empty({ status: error.code === 'not-found' ? 404 : 503 })),
             ),

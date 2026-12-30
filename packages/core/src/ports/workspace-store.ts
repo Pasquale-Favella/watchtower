@@ -10,10 +10,12 @@ import type {
   CreateDesignCommand,
   DesignDetail,
   DesignId,
+  DesignScreen,
   DesignScreenId,
   DesignScreenVersion,
   DesignScreenVersionRef,
   DesignSummary,
+  SaveDesignThumbnail,
 } from '@watchtower/shared/schemas/design'
 import type {
   ApproveDirectorProposalCommand,
@@ -362,6 +364,14 @@ export class WorkspaceStore extends Context.Service<
       screenId: DesignScreenId,
     ) => Effect.Effect<ReadonlyArray<DesignScreenVersion>, WorkspaceStoreError>
     readonly readDesignScreenHtml: (ref: DesignScreenVersionRef) => Effect.Effect<string, WorkspaceStoreError>
+    /** The screens whose newest version has no image. */
+    readonly listMissingDesignThumbnails: (
+      designId: DesignId,
+    ) => Effect.Effect<ReadonlyArray<DesignScreen>, WorkspaceStoreError>
+    /** Replaces the screen's image. Does nothing when the screen is gone or has another size. */
+    readonly saveDesignThumbnail: (thumbnail: SaveDesignThumbnail) => Effect.Effect<void, WorkspaceStoreError>
+    /** Base64 WebP. */
+    readonly readDesignThumbnail: (ref: DesignScreenVersionRef) => Effect.Effect<string, WorkspaceStoreError>
   }
 >()('watchtower/core/WorkspaceStore') {}
 

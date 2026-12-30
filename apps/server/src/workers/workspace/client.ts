@@ -508,6 +508,20 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
           invoke('workspace-worker:readDesignScreenHtml', ref, client =>
             client['workspace-worker:readDesignScreenHtml'](ref),
           ),
+        listMissingDesignThumbnails: designId => {
+          const payload = { designId }
+          return invoke('workspace-worker:listMissingDesignThumbnails', payload, client =>
+            client['workspace-worker:listMissingDesignThumbnails'](payload),
+          )
+        },
+        saveDesignThumbnail: thumbnail =>
+          invoke('workspace-worker:saveDesignThumbnail', thumbnail, client =>
+            client['workspace-worker:saveDesignThumbnail'](thumbnail),
+          ),
+        readDesignThumbnail: ref =>
+          invoke('workspace-worker:readDesignThumbnail', ref, client =>
+            client['workspace-worker:readDesignThumbnail'](ref),
+          ),
         renameTask: (command: RenameTaskCommand) =>
           invoke('workspace-worker:renameTask', command, client => client['workspace-worker:renameTask'](command)),
         setTaskArchived: (command: SetTaskArchivedCommand) =>

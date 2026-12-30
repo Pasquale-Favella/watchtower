@@ -1,9 +1,9 @@
 import { type RoutedSection, ROUTES, type Section, SECTIONS } from '@watchtower/shared/schemas/navigation'
 
-export type AppVertical = 'analytics' | 'workspace'
+export type AppVertical = 'analytics' | 'workspace' | 'design'
 
 export function routeForVertical(vertical: AppVertical): string {
-  return vertical === 'workspace' ? ROUTES.workspace : ROUTES.overview
+  return vertical === 'analytics' ? ROUTES.overview : ROUTES[vertical]
 }
 
 export function routeFor(section: RoutedSection): string {
@@ -53,8 +53,8 @@ export function navigateToVertical(
   destination: { readonly to: string; readonly sourceId?: number } = { to: ROUTES.overview },
 ): void {
   if (!navigate) return
-  if (vertical === 'workspace') {
-    navigate(ROUTES.workspace)
+  if (vertical !== 'analytics') {
+    navigate(ROUTES[vertical])
     return
   }
   navigate(destination.to, destination.sourceId)

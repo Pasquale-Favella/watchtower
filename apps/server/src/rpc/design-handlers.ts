@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
 import { DesignScreens } from '../transport/design-screens.js'
+import { DesignThumbnails } from '../workspace/design-thumbnails.js'
 import { WorkspaceHost } from '../workspace/host.js'
 
 const isStoreError = Schema.is(WorkspaceStoreError)
@@ -43,13 +44,15 @@ export const designHandlers = Layer.unwrap(
     const designs = yield* WorkspaceDesigns
     const host = yield* WorkspaceHost
     const screens = yield* DesignScreens
+    const thumbnails = yield* DesignThumbnails
     const ready = <A, E, R>(effect: Effect.Effect<A, E, R>) => boundary.effect(Effect.andThen(host.ensureOpen, effect))
     const withScreens = <A extends object, E, R>(effect: Effect.Effect<A, E, R>) =>
       ready(Effect.zipWith(screens.url, effect, (screensUrl, value) => ({ screensUrl, ...value })))
     return DesignRpcGroup.toLayer({
       'design:list': ({ projectId }) =>
         withScreens(Effect.map(designs.list(projectId), summaries => ({ designs: summaries }))),
-      'design:read': ({ designId }) => withScreens(designs.read(designId)),
+      'design:read': ({ designId }) =>
+        withScreens(Effect.tap(designs.read(designId), () => thumbnails.request(designId))),
       'design:create': request => withScreens(designs.create(request)),
       'design:apply': request => withScreens(designs.apply({ ...request, author: { _tag: 'user' } })),
       'design:delete': ({ designId }) => ready(designs.remove(designId)),

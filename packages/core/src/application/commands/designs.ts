@@ -6,10 +6,12 @@ import {
   designIdSchema,
   type DesignOperation,
   designPageIdSchema,
+  type DesignScreen,
   type DesignScreenId,
   type DesignScreenVersion,
   type DesignScreenVersionRef,
   type DesignSummary,
+  type SaveDesignThumbnail,
 } from '@watchtower/shared/schemas/design'
 import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
@@ -40,6 +42,12 @@ export class WorkspaceDesigns extends Context.Service<
     readonly remove: (designId: DesignId) => Effect.Effect<void, WorkspaceStoreError>
     readonly versions: (screenId: DesignScreenId) => Effect.Effect<readonly DesignScreenVersion[], WorkspaceStoreError>
     readonly html: (ref: DesignScreenVersionRef) => Effect.Effect<string, WorkspaceStoreError>
+    readonly missingThumbnails: (designId: DesignId) => Effect.Effect<readonly DesignScreen[], WorkspaceStoreError>
+    readonly saveThumbnail: (thumbnail: SaveDesignThumbnail) => Effect.Effect<void, WorkspaceStoreError>
+    /** Base64 WebP. */
+    readonly thumbnail: (ref: DesignScreenVersionRef) => Effect.Effect<string, WorkspaceStoreError>
+    /** Tells readers to read the design again. */
+    readonly announce: (designId: DesignId) => Effect.Effect<void, WorkspaceStoreError>
     /** Every change made through this service, by the user or by an agent. */
     readonly changes: Stream.Stream<DesignChange>
   }
@@ -52,7 +60,7 @@ export const WorkspaceDesignsLive = Layer.effect(
     const ids = yield* IdGenerator
     const changes = yield* Effect.acquireRelease(PubSub.unbounded<DesignChange>(), PubSub.shutdown)
     const now = Effect.map(DateTime.now, DateTime.formatIso)
-    const announce = ({ design }: DesignDetail) =>
+    const publish = ({ design }: DesignDetail) =>
       PubSub.publish(changes, { projectId: design.projectId, designId: design.id })
 
     return WorkspaceDesigns.of({
@@ -67,12 +75,12 @@ export const WorkspaceDesignsLive = Layer.effect(
             firstPageId: designPageIdSchema.make(yield* ids.randomUuid),
             createdAt: yield* now,
           })
-          .pipe(Effect.tap(announce))
+          .pipe(Effect.tap(publish))
       }),
       apply: Effect.fn('WorkspaceDesigns.apply')(function* ({ designId, author, operations }) {
         return yield* store
           .applyDesign({ designId, author, operations, appliedAt: yield* now })
-          .pipe(Effect.tap(announce))
+          .pipe(Effect.tap(publish))
       }),
       remove: Effect.fn('WorkspaceDesigns.remove')(function* (designId) {
         const projectId = yield* store.deleteDesign(designId)
@@ -80,6 +88,10 @@ export const WorkspaceDesignsLive = Layer.effect(
       }),
       versions: store.listDesignScreenVersions,
       html: store.readDesignScreenHtml,
+      missingThumbnails: store.listMissingDesignThumbnails,
+      saveThumbnail: store.saveDesignThumbnail,
+      thumbnail: store.readDesignThumbnail,
+      announce: designId => Effect.asVoid(Effect.flatMap(store.readDesign(designId), publish)),
       changes: Stream.fromPubSub(changes),
     })
   }),

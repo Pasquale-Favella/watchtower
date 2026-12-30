@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   BarChart3,
   FolderKanban,
+  Frame,
   GitPullRequestArrow,
   Layers,
   LayoutDashboard,
@@ -24,5 +25,6 @@ export const SECTION_ICONS: Record<Section, ReactNode> = {
   models: <Layers />,
   compare: <ArrowLeftRight />,
   coachSkills: <Sparkles />,
+  design: <Frame />,
   settings: <Settings />,
 }

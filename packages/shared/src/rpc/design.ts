@@ -62,6 +62,12 @@ export const DesignRpcGroup = RpcGroup.make(
   Rpc.make('design:changes', { success: designChangeSchema, error, stream: true }),
 )
 
+export const designThumbnailUrl = (
+  base: string,
+  screen: Pick<Design.DesignScreen, 'id' | 'width' | 'height'>,
+  version: number,
+): string => `${designScreenUrl(base, screen.id, version)}/thumbnail?${screen.width}x${screen.height}`
+
 /** A version never changes, so its address can be cached. */
 export const designScreenUrl = (base: string, screenId: Design.DesignScreenId, version: number): string =>
   `${base}/${screenId}/${version}`

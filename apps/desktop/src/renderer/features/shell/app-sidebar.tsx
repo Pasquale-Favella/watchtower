@@ -1,5 +1,5 @@
 import { useRouterState } from '@tanstack/react-router'
-import { ChartNoAxesCombined, Check, ChevronsUpDown, PanelsTopLeft, Settings } from 'lucide-react'
+import { ChartNoAxesCombined, Check, ChevronsUpDown, Frame, PanelsTopLeft, Settings } from 'lucide-react'
 import type { ComponentProps } from 'react'
 
 import { WatchtowerIcon } from '@/renderer/components/blocks/WatchtowerIcon'
@@ -27,6 +27,7 @@ import {
   useSidebar,
 } from '@/renderer/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
+import { DesignSidebar } from '@/renderer/features/design/public-ui'
 import { SECTION_ICONS } from '@/renderer/features/shell/section-icons'
 import { SidebarUpdateButton, UpdateToasts } from '@/renderer/features/updates/public'
 import { WorkspaceSidebar } from '@/renderer/features/workspace/public-ui'
@@ -41,12 +42,13 @@ import { displayShortcutForAction, NAV_SECTIONS, shortcutForAction } from '@/ren
 const VERTICALS = [
   { id: 'analytics', label: 'Analytics', icon: ChartNoAxesCombined },
   { id: 'workspace', label: 'Workspace', icon: PanelsTopLeft },
+  { id: 'design', label: 'Design', icon: Frame },
 ] as const satisfies readonly { id: AppVertical; label: string; icon: typeof ChartNoAxesCombined }[]
 
 function VerticalSwitcher() {
   const { vertical, switchVertical } = useAppVerticalStore()
   const { isMobile, state } = useSidebar()
-  const active = vertical === 'analytics' ? VERTICALS[0] : VERTICALS[1]
+  const active = VERTICALS.find(item => item.id === vertical) ?? VERTICALS[1]
 
   return (
     <SidebarMenu className="w-auto min-w-0">
@@ -185,7 +187,11 @@ export function AppSidebar(props: ComponentProps<typeof Sidebar>) {
       >
         <VerticalSwitcher />
       </div>
-      <SidebarContent>{vertical === 'workspace' ? <WorkspaceSidebar /> : <AnalyticsNavigation />}</SidebarContent>
+      <SidebarContent>
+        {vertical === 'workspace' && <WorkspaceSidebar />}
+        {vertical === 'design' && <DesignSidebar />}
+        {vertical === 'analytics' && <AnalyticsNavigation />}
+      </SidebarContent>
       <SidebarFooter>
         {vertical === 'analytics' && <AnalyticsScopeCaption />}
         <SidebarUtilityRow />

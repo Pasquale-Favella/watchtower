@@ -49,6 +49,7 @@ import {
 } from '@/platform/electron/main/background-shell.js'
 import { dependencyRoot } from '@/platform/electron/main/dependency-root.js'
 import { loadDesktopConfig } from '@/platform/electron/main/desktop-config.js'
+import { makeDesignCapture } from '@/platform/electron/main/design-capture.js'
 import { electronSecretCipherLayer } from '@/platform/electron/main/electron-secret-cipher.js'
 import { acquireElectronUpdates } from '@/platform/electron/main/electron-updates.js'
 import { armExitWatchdog } from '@/platform/electron/main/exit-probe.js'
@@ -214,7 +215,11 @@ function makeDesktopRuntime(bootstrap: ServerBootstrap) {
     },
     hostToken: bootstrap.tokens.host,
     capabilities: Layer.unwrap(
-      Effect.map(BrowserSessions, browserSession => hostCapabilityHandlers({ browserSession })),
+      Effect.gen(function* () {
+        const browserSession = yield* BrowserSessions
+        const captureDesignScreen = yield* makeDesignCapture
+        return hostCapabilityHandlers({ browserSession, captureDesignScreen })
+      }),
     ).pipe(Layer.provide(electronSecretCipherLayer())),
     stopBudget: SERVER_STOP_MS,
   }).pipe(Layer.provide(Layer.merge(browserSessionLayer, NodePlatformLive)))

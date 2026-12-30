@@ -38,6 +38,7 @@ describe('navigation (ADR 0014)', () => {
       'compare',
       'coachSkills',
       'workspace',
+      'design',
       'settings',
     ])
   })
@@ -55,6 +56,7 @@ describe('navigation (ADR 0014)', () => {
 
   it('maps the saved vertical to its startup route', () => {
     expect(routeForVertical('workspace')).toBe('/workspace')
+    expect(routeForVertical('design')).toBe('/design')
     expect(routeForVertical('analytics')).toBe('/')
   })
 

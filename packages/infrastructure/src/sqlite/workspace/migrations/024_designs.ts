@@ -47,5 +47,10 @@ export const migration: SqliteMigration = {
       created_at TEXT NOT NULL,
       PRIMARY KEY (screen_id, number)
     );
+    CREATE TABLE IF NOT EXISTS workspace_design_screen_thumbnail (
+      screen_id TEXT PRIMARY KEY REFERENCES workspace_design_screen(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL,
+      webp TEXT NOT NULL
+    );
   `),
 }

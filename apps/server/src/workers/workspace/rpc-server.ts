@@ -354,6 +354,19 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
       ),
     'workspace-worker:readDesignScreenHtml': ref =>
       execute('workspace-worker:readDesignScreenHtml', ref, () => options.store.readDesignScreenHtml(ref)),
+    'workspace-worker:listMissingDesignThumbnails': request =>
+      execute('workspace-worker:listMissingDesignThumbnails', request, () =>
+        options.store.listMissingDesignThumbnails(request.designId),
+      ),
+    'workspace-worker:saveDesignThumbnail': thumbnail =>
+      execute(
+        'workspace-worker:saveDesignThumbnail',
+        thumbnail,
+        () => options.store.saveDesignThumbnail(thumbnail),
+        true,
+      ),
+    'workspace-worker:readDesignThumbnail': ref =>
+      execute('workspace-worker:readDesignThumbnail', ref, () => options.store.readDesignThumbnail(ref)),
     'workspace-worker:renameTask': command =>
       execute('workspace-worker:renameTask', command, () => options.store.renameTask(command), true),
     'workspace-worker:setTaskArchived': command =>

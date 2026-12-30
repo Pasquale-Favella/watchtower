@@ -17,6 +17,7 @@ import {
   designScreenSchema,
   designScreenVersionRefSchema,
   designScreenVersionSchema,
+  saveDesignThumbnailSchema,
 } from '@watchtower/shared/schemas/design'
 import { projectIdSchema } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
@@ -31,6 +32,7 @@ const decodeApply = decodeInput(applyDesignCommandSchema, 'Design change is inva
 const decodeDesignId = decodeInput(designIdSchema, 'Design identity is invalid')
 const decodeScreenId = decodeInput(designScreenIdSchema, 'Design screen identity is invalid')
 const decodeProjectId = decodeInput(projectIdSchema, 'Project identity is invalid')
+const decodeThumbnail = decodeInput(saveDesignThumbnailSchema, 'Design image is invalid')
 const decodeVersionRef = decodeInput(designScreenVersionRefSchema, 'Design screen version is invalid')
 
 const screenOfDesignRow = Schema.Struct({ ...designScreenSchema.fields, designId: designIdSchema })
@@ -39,6 +41,7 @@ const versionRow = Schema.Struct({
   author: Schema.fromJsonString(designScreenVersionSchema.fields.author),
 })
 const htmlRow = Schema.Struct({ html: Schema.String })
+const thumbnailRow = Schema.Struct({ webp: Schema.String })
 const projectRow = Schema.Struct({ projectId: projectIdSchema })
 
 type OperationOf<Tag extends DesignOperation['_tag']> = Extract<DesignOperation, { readonly _tag: Tag }>
@@ -51,7 +54,8 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
   `
   const screenColumns = sql`
     s.id, s.design_id AS "designId", s.page_id AS "pageId", s.name, s.x, s.y, s.width, s.height, s.status, s.version,
-    s.approved_version AS "approvedVersion", s.updated_at AS "updatedAt"
+    s.approved_version AS "approvedVersion", s.updated_at AS "updatedAt",
+    (SELECT t.version FROM workspace_design_screen_thumbnail t WHERE t.screen_id = s.id) AS "thumbnailVersion"
   `
 
   const findDesign = SqlSchema.findOne({
@@ -117,6 +121,24 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
     Result: htmlRow,
     execute: ({ screenId, version }) => sql`
       SELECT html FROM workspace_design_screen_version WHERE screen_id = ${screenId} AND number = ${version}
+    `,
+  })
+
+  const findWithoutThumbnail = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: designScreenSchema,
+    execute: designId => sql`
+      SELECT ${screenColumns} FROM workspace_design_screen s
+      LEFT JOIN workspace_design_screen_thumbnail drawn ON drawn.screen_id = s.id AND drawn.version = s.version
+      WHERE s.design_id = ${designId} AND drawn.screen_id IS NULL ORDER BY s.position
+    `,
+  })
+
+  const findThumbnail = SqlSchema.findOne({
+    Request: Schema.Struct({ screenId: Schema.String, version: Schema.Number }),
+    Result: thumbnailRow,
+    execute: ({ screenId, version }) => sql`
+      SELECT webp FROM workspace_design_screen_thumbnail WHERE screen_id = ${screenId} AND version = ${version}
     `,
   })
 
@@ -226,13 +248,14 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
         const screen = yield* orMissing(findScreen({ designId, screenId: operation.screenId }))
         switch (operation._tag) {
           case 'updateScreen': {
-            const { _tag, screenId, ...changes } = operation
-            const next = { ...screen, ...changes }
+            const next = { ...screen, ...operation }
             if (next.pageId !== screen.pageId) yield* requirePage(designId, next.pageId)
+            if (next.width !== screen.width || next.height !== screen.height)
+              yield* sql`DELETE FROM workspace_design_screen_thumbnail WHERE screen_id = ${screen.id}`
             return yield* sql`
               UPDATE workspace_design_screen SET page_id = ${next.pageId}, name = ${next.name}, x = ${next.x},
                 y = ${next.y}, width = ${next.width}, height = ${next.height}, updated_at = ${appliedAt}
-              WHERE id = ${screenId}
+              WHERE id = ${screen.id}
             `
           }
           case 'removeScreen':
@@ -275,7 +298,7 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
             changedCount: own.length - settled.length,
             approvedCount: settled.filter(screen => screen.status === 'approved').length,
             implementedCount: settled.filter(screen => screen.status === 'implemented').length,
-            cover: own.slice(0, DESIGN_COVER_SCREENS).map(({ designId: _, ...screen }) => screen),
+            cover: own.slice(0, DESIGN_COVER_SCREENS),
           }
         })
       }),
@@ -340,6 +363,29 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
   const readDesignScreenHtml: WorkspaceStore['Service']['readDesignScreenHtml'] = input =>
     guard(Effect.flatMap(decodeVersionRef(input), ref => orMissing(findHtml(ref)).pipe(Effect.map(({ html }) => html))))
 
+  const listMissingDesignThumbnails: WorkspaceStore['Service']['listMissingDesignThumbnails'] = input =>
+    guard(Effect.flatMap(decodeDesignId(input), designId => storedData(findWithoutThumbnail(designId))))
+
+  const saveDesignThumbnail: WorkspaceStore['Service']['saveDesignThumbnail'] = input =>
+    guard(
+      Effect.gen(function* () {
+        const { screenId, version, width, height, webp } = yield* decodeThumbnail(input)
+        yield* sql`
+          INSERT INTO workspace_design_screen_thumbnail (screen_id, version, webp)
+          SELECT id, ${version}, ${webp} FROM workspace_design_screen
+          WHERE id = ${screenId} AND width = ${width} AND height = ${height}
+          ON CONFLICT (screen_id) DO UPDATE SET version = excluded.version, webp = excluded.webp
+        `
+      }),
+    )
+
+  const readDesignThumbnail: WorkspaceStore['Service']['readDesignThumbnail'] = input =>
+    guard(
+      Effect.flatMap(decodeVersionRef(input), ref =>
+        orMissing(findThumbnail(ref)).pipe(Effect.map(({ webp }) => webp)),
+      ),
+    )
+
   return {
     listDesigns,
     readDesign,
@@ -348,5 +394,8 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
     deleteDesign,
     listDesignScreenVersions,
     readDesignScreenHtml,
+    listMissingDesignThumbnails,
+    saveDesignThumbnail,
+    readDesignThumbnail,
   }
 }

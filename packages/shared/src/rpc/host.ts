@@ -61,6 +61,15 @@ export const hostBrowserSessionSchema = Schema.Struct({
 })
 export type HostBrowserSession = Schema.Schema.Type<typeof hostBrowserSessionSchema>
 
+export const hostDesignCaptureSchema = Schema.Struct({
+  url: Schema.String,
+  width: Schema.Int,
+  height: Schema.Int,
+  /** The image is scaled down until its longer side fits. */
+  longSide: Schema.Int,
+})
+export type HostDesignCapture = Schema.Schema.Type<typeof hostDesignCaptureSchema>
+
 export const hostMcpEndpointSchema = Schema.Struct({
   url: Schema.String,
   token: Schema.String,
@@ -94,6 +103,12 @@ export const HostCapabilityRpcGroup = RpcGroup.make(
   /** Succeeds with the OS error text, empty when the file opened. */
   Rpc.make('host:open-path', { payload: { path: Schema.String }, success: Schema.String, error: HostCapabilityError }),
   Rpc.make('host:open-external', { payload: { url: Schema.String }, success: Schema.Void, error: HostCapabilityError }),
+  /** Succeeds with a base64 WebP image. */
+  Rpc.make('host:design:capture', {
+    payload: hostDesignCaptureSchema,
+    success: Schema.String,
+    error: HostCapabilityError,
+  }),
   /** Emits the endpoint once and holds it until the server interrupts the stream. */
   Rpc.make('host:browser:session', {
     payload: hostBrowserSessionSchema,

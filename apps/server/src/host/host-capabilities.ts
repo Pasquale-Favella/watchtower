@@ -3,6 +3,7 @@ import {
   type HostBrowserSession,
   HostCapabilityError,
   type HostCapabilityRpcGroup,
+  type HostDesignCapture,
   type HostMcpEndpoint,
   type HostOpenDialog,
   type HostSaveDialog,
@@ -54,6 +55,8 @@ export interface HostCapabilitiesService {
   /** Succeeds with the OS error text, empty when the file opened. */
   readonly openPath: (path: string) => Effect.Effect<string, HostCapabilityError>
   readonly openExternal: (url: string) => Effect.Effect<void, HostCapabilityError>
+  /** Succeeds with a base64 WebP image. */
+  readonly captureDesignScreen: (request: HostDesignCapture) => Effect.Effect<string, HostCapabilityError>
   /** Held until the scope closes. */
   readonly browserSession: (
     session: HostBrowserSession,
@@ -123,6 +126,9 @@ export const HostCapabilitiesLive = (options: HostCapabilitiesOptions): Layer.La
       const openExternal = Effect.fn('HostCapabilities.openExternal')((url: string) =>
         call(host => host['host:open-external']({ url })),
       )
+      const captureDesignScreen = Effect.fn('HostCapabilities.captureDesignScreen')((request: HostDesignCapture) =>
+        call(host => host['host:design:capture'](request)),
+      )
       const browserSession = Effect.fn('HostCapabilities.browserSession')(function* (session: HostBrowserSession) {
         const host = yield* client
         const endpoint = yield* Deferred.make<HostMcpEndpoint, HostCapabilityError>()
@@ -146,6 +152,7 @@ export const HostCapabilitiesLive = (options: HostCapabilitiesOptions): Layer.La
         reveal,
         openPath,
         openExternal,
+        captureDesignScreen,
         browserSession,
       })
     }),

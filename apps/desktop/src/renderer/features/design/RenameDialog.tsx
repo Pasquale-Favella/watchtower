@@ -1,0 +1,53 @@
+import { DESIGN_NAME_MAX_CHARS } from '@watchtower/shared/schemas/design'
+
+import { Button } from '@/renderer/components/ui/button'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
+import { Input } from '@/renderer/components/ui/input'
+
+/** Mount it only while open, so each opening starts from the current name. */
+export function RenameDialog({
+  title,
+  name,
+  onRename,
+  onClose,
+}: {
+  readonly title: string
+  readonly name: string
+  readonly onRename: (name: string) => void
+  readonly onClose: () => void
+}) {
+  return (
+    <Dialog
+      open
+      onOpenChange={open => {
+        if (!open) onClose()
+      }}
+    >
+      <DialogContent className="sm:max-w-sm">
+        <form
+          className="contents"
+          action={data => {
+            const value = data.get('name')
+            const next = typeof value === 'string' ? value.trim() : ''
+            if (next.length === 0) return
+            if (next !== name) onRename(next)
+            onClose()
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+          </DialogHeader>
+          <Input name="name" aria-label="Name" defaultValue={name} maxLength={DESIGN_NAME_MAX_CHARS} required />
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" size="sm">
+              Rename
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}

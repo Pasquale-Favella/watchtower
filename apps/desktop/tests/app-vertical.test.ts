@@ -23,6 +23,16 @@ describe('app vertical atoms', () => {
     registry.dispose()
   })
 
+  it('enters Design without touching the Analytics return route', () => {
+    const registry = AtomRegistry.make()
+    registry.set(syncAppVerticalFromRouteAtom, { pathname: '/models' })
+    registry.set(syncAppVerticalFromRouteAtom, { pathname: '/design' })
+    expect(registry.get(appVerticalAtom)).toBe('design')
+    expect(registry.get(lastAnalyticsDestinationAtom)).toEqual({ to: '/models' })
+    expect(readStoredAppVertical({ getItem: () => 'design' })).toBe('design')
+    registry.dispose()
+  })
+
   it('hydrates and persists the selected vertical through registry-owned storage', () => {
     const values = new Map<string, string>([[APP_VERTICAL_STORAGE_KEY, 'analytics']])
     const storage = {

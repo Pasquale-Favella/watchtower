@@ -178,4 +178,32 @@ describe('designs store', () => {
       }),
     ),
   )
+
+  it.effect('keeps one image per screen, dropped when the screen changes size', () =>
+    withDesign(store =>
+      Effect.gen(function* () {
+        yield* apply(store, [screen('s-1'), screen('s-2')])
+        const missing = () =>
+          Effect.map(store.listMissingDesignThumbnails(designId), screens => screens.map(({ id }) => id))
+        const image = { screenId, version: 1, width: 390, height: 844, webp: 'AAAA' }
+        const shown = () => Effect.map(store.readDesign(designId), design => design.screens[0]?.thumbnailVersion)
+        expect(yield* missing()).toEqual(['s-1', 's-2'])
+
+        yield* store.saveDesignThumbnail({ ...image, width: 1440 })
+        expect(yield* shown()).toBeNull()
+        yield* store.saveDesignThumbnail(image)
+        expect(yield* missing()).toEqual(['s-2'])
+        expect(yield* store.readDesignThumbnail({ screenId, version: 1 })).toBe('AAAA')
+
+        yield* apply(store, [write(1, '<p>Two</p>')])
+        expect(yield* missing()).toEqual(['s-1', 's-2'])
+        expect(yield* shown()).toBe(1)
+        yield* store.saveDesignThumbnail({ ...image, version: 2, webp: 'BBBB' })
+        expect((yield* Effect.flip(store.readDesignThumbnail({ screenId, version: 1 }))).code).toBe('not-found')
+
+        yield* apply(store, [{ _tag: 'updateScreen', screenId, width: 400 }])
+        expect(yield* shown()).toBeNull()
+      }),
+    ),
+  )
 })

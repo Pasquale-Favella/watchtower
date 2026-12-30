@@ -43,4 +43,19 @@ export const workspaceDesignWorkerRpcs = [
     success: Schema.String,
     error,
   }),
+  Rpc.make('workspace-worker:listMissingDesignThumbnails', {
+    payload: Schema.Struct({ designId: Design.designIdSchema }),
+    success: Schema.Array(Design.designScreenSchema),
+    error,
+  }),
+  Rpc.make('workspace-worker:saveDesignThumbnail', {
+    payload: Design.saveDesignThumbnailSchema,
+    success: Schema.Void,
+    error,
+  }),
+  Rpc.make('workspace-worker:readDesignThumbnail', {
+    payload: Design.designScreenVersionRefSchema,
+    success: Schema.String,
+    error,
+  }),
 ] as const

@@ -103,6 +103,7 @@ import { resolveCheckoutPath } from './workspace/checkout-paths.js'
 import { COACH_PROJECT_ID, ensureCoachProject } from './workspace/coach-project.js'
 import { watchHarnessSettings } from './workspace/harness-refresh.js'
 import { WorkspaceConnections, WorkspaceHost, WorkspaceHostLive } from './workspace/host.js'
+import { DesignThumbnails } from './workspace/design-thumbnails.js'
 import { withoutManagedProjectGit, withoutManagedRootGit } from './workspace/managed-roots.js'
 import { createPromptReferenceFiles } from './workspace/prompt-references.js'
 import {
@@ -330,7 +331,13 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
     Layer.provideMerge(WorkspaceProjectsLive),
     Layer.provideMerge(WorkspaceSideChatsLive.pipe(Layer.provide(sideChatStorageLayer))),
     Layer.provideMerge(WorkspaceConversationForksLive),
-    Layer.provideMerge(DesignScreens.layer.pipe(Layer.provideMerge(WorkspaceDesignsLive))),
+    Layer.provideMerge(
+      DesignThumbnails.layer.pipe(
+        Layer.provide(hostCapabilitiesLayer),
+        Layer.provideMerge(DesignScreens.layer),
+        Layer.provideMerge(WorkspaceDesignsLive),
+      ),
+    ),
     Layer.provideMerge(workspaceCheckoutsLayer),
     Layer.provideMerge(
       Layer.mergeAll(

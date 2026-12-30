@@ -46,6 +46,7 @@ const capabilities = HostCapabilityRpcGroup.toLayer({
   'host:reveal': () => Effect.void,
   'host:open-path': () => Effect.succeed(''),
   'host:open-external': () => Effect.void,
+  'host:design:capture': () => Effect.succeed(''),
   'host:browser:session': () => Stream.never,
 })
 

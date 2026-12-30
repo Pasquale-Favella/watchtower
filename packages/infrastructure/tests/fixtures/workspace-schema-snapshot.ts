@@ -141,6 +141,12 @@ export const workspaceSchemaSnapshot = [
   },
   {
     type: 'index',
+    name: 'sqlite_autoindex_workspace_design_screen_thumbnail_1',
+    tbl_name: 'workspace_design_screen_thumbnail',
+    sql: null,
+  },
+  {
+    type: 'index',
     name: 'sqlite_autoindex_workspace_design_screen_version_1',
     tbl_name: 'workspace_design_screen_version',
     sql: null,
@@ -396,6 +402,12 @@ export const workspaceSchemaSnapshot = [
     name: 'workspace_design_screen',
     tbl_name: 'workspace_design_screen',
     sql: "CREATE TABLE workspace_design_screen (\n      id TEXT PRIMARY KEY,\n      design_id TEXT NOT NULL REFERENCES workspace_design(id) ON DELETE CASCADE,\n      page_id TEXT NOT NULL REFERENCES workspace_design_page(id) ON DELETE CASCADE,\n      name TEXT NOT NULL,\n      x REAL NOT NULL,\n      y REAL NOT NULL,\n      width INTEGER NOT NULL,\n      height INTEGER NOT NULL,\n      position INTEGER NOT NULL,\n      status TEXT NOT NULL CHECK (status IN ('draft', 'review', 'approved', 'implemented')),\n      version INTEGER NOT NULL,\n      approved_version INTEGER,\n      updated_at TEXT NOT NULL\n    )",
+  },
+  {
+    type: 'table',
+    name: 'workspace_design_screen_thumbnail',
+    tbl_name: 'workspace_design_screen_thumbnail',
+    sql: 'CREATE TABLE workspace_design_screen_thumbnail (\n      screen_id TEXT PRIMARY KEY REFERENCES workspace_design_screen(id) ON DELETE CASCADE,\n      version INTEGER NOT NULL,\n      webp TEXT NOT NULL\n    )',
   },
   {
     type: 'table',
