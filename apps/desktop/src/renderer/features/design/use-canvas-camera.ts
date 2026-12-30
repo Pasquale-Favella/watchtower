@@ -114,7 +114,7 @@ export function useCanvasCamera({
       }
 
       const onPointerDown = (event: PointerEvent) => {
-        if (event.button === 0) canvas.focus({ preventScroll: true })
+        canvas.focus({ preventScroll: true })
         // The browser shows the ring for a click too when a key was used before it.
         canvas.toggleAttribute('data-pointer', true)
         const onScreen = event.target instanceof Element && event.target.closest('[data-screen]') !== null

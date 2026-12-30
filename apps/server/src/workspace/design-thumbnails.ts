@@ -24,11 +24,13 @@ const BATCH = 50
 const AT_ONCE = 2
 /** Doubled after each failure of the same version, so a short outage heals and a screen that never draws costs little. */
 const RETRY_AFTER = Duration.seconds(30)
-/** A screen is taken as blank only when it still shows nothing after this many failures. */
+/** A screen is taken as blank only after it showed nothing this many times. */
 const BLANK_AFTER = 2
 
 interface Failure {
   readonly count: number
+  /** How many of them showed nothing. */
+  readonly blanks: number
   readonly retryAt: number
 }
 
@@ -77,7 +79,8 @@ export class DesignThumbnails extends Context.Service<
         const failed = failures.get(designId)
         const attempts = new Set(missing.map(attempt))
         for (const key of failed?.keys() ?? []) if (!attempts.has(key)) failed?.delete(key)
-        const failureOf = (screen: DesignScreen) => failed?.get(attempt(screen)) ?? { count: 0, retryAt: now }
+        const failureOf = (screen: DesignScreen) =>
+          failed?.get(attempt(screen)) ?? { count: 0, blanks: 0, retryAt: now }
         const first = wanted?.designId === designId ? wanted.screenIds : new Set<DesignScreenId>()
         const batch = missing
           .filter(screen => failureOf(screen).retryAt <= now)
@@ -105,7 +108,7 @@ export class DesignThumbnails extends Context.Service<
           function* (screen: DesignScreen) {
             const { id: screenId, version, width, height } = screen
             const url = designScreenUrl(base, screenId, version)
-            const acceptBlank = (failed.get(attempt(screen))?.count ?? 0) >= BLANK_AFTER
+            const acceptBlank = (failed.get(attempt(screen))?.blanks ?? 0) >= BLANK_AFTER
             const jpeg = yield* host.captureDesignScreen({
               url,
               width,
@@ -121,9 +124,11 @@ export class DesignThumbnails extends Context.Service<
               effect,
               Effect.fnUntraced(function* (error) {
                 if (error._tag === 'HostCapabilityError' && error.code === 'unavailable') return yield* error
-                const count = (failed.get(attempt(screen))?.count ?? 0) + 1
+                const before = failed.get(attempt(screen))
+                const count = (before?.count ?? 0) + 1
+                const blanks = (before?.blanks ?? 0) + (error.code === 'blank' ? 1 : 0)
                 const wait = Duration.toMillis(RETRY_AFTER) * 2 ** (count - 1)
-                failed.set(attempt(screen), { count, retryAt: (yield* Clock.currentTimeMillis) + wait })
+                failed.set(attempt(screen), { count, blanks, retryAt: (yield* Clock.currentTimeMillis) + wait })
                 yield* Effect.logWarning('design.thumbnail').pipe(Effect.annotateLogs({ code: error.code }))
               }),
             ),
