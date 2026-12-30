@@ -48,13 +48,14 @@ export function SuggestionsPanel({
         </Button>
       </div>
     )
-  if (suggestions.length === 0)
+  if (suggestions.length === 0) {
+    const age = compactElapsedTime(reading.startedAt, now)
     return (
       <p role="status" className="text-muted-foreground text-xs">
-        Nothing to approve. Director read {readText(reading)}, {compactElapsedTime(reading.startedAt, now)} ago.{' '}
-        {leftOut}
+        Nothing to approve. Director read {readText(reading)}, {age === 'now' ? 'just now' : `${age} ago`}. {leftOut}
       </p>
     )
+  }
   return (
     <section aria-labelledby="director-suggestions" className="bg-card rounded-lg border">
       <header className="flex items-center gap-3 border-b px-4 py-3">
@@ -185,7 +186,7 @@ function Suggestion({
   )
 }
 
-function Evidence({ suggestion: { chats, quote } }: { readonly suggestion: DirectorSuggestion }) {
+function Evidence({ suggestion: { chats, quote, scope } }: { readonly suggestion: DirectorSuggestion }) {
   const openChat = useOpenProposalChat()
   const project = useProjectName(quote.projectId)
   return (
@@ -193,12 +194,12 @@ function Evidence({ suggestion: { chats, quote } }: { readonly suggestion: Direc
       You said this in {chats} chats. <q>{quote.text}</q> in{' '}
       <button
         type="button"
-        className="text-foreground focus-visible:ring-ring rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2"
+        className="text-foreground focus-visible:ring-ring inline-block max-w-72 truncate rounded-sm align-bottom underline underline-offset-2 outline-none focus-visible:ring-2"
         onClick={() => openChat(quote)}
       >
         {quote.chatTitle || 'a chat'}
       </button>
-      {project && `, ${project}`}
+      {scope._tag === 'everywhere' && project && `, ${project}`}
     </p>
   )
 }
