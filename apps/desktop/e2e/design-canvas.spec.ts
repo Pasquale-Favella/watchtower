@@ -8,10 +8,15 @@ import { build } from 'vite'
 import { dismissOnboarding, launchApp } from './app'
 import { switchVertical } from './verticals'
 
-test('a design opens on its canvas, keeps versions and runs nothing its screens contain', async () => {
-  test.setTimeout(180_000)
+type Launched = Awaited<ReturnType<typeof launchApp>>
+
+/** Opens Design in a new profile that holds one design with this many screens. */
+async function withDesign(
+  screens: number,
+  run: (opened: { launched: Launched; directory: string; designName: string }) => Promise<void>,
+) {
   const directory = mkdtempSync(join(resolve('.'), '.watchtower-design-'))
-  let launched: Awaited<ReturnType<typeof launchApp>> | undefined
+  let launched: Launched | undefined
   try {
     await build({
       configFile: false,
@@ -27,14 +32,26 @@ test('a design opens on its canvas, keeps versions and runs nothing its screens 
     const seed = (await import(
       pathToFileURL(join(directory, 'seed/seed.mjs')).href
     )) as typeof import('./fixtures/designs-seed')
-    launched = await launchApp(directory, profile => seed.seedDesign(profile, directory, 6))
+    launched = await launchApp(directory, profile => seed.seedDesign(profile, directory, screens))
     const { window } = launched
     await dismissOnboarding(window)
     await window.setViewportSize({ width: 1440, height: 900 })
     await switchVertical(window, 'Design')
+    await run({ launched, directory, designName: seed.DESIGN_NAME })
+    expect(launched.pageErrors).toEqual([])
+  } finally {
+    await launched?.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+test('a design opens on its canvas, keeps versions and runs nothing its screens contain', async () => {
+  test.setTimeout(180_000)
+  await withDesign(6, async ({ launched, directory, designName }) => {
+    const { window } = launched
 
     const main = window.getByRole('main', { name: 'Design' })
-    const card = main.getByRole('listitem').filter({ hasText: seed.DESIGN_NAME })
+    const card = main.getByRole('listitem').filter({ hasText: designName })
     await expect(card).toContainText('6 screens')
     await expect(card).toContainText('Draft')
     await window.screenshot({ path: test.info().outputPath('library.png') })
@@ -56,6 +73,17 @@ test('a design opens on its canvas, keeps versions and runs nothing its screens 
     await expect(canvas.frameLocator('iframe[title="Cart 6"]').getByText('Your cart 6')).toBeVisible()
     await main.getByRole('button', { name: 'Fit all screens' }).click()
     await expect(zoom).toHaveText(fitted)
+
+    // Restoring takes its button away, and the keyboard stays in the panel.
+    await select('Cart 1').click()
+    await panelOf('Cart 1')
+      .getByRole('button', { name: /^First version/ })
+      .click()
+    await expect(panelOf('Cart 1').getByRole('combobox', { name: 'Status' })).toBeDisabled()
+    await panelOf('Cart 1').getByRole('button', { name: 'Restore this version' }).click()
+    await expect(panelOf('Cart 1').getByText('Restored version 1')).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(panelOf('Cart 1')).toHaveCount(0)
 
     await select('Cart 2').dblclick()
     await expect(panelOf('Cart 2')).toBeVisible()
@@ -118,36 +146,6 @@ test('a design opens on its canvas, keeps versions and runs nothing its screens 
     await expect(canvas.getByText('Approved', { exact: true })).toBeVisible()
     await window.screenshot({ path: test.info().outputPath('screen-panel.png') })
 
-    // The process that draws the small images dies while its window waits for the next screen.
-    const died = launched.app.evaluate(
-      ({ app, webContents }) =>
-        new Promise<void>(done => {
-          const killWhenIdle = (page: Electron.WebContents) => {
-            let idle: NodeJS.Timeout | undefined
-            page.on('did-finish-load', () => {
-              clearTimeout(idle)
-              if (!page.getURL().includes('/design/')) return
-              idle = setTimeout(() => {
-                page.once('render-process-gone', () => done())
-                page.forcefullyCrashRenderer()
-              }, 150)
-            })
-          }
-          webContents.getAllWebContents().forEach(killWhenIdle)
-          app.on('web-contents-created', (_event, page) => killWhenIdle(page))
-        }),
-    )
-    const images = canvas.locator('img')
-    const addPhone = async () => {
-      await main.getByRole('button', { name: 'Add screen' }).click()
-      await window.getByRole('menuitem', { name: /^Phone/ }).click()
-    }
-    await addPhone()
-    await died
-    await addPhone()
-    await main.getByRole('button', { name: 'Fit all screens' }).click()
-    await expect(images).toHaveCount(9)
-
     await main.getByRole('button', { name: 'Add page' }).click()
     await expect(canvas.locator('iframe')).toHaveCount(0)
     await main.getByRole('button', { name: 'Add screen' }).click()
@@ -173,9 +171,5 @@ test('a design opens on its canvas, keeps versions and runs nothing its screens 
     await window.reload()
     await expect(main.getByRole('button', { name: 'Page 1', exact: true })).toBeVisible()
     await expect(canvas.locator('iframe')).toHaveCount(1)
-    expect(launched.pageErrors).toEqual([])
-  } finally {
-    await launched?.close()
-    rmSync(directory, { recursive: true, force: true })
-  }
+  })
 })

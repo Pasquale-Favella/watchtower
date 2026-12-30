@@ -3,10 +3,13 @@ import { cn } from '@/renderer/platform/lib/utils'
 
 import { type DesignStatus, STATUS_LABEL } from './design-text'
 
+/** The plain warning colour is too light for small text on the light theme. */
+const WARNING = 'bg-warning/15 text-[color-mix(in_oklab,var(--warning)_70%,var(--foreground))]'
+
 const TONE: Readonly<Record<DesignStatus, string>> = {
-  draft: 'bg-muted text-muted-foreground',
-  review: 'bg-warning/15 text-warning',
-  changed: 'bg-warning/15 text-warning',
+  draft: 'bg-muted text-foreground/75',
+  review: WARNING,
+  changed: WARNING,
   approved: 'bg-success/15 text-success',
   implemented: 'bg-primary/15 text-primary',
 }

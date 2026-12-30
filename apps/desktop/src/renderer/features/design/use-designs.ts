@@ -60,6 +60,8 @@ export function useDesignList(projectId: ProjectId): Remote<DesignList> {
   return remoteOf(useAtomValue(designListAtom(projectId)))
 }
 
+export const useRetryDesignList = (projectId: ProjectId): (() => void) => useAtomRefresh(designListAtom(projectId))
+
 export function useDesign(designId: DesignId): Remote<DesignView> {
   useDesignChanges()
   return remoteOf(useAtomValue(designAtom(designId)))
@@ -73,6 +75,9 @@ export function useScreenVersions(
 ): Remote<readonly DesignScreenVersion[]> {
   return remoteOf(useAtomValue(screenVersionsAtom({ designId, screenId })))
 }
+
+export const useRetryScreenVersions = (designId: DesignId, screenId: DesignScreenId): (() => void) =>
+  useAtomRefresh(screenVersionsAtom({ designId, screenId }))
 
 const createDesign = isolatedCommand(createDesignAtom)
 const applyDesign = isolatedCommand(applyDesignAtom)

@@ -55,7 +55,7 @@ export interface HostCapabilitiesService {
   /** Succeeds with the OS error text, empty when the file opened. */
   readonly openPath: (path: string) => Effect.Effect<string, HostCapabilityError>
   readonly openExternal: (url: string) => Effect.Effect<void, HostCapabilityError>
-  /** Succeeds with a base64 WebP image. */
+  /** Succeeds with a base64 JPEG image. */
   readonly captureDesignScreen: (request: HostDesignCapture) => Effect.Effect<string, HostCapabilityError>
   /** Held until the scope closes. */
   readonly browserSession: (

@@ -19,11 +19,19 @@ import { ProjectAvatar } from '@/renderer/features/workspace/public-ui'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { designStatus, screenCountLabel, STATUS_LABEL } from './design-text'
-import { useDesignCommands, useDesignList, useDesignNavigation, useDesignProjects } from './use-designs'
+import {
+  useDesignCommands,
+  useDesignList,
+  useDesignNavigation,
+  useDesignProjects,
+  useRetryDesignList,
+  useRetryDesignProjects,
+} from './use-designs'
 
 export function DesignSidebar() {
   const { setOpen, setOpenMobile } = useSidebar()
   const projects = useDesignProjects()
+  const retry = useRetryDesignProjects()
   const [search, setSearch] = useState('')
 
   return (
@@ -52,7 +60,7 @@ export function DesignSidebar() {
             />
           </div>
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-            <RemoteBoundary remote={projects} loadingLabel="Loading projects…">
+            <RemoteBoundary remote={projects} onRetry={retry} loadingLabel="Loading projects…">
               {items =>
                 items.map(project => (
                   <ProjectDesigns
@@ -83,6 +91,7 @@ function ProjectDesigns({
   const { navigation, openDesign, openLibrary } = useDesignNavigation()
   const { create, creating } = useDesignCommands()
   const list = useDesignList(project.id)
+  const retry = useRetryDesignList(project.id)
 
   return (
     <Collapsible defaultOpen>
@@ -128,7 +137,7 @@ function ProjectDesigns({
         </CollapsibleTrigger>
       </div>
       <CollapsibleContent>
-        <RemoteBoundary remote={list} loadingLabel="Loading designs…">
+        <RemoteBoundary remote={list} onRetry={retry} loadingLabel="Loading designs…">
           {({ designs }) => (
             <DesignRows
               designs={designs.filter(design => design.name.toLocaleLowerCase().includes(search))}

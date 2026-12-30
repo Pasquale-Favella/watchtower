@@ -22,12 +22,13 @@ import {
 import { DesignHeader } from './DesignHeader'
 import { ScreenFrame, ScreenImage } from './ScreenFrame'
 import { StatusBadge } from './StatusBadge'
-import { useDesignCommands, useDesignList, useDesignNavigation } from './use-designs'
+import { useDesignCommands, useDesignList, useDesignNavigation, useRetryDesignList } from './use-designs'
 
 export function DesignLibrary({ project }: { readonly project: Project }) {
   const { create, creating } = useDesignCommands()
   const { openDesign } = useDesignNavigation()
   const list = useDesignList(project.id)
+  const retry = useRetryDesignList(project.id)
   const [filter, setFilter] = useState<DesignFilter>('all')
   const nowMs = useTick(60_000)
   const newDesign = (
@@ -45,7 +46,7 @@ export function DesignLibrary({ project }: { readonly project: Project }) {
         {newDesign}
       </DesignHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <RemoteBoundary remote={list} loadingLabel="Loading designs…">
+        <RemoteBoundary remote={list} onRetry={retry} loadingLabel="Loading designs…">
           {({ designs, screensUrl }) => {
             if (designs.length === 0) return <NoDesigns action={newDesign} />
             const shown = designs.filter(design => matchesFilter(design, filter))

@@ -205,7 +205,7 @@ export const saveDesignThumbnailSchema = Schema.Struct({
   width: size,
   height: size,
   /** Base64. */
-  webp: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(600_000)),
+  jpeg: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(600_000)),
 })
 export type SaveDesignThumbnail = Schema.Schema.Type<typeof saveDesignThumbnailSchema>
 

@@ -239,7 +239,7 @@ describe('designs store', () => {
         yield* apply(store, [screen('s-1'), screen('s-2')])
         const missing = () =>
           Effect.map(store.listMissingDesignThumbnails(designId), screens => screens.map(({ id }) => id))
-        const image = { screenId, version: 1, width: 390, height: 844, webp: 'AAAA' }
+        const image = { screenId, version: 1, width: 390, height: 844, jpeg: 'AAAA' }
         const shown = () => Effect.map(store.readDesign(designId), design => design.screens[0]?.thumbnailVersion)
         expect(yield* missing()).toEqual(['s-1', 's-2'])
 
@@ -252,7 +252,7 @@ describe('designs store', () => {
         yield* apply(store, [write(1, '<p>Two</p>')])
         expect(yield* missing()).toEqual(['s-1', 's-2'])
         expect(yield* shown()).toBe(1)
-        yield* store.saveDesignThumbnail({ ...image, version: 2, webp: 'BBBB' })
+        yield* store.saveDesignThumbnail({ ...image, version: 2, jpeg: 'BBBB' })
         expect((yield* Effect.flip(store.readDesignThumbnail({ screenId, version: 1 }))).code).toBe('not-found')
 
         yield* apply(store, [{ _tag: 'updateScreen', screenId, width: 400 }])

@@ -370,7 +370,7 @@ export class WorkspaceStore extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<DesignScreen>, WorkspaceStoreError>
     /** Replaces the screen's image. Does nothing when the screen is gone or has another size. */
     readonly saveDesignThumbnail: (thumbnail: SaveDesignThumbnail) => Effect.Effect<void, WorkspaceStoreError>
-    /** Base64 WebP. */
+    /** Base64 JPEG. */
     readonly readDesignThumbnail: (ref: DesignScreenVersionRef) => Effect.Effect<string, WorkspaceStoreError>
   }
 >()('watchtower/core/WorkspaceStore') {}

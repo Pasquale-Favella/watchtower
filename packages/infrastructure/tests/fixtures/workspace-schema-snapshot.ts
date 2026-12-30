@@ -407,7 +407,7 @@ export const workspaceSchemaSnapshot = [
     type: 'table',
     name: 'workspace_design_screen_thumbnail',
     tbl_name: 'workspace_design_screen_thumbnail',
-    sql: 'CREATE TABLE workspace_design_screen_thumbnail (\n      screen_id TEXT PRIMARY KEY REFERENCES workspace_design_screen(id) ON DELETE CASCADE,\n      version INTEGER NOT NULL,\n      webp TEXT NOT NULL\n    )',
+    sql: 'CREATE TABLE workspace_design_screen_thumbnail (\n      screen_id TEXT PRIMARY KEY REFERENCES workspace_design_screen(id) ON DELETE CASCADE,\n      version INTEGER NOT NULL,\n      jpeg TEXT NOT NULL\n    )',
   },
   {
     type: 'table',

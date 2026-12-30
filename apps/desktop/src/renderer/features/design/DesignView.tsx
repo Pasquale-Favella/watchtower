@@ -1,5 +1,6 @@
 import { FolderPlus } from 'lucide-react'
 
+import { ReadFailure } from '@/renderer/components/blocks/ReadFailure'
 import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/renderer/components/ui/empty'
@@ -8,7 +9,6 @@ import { useAppVerticalStore } from '@/renderer/platform/hooks/use-app-vertical-
 import { DesignEditor } from './DesignEditor'
 import { DesignHeader } from './DesignHeader'
 import { DesignLibrary } from './DesignLibrary'
-import { ReadFailure } from './ReadFailure'
 import { useDesignNavigation, useDesignProjects, useRetryDesignProjects } from './use-designs'
 
 export function DesignView() {

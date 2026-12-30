@@ -6,7 +6,7 @@ import {
 } from '@watchtower/shared/schemas/design'
 import * as Schema from 'effect/Schema'
 import { Pencil, Trash2, X } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
@@ -17,7 +17,7 @@ import { cn } from '@/renderer/platform/lib/utils'
 import { DeleteDialog } from './DeleteDialog'
 import { authorLabel, editedLabel, screenStatus, STATUS_LABEL } from './design-text'
 import { RenameDialog } from './RenameDialog'
-import { useScreenVersions } from './use-designs'
+import { useRetryScreenVersions, useScreenVersions } from './use-designs'
 
 const STATUSES = designScreenStatusSchema.literals
 const isStatus = Schema.is(designScreenStatusSchema)
@@ -39,6 +39,8 @@ export function ScreenPanel({
   readonly onClose: () => void
 }) {
   const versions = useScreenVersions(designId, screen.id)
+  const retry = useRetryScreenVersions(designId, screen.id)
+  const panel = useRef<HTMLElement>(null)
   const nowMs = useTick(60_000)
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
   const close = () => setDialog(null)
@@ -54,6 +56,15 @@ export function ScreenPanel({
       },
     ])
 
+  /** For actions whose button goes away with them. */
+  const keepFocus = () => panel.current?.focus()
+  const showNewest = () => {
+    onPreview(null)
+    keepFocus()
+  }
+  const approve = async () => {
+    if (await setStatus('approved')) keepFocus()
+  }
   const restore = async (version: number) => {
     const operation = {
       _tag: 'restoreVersion',
@@ -61,7 +72,7 @@ export function ScreenPanel({
       baseVersion: screen.version,
       version,
     } as const
-    if (await onApply("Couldn't restore the version", [operation])) onPreview(null)
+    if (await onApply("Couldn't restore the version", [operation])) showNewest()
   }
 
   const remove = async () => {
@@ -71,7 +82,9 @@ export function ScreenPanel({
   return (
     <aside
       aria-label={`Screen ${screen.name}`}
-      className="flex w-72 shrink-0 flex-col border-l"
+      ref={panel}
+      tabIndex={-1}
+      className="absolute inset-0 flex flex-col outline-none"
       onKeyDown={event => {
         // Menus and dialogs opened from here close themselves.
         if (event.key === 'Escape' && event.target instanceof Node && event.currentTarget.contains(event.target))
@@ -127,7 +140,7 @@ export function ScreenPanel({
         {previewed !== screen.version && (
           <div className="text-muted-foreground flex items-center justify-between gap-2 text-xs">
             You are looking at version {previewed}.
-            <Button type="button" variant="outline" size="xs" onClick={() => onPreview(null)}>
+            <Button type="button" variant="outline" size="xs" onClick={showNewest}>
               Show version {screen.version}
             </Button>
           </div>
@@ -135,7 +148,7 @@ export function ScreenPanel({
         {previewed === screen.version && screenStatus(screen) === 'changed' && (
           <div className="text-warning flex items-center justify-between gap-2 text-xs">
             You approved version {screen.approvedVersion}.
-            <Button type="button" variant="outline" size="xs" onClick={() => void setStatus('approved')}>
+            <Button type="button" variant="outline" size="xs" onClick={() => void approve()}>
               Approve version {screen.version}
             </Button>
           </div>
@@ -143,7 +156,7 @@ export function ScreenPanel({
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
         <h3 className="text-muted-foreground px-2 py-1 text-xs">Versions</h3>
-        <RemoteBoundary remote={versions} loadingLabel="Loading versions…">
+        <RemoteBoundary remote={versions} onRetry={retry} loadingLabel="Loading versions…">
           {items => (
             <ul className="flex flex-col gap-px">
               {items.map(version => (

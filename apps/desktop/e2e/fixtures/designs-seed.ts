@@ -66,6 +66,16 @@ export async function seedDesign(profile: string, checkoutPath: string, screens:
               }),
             }),
           )
+        yield* store.applyDesign(
+          Schema.decodeUnknownSync(applyDesignCommandSchema)({
+            designId: 'checkout',
+            author: { _tag: 'user' },
+            appliedAt: AT,
+            operations: [
+              { _tag: 'writeScreen', screenId: 'screen-1', baseVersion: 1, html: html(0), summary: 'Second version' },
+            ],
+          }),
+        )
       }),
     )
   } finally {

@@ -1,20 +1,23 @@
 import type { DesignScreen } from '@watchtower/shared/schemas/design'
 
+import { cn } from '@/renderer/platform/lib/utils'
+
 import { screenCountLabel, screenStatus } from './design-text'
 import { StatusBadge } from './StatusBadge'
 
-/** Holds the place of the screen panel while no screen is selected, so opening that one never moves the canvas. */
 export function PagePanel({
   name,
   screens,
+  hidden,
   onOpen,
 }: {
   readonly name: string
   readonly screens: readonly DesignScreen[]
+  readonly hidden: boolean
   readonly onOpen: (screen: DesignScreen) => void
 }) {
   return (
-    <aside aria-label={`Page ${name}`} className="flex w-72 shrink-0 flex-col border-l">
+    <aside aria-label={`Page ${name}`} className={cn('flex min-h-0 flex-1 flex-col', hidden && 'invisible')}>
       <div className="border-b p-3">
         <h2 className="truncate text-sm leading-6 font-medium">{name}</h2>
         <p className="text-muted-foreground mt-1 text-xs">{screenCountLabel(screens.length)}</p>

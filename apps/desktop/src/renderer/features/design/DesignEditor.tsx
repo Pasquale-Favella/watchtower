@@ -10,6 +10,7 @@ import type { Project } from '@watchtower/shared/schemas/workspace'
 import { ChevronDown, FileCode2, Monitor, Plus, Smartphone, Tablet } from 'lucide-react'
 import { useRef, useState } from 'react'
 
+import { ReadFailure } from '@/renderer/components/blocks/ReadFailure'
 import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
 import {
@@ -27,8 +28,7 @@ import { type CanvasHandle, DesignCanvas, type VersionPreview } from './DesignCa
 import { DesignHeader } from './DesignHeader'
 import { addScreenOperation, blankScreen, DEVICES, type NewScreen, readHtmlScreen } from './new-screen'
 import { PagePanel } from './PagePanel'
-import { PagesMenu, PagesPanel } from './PagesPanel'
-import { ReadFailure } from './ReadFailure'
+import { Pages } from './Pages'
 import { RenameDialog } from './RenameDialog'
 import { ScreenPanel } from './ScreenPanel'
 import { useDesign, useDesignCommands, useDesignNavigation, useDrawFirst, useRetryDesign } from './use-designs'
@@ -94,9 +94,11 @@ function OpenDesign({
   const addScreen = async (screen: NewScreen) => {
     const operation = addScreenOperation(page.id, pageScreens, screen)
     if (!(await applyHere("Couldn't add the screen", [operation]))) return
+    // The user may have opened another page meanwhile.
+    if (canvas.current?.pageId !== page.id) return
     select(operation.screenId)
-    canvas.current?.frame(operation)
-    canvas.current?.focus()
+    canvas.current.frame(operation)
+    canvas.current.focus()
   }
   const closeScreen = () => {
     select(null)
@@ -116,7 +118,15 @@ function OpenDesign({
         </span>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<Button type="button" variant="ghost" size="sm" className="min-w-0" aria-label="Design actions" />}
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="min-w-0"
+                aria-label={`Actions for ${design.name}`}
+              />
+            }
           >
             <span className="truncate font-medium">{design.name}</span>
             <ChevronDown />
@@ -132,8 +142,7 @@ function OpenDesign({
         <AddScreenMenu pageScreens={pageScreens} disabled={applying} onAdd={addScreen} />
       </DesignHeader>
       <div className="@container/editor relative flex min-h-0 flex-1">
-        <PagesPanel pages={pages} activeId={page.id} disabled={applying} onOpen={openPageHere} onApply={applyHere} />
-        <PagesMenu pages={pages} active={page} onOpen={openPageHere} />
+        <Pages pages={pages} active={page} disabled={applying} onOpen={openPageHere} onApply={applyHere} />
         <DesignCanvas
           ref={canvas}
           key={page.id}
@@ -145,27 +154,30 @@ function OpenDesign({
           onSelect={select}
           onMissingImages={drawFirst}
         />
-        {selected ? (
-          <ScreenPanel
-            key={selected.id}
-            designId={design.id}
-            screen={selected}
-            previewed={preview?.version ?? selected.version}
-            onPreview={version => setPreview(version === null ? null : { screenId: selected.id, version })}
-            onApply={applyHere}
-            onClose={closeScreen}
-          />
-        ) : (
+        <div className="relative flex w-72 shrink-0 flex-col border-l">
+          {/* Only hidden under the selected screen, so its list keeps its place. */}
           <PagePanel
             name={page.name}
             screens={pageScreens}
+            hidden={selected !== undefined}
             onOpen={screen => {
               select(screen.id)
               canvas.current?.frame(screen)
               canvas.current?.focus()
             }}
           />
-        )}
+          {selected && (
+            <ScreenPanel
+              key={selected.id}
+              designId={design.id}
+              screen={selected}
+              previewed={preview?.version ?? selected.version}
+              onPreview={version => setPreview(version === null ? null : { screenId: selected.id, version })}
+              onApply={applyHere}
+              onClose={closeScreen}
+            />
+          )}
+        </div>
       </div>
       {dialog === 'rename' && (
         <RenameDialog

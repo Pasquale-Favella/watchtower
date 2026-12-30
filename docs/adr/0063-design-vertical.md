@@ -14,7 +14,7 @@ and a design can hold hundreds of screens that must all stay visible at once.
 1. **Design is a third vertical**, beside Workspace and Analytics. A design belongs to a Project, not to a checkout, so
    every worktree shows the same one.
 2. **Designs live in the Workspace store**, on this computer. Every write to a screen adds a version. A write, a restore
-   and a status change name the version their author saw and are refused when a newer one exists.
+   and a status change name the version their author saw and are refused when a newer one exists. A status change also names the size.
 3. **Only the user approves a screen**, and approval belongs to one version. An agent may send a screen to review and
    may mark it implemented only while its approved version is the newest. An agent that resizes an approved screen sends
    it back to review.
@@ -26,7 +26,7 @@ and a design can hold hundreds of screens that must all stay visible at once.
    handlers write directly, so React does not render while the camera moves over the same screens. Libraries that draw
    shapes would have us rebuild text and CSS layout, and node editors do not edit inside a node.
 6. **Distant screens are images.** Each iframe costs a document, and about a hundred of them make panning uneven. The
-   shell draws each newest version once, in hidden windows without script, those in view first, and the store keeps the
+   shell draws each newest version once, in hidden windows without script that take the size of the image, those in view first, and the store keeps the
    small image. The canvas opens a screen's page only when it shows at 240 pixels or more, or has no image yet, for at
    most 40 at a time. An older version being looked at always opens its page, and
    a design's cover in the library opens the pages of its screens that have no image yet.

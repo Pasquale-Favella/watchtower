@@ -44,7 +44,7 @@ export class WorkspaceDesigns extends Context.Service<
     readonly html: (ref: DesignScreenVersionRef) => Effect.Effect<string, WorkspaceStoreError>
     readonly missingThumbnails: (designId: DesignId) => Effect.Effect<readonly DesignScreen[], WorkspaceStoreError>
     readonly saveThumbnail: (thumbnail: SaveDesignThumbnail) => Effect.Effect<void, WorkspaceStoreError>
-    /** Base64 WebP. */
+    /** Base64 JPEG. */
     readonly thumbnail: (ref: DesignScreenVersionRef) => Effect.Effect<string, WorkspaceStoreError>
     /** Tells readers to read the design again. */
     readonly announce: (designId: DesignId) => Effect.Effect<void, WorkspaceStoreError>

@@ -103,7 +103,7 @@ export const HostCapabilityRpcGroup = RpcGroup.make(
   /** Succeeds with the OS error text, empty when the file opened. */
   Rpc.make('host:open-path', { payload: { path: Schema.String }, success: Schema.String, error: HostCapabilityError }),
   Rpc.make('host:open-external', { payload: { url: Schema.String }, success: Schema.Void, error: HostCapabilityError }),
-  /** Succeeds with a base64 WebP image. */
+  /** Succeeds with a base64 JPEG image. */
   Rpc.make('host:design:capture', {
     payload: hostDesignCaptureSchema,
     success: Schema.String,

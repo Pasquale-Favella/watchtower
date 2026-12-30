@@ -122,17 +122,20 @@ describe('design thumbnails', () => {
     ),
   )
 
-  it.effect('draws screens that failed for a while on a later request', () => {
+  it.effect('tries failed screens again by itself, waiting twice as long after each failure', () => {
     let asked = 0
     let broken = true
-    const allFailed = Deferred.makeUnsafe<boolean>()
+    const rounds = [Deferred.makeUnsafe<boolean>(), Deferred.makeUnsafe<boolean>()] as const
     return Effect.gen(function* () {
-      const { designId } = yield* createDesign
-      yield* Deferred.await(allFailed)
-      yield* TestClock.adjust('1 minute')
+      yield* createDesign
+      yield* Deferred.await(rounds[0])
+      yield* TestClock.adjust('31 seconds')
+      yield* Deferred.await(rounds[1])
+      yield* TestClock.adjust('50 seconds')
+      expect(asked).toBe(2 * COUNT)
       broken = false
       const drawn = yield* whenDrawn(COUNT)
-      yield* (yield* DesignThumbnails).request(designId)
+      yield* TestClock.adjust('11 seconds')
       yield* Fiber.join(drawn)
     }).pipe(
       Effect.provide(
@@ -140,7 +143,7 @@ describe('design thumbnails', () => {
           Effect.suspend(() => {
             if (!broken) return Effect.succeed('AAAA')
             asked += 1
-            if (asked === COUNT) Deferred.doneUnsafe(allFailed, Effect.succeed(true))
+            if (asked % COUNT === 0) Deferred.doneUnsafe(rounds[asked / COUNT - 1] ?? rounds[1], Effect.succeed(true))
             return Effect.fail(new HostCapabilityError({ code: 'failed' }))
           }),
         ),

@@ -60,8 +60,8 @@ export class DesignScreens extends Context.Service<
               ? Effect.map(designs.html(ref.value), html =>
                   HttpServerResponse.html(html).pipe(HttpServerResponse.setHeaders(SCREEN_POLICY)),
                 )
-              : Effect.map(designs.thumbnail(ref.value), webp =>
-                  HttpServerResponse.uint8Array(Buffer.from(webp, 'base64'), { contentType: 'image/webp' }),
+              : Effect.map(designs.thumbnail(ref.value), jpeg =>
+                  HttpServerResponse.uint8Array(Buffer.from(jpeg, 'base64'), { contentType: 'image/jpeg' }),
                 )
           return yield* body.pipe(
             Effect.map(HttpServerResponse.setHeaders(COMMON_HEADERS)),

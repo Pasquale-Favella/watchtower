@@ -91,7 +91,7 @@ const LABEL_WIDTH_MIN = 48
 export const hidesLabels = (screens: readonly Size[], zoom: number): boolean =>
   screens.every(screen => screen.width * zoom < LABEL_WIDTH_MIN)
 
-export interface LiveCandidate<Id extends string> extends Box {
+interface LiveCandidate<Id extends string> extends Box {
   readonly id: Id
   /** False when only the page itself can show the screen. */
   readonly hasImage: boolean

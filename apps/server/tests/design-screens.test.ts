@@ -80,9 +80,9 @@ describe('design screens', () => {
       const image = designThumbnailUrl(url, { id: screenId, ...size }, 1)
       expect((yield* get(image)).status).toBe(404)
       const designs = yield* WorkspaceDesigns
-      yield* designs.saveThumbnail({ screenId, version: 1, ...size, webp: 'AAEC' })
+      yield* designs.saveThumbnail({ screenId, version: 1, ...size, jpeg: 'AAEC' })
       const drawn = yield* get(image)
-      expect(drawn.headers.get('content-type')).toBe('image/webp')
+      expect(drawn.headers.get('content-type')).toBe('image/jpeg')
       expect(new Uint8Array(yield* Effect.promise(() => drawn.arrayBuffer()))).toEqual(new Uint8Array([0, 1, 2]))
 
       expect((yield* get(designScreenUrl(url, screenId, 2))).status).toBe(404)

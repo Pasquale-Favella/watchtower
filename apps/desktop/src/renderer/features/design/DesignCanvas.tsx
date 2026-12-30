@@ -18,6 +18,7 @@ export interface VersionPreview {
 }
 
 export interface CanvasHandle {
+  readonly pageId: DesignPageId
   readonly focus: () => void
   readonly frame: (box: Box) => void
 }
@@ -56,7 +57,7 @@ export function DesignCanvas({
   const { attachCanvas, attachWorld, bounds, liveIds, zoomBy, frame, focus } = canvas
   // Zooming out can bring hundreds of screens in at once, and the camera must not wait for them.
   const nearIds = useDeferredValue(canvas.nearIds)
-  useImperativeHandle(ref, () => ({ focus, frame }), [focus, frame])
+  useImperativeHandle(ref, () => ({ pageId, focus, frame }), [pageId, focus, frame])
   const selected = screens.find(screen => screen.id === selectedId)
   const zoomIn = () => zoomBy(ZOOM_STEP)
   const zoomOut = () => zoomBy(1 / ZOOM_STEP)
@@ -119,7 +120,13 @@ export function DesignCanvas({
             ))}
         </div>
       </div>
-      <div className="bg-popover absolute bottom-4 left-4 flex items-center rounded-lg border p-0.5 shadow-sm">
+      <div
+        // A mouse click gives the keyboard back to the canvas, so its keys and Space keep working.
+        onClick={event => {
+          if (event.detail > 0) focus()
+        }}
+        className="bg-popover absolute bottom-4 left-4 flex items-center rounded-lg border p-0.5 shadow-sm"
+      >
         <CanvasButton label="Zoom out" shortcut="-" onClick={zoomOut}>
           <Minus />
         </CanvasButton>
@@ -254,7 +261,8 @@ const CanvasScreen = memo(function CanvasScreen({
         </div>
       </div>
       <div className="relative size-full bg-white shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_12%,transparent)]">
-        {previewVersion === null && <ScreenImage screensUrl={screensUrl} screen={screen} />}
+        {/* Stays under the page, which is transparent until it has loaded. */}
+        <ScreenImage screensUrl={screensUrl} screen={screen} />
         {(live || previewVersion !== null) && (
           <div className="absolute inset-0">
             <ScreenFrame screensUrl={screensUrl} screen={screen} version={previewVersion ?? screen.version} />

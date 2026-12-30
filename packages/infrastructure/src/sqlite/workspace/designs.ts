@@ -41,7 +41,7 @@ const versionRow = Schema.Struct({
   author: Schema.fromJsonString(designScreenVersionSchema.fields.author),
 })
 const htmlRow = Schema.Struct({ html: Schema.String })
-const thumbnailRow = Schema.Struct({ webp: Schema.String })
+const thumbnailRow = Schema.Struct({ jpeg: Schema.String })
 const projectRow = Schema.Struct({ projectId: projectIdSchema })
 
 type OperationOf<Tag extends DesignOperation['_tag']> = Extract<DesignOperation, { readonly _tag: Tag }>
@@ -138,7 +138,7 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
     Request: Schema.Struct({ screenId: Schema.String, version: Schema.Number }),
     Result: thumbnailRow,
     execute: ({ screenId, version }) => sql`
-      SELECT webp FROM workspace_design_screen_thumbnail WHERE screen_id = ${screenId} AND version = ${version}
+      SELECT jpeg FROM workspace_design_screen_thumbnail WHERE screen_id = ${screenId} AND version = ${version}
     `,
   })
 
@@ -378,12 +378,12 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
   const saveDesignThumbnail: WorkspaceStore['Service']['saveDesignThumbnail'] = input =>
     guard(
       Effect.gen(function* () {
-        const { screenId, version, width, height, webp } = yield* decodeThumbnail(input)
+        const { screenId, version, width, height, jpeg } = yield* decodeThumbnail(input)
         yield* sql`
-          INSERT INTO workspace_design_screen_thumbnail (screen_id, version, webp)
-          SELECT id, ${version}, ${webp} FROM workspace_design_screen
+          INSERT INTO workspace_design_screen_thumbnail (screen_id, version, jpeg)
+          SELECT id, ${version}, ${jpeg} FROM workspace_design_screen
           WHERE id = ${screenId} AND width = ${width} AND height = ${height}
-          ON CONFLICT (screen_id) DO UPDATE SET version = excluded.version, webp = excluded.webp
+          ON CONFLICT (screen_id) DO UPDATE SET version = excluded.version, jpeg = excluded.jpeg
         `
       }),
     )
@@ -391,7 +391,7 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
   const readDesignThumbnail: WorkspaceStore['Service']['readDesignThumbnail'] = input =>
     guard(
       Effect.flatMap(decodeVersionRef(input), ref =>
-        orMissing(findThumbnail(ref)).pipe(Effect.map(({ webp }) => webp)),
+        orMissing(findThumbnail(ref)).pipe(Effect.map(({ jpeg }) => jpeg)),
       ),
     )
 
