@@ -86,6 +86,7 @@ export const penTool: Tool<'pen'> = {
         if (!screen) return null
         bench.editor.open(screen)
         const [first] = anchors
+        if (!first) bench.select({ screenIds: [screen.id], keys: [] })
         const closes =
           first !== undefined &&
           anchors.length > 1 &&

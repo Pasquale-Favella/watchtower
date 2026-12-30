@@ -1,12 +1,18 @@
-import type { DesignId, DesignPageId, DesignScreenId } from '@watchtower/shared/schemas/design'
+import {
+  DESIGN_NAME_MAX_CHARS,
+  type DesignId,
+  type DesignPageId,
+  type DesignScreenId,
+} from '@watchtower/shared/schemas/design'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import type { AtomRegistry } from 'effect/reactivity/AtomRegistry'
 
 import { boundsOf, type Box, type Camera, type Direction, fitCamera } from '../camera.js'
 import { canvasSizeAtom, pageCameraAtom } from '../canvas-atoms.js'
+import { addScreenOperation, copyName, type NewScreen } from '../new-screen.js'
 import type { DesignEditor } from './design-editor.js'
-import { childLayers, isText, keyOf, layerOf, parentLayer } from './document.js'
+import { childLayers, isText, keyOf, layerOf, parentLayer, serializeDocument } from './document.js'
 import {
   designEditorAtom,
   feedbackAtom,
@@ -32,6 +38,8 @@ import {
   ungroupLayers,
 } from './layer-commands.js'
 import { boxOf, pickDeeper, pickLayer } from './picking.js'
+import { guideBoxes, pageGuidesAtom, rulersShownAtom } from './ruler-atoms.js'
+import { alignLayers, type Alignment } from './style-commands.js'
 import { editText } from './text-editing.js'
 import { type ToolId, toolOf, TOOLS } from './tools/registry.js'
 import { type ActiveTool, type At, type Gesture, type Press, toLocal, type Workbench } from './tools/tool.js'
@@ -47,6 +55,7 @@ export interface CanvasPlace {
 export interface CanvasActions {
   readonly addScreen: (box: Box) => void
   readonly pickImage: Workbench['pickImage']
+  readonly deleteScreens: (screenIds: readonly DesignScreenId[]) => void
 }
 
 const ARROWS: Readonly<Record<string, Direction>> = {
@@ -54,6 +63,15 @@ const ARROWS: Readonly<Record<string, Direction>> = {
   ArrowRight: { x: 1, y: 0 },
   ArrowUp: { x: 0, y: -1 },
   ArrowDown: { x: 0, y: 1 },
+}
+
+const ALIGN_KEYS: Readonly<Record<string, Alignment>> = {
+  A: 'left',
+  H: 'center',
+  D: 'right',
+  W: 'top',
+  V: 'middle',
+  S: 'bottom',
 }
 
 const isHandle = (value: string | null | undefined): value is Handle => HANDLES.some(handle => handle === value)
@@ -79,6 +97,32 @@ export function targetOf(registry: AtomRegistry, place: CanvasPlace): Target | n
   const { screenIds, keys } = registry.get(selectionAtom(place.designId))
   const screen = registry.get(pageScreensAtom(place)).find(({ id }) => id === screenIds[0])
   return editor && screen && screenIds.length === 1 ? { editor, screen, keys } : null
+}
+
+/** Adds a screen in a step the user can undo, and selects it. */
+export function addScreen(registry: AtomRegistry, place: CanvasPlace, label: string, screen: NewScreen, at?: Point) {
+  const operation = { ...addScreenOperation(place.pageId, registry.get(pageScreensAtom(place)), screen), ...at }
+  editorOf(registry, place.designId)?.changeDesign({
+    label,
+    operations: [operation],
+    undo: [{ _tag: 'removeScreen', screenId: operation.screenId }],
+  })
+  select(registry, place, { screenIds: [operation.screenId], keys: [] })
+}
+
+/** Copies the selected screen as it is now, once it can be edited. */
+export function duplicateScreen(registry: AtomRegistry, place: CanvasPlace): void {
+  const target = targetOf(registry, place)
+  const document = target?.editor.documentOf(target.screen.id)
+  if (!target || !document) return
+  const { name, width, height } = target.screen
+  addScreen(registry, place, 'Duplicated a screen', {
+    name: copyName(name),
+    width,
+    height,
+    html: serializeDocument(document),
+    summary: `Copied from ${name}`.slice(0, DESIGN_NAME_MAX_CHARS),
+  })
 }
 
 /** Goes back or forward one step and shows where it happened. */
@@ -119,6 +163,7 @@ export function attachCanvasTools(
     editor,
     pageId: place.pageId,
     screens,
+    guides: () => (registry.get(rulersShownAtom) ? guideBoxes(registry.get(pageGuidesAtom(place.pageId))) : []),
     selection: () => registry.get(selected),
     select: selection => select(registry, place, selection),
     pixels: count => count / camera().zoom,
@@ -303,7 +348,9 @@ export function attachCanvasTools(
     const command = event.ctrlKey || event.metaKey
     const arrow = ARROWS[event.key]
     const letter = event.code.startsWith('Key') ? event.code.slice(3) : ''
-    if (arrow && !event.altKey) nudgeLayers(target, arrow, event.shiftKey ? NUDGE_FAR : NUDGE)
+    const alignment = event.altKey && !command ? ALIGN_KEYS[letter] : undefined
+    if (alignment) alignLayers(target, alignment)
+    else if (arrow && !event.altKey) nudgeLayers(target, arrow, event.shiftKey ? NUDGE_FAR : NUDGE)
     else if (event.key === 'Delete' || event.key === 'Backspace') selectKeys(target, removeLayers(target))
     else if (event.key === 'Enter') return goInside(target)
     else if (event.key === 'Escape') goOutside(target)
@@ -335,11 +382,38 @@ export function attachCanvasTools(
         return true
       }
       const target = targetOf(registry, place)
-      return target !== null && target.keys.length > 0 && layerKey(event, target)
+      if (target && target.keys.length > 0) return layerKey(event, target)
+      const { screenIds } = registry.get(selected)
+      if (screenIds.length === 0) return false
+      if (event.key === 'Delete' || event.key === 'Backspace') actions.deleteScreens(screenIds)
+      else if ((event.ctrlKey || event.metaKey) && event.code === 'KeyD') duplicateScreen(registry, place)
+      else return false
+      return true
     }
     if (!used()) return
     event.preventDefault()
     event.stopImmediatePropagation()
+  }
+
+  /** The menu acts on the selection, so a press outside it selects first. */
+  const onContextMenu = (event: MouseEvent) => {
+    const press = pressOf(event)
+    const { screen } = press
+    const { screenIds, keys } = registry.get(selected)
+    if (!screen) {
+      select(registry, place, NOTHING)
+      return
+    }
+    if (!screenIds.includes(screen.id)) {
+      select(registry, place, { screenIds: [screen.id], keys: [] })
+      return
+    }
+    const document = screenIds.length === 1 ? editorOf(registry, place.designId)?.liveOf(screen.id) : null
+    if (!document) return
+    const key =
+      press.on === 'name' ? null : pickLayer(document, screen, toLocal(screen, press.point), keys, press.command)
+    if (key === null || !keys.includes(key))
+      select(registry, place, { screenIds: [screen.id], keys: key === null ? [] : [key] })
   }
 
   const onCopy = (event: ClipboardEvent) => {
@@ -368,6 +442,7 @@ export function attachCanvasTools(
   canvas.addEventListener('pointermove', hover)
   canvas.addEventListener('pointerleave', onLeave)
   canvas.addEventListener('keydown', onKeyDown, true)
+  canvas.addEventListener('contextmenu', onContextMenu, true)
   canvas.addEventListener('copy', onCopy)
   canvas.addEventListener('cut', onCopy)
   canvas.addEventListener('paste', onPaste)
@@ -383,6 +458,7 @@ export function attachCanvasTools(
     canvas.removeEventListener('pointermove', hover)
     canvas.removeEventListener('pointerleave', onLeave)
     canvas.removeEventListener('keydown', onKeyDown, true)
+    canvas.removeEventListener('contextmenu', onContextMenu, true)
     canvas.removeEventListener('copy', onCopy)
     canvas.removeEventListener('cut', onCopy)
     canvas.removeEventListener('paste', onPaste)

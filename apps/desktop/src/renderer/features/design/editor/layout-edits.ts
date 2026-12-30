@@ -2,7 +2,7 @@ import type { Box } from '../camera.js'
 import { childLayers, isLocked, isText, keyOf, type LayerElement, parentLayer } from './document.js'
 import type { Place, StyleEdit } from './edits.js'
 import type { Point } from './geometry.js'
-import { boxOf, isFree } from './picking.js'
+import { boxOf, isFree, sizeOf } from './picking.js'
 
 const styleOf = (element: Element): CSSStyleDeclaration | null =>
   element.ownerDocument.defaultView?.getComputedStyle(element) ?? null
@@ -40,7 +40,7 @@ export function freeMover(element: LayerElement): (dx: number, dy: number) => St
   const { x, y } = ownPosition(element)
   // Pinned to both sides, it would stretch instead of moving.
   const stretches = !isAuto(element, 'right') || !isAuto(element, 'bottom')
-  const size = stretches && { right: 'auto', bottom: 'auto', ...sizeStyles(element, boxOf(element)) }
+  const size = stretches && { right: 'auto', bottom: 'auto', ...sizeStyles(element, sizeOf(element)) }
   return (dx, dy) => ({
     _tag: 'setStyle',
     key: keyOf(element),
@@ -52,7 +52,7 @@ export function freeMover(element: LayerElement): (dx: number, dy: number) => St
 export function freeingMover(element: LayerElement): (dx: number, dy: number) => StyleEdit {
   const container = positionedParent(element)
   const box = boxOf(element)
-  const size = sizeStyles(element, box)
+  const size = sizeStyles(element, sizeOf(element))
   return (dx, dy) => ({
     _tag: 'setStyle',
     key: keyOf(element),

@@ -12,6 +12,8 @@ export type ScreenEdit =
   | { readonly _tag: 'setContent'; readonly key: string; readonly html: string }
   /** The HTML of one element, which already carries its key. */
   | { readonly _tag: 'replace'; readonly key: string; readonly html: string }
+  /** The HTML of the whole screen. */
+  | { readonly _tag: 'setDocument'; readonly html: string }
   | { readonly _tag: 'insert'; readonly at: Place; readonly html: string }
   | { readonly _tag: 'move'; readonly key: string; readonly at: Place }
   | { readonly _tag: 'remove'; readonly key: string }
@@ -63,6 +65,15 @@ function applyEdit(document: Document, edit: ScreenEdit): ScreenEdit | null {
     if (key && layerOf(document, key)) return null
     return element && key && put(document, element, edit.at) ? { _tag: 'remove', key } : null
   }
+  if (edit._tag === 'setDocument') {
+    const root = document.documentElement
+    const before = root.outerHTML
+    const next = new DOMParser().parseFromString(edit.html, 'text/html').documentElement
+    for (const name of root.getAttributeNames()) root.removeAttribute(name)
+    for (const { name, value } of next.attributes) root.setAttribute(name, value)
+    root.innerHTML = next.innerHTML
+    return { _tag: 'setDocument', html: before }
+  }
   const { key } = edit
   const element = layerOf(document, key)
   if (!element) return null
@@ -107,6 +118,8 @@ function applyEdit(document: Document, edit: ScreenEdit): ScreenEdit | null {
   }
 }
 
+const GIVES_LAYERS: ReadonlySet<ScreenEdit['_tag']> = new Set(['insert', 'replace', 'setContent', 'setDocument'])
+
 /** Skips an edit whose element is gone. Returns the edits that undo the others, in the order to apply them. */
 export function applyEdits(document: Document, edits: readonly ScreenEdit[]): readonly ScreenEdit[] {
   const undo: ScreenEdit[] = []
@@ -115,7 +128,7 @@ export function applyEdits(document: Document, edits: readonly ScreenEdit[]): re
     if (!inverse) continue
     undo.unshift(inverse)
     // New HTML may hold layers without a key. They get the same one in every copy.
-    if (edit._tag === 'insert' || edit._tag === 'replace' || edit._tag === 'setContent') ensureKeys(document.body)
+    if (GIVES_LAYERS.has(edit._tag)) ensureKeys(document.body)
   }
   return undo
 }

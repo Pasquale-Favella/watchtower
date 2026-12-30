@@ -38,6 +38,8 @@ export interface Workbench {
   readonly pageId: DesignPageId
   /** Of the page, bottom to top. */
   readonly screens: () => readonly DesignScreen[]
+  /** The user's guides, as boxes to snap to. */
+  readonly guides: () => readonly Box[]
   readonly selection: () => Selection
   readonly select: (selection: Selection) => void
   /** Page units for a number of pixels on the display. */

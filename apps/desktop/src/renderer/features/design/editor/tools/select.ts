@@ -36,6 +36,9 @@ const toPage = (screen: Box, guides: readonly Guide[]): readonly Guide[] =>
     return { ...guide, at: guide.at + along, from: guide.from + across, to: guide.to + across }
   })
 
+const guidesOn = (bench: Workbench, screen: Box): readonly Box[] =>
+  bench.guides().map(guide => shift(guide, -screen.x, -screen.y))
+
 const isLast = (press: Selection, screenId: DesignScreenId): boolean =>
   press.screenIds.length === 1 && press.screenIds[0] === screenId
 
@@ -47,7 +50,7 @@ const travelled = (start: Point, { point, shift: straight }: At) => {
 }
 
 function moveScreens(bench: Workbench, start: Point, screens: readonly DesignScreen[]): Gesture {
-  const others = bench.screens().filter(screen => !screens.includes(screen))
+  const others = [...bench.screens().filter(screen => !screens.includes(screen)), ...bench.guides()]
   const bounds = boundsOf(screens)
   const put = (at: At): { readonly dx: number; readonly dy: number; readonly guides: readonly Guide[] } => {
     const { dx, dy } = travelled(start, at)
@@ -83,7 +86,7 @@ function moveScreens(bench: Workbench, start: Point, screens: readonly DesignScr
 }
 
 function resizeScreen(bench: Workbench, start: Point, screen: DesignScreen, handle: Handle): Gesture {
-  const others = bench.screens().filter(other => other !== screen)
+  const others = [...bench.screens().filter(other => other !== screen), ...bench.guides()]
   const size = (at: At) => {
     const options = { square: at.shift, centered: at.alt }
     const [dx, dy] = [at.point.x - start.x, at.point.y - start.y]
@@ -127,7 +130,7 @@ function resizeLayer(
   handle: Handle,
 ): Gesture {
   const from = boxOf(element)
-  const targets = snapTargets([element], screen)
+  const targets = [...snapTargets([element], screen), ...guidesOn(bench, screen)]
   const editFor = resizer(element)
   const free = isFree(element)
   const size = (at: At) => {
@@ -174,7 +177,7 @@ const copyEdits = (elements: readonly LayerElement[]): readonly ScreenEdit[] =>
 function moveFree(bench: Workbench, start: Point, screen: DesignScreen, elements: readonly LayerElement[]): Gesture {
   const boxes = elements.map(boxOf)
   const bounds = boundsOf(boxes)
-  const targets = snapTargets(elements, screen)
+  const targets = [...snapTargets(elements, screen), ...guidesOn(bench, screen)]
   const movers = elements.map(element => (isFree(element) ? freeMover(element) : freeingMover(element)))
   const put = (at: At) => {
     const { dx, dy } = travelled(start, at)

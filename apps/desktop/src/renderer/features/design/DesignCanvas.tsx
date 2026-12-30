@@ -1,17 +1,23 @@
+import type { Hotkey } from '@tanstack/react-hotkeys'
 import type { DesignId, DesignPageId, DesignScreen, DesignScreenId } from '@watchtower/shared/schemas/design'
-import { Maximize, Minus, Plus } from 'lucide-react'
+import { Maximize, Minus, Plus, Ruler } from 'lucide-react'
 import { memo, type Ref, useDeferredValue, useImperativeHandle, useMemo } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
+import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/platform/lib/utils'
+import { displayShortcut } from '@/renderer/platform/shortcuts'
 
 import { type Box, type Camera, type Direction, gapAbove, LABEL_HEIGHT, screenToward } from './camera.js'
 import { screenStatus } from './design-text'
+import { CanvasMenu } from './editor/CanvasMenu'
 import { CanvasOverlay } from './editor/CanvasOverlay'
 import { EditableScreen } from './editor/EditableScreen'
+import { Rulers } from './editor/Rulers'
 import { Toolbar } from './editor/Toolbar'
 import { useCanvasTools, useScreenCopy } from './editor/use-editor'
+import { useRulersShown } from './editor/use-rulers'
 import { ScreenFrame, ScreenImage } from './ScreenFrame'
 import { StatusBadge } from './StatusBadge'
 import { useCanvasCamera, useZoomPercent, ZOOM_STEP } from './use-canvas-camera'
@@ -47,6 +53,7 @@ export function DesignCanvas({
   selectedIds,
   preview,
   onSelect,
+  onDeleteScreens,
   onMissingImages,
 }: {
   readonly ref?: Ref<CanvasHandle>
@@ -57,13 +64,15 @@ export function DesignCanvas({
   readonly selectedIds: readonly DesignScreenId[]
   readonly preview: VersionPreview | null
   readonly onSelect: (screenId: DesignScreenId | null) => void
+  /** Keep it stable. */
+  readonly onDeleteScreens: (screenIds: readonly DesignScreenId[]) => void
   readonly onMissingImages: (screenIds: readonly DesignScreenId[]) => void
 }) {
   const canvas = useCanvasCamera({
     pageId,
     screens,
     onMissingImages,
-    attachTools: useCanvasTools(designId, pageId),
+    attachTools: useCanvasTools(designId, pageId, onDeleteScreens),
   })
   const { attachCanvas, attachWorld, bounds, liveIds, zoomBy, frame, focus } = canvas
   // Zooming out can bring hundreds of screens in at once, and the camera must not wait for them.
@@ -71,6 +80,8 @@ export function DesignCanvas({
   useImperativeHandle(ref, () => ({ pageId, focus, frame }), [pageId, focus, frame])
   const gaps = useMemo(() => new Map(screens.map(screen => [screen.id, gapAbove(screen, screens)])), [screens])
   const selected = selectedIds.length === 1 ? screens.find(({ id }) => id === selectedIds[0]) : undefined
+  const rulers = useRulersShown()
+  const place = { designId, pageId }
   const zoomIn = () => zoomBy(ZOOM_STEP)
   const zoomOut = () => zoomBy(1 / ZOOM_STEP)
 
@@ -93,6 +104,7 @@ export function DesignCanvas({
     else if (event.key === '-' || event.key === '_') zoomOut()
     else if (event.key === '0' && command) canvas.zoomToActual()
     else if (event.code === 'Digit1' && event.shiftKey) canvas.fit()
+    else if (event.code === 'KeyR' && event.shiftKey && !command) rulers.toggle()
     else if (event.key === 'Enter' && selected) frame(selected)
     else if (event.key === 'Escape' && selectedIds.length > 0) onSelect(null)
     else return
@@ -101,39 +113,43 @@ export function DesignCanvas({
 
   return (
     <div className="relative min-h-0 min-w-0 flex-1">
-      {/* Clipped, not hidden: focus could scroll a hidden overflow behind the camera's back. */}
-      <div
-        ref={attachCanvas}
-        role="application"
-        aria-label="Canvas"
-        aria-activedescendant={selected && nearIds.has(selected.id) ? elementId(selected.id) : undefined}
-        tabIndex={0}
-        className="bg-muted/30 focus-visible:ring-ring absolute inset-0 touch-none overflow-clip bg-[radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] outline-none focus-visible:ring-2 focus-visible:ring-inset data-grab:cursor-grab data-grab:**:cursor-grab data-pointer:ring-0!"
-        onKeyDown={onKeyDown}
-        onClick={event => {
-          if (event.target === event.currentTarget) onSelect(null)
-        }}
-      >
-        <div ref={attachWorld} className="pointer-events-none absolute top-0 left-0 origin-top-left">
-          {bounds && <Paper bounds={bounds} />}
-          {screens
-            .filter(screen => nearIds.has(screen.id))
-            .map(screen => (
-              <CanvasScreen
-                key={screen.id}
-                designId={designId}
-                screen={screen}
-                screensUrl={screensUrl}
-                gap={gaps.get(screen.id) ?? Infinity}
-                previewVersion={preview?.screenId === screen.id ? preview.version : null}
-                live={liveIds.has(screen.id)}
-                selected={selectedIds.includes(screen.id)}
-                onSelect={onSelect}
-              />
-            ))}
-          <CanvasOverlay designId={designId} pageId={pageId} />
-        </div>
-      </div>
+      <ContextMenu>
+        {/* Clipped, not hidden: focus could scroll a hidden overflow behind the camera's back. */}
+        <ContextMenuTrigger
+          ref={attachCanvas}
+          role="application"
+          aria-label="Canvas"
+          aria-activedescendant={selected && nearIds.has(selected.id) ? elementId(selected.id) : undefined}
+          tabIndex={0}
+          className="bg-muted/30 focus-visible:ring-ring absolute inset-0 touch-none overflow-clip bg-[radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] outline-none focus-visible:ring-2 focus-visible:ring-inset data-grab:cursor-grab data-grab:**:cursor-grab data-pointer:ring-0!"
+          onKeyDown={onKeyDown}
+          onClick={event => {
+            if (event.target === event.currentTarget) onSelect(null)
+          }}
+        >
+          <div ref={attachWorld} className="pointer-events-none absolute top-0 left-0 origin-top-left">
+            {bounds && <Paper bounds={bounds} />}
+            {screens
+              .filter(screen => nearIds.has(screen.id))
+              .map(screen => (
+                <CanvasScreen
+                  key={screen.id}
+                  designId={designId}
+                  screen={screen}
+                  screensUrl={screensUrl}
+                  gap={gaps.get(screen.id) ?? Infinity}
+                  previewVersion={preview?.screenId === screen.id ? preview.version : null}
+                  live={liveIds.has(screen.id)}
+                  selected={selectedIds.includes(screen.id)}
+                  onSelect={onSelect}
+                />
+              ))}
+            {preview === null && <CanvasOverlay designId={designId} pageId={pageId} />}
+          </div>
+        </ContextMenuTrigger>
+        <CanvasMenu place={place} onDeleteScreens={onDeleteScreens} />
+      </ContextMenu>
+      {rulers.shown && <Rulers pageId={pageId} />}
       <Toolbar onChosen={focus} />
       <div
         // A mouse click gives the keyboard back to the canvas, so its keys and Space keep working.
@@ -146,11 +162,14 @@ export function DesignCanvas({
           <Minus />
         </CanvasButton>
         <ZoomLabel pageId={pageId} fitted={canvas.fitted} onClick={canvas.zoomToActual} />
-        <CanvasButton label="Zoom in" shortcut="+" onClick={zoomIn}>
+        <CanvasButton label="Zoom in" shortcut="=" onClick={zoomIn}>
           <Plus />
         </CanvasButton>
-        <CanvasButton label="Fit all screens" shortcut="Shift 1" onClick={canvas.fit}>
+        <CanvasButton label="Fit all screens" shortcut="Shift+1" onClick={canvas.fit}>
           <Maximize />
+        </CanvasButton>
+        <CanvasButton label={rulers.shown ? 'Hide rulers' : 'Show rulers'} shortcut="Shift+R" onClick={rulers.toggle}>
+          <Ruler />
         </CanvasButton>
       </div>
     </div>
@@ -209,7 +228,7 @@ function CanvasButton({
   children,
 }: {
   readonly label: string
-  readonly shortcut: string
+  readonly shortcut: Hotkey
   readonly onClick: () => void
   readonly children: React.ReactNode
 }) {
@@ -223,7 +242,7 @@ function CanvasButton({
         }
       />
       <TooltipContent>
-        {label} <span className="opacity-60">{shortcut}</span>
+        {label} <span className="opacity-60">{displayShortcut(shortcut)}</span>
       </TooltipContent>
     </Tooltip>
   )

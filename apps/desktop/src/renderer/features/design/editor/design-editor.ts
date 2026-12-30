@@ -19,6 +19,8 @@ const SAVE_AFTER = '500 millis'
 /** Steps of one kind closer than this, such as nudges, undo together. */
 const MERGE_MS = 1000
 const HISTORY_MAX = 200
+/** Each is a page in memory. */
+const LOADED_MAX = 4
 
 export interface OpenScreen {
   readonly status: 'opening' | 'ready' | 'failed'
@@ -39,6 +41,8 @@ export interface ScreenCopy {
 
 export interface EditorState {
   readonly screens: ReadonlyMap<DesignScreenId, OpenScreen>
+  /** The screens whose page the canvas loads, the last opened at the end. */
+  readonly loaded: readonly DesignScreenId[]
   /** Where screens were just put, until the design that is read says the same. */
   readonly placements: ReadonlyMap<DesignScreenId, Box>
   readonly undoLabel: string | null
@@ -48,6 +52,7 @@ export interface EditorState {
 
 export const EMPTY_STATE: EditorState = {
   screens: new Map(),
+  loaded: [],
   placements: new Map(),
   undoLabel: null,
   redoLabel: null,
@@ -123,7 +128,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     const belongs = (step: Step) => step._tag === 'screen' && step.screenId === screenId
     done = done.filter(step => !belongs(step))
     undone = undone.filter(step => !belongs(step))
-    set({ screens: open })
+    set({ screens: open, loaded: state.loaded.filter(id => id !== screenId) })
   }
   /** The history of a screen that someone else changed no longer fits it, except for what was applied again. */
   const reopen = (screenId: DesignScreenId, kept: readonly AppliedChange[]) => {
@@ -279,6 +284,8 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
   return {
     /** Reads the screen once, so its elements can be selected and edited. */
     open: ({ id, version }: Pick<DesignScreen, 'id' | 'version'>) => {
+      if (state.loaded.at(-1) !== id)
+        set({ loaded: [...state.loaded.filter(item => item !== id), id].slice(-LOADED_MAX) })
       if (sessions.has(id) || state.screens.get(id)?.status === 'opening') return
       setScreen(id, screen => ({ ...screen, status: 'opening' }))
       run(
@@ -303,7 +310,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     copyOf: (screenId: DesignScreenId): ScreenCopy | null => {
       const session = sessions.get(screenId)
       const screen = state.screens.get(screenId)
-      if (!session || !screen) return null
+      if (!session || !screen || !state.loaded.includes(screenId)) return null
       const known = copies.get(screenId)
       if (known?.load === screen.load) return known
       const copy = { load: screen.load, revision: screen.revision, html: editableHtml(session.document) }

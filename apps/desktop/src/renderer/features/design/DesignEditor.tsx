@@ -8,7 +8,7 @@ import type {
 } from '@watchtower/shared/schemas/design'
 import type { Project } from '@watchtower/shared/schemas/workspace'
 import { ChevronDown, FileCode2, Monitor, Plus, Smartphone, Tablet } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 import { ReadFailure } from '@/renderer/components/blocks/ReadFailure'
 import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
@@ -28,7 +28,8 @@ import { type CanvasHandle, DesignCanvas, type VersionPreview } from './DesignCa
 import { DesignHeader } from './DesignHeader'
 import { History } from './editor/History'
 import { onHistoryKey } from './editor/history-key'
-import { useEditorActions, useKeepEditor, usePageScreens, useSelection } from './editor/use-editor'
+import { Layers } from './editor/Layers'
+import { useEditorActions, useKeepEditor, usePageScreens, useScreenRevision, useSelection } from './editor/use-editor'
 import { addScreenOperation, blankScreen, DEVICES, type NewScreen, readHtmlScreen } from './new-screen'
 import { PagePanel } from './PagePanel'
 import { Pages } from './Pages'
@@ -83,8 +84,10 @@ function OpenDesign({
   const drawFirst = useDrawFirst(design.id)
   useKeepEditor(design.id)
   const { selection, select: setSelection } = useSelection(design.id)
-  const [preview, setPreview] = useState<VersionPreview | null>(null)
-  const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
+  const [shownVersion, setShownVersion] = useState<(VersionPreview & { readonly revision: number | null }) | null>(null)
+  const [dialog, setDialog] = useState<'rename' | 'delete' | { readonly screenIds: readonly DesignScreenId[] } | null>(
+    null,
+  )
   const page = pages.find(item => item.id === navigation.pageId) ?? pages[0]
   const canvas = useRef<CanvasHandle>(null)
 
@@ -94,8 +97,10 @@ function OpenDesign({
     selection.screenIds.length === 1 ? pageScreens.find(({ id }) => id === selection.screenIds[0]) : undefined
   const select = (screenId: DesignScreenId | null) => {
     setSelection({ screenIds: screenId === null ? [] : [screenId], keys: [] })
-    setPreview(null)
   }
+  const revision = useScreenRevision(design.id, selected?.id ?? null)
+  // Selecting something else or editing goes back to the newest version.
+  const preview = shownVersion?.screenId === selected?.id && shownVersion?.revision === revision ? shownVersion : null
   const applyHere = async (title: string, operations: readonly DesignOperation[]) => {
     const settled = await editor.settle(operations)
     return settled !== null && (await apply(design.id, title, settled))
@@ -112,6 +117,12 @@ function OpenDesign({
   const closeScreen = () => {
     select(null)
     canvas.current?.focus()
+  }
+  const askToDelete = useCallback((screenIds: readonly DesignScreenId[]) => setDialog({ screenIds }), [])
+  const deleteScreens = async (screenIds: readonly DesignScreenId[]) => {
+    const operations = screenIds.map(screenId => ({ _tag: 'removeScreen', screenId }) as const)
+    const title = screenIds.length === 1 ? "Couldn't delete the screen" : "Couldn't delete the screens"
+    if (await applyHere(title, operations)) closeScreen()
   }
   const openPageHere = (pageId: DesignPageId) => {
     select(null)
@@ -158,7 +169,14 @@ function OpenDesign({
           event.preventDefault()
         }}
       >
-        <Pages pages={pages} active={page} disabled={applying} onOpen={openPageHere} onApply={applyHere} />
+        <Pages pages={pages} active={page} disabled={applying} onOpen={openPageHere} onApply={applyHere}>
+          {selected && !preview && (
+            <section aria-label="Layers" className="flex min-h-0 flex-1 flex-col overflow-y-auto border-t p-2">
+              <h2 className="text-muted-foreground truncate px-2 py-1 text-xs">Layers of {selected.name}</h2>
+              <Layers key={selected.id} place={{ designId: design.id, pageId: page.id }} screen={selected} />
+            </section>
+          )}
+        </Pages>
         <DesignCanvas
           ref={canvas}
           key={page.id}
@@ -169,6 +187,7 @@ function OpenDesign({
           selectedIds={selection.screenIds}
           preview={preview}
           onSelect={select}
+          onDeleteScreens={askToDelete}
           onMissingImages={drawFirst}
         />
         <div className="relative flex w-72 shrink-0 flex-col border-l">
@@ -187,10 +206,13 @@ function OpenDesign({
           {selected && (
             <ScreenPanel
               key={selected.id}
-              designId={design.id}
+              place={{ designId: design.id, pageId: page.id }}
+              selectedKey={selection.keys[0] ?? null}
               screen={selected}
               previewed={preview?.version ?? selected.version}
-              onPreview={version => setPreview(version === null ? null : { screenId: selected.id, version })}
+              onPreview={version =>
+                setShownVersion(version === null ? null : { screenId: selected.id, version, revision })
+              }
               onApply={applyHere}
               onClose={closeScreen}
             />
@@ -202,6 +224,18 @@ function OpenDesign({
           title="Rename design"
           name={design.name}
           onRename={name => void applyHere("Couldn't rename the design", [{ _tag: 'renameDesign', name }])}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {typeof dialog === 'object' && dialog && (
+        <DeleteDialog
+          title={
+            dialog.screenIds.length === 1
+              ? `Delete ${pageScreens.find(({ id }) => id === dialog.screenIds[0])?.name ?? 'the screen'}?`
+              : `Delete ${dialog.screenIds.length} screens?`
+          }
+          description="All their versions are deleted too. This can't be undone."
+          onDelete={() => void deleteScreens(dialog.screenIds)}
           onClose={() => setDialog(null)}
         />
       )}

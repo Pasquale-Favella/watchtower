@@ -47,6 +47,8 @@ export function nextName(kind: string, used: readonly { readonly name: string }[
   return `${kind} ${number}`
 }
 
+export const copyName = (name: string): string => `${name.slice(0, DESIGN_NAME_MAX_CHARS - 5)} copy`
+
 export function blankScreen(device: Size, pageScreens: readonly DesignScreen[]): NewScreen {
   return {
     name: nextName('Screen', pageScreens),

@@ -32,12 +32,15 @@ export function Pages({
   disabled,
   onOpen,
   onApply,
+  children,
 }: {
   readonly pages: readonly DesignPage[]
   readonly active: DesignPage
   readonly disabled: boolean
   readonly onOpen: (pageId: DesignPageId) => void
   readonly onApply: (title: string, operations: readonly DesignOperation[]) => Promise<boolean>
+  /** Shown under the list, when there is room for it. */
+  readonly children: React.ReactNode
 }) {
   const [dialog, setDialog] = useState<PageDialog | null>(null)
   const close = () => setDialog(null)
@@ -49,70 +52,70 @@ export function Pages({
 
   return (
     <>
-      <nav
-        aria-label="Pages"
-        className="hidden min-h-0 w-52 shrink-0 flex-col overflow-y-auto border-r p-2 @4xl/editor:flex"
-      >
-        <div className="text-muted-foreground flex items-center justify-between px-2 py-1 text-xs">
-          Pages
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Add page"
-            disabled={disabled}
-            focusableWhenDisabled
-            onClick={() => void addPage()}
-          >
-            <Plus />
-          </Button>
-        </div>
-        <ul className="flex flex-col gap-px">
-          {pages.map(page => (
-            <li
-              key={page.id}
-              className={cn(
-                'group/page hover:bg-muted flex items-center rounded-md pr-1',
-                page.id === active.id && 'bg-muted',
-              )}
+      <div className="hidden min-h-0 w-60 shrink-0 flex-col border-r @4xl/editor:flex">
+        <nav aria-label="Pages" className="flex max-h-2/5 shrink-0 flex-col overflow-y-auto p-2">
+          <div className="text-muted-foreground flex items-center justify-between px-2 py-1 text-xs">
+            Pages
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Add page"
+              disabled={disabled}
+              focusableWhenDisabled
+              onClick={() => void addPage()}
             >
-              <button
-                type="button"
-                aria-current={page.id === active.id ? 'page' : undefined}
-                className="focus-visible:ring-ring min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-left text-[13px] outline-none focus-visible:ring-2"
-                onClick={() => onOpen(page.id)}
+              <Plus />
+            </Button>
+          </div>
+          <ul className="flex flex-col gap-px">
+            {pages.map(page => (
+              <li
+                key={page.id}
+                className={cn(
+                  'group/page hover:bg-muted flex items-center rounded-md pr-1',
+                  page.id === active.id && 'bg-muted',
+                )}
               >
-                {page.name}
-              </button>
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`Actions for ${page.name}`}
-                      className="opacity-0 group-focus-within/page:opacity-100 group-hover/page:opacity-100 data-popup-open:opacity-100"
-                    />
-                  }
+                <button
+                  type="button"
+                  aria-current={page.id === active.id ? 'page' : undefined}
+                  className="focus-visible:ring-ring min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-left text-[13px] outline-none focus-visible:ring-2"
+                  onClick={() => onOpen(page.id)}
                 >
-                  <MoreHorizontal />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start">
-                  <DropdownMenuItem onClick={() => setDialog({ kind: 'rename', page })}>Rename</DropdownMenuItem>
-                  <DropdownMenuItem
-                    variant="destructive"
-                    disabled={pages.length === 1}
-                    onClick={() => setDialog({ kind: 'delete', page })}
+                  {page.name}
+                </button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Actions for ${page.name}`}
+                        className="opacity-0 group-focus-within/page:opacity-100 group-hover/page:opacity-100 data-popup-open:opacity-100"
+                      />
+                    }
                   >
-                    Delete
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </li>
-          ))}
-        </ul>
-      </nav>
+                    <MoreHorizontal />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuItem onClick={() => setDialog({ kind: 'rename', page })}>Rename</DropdownMenuItem>
+                    <DropdownMenuItem
+                      variant="destructive"
+                      disabled={pages.length === 1}
+                      onClick={() => setDialog({ kind: 'delete', page })}
+                    >
+                      Delete
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        {children}
+      </div>
       <DropdownMenu>
         <DropdownMenuTrigger
           render={

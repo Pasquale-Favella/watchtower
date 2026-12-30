@@ -20,6 +20,9 @@ export const isLayer = (element: Element): element is LayerElement => !NOT_LAYER
 export const childLayers = (element: Element): readonly LayerElement[] =>
   WHOLE.has(tagOf(element)) ? [] : [...element.children].filter(isLayer)
 
+/** Names the page itself, for changes to what surrounds its layers. */
+export const BODY = 'body'
+
 export const newKey = (): string => crypto.randomUUID().slice(0, 8)
 
 /**
@@ -27,7 +30,7 @@ export const newKey = (): string => crypto.randomUUID().slice(0, 8)
  * keys too, even when an agent wrote both without them.
  */
 export function ensureKeys(root: Element): void {
-  const used = new Set<string>()
+  const used = new Set([BODY])
   const visit = (parent: Element, path: string) => {
     for (const [index, element] of childLayers(parent).entries()) {
       const place = `${path}${path ? '-' : ''}${index}`
@@ -67,9 +70,10 @@ export function copyHtml(element: Element): { readonly key: string; readonly htm
 }
 
 export const layerOf = (document: Document, key: string): LayerElement | null =>
-  document.body.querySelector<LayerElement>(`[${KEY}="${CSS.escape(key)}"]`)
+  key === BODY ? document.body : document.body.querySelector<LayerElement>(`[${KEY}="${CSS.escape(key)}"]`)
 
-export const keyOf = (element: Element): string => element.getAttribute(KEY) ?? ''
+export const keyOf = (element: Element): string =>
+  element === element.ownerDocument.body ? BODY : (element.getAttribute(KEY) ?? '')
 
 export const isLocked = (element: Element): boolean => element.closest(`[${LOCKED}]`) !== null
 
@@ -98,7 +102,7 @@ export interface Layer {
   readonly children: readonly Layer[]
 }
 
-const kindOf = (element: Element): LayerKind => {
+export const kindOf = (element: Element): LayerKind => {
   const tag = tagOf(element)
   if (tag === 'svg') return 'vector'
   if (tag === 'img' || tag === 'picture' || tag === 'video') return 'image'
@@ -141,6 +145,15 @@ export function layerName(element: Element): string {
   return label.length > 2 ? label.charAt(0).toUpperCase() + label.slice(1) : 'Box'
 }
 
+/** The HTML of a layer, or of the whole screen, as a person would write it. */
+export function readableHtml(document: Document, key: string | null): string {
+  const element = key === null ? document.documentElement : layerOf(document, key)
+  if (!element) return ''
+  const copy = element.cloneNode(true) as Element
+  for (const item of [copy, ...copy.querySelectorAll(`[${KEY}]`)]) item.removeAttribute(KEY)
+  return copy.outerHTML
+}
+
 export const layerTree = (parent: Element): readonly Layer[] =>
   childLayers(parent).map(element => {
     const kind = kindOf(element)
@@ -153,3 +166,12 @@ export const layerTree = (parent: Element): readonly Layer[] =>
       children: kind === 'text' ? [] : layerTree(element),
     }
   })
+
+/** One line of the layer list. */
+export interface LayerRow {
+  readonly layer: Layer
+  readonly depth: number
+  /** Null when it holds nothing. */
+  readonly open: boolean | null
+  readonly parentKey: string | null
+}

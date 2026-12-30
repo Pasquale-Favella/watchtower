@@ -8,9 +8,11 @@ export interface Point {
 export const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const
 export type Handle = (typeof HANDLES)[number]
 
+export type GuideAxis = 'x' | 'y'
+
 /** A guide line; `at` is its place on the axis it crosses. */
 export interface Guide {
-  readonly axis: 'x' | 'y'
+  readonly axis: GuideAxis
   readonly at: number
   readonly from: number
   readonly to: number

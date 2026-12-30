@@ -1,7 +1,9 @@
+import type { Hotkey } from '@tanstack/react-hotkeys'
 import { Check, CloudAlert, Loader2, Redo2, Undo2 } from 'lucide-react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
+import { displayShortcut } from '@/renderer/platform/shortcuts'
 
 import type { useEditorActions } from './use-editor'
 
@@ -15,10 +17,10 @@ export function History({ editor }: { readonly editor: Editor }) {
   return (
     <div className="flex items-center gap-0.5">
       <SaveState saving={saving} onRetry={() => void settle([])} />
-      <HistoryButton label="Undo" shortcut="Ctrl Z" step={undoLabel} onClick={undo}>
+      <HistoryButton label="Undo" shortcut="Mod+Z" step={undoLabel} onClick={undo}>
         <Undo2 />
       </HistoryButton>
-      <HistoryButton label="Redo" shortcut="Ctrl Shift Z" step={redoLabel} onClick={redo}>
+      <HistoryButton label="Redo" shortcut="Mod+Shift+Z" step={redoLabel} onClick={redo}>
         <Redo2 />
       </HistoryButton>
     </div>
@@ -33,7 +35,7 @@ function HistoryButton({
   children,
 }: {
   readonly label: string
-  readonly shortcut: string
+  readonly shortcut: Hotkey
   readonly step: string | null
   readonly onClick: () => void
   readonly children: React.ReactNode
@@ -56,7 +58,8 @@ function HistoryButton({
       />
       <TooltipContent>
         {label}
-        {step && `: ${step.charAt(0).toLowerCase()}${step.slice(1)}`} <span className="opacity-60">{shortcut}</span>
+        {step && `: ${step.charAt(0).toLowerCase()}${step.slice(1)}`}{' '}
+        <span className="opacity-60">{displayShortcut(shortcut)}</span>
       </TooltipContent>
     </Tooltip>
   )

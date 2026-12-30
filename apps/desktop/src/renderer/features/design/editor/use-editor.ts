@@ -10,8 +10,8 @@ import { useCallback, useContext } from 'react'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
-import { addScreenOperation, blankScreen } from '../new-screen.js'
-import { attachCanvasTools, editorOf, targetOf, travel } from './canvas-tools.js'
+import { blankScreen } from '../new-screen.js'
+import { addScreen, attachCanvasTools, editorOf, targetOf, travel } from './canvas-tools.js'
 import type { DesignStep, ScreenCopy } from './design-editor.js'
 import {
   designEditorAtom,
@@ -28,22 +28,23 @@ import { pickImageFile, readImage } from './image-file.js'
 import type { Target } from './layer-commands.js'
 
 /** Listens on the canvas for the current tool. */
-export function useCanvasTools(designId: DesignId, pageId: DesignPageId): (canvas: HTMLElement) => () => void {
+export function useCanvasTools(
+  designId: DesignId,
+  pageId: DesignPageId,
+  /** Asks first, because the versions go too. Keep it stable. */
+  onDeleteScreens: (screenIds: readonly DesignScreenId[]) => void,
+): (canvas: HTMLElement) => () => void {
   const registry = useContext(RegistryContext)
   return useCallback(
     canvas => {
       const place = { designId, pageId }
       return attachCanvasTools(canvas, registry, place, {
-        addScreen: box => {
-          const screens = registry.get(pageScreensAtom(place))
-          const operation = { ...addScreenOperation(pageId, screens, blankScreen(box, screens)), x: box.x, y: box.y }
-          editorOf(registry, designId)?.changeDesign({
-            label: 'Added a screen',
-            operations: [operation],
-            undo: [{ _tag: 'removeScreen', screenId: operation.screenId }],
-          })
-          registry.set(selectionAtom(designId), { screenIds: [operation.screenId], keys: [] })
-        },
+        addScreen: box =>
+          addScreen(registry, place, 'Added a screen', blankScreen(box, registry.get(pageScreensAtom(place))), {
+            x: box.x,
+            y: box.y,
+          }),
+        deleteScreens: onDeleteScreens,
         pickImage: async () => {
           const file = await pickImageFile()
           if (!file) return null
@@ -56,7 +57,7 @@ export function useCanvasTools(designId: DesignId, pageId: DesignPageId): (canva
         },
       })
     },
-    [registry, designId, pageId],
+    [registry, designId, pageId, onDeleteScreens],
   )
 }
 
@@ -66,6 +67,12 @@ export function useSelection(designId: DesignId) {
     select: useAtomSet(selectionAtom(designId)) as (selection: Selection) => void,
   }
 }
+
+/** Changes with every edit of the screen. */
+export const useScreenRevision = (designId: DesignId, screenId: DesignScreenId | null): number | null =>
+  useAtomValue(editorStateAtom(designId), ({ screens }) =>
+    screenId === null ? null : (screens.get(screenId)?.revision ?? null),
+  )
 
 export const usePageScreens = (designId: DesignId, pageId: DesignPageId): readonly DesignScreen[] =>
   useAtomValue(pageScreensAtom({ designId, pageId }))

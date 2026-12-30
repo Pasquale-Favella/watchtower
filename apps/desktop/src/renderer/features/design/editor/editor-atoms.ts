@@ -11,11 +11,12 @@ import { errorMessage } from '@/renderer/platform/lib/error-message.js'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
 import type { Box } from '../camera.js'
+import { settledCameraAtom } from '../canvas-atoms.js'
 import { designAtom, designRuntime } from '../design-atoms.js'
 import { type EditorState, EMPTY_STATE, makeDesignEditor } from './design-editor.js'
 import { type LayerElement, layerOf } from './document.js'
 import { type Guide, type Handle, HANDLES, type Point, shift } from './geometry.js'
-import { boxOf, displayOf, isFree } from './picking.js'
+import { boxOf, displayOf, isFree, isRotated } from './picking.js'
 import { ScreenFiles, ScreenWriteError } from './screen-session.js'
 import type { ToolId } from './tools/registry.js'
 
@@ -119,6 +120,8 @@ export const selectionAtom = Atom.family((designId: DesignId) =>
   Atom.make<Selection>(NOTHING).pipe(Atom.keepAlive, Atom.withLabel(`design-selection:${designId}`)),
 )
 
+const zoomAtom = Atom.family((pageId: DesignPageId) => Atom.map(settledCameraAtom(pageId), camera => camera?.zoom ?? 1))
+
 export const toolAtom = Atom.keepAlive(Atom.make<ToolId>('select'))
 
 export interface TextEditing {
@@ -189,20 +192,34 @@ export const overlayAtom = Atom.family((key: { readonly designId: DesignId; read
     if (screenId === undefined) return { boxes: [], handles: [], hovered: null, feedback }
     const boxes =
       keys.length > 0
-        ? keys.map(layer => layerBox(screenId, layer)).filter(box => box !== null)
+        ? keys
+            .map(layer => layerBox(screenId, layer))
+            // A hidden layer has no place.
+            .filter(box => box !== null)
+            .filter(({ width, height }) => width > 0 || height > 0)
         : screens.filter(({ id }) => screenIds.includes(id))
     const document = editor?.liveOf(screenId)
     const only = keys.length === 1 && keys[0] && document ? layerOf(document, keys[0]) : null
     return {
       boxes,
-      handles:
-        get(textEditingAtom) || boxes.length !== 1 ? [] : keys.length === 0 ? HANDLES : only ? handlesOf(only) : [],
+      handles: get(textEditingAtom)
+        ? []
+        : fitting(boxes, keys.length === 0 ? HANDLES : only ? handlesOf(only) : [], get(zoomAtom(key.pageId))),
       hovered: hovered && !keys.includes(hovered.key) ? layerBox(hovered.screenId, hovered.key) : null,
       feedback,
     }
   }),
 )
 
+/** On a small box the handles in the middle would cover the ones in the corners. */
+const SIDE_MIN = 32
+function fitting([box, ...others]: readonly Box[], handles: readonly Handle[], zoom: number): readonly Handle[] {
+  if (!box || others.length > 0) return []
+  return handles.filter(
+    handle => handle.length === 2 || (handle === 'e' || handle === 'w' ? box.height : box.width) * zoom >= SIDE_MIN,
+  )
+}
+
 /** A layer in a layout grows only away from its place, and words in a line have no size of their own. */
 const handlesOf = (element: LayerElement): readonly Handle[] =>
-  isFree(element) ? HANDLES : displayOf(element) === 'inline' ? [] : ['e', 'se', 's']
+  isRotated(element) ? [] : isFree(element) ? HANDLES : displayOf(element) === 'inline' ? [] : ['e', 'se', 's']

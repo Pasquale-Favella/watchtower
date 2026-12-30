@@ -8,6 +8,18 @@ export function boxOf(element: Element): Box {
   return { x, y, width, height }
 }
 
+/** Without the rotation, which makes the box around an element larger than the element. */
+export function sizeOf(element: LayerElement): Size {
+  if (!('offsetWidth' in element) || !isRotated(element)) {
+    const { width, height } = boxOf(element)
+    return { width: Math.round(width * 100) / 100, height: Math.round(height * 100) / 100 }
+  }
+  return { width: element.offsetWidth, height: element.offsetHeight }
+}
+
+export const isRotated = (element: Element): boolean =>
+  (element.ownerDocument.defaultView?.getComputedStyle(element).rotate ?? 'none') !== 'none'
+
 /** From the outermost layer to the innermost one under the point that can be selected. */
 function layersAt(document: Document, { x, y }: Point): readonly LayerElement[] {
   const hit = document.elementFromPoint(x, y)?.closest<LayerElement>(`[${KEY}]`)
