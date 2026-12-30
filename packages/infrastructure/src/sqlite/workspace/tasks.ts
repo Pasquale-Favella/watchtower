@@ -32,7 +32,7 @@ const decodeSetTaskArchived = decodeInput(setTaskArchivedCommandSchema, 'Task ar
 // A failure stays unmapped, which `guard` reports as database-unavailable.
 const decodeTask = Schema.decodeEffect(taskSchema)
 
-// `json_extract` yields whatever the payload holds; only the number 1 marks Coach.
+// `json_extract` yields whatever the payload holds; only the number 1 marks a hidden Project.
 const hiddenFlag = Schema.NullOr(Schema.Union([Schema.Number, Schema.String]))
 const projectKindRow = Schema.Struct({ coach: hiddenFlag, director: hiddenFlag })
 // `archived` has no CHECK constraint, so it is read as the stored number and compared, never coerced.

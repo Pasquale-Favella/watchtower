@@ -13,6 +13,7 @@ import { ChildProcessSpawner } from 'effect/process/ChildProcessSpawner'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 
 import { COACH_PROJECT_ID } from '../src/workspace/coach-project.js'
+import { DIRECTOR_PROJECT_ID } from '../src/workspace/director-project.js'
 import { WorkspaceHost, type WorkspaceHostStatus } from '../src/workspace/host.js'
 import {
   isWithinRoot,
@@ -96,10 +97,13 @@ describe('managed roots', () => {
     ),
   )
 
-  it.effect('refuses branch and worktree operations for No project and Coach only', () =>
+  it.effect('refuses branch and worktree operations for managed Projects only', () =>
     Effect.gen(function* () {
       expect(managedProjectGitRefusal(projectId)).toBeNull()
       expect(managedProjectGitRefusal(COACH_PROJECT_ID)).toMatchObject({ message: 'Git is unavailable for Coach.' })
+      expect(managedProjectGitRefusal(DIRECTOR_PROJECT_ID)).toMatchObject({
+        message: 'Git is unavailable for Director.',
+      })
       const checkouts = withoutManagedProjectGit(yield* WorkspaceCheckouts)
       const refused = yield* Effect.flip(checkouts.branches({ projectId: SCRATCH_PROJECT_ID } as never))
       expect(refused).toMatchObject({ code: 'not-a-repository', message: 'Git is unavailable for No project.' })

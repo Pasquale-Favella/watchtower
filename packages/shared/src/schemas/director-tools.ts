@@ -5,7 +5,6 @@ import {
   DIRECTOR_LESSON_MAX_CHARS,
   DIRECTOR_MESSAGE_MAX_CHARS,
   DIRECTOR_REASON_MAX_CHARS,
-  directorErrorCodeSchema,
   directorOutcomeSchema,
   directorProposalStatusSchema,
 } from './director.js'
@@ -91,7 +90,6 @@ const toolChatSchema = Schema.Struct({
   /** Absent when the chat is waiting for a proposal. */
   skip: Schema.optionalKey(Schema.String),
 })
-export type DirectorToolChat = Schema.Schema.Type<typeof toolChatSchema>
 
 export const directorToolChatsOutputSchema = Schema.Struct({ items: Schema.Array(toolChatSchema) })
 export type DirectorToolChats = Schema.Schema.Type<typeof directorToolChatsOutputSchema>
@@ -136,5 +134,3 @@ export const directorToolContextOutputSchema = Schema.Struct({
 export type DirectorToolContext = Schema.Schema.Type<typeof directorToolContextOutputSchema>
 
 export const directorToolLessonOutputSchema = Schema.Struct({ lesson: Schema.String, saved: Schema.Literal(true) })
-
-export const directorToolErrorSchema = Schema.Struct({ code: directorErrorCodeSchema, message: Schema.String })

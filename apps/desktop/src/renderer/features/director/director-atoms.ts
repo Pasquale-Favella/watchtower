@@ -40,11 +40,11 @@ const listProjects = Effect.gen(function* () {
     projects.push(...page.items)
     afterId = page.nextAfterId ?? undefined
   } while (afterId)
-  return projects.filter(project => !project.isScratch && !project.archivedAt)
+  return projects.filter(project => !project.isScratch)
 })
 
 export const projectsRequest = {}
-/** Every Project, so a chosen one is always listed. */
+/** Archived Projects too: a lesson, a proposal or the settings can still name one. */
 export const directorProjectsSlot = createRpcQuerySlot({
   key: () => 'director-projects',
   query: () => ApplicationClient.runtime.atom(listProjects),
@@ -57,7 +57,8 @@ export const directorTabAtom = Atom.keepAlive(Atom.make<DirectorTab>('chat'))
 
 /** Shown instead of the stored settings until they catch up. */
 export const pendingSettingsAtom = Atom.keepAlive(Atom.make<DirectorSettings | null>(null))
-export const savingSettingsAtom = Atom.keepAlive(Atom.make(false))
+/** Resolves to false when the save failed. Null while nothing is being saved. */
+export const savingSettingsAtom = Atom.keepAlive(Atom.make<Promise<boolean> | null>(null))
 
 export interface DirectorApproval {
   readonly proposalId: DirectorProposal['id']

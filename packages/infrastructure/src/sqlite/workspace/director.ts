@@ -8,6 +8,7 @@ import {
   DIRECTOR_LESSONS_MAX,
   directorChatFactsSchema,
   directorChatQuerySchema,
+  type DirectorLesson,
   directorLessonSchema,
   type DirectorProposal,
   directorProposalQuerySchema,
@@ -32,6 +33,7 @@ import type { Schedules } from './schedules.js'
 import {
   decodeInput,
   encode,
+  hiddenProject,
   orInvalidData,
   payloadColumn,
   safeError,
@@ -61,6 +63,7 @@ const chatStateRow = Schema.Struct({
 })
 const chatFactsRow = Schema.Struct({
   ...directorChatFactsSchema.fields,
+  stoppedByUser: Schema.BooleanFromBit,
   pendingRequest: Schema.BooleanFromBit,
   queued: Schema.BooleanFromBit,
   activeDelegation: Schema.BooleanFromBit,
@@ -91,6 +94,11 @@ export function makeDirector(
   const openChat = sql`(t.archived = 0 AND NOT EXISTS (
     SELECT 1 FROM workspace_follow_up_queue q WHERE q.task_id = t.id
   ))`
+
+  /** The final status does not say it: a turn can complete or fail after the user pressed Stop. */
+  const stoppedByUser = (runId: Fragment) => sql`EXISTS (
+    SELECT 1 FROM workspace_execution_event e WHERE e.run_id = ${runId} AND e.kind = 'runInterruptRequested'
+  )`
 
   const findDirectorChat = SqlSchema.findOneOption({
     Request: Schema.Void,
@@ -140,22 +148,24 @@ export function makeDirector(
   })
 
   const findProposals = SqlSchema.findAll({
-    Request: Schema.Struct({ limit: Schema.Number }),
+    Request: directorProposalQuerySchema,
     Result: proposalRow,
-    execute: ({ limit }) => sql`
+    execute: ({ limit, turn }) => sql`
       SELECT ${proposalColumns} FROM workspace_director_proposal d JOIN workspace_task t ON t.id = d.task_id
+      ${turn ? sql`WHERE d.conversation_id = ${turn.conversationId} AND d.after_run_id = ${turn.afterRunId}` : sql``}
       ORDER BY d.created_at DESC, d.id LIMIT ${limit}
     `,
   })
 
   const findWaitingProposals = SqlSchema.findAll({
-    Request: Schema.Struct({ limit: Schema.Number }),
+    Request: directorProposalQuerySchema,
     Result: proposalRow,
-    execute: ({ limit }) => sql`
+    execute: ({ limit, turn }) => sql`
       SELECT * FROM (
         SELECT ${proposalColumns}, d.created_at, d.id
         FROM workspace_director_proposal d JOIN workspace_task t ON t.id = d.task_id
         WHERE d.status = 'waiting'
+          ${turn ? sql`AND d.conversation_id = ${turn.conversationId} AND d.after_run_id = ${turn.afterRunId}` : sql``}
       ) WHERE stale = 0
       ORDER BY created_at DESC, id LIMIT ${limit}
     `,
@@ -166,28 +176,29 @@ export function makeDirector(
     Result: chatStateRow,
     execute: ({ taskId, conversationId }) => sql`
       SELECT r.id AS "runId", i.access_mode AS "accessMode",
-        (r.status IN ('completed', 'failed') AND ${openChat}) AS open
+        (r.status IN ('completed', 'failed') AND NOT ${stoppedByUser(sql`r.id`)} AND ${openChat}) AS open
       FROM workspace_agent_run r
       JOIN workspace_dispatch_intent i ON i.run_id = r.id
       JOIN workspace_task t ON t.id = r.task_id
       JOIN workspace_project p ON p.id = t.project_id
       WHERE r.id = ${latestRunId(sql`${conversationId}`)} AND t.id = ${taskId} AND t.side_chat = 0
-        AND COALESCE(json_extract(p.payload, '$.isCoach'), json_extract(p.payload, '$.isDirector'), 0) = 0
+        AND NOT ${hiddenProject(sql, sql`p.payload`)}
         AND NOT EXISTS (SELECT 1 FROM workspace_delegation child WHERE child.child_task_id = t.id)
     `,
   })
 
   const findChats = SqlSchema.findAll({
-    Request: Schema.Struct({ projectIds: Schema.String, stoppedAfter: Schema.String }),
+    Request: directorChatQuerySchema,
     Result: chatFactsRow,
-    execute: ({ projectIds, stoppedAfter }) => sql`
+    execute: ({ projectIds, stoppedAfter, taskId }) => sql`
       WITH chats AS (
         SELECT t.id, t.project_id, t.payload,
           (SELECT r.id FROM workspace_agent_run r WHERE r.task_id = t.id ORDER BY r.rowid DESC LIMIT 1) AS run_id
         FROM workspace_task t JOIN workspace_project p ON p.id = t.project_id
-        WHERE t.project_id IN (SELECT value FROM json_each(${projectIds}))
+        WHERE t.project_id IN (SELECT value FROM json_each(${encode(projectIds)}))
+          ${taskId ? sql`AND t.id = ${taskId}` : sql``}
           AND t.archived = 0 AND t.side_chat = 0 AND json_extract(p.payload, '$.archivedAt') IS NULL
-          AND COALESCE(json_extract(p.payload, '$.isCoach'), json_extract(p.payload, '$.isDirector'), 0) = 0
+          AND NOT ${hiddenProject(sql, sql`p.payload`)}
           AND NOT EXISTS (SELECT 1 FROM workspace_delegation child WHERE child.child_task_id = t.id)
       ), facts AS (
         SELECT chats.*, r.status, i.conversation_id, i.access_mode,
@@ -202,6 +213,7 @@ export function makeDirector(
         EXISTS (
           SELECT 1 FROM workspace_driver_request_state s WHERE s.run_id = facts.run_id AND s.state = 'pending'
         ) AS "pendingRequest",
+        ${stoppedByUser(sql`facts.run_id`)} AS "stoppedByUser",
         EXISTS (SELECT 1 FROM workspace_follow_up_queue q WHERE q.task_id = facts.id) AS queued,
         EXISTS (
           SELECT 1 FROM workspace_delegation d WHERE d.parent_task_id = facts.id
@@ -215,12 +227,16 @@ export function makeDirector(
           SELECT COUNT(*) FROM workspace_message m
           WHERE m.conversation_id = facts.conversation_id AND m.origin = 'director' AND m.rowid > COALESCE((
             SELECT MAX(own.rowid) FROM workspace_message own
-            WHERE own.conversation_id = facts.conversation_id AND own.role = 'user' AND own.origin = 'user'
+            WHERE own.conversation_id = facts.conversation_id AND own.role = 'user' AND (own.origin = 'user' OR EXISTS (
+              SELECT 1 FROM workspace_steer_intent s
+              WHERE s.run_id = own.run_id AND json_extract(s.payload, '$.chatSender') IS NULL
+            ))
           ), 0)
         ) AS "directorMessages"
       FROM facts
-      WHERE julianday(stopped_at) >= julianday(${stoppedAfter})
-      ORDER BY julianday(stopped_at) DESC, id LIMIT ${DIRECTOR_CHATS_MAX}
+      ${stoppedAfter ? sql`WHERE julianday(stopped_at) >= julianday(${stoppedAfter})` : sql``}
+      ORDER BY status IN ('completed', 'failed') AND handled = 0 DESC, julianday(stopped_at) DESC, id
+      LIMIT ${DIRECTOR_CHATS_MAX}
     `,
   })
 
@@ -267,24 +283,20 @@ export function makeDirector(
   const listDirectorLessons: WorkspaceStore['Service']['listDirectorLessons'] = () =>
     guard(storedData(findLessons(undefined)).pipe(Effect.map(rows => rows.map(row => row.payload))))
 
+  /** Counts and writes, so it runs inside the transaction of its caller. */
+  const writeLesson = Effect.fnUntraced(function* (lesson: DirectorLesson) {
+    const { total } = yield* countOtherLessons(lesson.id)
+    if (total >= DIRECTOR_LESSONS_MAX)
+      return yield* safeError('admission-conflict', 'Director already has the most lessons allowed')
+    yield* sql`
+      INSERT INTO workspace_director_lesson (id, payload, created_at)
+      VALUES (${lesson.id}, ${encode(lesson)}, ${lesson.createdAt})
+      ON CONFLICT (id) DO UPDATE SET payload = excluded.payload
+    `
+  })
+
   const saveDirectorLesson: WorkspaceStore['Service']['saveDirectorLesson'] = input =>
-    guard(
-      Effect.gen(function* () {
-        const lesson = yield* decodeLesson(input)
-        yield* sql.withTransaction(
-          Effect.gen(function* () {
-            const { total } = yield* countOtherLessons(lesson.id)
-            if (total >= DIRECTOR_LESSONS_MAX)
-              return yield* safeError('admission-conflict', 'Director already has the most lessons allowed')
-            yield* sql`
-              INSERT INTO workspace_director_lesson (id, payload, created_at)
-              VALUES (${lesson.id}, ${encode(lesson)}, ${lesson.createdAt})
-              ON CONFLICT (id) DO UPDATE SET payload = excluded.payload
-            `
-          }),
-        )
-      }),
-    )
+    guard(Effect.flatMap(decodeLesson(input), lesson => sql.withTransaction(writeLesson(lesson))))
 
   const deleteDirectorLesson: WorkspaceStore['Service']['deleteDirectorLesson'] = id =>
     guard(sql`DELETE FROM workspace_director_lesson WHERE id = ${id}`.pipe(Effect.asVoid))
@@ -292,17 +304,17 @@ export function makeDirector(
   const listDirectorChats: WorkspaceStore['Service']['listDirectorChats'] = input =>
     guard(
       Effect.gen(function* () {
-        const { projectIds, stoppedAfter } = yield* decodeChatQuery(input)
-        if (projectIds.length === 0) return []
-        return yield* storedData(findChats({ projectIds: encode(projectIds), stoppedAfter }))
+        const query = yield* decodeChatQuery(input)
+        if (query.projectIds.length === 0) return []
+        return yield* storedData(findChats(query))
       }),
     )
 
   const listDirectorProposals: WorkspaceStore['Service']['listDirectorProposals'] = input =>
     guard(
       Effect.gen(function* () {
-        const { waitingOnly, limit } = yield* decodeProposalQuery(input)
-        const rows = yield* storedData(waitingOnly ? findWaitingProposals({ limit }) : findProposals({ limit }))
+        const query = yield* decodeProposalQuery(input)
+        const rows = yield* storedData(query.waitingOnly ? findWaitingProposals(query) : findProposals(query))
         return rows.map(proposalView)
       }),
     )
@@ -315,7 +327,12 @@ export function makeDirector(
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const existing = yield* storedData(findProposal(command.id))
-            if (Option.isSome(existing)) return proposalView(existing.value)
+            if (Option.isSome(existing)) {
+              const { conversationId, afterRunId } = existing.value.payload
+              if (conversationId !== command.conversationId || afterRunId !== command.afterRunId)
+                return yield* safeError('command-conflict', 'Proposal ID was already used for another turn')
+              return proposalView(existing.value)
+            }
             const chat = yield* storedData(findChatState(command))
             if (Option.isNone(chat)) return yield* safeError('not-found', 'Chat does not exist for Director')
             if (!chat.value.open || chat.value.runId !== command.afterRunId)
@@ -344,11 +361,11 @@ export function makeDirector(
       }),
     )
 
-  /** Settles the proposal and queues its message in one transaction, so an approval is delivered once. */
+  /** One transaction, so an approval is delivered once and its lesson is never kept without it. */
   const approveDirectorProposal: WorkspaceStore['Service']['approveDirectorProposal'] = input =>
     guard(
       Effect.gen(function* () {
-        const { proposalId, approvedBy, message, approvedAt } = yield* decodeApproval(input)
+        const { proposalId, approvedBy, message, approvedAt, lesson } = yield* decodeApproval(input)
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const row = yield* requireProposal(proposalId)
@@ -359,6 +376,7 @@ export function makeDirector(
               return yield* safeError('invalid-transition', 'Director proposal is already settled')
             const chat = yield* storedData(findChatState(proposal))
             if (row.stale || Option.isNone(chat) || !chat.value.open) return proposalView({ ...row, stale: true })
+            if (lesson) yield* writeLesson(lesson)
             yield* enqueueFollowUp({
               commandId: `director-message:${proposal.id}`,
               issuedAt: approvedAt,

@@ -8,6 +8,7 @@ import { chatMessageBody } from '@watchtower/shared/chat-message-text'
 import {
   type CreateDirectorProposalCommand,
   DEFAULT_DIRECTOR_SETTINGS,
+  DIRECTOR_LESSONS_MAX,
   type DirectorLesson,
 } from '@watchtower/shared/schemas/director'
 import type { AgentAccessMode } from '@watchtower/shared/schemas/execution'
@@ -182,6 +183,7 @@ describe('Director storage', () => {
             runStatus: 'failed',
             stoppedAt: ts,
             accessMode: 'auto-accept-edits',
+            stoppedByUser: false,
             pendingRequest: false,
             queued: false,
             activeDelegation: false,
@@ -239,6 +241,45 @@ describe('Director storage', () => {
           'director',
         ])
         expect((yield* chats(store))[0]).toMatchObject({ runId: 'run-2', directorMessages: 1 })
+        yield* store.claimDispatch('run-2' as never, EPOCH, later)
+        yield* store.recordSteer({
+          commandId: 'steer-1',
+          issuedAt: later,
+          runId: 'run-2' as never,
+          ownerEpoch: EPOCH,
+          generation: 1,
+          message: 'Leave the docs alone.',
+        })
+        expect((yield* chats(store))[0]).toMatchObject({ directorMessages: 0 })
+      }),
+    ),
+  )
+
+  it.effect('keeps the lesson of an approval only when the message leaves', () =>
+    withStore(store =>
+      Effect.gen(function* () {
+        const lesson = (id: string): DirectorLesson => ({
+          id: id as never,
+          text: `Rule ${id}`,
+          scope: { _tag: 'everywhere' },
+          paused: false,
+          createdAt: ts,
+          updatedAt: ts,
+        })
+        yield* openChat(store)
+        yield* runOnce(store, 'run-1', 'failed')
+        yield* store.createDirectorProposal(proposal)
+        for (let index = 0; index < DIRECTOR_LESSONS_MAX; index++) yield* store.saveDirectorLesson(lesson(`l-${index}`))
+        const full = yield* Effect.flip(store.approveDirectorProposal({ ...approval, lesson: lesson('new') }))
+        expect(full.code).toBe('admission-conflict')
+        expect((yield* store.listQueuedFollowUps(conversationId)).items).toEqual([])
+        yield* store.deleteDirectorLesson('l-0' as never)
+        const taught = { ...approval, lesson: lesson('new') }
+        expect(yield* store.approveDirectorProposal(taught)).toMatchObject({ status: 'sent' })
+        yield* store.approveDirectorProposal({ ...approval, lesson: lesson('again') })
+        const ids = (yield* store.listDirectorLessons()).map(item => item.id)
+        expect(ids).toContain('new')
+        expect(ids).not.toContain('again')
       }),
     ),
   )
@@ -260,6 +301,36 @@ describe('Director storage', () => {
     ),
   )
 
+  it.effect.each(['turnCompleted', 'turnFailed'] as const)('leaves a chat the user stopped alone after %s', kind =>
+    withStore(store =>
+      Effect.gen(function* () {
+        yield* openChat(store)
+        yield* runOnce(store, 'run-1', 'live')
+        yield* store.claimDispatch('run-1' as never, EPOCH, ts)
+        yield* store.acknowledgeDispatch('run-1' as never, {
+          ownerEpoch: EPOCH,
+          nativeSessionId: 'native-1',
+          acknowledgedAt: ts,
+        })
+        yield* store.requestInterrupt('run-1' as never, EPOCH, ts)
+        yield* store.recordDriverEvent(
+          'run-1' as never,
+          {
+            ownerEpoch: EPOCH,
+            generation: 1,
+            eventId: 'end',
+            occurredAt: ts,
+            event: kind === 'turnCompleted' ? { kind } : { kind, code: 'driver-error', message: 'Stopped.' },
+          } as never,
+        )
+        expect(yield* chats(store)).toMatchObject([
+          { runStatus: kind === 'turnCompleted' ? 'completed' : 'failed', stoppedByUser: true },
+        ])
+        expect(yield* Effect.flip(store.createDirectorProposal(proposal))).toMatchObject({ code: 'stale-request' })
+      }),
+    ),
+  )
+
   it.effect.each(['live', 'uncertain'] as const)('refuses a proposal for a chat whose last Run is %s', outcome =>
     withStore(store =>
       Effect.gen(function* () {
@@ -277,6 +348,9 @@ describe('Director storage', () => {
         yield* runOnce(store, 'run-1', 'failed')
         const created = yield* store.createDirectorProposal(proposal)
         expect(yield* store.createDirectorProposal(proposal)).toEqual(created)
+        expect(
+          yield* Effect.flip(store.createDirectorProposal({ ...proposal, afterRunId: 'run-9' as never })),
+        ).toMatchObject({ code: 'command-conflict' })
         expect(
           yield* Effect.flip(store.createDirectorProposal({ ...proposal, id: 'proposal-2' as never })),
         ).toMatchObject({ code: 'admission-conflict' })

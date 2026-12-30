@@ -23,7 +23,6 @@ function refreshed(registry: AtomRegistry.AtomRegistry): Promise<void> {
 }
 
 async function saveInOrder(registry: AtomRegistry.AtomRegistry): Promise<void> {
-  registry.set(savingSettingsAtom, true)
   try {
     for (;;) {
       const next = registry.get(pendingSettingsAtom)
@@ -37,25 +36,29 @@ async function saveInOrder(registry: AtomRegistry.AtomRegistry): Promise<void> {
     registry.set(pendingSettingsAtom, null)
     throw cause
   } finally {
-    registry.set(savingSettingsAtom, false)
+    registry.set(savingSettingsAtom, null)
   }
 }
 
-/** Every save holds all the settings, so saves run one at a time and the newest value always lands last. */
+/** Every save holds all the settings, so saves run one at a time and the newest value always lands last.
+ * Resolves to false when the change was not saved. */
 export function changeDirectorSettings(
   registry: AtomRegistry.AtomRegistry,
   change: (current: DirectorSettings) => DirectorSettings,
-): void {
+): Promise<boolean> {
   const overview = registry.get(directorOverviewSlot.resultAtom)
   const stored = AsyncResult.getOrElse(overview, () => null)
   const current = registry.get(pendingSettingsAtom) ?? stored?.settings
-  if (!current) return
+  if (!current) return Promise.resolve(false)
   registry.set(pendingSettingsAtom, change(current))
-  if (registry.get(savingSettingsAtom)) return
-  void reportOperation(
+  const running = registry.get(savingSettingsAtom)
+  if (running) return running
+  const saving = reportOperation(
     'director:settings',
     "Couldn't save the Director settings",
     saveInOrder(registry),
     cause => remoteErrorOf(cause).message,
   )
+  registry.set(savingSettingsAtom, saving)
+  return saving
 }

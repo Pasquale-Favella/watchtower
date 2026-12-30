@@ -1,4 +1,4 @@
-import type { DirectorOverview } from '@watchtower/shared/schemas/director'
+import type { DirectorOverview, DirectorSettings } from '@watchtower/shared/schemas/director'
 import { Play, Settings, SquarePen } from 'lucide-react'
 
 import { DamagedDatabasePanel } from '@/renderer/components/blocks/DamagedDatabasePanel'
@@ -27,6 +27,8 @@ import { LessonsTab } from './LessonsTab.js'
 import { ProposalCard } from './ProposalCard.js'
 
 const COLUMN = 'mx-auto w-full max-w-[780px] px-6'
+
+const isReady = (settings: DirectorSettings) => settings.agent !== null && settings.projectIds.length > 0
 
 export function DirectorView() {
   useWorkspaceHotkeys()
@@ -65,8 +67,8 @@ export function DirectorView() {
       ) : (
         <RemoteBoundary remote={overview} loadingLabel="Loading Director…">
           {data =>
-            data.settings.agent && data.settings.projectIds.length > 0 ? (
-              <DirectorTabs overview={data} />
+            isReady(data.settings) || data.chat || data.recent.length > 0 || data.lessons.length > 0 ? (
+              <DirectorTabs overview={data} onOpenSettings={openSettings} />
             ) : (
               <DirectorSetup onOpenSettings={openSettings} />
             )
@@ -101,7 +103,13 @@ function Count({ value }: { readonly value: number }) {
   return <span className="bg-muted rounded-full px-1.5 text-[11px] leading-4.5 tabular-nums">{value}</span>
 }
 
-function DirectorTabs({ overview }: { readonly overview: DirectorOverview }) {
+function DirectorTabs({
+  overview,
+  onOpenSettings,
+}: {
+  readonly overview: DirectorOverview
+  readonly onOpenSettings: () => void
+}) {
   const [tab, setTab] = useDirectorTab()
   const { startNew, opening } = useDirectorChat()
   return (
@@ -131,6 +139,17 @@ function DirectorTabs({ overview }: { readonly overview: DirectorOverview }) {
           </Button>
         )}
       </div>
+      {!isReady(overview.settings) && (
+        <div className={`${COLUMN} text-muted-foreground flex items-center gap-2 py-2 text-xs`}>
+          <p>
+            Checks are off: choose{' '}
+            {overview.settings.agent ? 'the projects Director may read' : 'an agent for Director'}.
+          </p>
+          <Button variant="outline" size="xs" onClick={onOpenSettings}>
+            Open settings
+          </Button>
+        </div>
+      )}
       <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">
         <DirectorChatTab overview={overview} />
       </TabsContent>

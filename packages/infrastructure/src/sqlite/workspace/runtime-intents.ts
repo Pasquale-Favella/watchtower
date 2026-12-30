@@ -202,8 +202,9 @@ export function makeRuntimeIntents(
             yield* sql`INSERT INTO workspace_steer_intent (command_id, run_id, state, payload) VALUES (${command.commandId}, ${command.runId}, 'pending', ${encode({ ...command, state: 'pending' })})`
             yield* appendEvent(run, 'steerRecorded', command.issuedAt, {
               commandId: command.commandId,
-              // Kept so the timeline shows the message where it arrived.
-              ...(command.chatSender ? { chatSender: command.chatSender, message: command.message } : {}),
+              // Kept so a reader finds the message where it arrived.
+              message: command.message,
+              ...(command.chatSender ? { chatSender: command.chatSender } : {}),
             })
             return yield* saveReceipt('recordSteer', command)
           }),

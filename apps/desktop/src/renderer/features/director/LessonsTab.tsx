@@ -7,6 +7,7 @@ import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
+import { RemoteNotice } from '@/renderer/components/blocks/RemoteBoundary'
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/renderer/components/ui/empty'
@@ -134,10 +135,9 @@ function LessonRow({ lesson, onEdit }: { readonly lesson: DirectorLesson; readon
 }
 
 function LessonForm({ lesson, onClose }: { readonly lesson?: DirectorLesson; readonly onClose: () => void }) {
-  const { save } = useLessonActions()
+  const { save, saving } = useLessonActions()
   const [text, setText] = useState(lesson?.text ?? '')
   const [scope, setScope] = useState<DirectorLessonScope>(lesson?.scope ?? { _tag: 'everywhere' })
-  const [saving, setSaving] = useState(false)
   const trimmed = text.trim()
   return (
     <form
@@ -145,10 +145,8 @@ function LessonForm({ lesson, onClose }: { readonly lesson?: DirectorLesson; rea
       onSubmit={event => {
         event.preventDefault()
         if (!trimmed) return
-        setSaving(true)
         void save({ ...(lesson ? { id: lesson.id } : {}), text: trimmed, scope }).then(ok => {
           if (ok) onClose()
-          else setSaving(false)
         })
       }}
     >
@@ -179,7 +177,7 @@ function ScopeSelect({
   readonly scope: DirectorLessonScope
   readonly onChange: (scope: DirectorLessonScope) => void
 }) {
-  const projects = remoteData(useDirectorProjects()) ?? []
+  const projects = useDirectorProjects()
   const selected = scope._tag === 'project' ? scope.projectId : undefined
   const selectedName = useDirectorProjectName(selected)
   return (
@@ -194,15 +192,18 @@ function ScopeSelect({
       }
     >
       <SelectTrigger size="sm" aria-label="Where the lesson applies" className="w-44">
-        <SelectValue>{selected ? (selectedName ?? 'Unknown project') : 'Everywhere'}</SelectValue>
+        <SelectValue>{selected ? selectedName : 'Everywhere'}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={EVERYWHERE}>Everywhere</SelectItem>
-        {projects.map(project => (
-          <SelectItem key={project.id} value={project.id}>
-            {project.name}
-          </SelectItem>
-        ))}
+        <RemoteNotice remote={projects} />
+        {remoteData(projects)
+          ?.filter(project => !project.archivedAt || project.id === selected)
+          .map(project => (
+            <SelectItem key={project.id} value={project.id}>
+              {project.name}
+            </SelectItem>
+          ))}
       </SelectContent>
     </Select>
   )
