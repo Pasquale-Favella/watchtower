@@ -166,7 +166,7 @@ function ProposalReply({
         <Label>Your reply</Label>
         <Textarea
           // A draft that comes back with the filter must not take the focus from it.
-          autoFocus={reply === (proposal.message ?? '')}
+          autoFocus={reply === (proposal.message ?? '') && remember === 'no'}
           value={reply}
           maxLength={DIRECTOR_MESSAGE_MAX_CHARS}
           onChange={event => onChange({ reply: event.target.value })}

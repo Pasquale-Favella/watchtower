@@ -6,12 +6,12 @@ import type { RpcQuerySlot } from '../atoms/rpc-query.js'
 import { reportOperation } from '../lib/error-toast.js'
 import { remoteErrorOf } from './use-remote-query.js'
 
-/** Runs a command, shows its failure as a toast titled `failure`, and then reads `query` again. */
+/** Runs a command, shows its failure as a toast titled `failure`, and then reads `queries` again. */
 export function useReportedCommand<Arg, Value>(
   command: IsolatedCommand<Arg, Value>,
   name: string,
   failure: string,
-  query: Pick<RpcQuerySlot<never, unknown, unknown>, 'refreshAtom'>,
+  ...queries: ReadonlyArray<Pick<RpcQuerySlot<never, unknown, unknown>, 'refreshAtom'>>
 ) {
   const registry = useContext(RegistryContext)
   const running = useAtomValue(command.inFlightAtom) > 0
@@ -20,7 +20,9 @@ export function useReportedCommand<Arg, Value>(
     reportOperation(
       `${name}:${target}`,
       failure,
-      command.run(registry, arg).finally(() => registry.set(query.refreshAtom, undefined)),
+      command.run(registry, arg).finally(() => {
+        for (const query of queries) registry.set(query.refreshAtom, undefined)
+      }),
       cause => remoteErrorOf(cause).message,
     )
   return { run, running }

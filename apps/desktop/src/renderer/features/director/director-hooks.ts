@@ -126,7 +126,7 @@ export function useNewDirectorChat() {
 }
 
 const useDirectorCommand = <Arg, Value>(command: IsolatedCommand<Arg, Value>, name: string, failure: string) =>
-  useReportedCommand(command, `director:${name}`, failure, directorOverviewSlot)
+  useReportedCommand(command, `director:${name}`, failure, directorOverviewSlot, directorActivitySlot)
 
 export function useProposalActions(proposalId: DirectorProposalView['id']) {
   const approve = useDirectorCommand(approveCommand, 'approve', "Couldn't send the reply")
