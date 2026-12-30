@@ -36,7 +36,8 @@ export const makeScheduleRunner = (
     const result = run.current
       ? yield* handlers[run.action._tag](run.action, runId).pipe(
           Effect.catch(error =>
-            Effect.logWarning('Scheduled action failed', error).pipe(
+            Effect.logWarning('schedule.action.failed', error).pipe(
+              Effect.annotateLogs({ event: 'schedule.action.failed', action: run.action._tag }),
               Effect.as({ status: 'failed' as const, reason: 'unavailable' as const, agentRunId: null }),
             ),
           ),

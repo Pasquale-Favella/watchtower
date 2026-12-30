@@ -1,7 +1,8 @@
 import { parseCron } from '@watchtower/shared/cron-expression'
+import type { ScheduleTiming } from '@watchtower/shared/schemas/schedule'
 import { describe, expect, it } from 'vitest'
 
-import { nextDueAt, planDue } from '../src/domain/scheduling/due-schedule.js'
+import { correctedDueAt, nextDueAt, planDue } from '../src/domain/scheduling/due-schedule.js'
 
 const ms = (iso: string) => Date.parse(iso)
 const iso = (at: number | null) => (at === null ? null : new Date(at).toISOString())
@@ -44,6 +45,16 @@ describe('due schedules', () => {
       start,
       nextDueAt: null,
     })
+  })
+
+  it('brings a due time back when the clock went back, and moves a cron with the time zone', () => {
+    const now = ms('2026-12-30T10:00:00Z')
+    const corrected = (timing: ScheduleTiming, dueAt: string) =>
+      iso(correctedDueAt(timing, { dueAt: ms(dueAt), now, timeZone: 'America/New_York' }))
+    expect(corrected(every(30), '2026-12-30T10:20:00Z')).toBe('2026-12-30T10:20:00.000Z')
+    expect(corrected(every(30), '2027-02-01T10:00:00Z')).toBe('2026-12-30T10:30:00.000Z')
+    expect(corrected(cron('0 9 * * *'), '2026-12-31T08:00:00Z')).toBe('2026-12-30T14:00:00.000Z')
+    expect(corrected({ _tag: 'once', at: now + 1 }, '2026-12-30T12:00:00Z')).toBe('2026-12-30T12:00:00.000Z')
   })
 
   it('keeps the local hour across both clock changes', () => {

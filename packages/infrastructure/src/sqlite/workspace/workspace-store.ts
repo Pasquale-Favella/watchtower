@@ -144,6 +144,7 @@ const makeService = Effect.gen(function* () {
     getDirectorChat: director.getDirectorChat,
     readDirectorSettings: director.readDirectorSettings,
     saveDirectorSettings: director.saveDirectorSettings,
+    recordDirectorCheck: director.recordDirectorCheck,
     listDirectorLessons: director.listDirectorLessons,
     saveDirectorLesson: director.saveDirectorLesson,
     deleteDirectorLesson: director.deleteDirectorLesson,
@@ -154,6 +155,7 @@ const makeService = Effect.gen(function* () {
     dismissDirectorProposal: director.dismissDirectorProposal,
     listSchedules: schedules.listSchedules,
     claimSchedule: schedules.claimSchedule,
+    rearmSchedule: schedules.rearmSchedule,
     getQueuedScheduleRun: schedules.getQueuedScheduleRun,
     settleScheduleRun: schedules.settleScheduleRun,
   })

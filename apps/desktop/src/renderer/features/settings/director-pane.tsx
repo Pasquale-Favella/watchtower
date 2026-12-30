@@ -26,6 +26,7 @@ import {
   useDirectorSettings,
 } from '@/renderer/features/director/public'
 import { ScopedAgentPicker } from '@/renderer/features/workspace/public-ui'
+import { useTick } from '@/renderer/platform/hooks/use-tick'
 import { remoteData } from '@/renderer/platform/lib/remote'
 
 import {
@@ -68,6 +69,7 @@ function DirectorSettingsForm({
 }) {
   const { change } = useDirectorSettings()
   const scope = useDirectorAgentScope(settings.agent)
+  const now = useTick(60_000)
   return (
     <div className="flex flex-col gap-5">
       <SettingsSection title="How it works">
@@ -103,7 +105,7 @@ function DirectorSettingsForm({
         <SettingsRow>
           <SettingsRowContent>
             <SettingsRowLabel htmlFor="settings-director-every">Check every</SettingsRowLabel>
-            <SettingsRowDescription>{automaticChecksText(settings.mode, times)}</SettingsRowDescription>
+            <SettingsRowDescription>{automaticChecksText(settings.mode, times, now)}</SettingsRowDescription>
           </SettingsRowContent>
           <SettingsRowControl>
             <MinutesSelect

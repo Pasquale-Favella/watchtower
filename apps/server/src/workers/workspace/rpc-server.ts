@@ -315,6 +315,13 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
       ),
     'workspace-worker:listDirectorChats': query =>
       execute('workspace-worker:listDirectorChats', query, () => options.store.listDirectorChats(query)),
+    'workspace-worker:recordDirectorCheck': request =>
+      execute(
+        'workspace-worker:recordDirectorCheck',
+        request,
+        () => options.store.recordDirectorCheck(request.runIds),
+        true,
+      ),
     'workspace-worker:listDirectorProposals': query =>
       execute('workspace-worker:listDirectorProposals', query, () => options.store.listDirectorProposals(query)),
     'workspace-worker:createDirectorProposal': command =>
@@ -340,6 +347,8 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
       ),
     'workspace-worker:listSchedules': request =>
       execute('workspace-worker:listSchedules', request, () => options.store.listSchedules()),
+    'workspace-worker:rearmSchedule': command =>
+      execute('workspace-worker:rearmSchedule', command, () => options.store.rearmSchedule(command), true),
     'workspace-worker:claimSchedule': command =>
       execute('workspace-worker:claimSchedule', command, () => options.store.claimSchedule(command), true),
     'workspace-worker:getQueuedScheduleRun': request =>

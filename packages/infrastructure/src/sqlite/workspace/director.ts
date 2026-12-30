@@ -223,6 +223,7 @@ export function makeDirector(
           SELECT 1 FROM workspace_director_proposal d
           WHERE d.conversation_id = facts.conversation_id AND d.after_run_id = facts.run_id
         ) AS handled,
+        COALESCE((SELECT c.checks FROM workspace_director_checked_turn c WHERE c.run_id = facts.run_id), 0) AS checks,
         (
           SELECT COUNT(*) FROM workspace_message m
           WHERE m.conversation_id = facts.conversation_id AND m.origin = 'director' AND m.rowid > COALESCE((
@@ -239,6 +240,15 @@ export function makeDirector(
       LIMIT ${DIRECTOR_CHATS_MAX}
     `,
   })
+
+  const recordDirectorCheck: WorkspaceStore['Service']['recordDirectorCheck'] = runIds =>
+    guard(
+      sql`
+        INSERT INTO workspace_director_checked_turn (run_id, checks)
+        SELECT value, 1 FROM json_each(${encode(runIds)}) WHERE true
+        ON CONFLICT (run_id) DO UPDATE SET checks = checks + 1
+      `.pipe(Effect.asVoid),
+    )
 
   const requireProposal = Effect.fnUntraced(function* (id: string) {
     const row = yield* storedData(findProposal(id))
@@ -424,6 +434,7 @@ export function makeDirector(
     getDirectorChat,
     readDirectorSettings,
     saveDirectorSettings,
+    recordDirectorCheck,
     listDirectorLessons,
     saveDirectorLesson,
     deleteDirectorLesson,

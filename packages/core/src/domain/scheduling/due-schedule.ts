@@ -28,6 +28,21 @@ export function nextDueAt(
   }
 }
 
+/** A due time still ahead, after the clock went back or the computer changed time zone. */
+export function correctedDueAt(
+  timing: ScheduleTiming,
+  clock: { readonly dueAt: number; readonly now: number; readonly timeZone: string },
+): number {
+  switch (timing._tag) {
+    case 'interval':
+      return Math.min(clock.dueAt, clock.now + timing.minutes * MINUTE_MS)
+    case 'once':
+      return clock.dueAt
+    case 'cron':
+      return nextDueAt(timing, { ...clock, from: clock.now }) ?? clock.dueAt
+  }
+}
+
 export interface DuePlan {
   /** False when the time passed while the app was closed or the computer asleep. */
   readonly start: boolean

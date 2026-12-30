@@ -2,6 +2,7 @@ import { Rpc } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
 import * as Director from '../schemas/director.js'
+import { agentRunIdSchema } from '../schemas/workspace.js'
 import * as Store from '../schemas/workspace-store.js'
 
 const error = Store.WorkspaceStoreError
@@ -40,6 +41,11 @@ export const workspaceDirectorWorkerRpcs = [
   Rpc.make('workspace-worker:listDirectorChats', {
     payload: Director.directorChatQuerySchema,
     success: Schema.Array(Director.directorChatFactsSchema),
+    error,
+  }),
+  Rpc.make('workspace-worker:recordDirectorCheck', {
+    payload: Schema.Struct({ runIds: Schema.Array(agentRunIdSchema) }),
+    success: Schema.Void,
     error,
   }),
   Rpc.make('workspace-worker:listDirectorProposals', {

@@ -196,6 +196,8 @@ export const directorChatFactsSchema = Schema.Struct({
   activeDelegation: Schema.Boolean,
   /** A proposal already covers this Run. */
   handled: Schema.Boolean,
+  /** Checks that already covered this Run. */
+  checks: count,
   /** Director messages since the user last wrote in the chat. */
   directorMessages: count,
 })

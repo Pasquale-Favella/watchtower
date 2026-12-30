@@ -156,6 +156,22 @@ describe('workspace migrations', () => {
     })
   })
 
+  it('gives Director settings saved before the schedules an interval, and keeps a chosen one', async () => {
+    await withNativeSqliteRuntime(':memory:', runtime => {
+      const sql = runtime.runSync(SqlClient.SqlClient)
+      const interval = sql.unsafe(
+        "SELECT json_extract(payload, '$.checkEveryMinutes') AS minutes FROM workspace_director_settings",
+      )
+      runtime.runSync(runSqliteMigrations(workspaceMigrations.slice(0, 23)))
+      runtime.runSync(sql.unsafe("INSERT INTO workspace_director_settings (singleton, payload) VALUES (1, '{}')"))
+      runtime.runSync(runSqliteMigrations(workspaceMigrations))
+      expect(runtime.runSync(interval)).toEqual([{ minutes: 30 }])
+      runtime.runSync(sql.unsafe(`UPDATE workspace_director_settings SET payload = '{"checkEveryMinutes":5}'`))
+      runtime.runSync(workspaceMigrations[23]!.up)
+      expect(runtime.runSync(interval)).toEqual([{ minutes: 5 }])
+    })
+  })
+
   it('leaves a migrated database untouched when the migrations run again', async () => {
     await withNativeSqliteRuntime(':memory:', runtime => {
       const sql = runtime.runSync(SqlClient.SqlClient)

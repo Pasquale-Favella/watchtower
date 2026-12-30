@@ -45,7 +45,12 @@ import * as Semaphore from 'effect/Semaphore'
 
 import { DIRECTOR_CHECK_MAX_CHATS, directorCheckPrompt, lessonsForChat } from '../../domain/director/check-prompt.js'
 import { directorCheckSchedule } from '../../domain/director/check-schedule.js'
-import { DIRECTOR_MAX_IDLE_MS, directorSkip, stoppedChats } from '../../domain/director/stopped-chats.js'
+import {
+  automaticallyChecked,
+  DIRECTOR_MAX_IDLE_MS,
+  directorSkip,
+  stoppedChats,
+} from '../../domain/director/stopped-chats.js'
 import { IdGenerator } from '../../ports/id-generator.js'
 import { WorkspaceStore } from '../../ports/workspace-store.js'
 import { type ScheduleActionResult, skippedAction } from '../scheduling/schedule-runner.js'
@@ -308,16 +313,17 @@ export class DirectorService extends Context.Service<
           return run?.sessionId ? sessions.get(run.sessionId) : undefined
         })
 
-        const check = Effect.fn('DirectorService.check')(function* (key: string, idleMinutes?: number) {
+        const check = Effect.fn('DirectorService.check')(function* (key: string, startedBy: 'user' | 'schedule') {
           const settings = yield* settingsNow
           const { agent } = settings
           if (!agent) return { _tag: 'noAgent' as const }
           if (settings.projectIds.length === 0) return { _tag: 'noProjects' as const }
           const { at, chats } = yield* recentChats(settings)
-          const stopped = stoppedChats(chats, at, idleMinutes ?? settings.idleMinutes).slice(
-            0,
-            DIRECTOR_CHECK_MAX_CHATS,
-          )
+          const stopped = (
+            startedBy === 'user'
+              ? stoppedChats(chats, at, 0)
+              : automaticallyChecked(stoppedChats(chats, at, settings.idleMinutes))
+          ).slice(0, DIRECTOR_CHECK_MAX_CHATS)
           if (stopped.length === 0) return { _tag: 'nothingStopped' as const }
           const home = yield* options.prepareHome.pipe(Effect.mapError(directorUnavailable))
           const chat = yield* ensureChat(home).pipe(Effect.mapError(storeFailure))
@@ -358,6 +364,7 @@ export class DirectorService extends Context.Service<
               retryOfRunId: null,
             })
             .pipe(
+              Effect.tap(() => store.recordDirectorCheck(stopped.map(facts => facts.runId)).pipe(Effect.ignore)),
               Effect.as({ _tag: 'started' as const, chats: stopped.length }),
               Effect.catch(error =>
                 error instanceof WorkspaceStoreError && error.code === 'admission-conflict'
@@ -373,16 +380,18 @@ export class DirectorService extends Context.Service<
             )
         }, checking.withPermit)
 
-        const checkNow = Effect.flatMap(ids.randomUuid, key => check(key, 0))
+        const checkNow = Effect.flatMap(ids.randomUuid, key => check(key, 'user'))
 
         const scheduledCheck = Effect.fn('DirectorService.scheduledCheck')(function* (startId: ScheduleRunId) {
           const started = { status: 'started' as const, reason: null, agentRunId: checkRunId(startId) }
+          // The outbox can hold a start prepared before the mode was turned off.
+          if ((yield* settingsNow).mode === 'off') return skippedAction('changed')
           const chat = yield* store.getDirectorChat().pipe(Effect.mapError(storeFailure))
           if (chat) {
             const { runs } = yield* store.readTaskSnapshot(chat.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
             if (runs.some(run => run.id === started.agentRunId)) return started
           }
-          const result = yield* check(startId)
+          const result = yield* check(startId, 'schedule')
           switch (result._tag) {
             case 'started':
               return started

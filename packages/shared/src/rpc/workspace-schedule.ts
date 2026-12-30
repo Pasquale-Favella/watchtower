@@ -17,6 +17,11 @@ export const workspaceScheduleWorkerRpcs = [
     success: Schema.NullOr(Schedule.scheduleRunSchema),
     error,
   }),
+  Rpc.make('workspace-worker:rearmSchedule', {
+    payload: Schedule.rearmScheduleCommandSchema,
+    success: Schema.Void,
+    error,
+  }),
   Rpc.make('workspace-worker:getQueuedScheduleRun', {
     payload: Schema.Struct({ runId: Schedule.scheduleRunIdSchema }),
     success: Schema.NullOr(Schedule.queuedScheduleRunSchema),

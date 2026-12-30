@@ -19,17 +19,18 @@ import type {
   SaveDirectorSettingsCommand,
 } from '@watchtower/shared/schemas/director'
 import type {
+  promptConversationMatchesSchema,
+  promptConversationSearchSchema,
+} from '@watchtower/shared/schemas/prompt-context'
+import type {
   ClaimScheduleCommand,
   QueuedScheduleRun,
+  RearmScheduleCommand,
   Schedule,
   ScheduleRun,
   ScheduleRunId,
   SettleScheduleRunCommand,
 } from '@watchtower/shared/schemas/schedule'
-import type {
-  promptConversationMatchesSchema,
-  promptConversationSearchSchema,
-} from '@watchtower/shared/schemas/prompt-context'
 import type { AgentRunId, ConversationId, ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
 import type {
   ClaimOutboxEffectsCommand,
@@ -335,6 +336,8 @@ export class WorkspaceStore extends Context.Service<
     readonly listDirectorChats: (
       query: DirectorChatQuery,
     ) => Effect.Effect<ReadonlyArray<DirectorChatFacts>, WorkspaceStoreError>
+    /** Counts one more check for the last Run of each chat. */
+    readonly recordDirectorCheck: (runIds: ReadonlyArray<AgentRunId>) => Effect.Effect<void, WorkspaceStoreError>
     readonly listDirectorProposals: (
       query: DirectorProposalQuery,
     ) => Effect.Effect<ReadonlyArray<DirectorProposalView>, WorkspaceStoreError>
@@ -351,6 +354,8 @@ export class WorkspaceStore extends Context.Service<
     readonly listSchedules: () => Effect.Effect<ReadonlyArray<Schedule>, WorkspaceStoreError>
     /** Records the due start and arms the next one. Null when the schedule changed or was already claimed. */
     readonly claimSchedule: (command: ClaimScheduleCommand) => Effect.Effect<ScheduleRun | null, WorkspaceStoreError>
+    /** Corrects a due time still ahead. Does nothing when the schedule changed or was claimed meanwhile. */
+    readonly rearmSchedule: (command: RearmScheduleCommand) => Effect.Effect<void, WorkspaceStoreError>
     /** Null once settled or deleted. */
     readonly getQueuedScheduleRun: (
       runId: ScheduleRunId,

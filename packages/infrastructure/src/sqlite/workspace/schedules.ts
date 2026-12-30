@@ -1,6 +1,8 @@
 import type { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
+import { agentRunStatusSchema } from '@watchtower/shared/schemas/execution'
 import {
   claimScheduleCommandSchema,
+  rearmScheduleCommandSchema,
   type SaveScheduleCommand,
   scheduleActionSchema,
   scheduleIdSchema,
@@ -21,6 +23,7 @@ import { decodeInput, encode, storedData, type WorkspaceStoreContext } from './s
 const RUNS_KEPT = 50
 
 const decodeClaim = decodeInput(claimScheduleCommandSchema, 'Schedule claim is invalid')
+const decodeRearm = decodeInput(rearmScheduleCommandSchema, 'Schedule due time is invalid')
 const decodeSettlement = decodeInput(settleScheduleRunCommandSchema, 'Schedule settlement is invalid')
 
 const scheduleRow = Schema.Struct({
@@ -31,6 +34,7 @@ const scheduleRow = Schema.Struct({
   revision: Schema.Number,
   nextDueAt: Schema.NullOr(Schema.Number),
 })
+const lastRunRow = Schema.Struct({ ...scheduleRunSchema.fields, agentRunStatus: Schema.NullOr(agentRunStatusSchema) })
 const queuedRunRow = Schema.Struct({
   id: scheduleRunIdSchema,
   action: Schema.fromJsonString(scheduleActionSchema),
@@ -60,10 +64,11 @@ export function makeSchedules(ctx: WorkspaceStoreContext, deps: Pick<Outbox, 'en
 
   const findLastRun = SqlSchema.findOneOption({
     Request: scheduleIdSchema,
-    Result: scheduleRunSchema,
+    Result: lastRunRow,
     execute: scheduleId => sql`
       SELECT id, schedule_id AS "scheduleId", due_at AS "dueAt", status, reason, agent_run_id AS "agentRunId",
-        created_at AS "createdAt", settled_at AS "settledAt"
+        created_at AS "createdAt", settled_at AS "settledAt",
+        (SELECT status FROM workspace_agent_run a WHERE a.id = agent_run_id) AS "agentRunStatus"
       FROM workspace_schedule_run WHERE schedule_id = ${scheduleId} ORDER BY rowid DESC LIMIT 1
     `,
   })
@@ -113,7 +118,15 @@ export function makeSchedules(ctx: WorkspaceStoreContext, deps: Pick<Outbox, 'en
         Effect.gen(function* () {
           const rows = yield* findSchedules(undefined)
           return yield* Effect.forEach(rows, row =>
-            Effect.map(findLastRun(row.id), lastRun => ({ ...row, lastRun: Option.getOrNull(lastRun) })),
+            Effect.map(findLastRun(row.id), lastRun => ({
+              ...row,
+              lastRun: Option.getOrNull(
+                Option.map(lastRun, ({ agentRunStatus, ...run }) => ({
+                  ...run,
+                  ...(agentRunStatus && { agentRunStatus }),
+                })),
+              ),
+            })),
           )
         }),
       ),
@@ -173,6 +186,17 @@ export function makeSchedules(ctx: WorkspaceStoreContext, deps: Pick<Outbox, 'en
       }),
     )
 
+  const rearmSchedule: WorkspaceStore['Service']['rearmSchedule'] = input =>
+    guard(
+      Effect.gen(function* () {
+        const { scheduleId, revision, dueAt, nextDueAt } = yield* decodeRearm(input)
+        yield* sql`
+          UPDATE workspace_schedule SET next_due_at = ${nextDueAt}
+          WHERE id = ${scheduleId} AND revision = ${revision} AND next_due_at = ${dueAt} AND enabled = 1
+        `
+      }),
+    )
+
   const getQueuedScheduleRun: WorkspaceStore['Service']['getQueuedScheduleRun'] = runId =>
     guard(storedData(findQueuedRun(runId)).pipe(Effect.map(Option.getOrNull)))
 
@@ -188,7 +212,7 @@ export function makeSchedules(ctx: WorkspaceStoreContext, deps: Pick<Outbox, 'en
       }),
     )
 
-  return { writeSchedule, listSchedules, claimSchedule, getQueuedScheduleRun, settleScheduleRun }
+  return { writeSchedule, listSchedules, claimSchedule, rearmSchedule, getQueuedScheduleRun, settleScheduleRun }
 }
 
 export type Schedules = ReturnType<typeof makeSchedules>

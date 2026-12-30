@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/renderer/components/
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { useWorkspaceDamage, useWorkspaceHotkeys } from '@/renderer/features/workspace/public'
 import { WorkspaceProjectDialog } from '@/renderer/features/workspace/public-ui'
+import { useTick } from '@/renderer/platform/hooks/use-tick'
 import { remoteData } from '@/renderer/platform/lib/remote'
 
 import { nextCheckText } from './check-status.js'
@@ -36,6 +37,7 @@ export function DirectorView() {
   const damaged = useWorkspaceDamage()
   const { check, checking } = useCheckNow()
   const openSettings = useOpenDirectorSettings()
+  const now = useTick(60_000)
   const nextCheckAt = remoteData(overview)?.nextCheckAt ?? null
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label="Director">
@@ -46,7 +48,7 @@ export function DirectorView() {
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium">Director</h1>
         {nextCheckAt !== null && (
           <span className="text-muted-foreground hidden text-xs tabular-nums sm:inline">
-            {nextCheckText(nextCheckAt)}
+            {nextCheckText(nextCheckAt, now)}
           </span>
         )}
         <Button variant="outline" size="sm" disabled={checking} onClick={() => void check()}>

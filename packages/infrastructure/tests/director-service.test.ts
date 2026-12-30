@@ -525,6 +525,16 @@ describe('DirectorService', () => {
         expect(yield* start('s-4')).toMatchObject({ status: 'skipped', reason: 'busy' })
         yield* h.complete(run.runId, 'Nothing to propose.')
         expect(yield* start('s-3')).toEqual(started)
+
+        const second = yield* start('s-5')
+        yield* h.nextSubmitted
+        yield* h.complete(second.agentRunId!, 'Nothing again.')
+        expect(yield* start('s-6')).toMatchObject({ status: 'skipped', reason: 'nothing-to-do' })
+        yield* h.director.saveSettings({ ...learning, mode: 'off' })
+        expect(yield* start('s-7')).toMatchObject({ status: 'skipped', reason: 'changed' })
+        yield* h.director.saveSettings(learning)
+        const byUser = yield* h.check
+        yield* h.complete(byUser.runId, 'Read again.')
       }),
     ),
   )

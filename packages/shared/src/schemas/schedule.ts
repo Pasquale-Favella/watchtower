@@ -1,6 +1,7 @@
 import * as Schema from 'effect/Schema'
 
 import { parseCron } from '../cron-expression.js'
+import { agentRunStatusSchema } from './execution.js'
 import { agentRunIdSchema } from './workspace.js'
 
 export const SCHEDULE_INTERVAL_MIN_MINUTES = 1
@@ -68,6 +69,8 @@ export const scheduleRunSchema = Schema.Struct({
   status: scheduleRunStatusSchema,
   reason: Schema.NullOr(scheduleRunReasonSchema),
   agentRunId: Schema.NullOr(agentRunIdSchema),
+  /** How the agent started by it stands now; absent when it started none. */
+  agentRunStatus: Schema.optional(agentRunStatusSchema),
   createdAt: timestamp,
   settledAt: Schema.NullOr(timestamp),
 })
@@ -108,6 +111,14 @@ export const claimScheduleCommandSchema = Schema.Struct({
   claimedAt: timestamp,
 })
 export type ClaimScheduleCommand = Schema.Schema.Type<typeof claimScheduleCommandSchema>
+
+export const rearmScheduleCommandSchema = Schema.Struct({
+  scheduleId: scheduleIdSchema,
+  revision,
+  dueAt: instant,
+  nextDueAt: instant,
+})
+export type RearmScheduleCommand = Schema.Schema.Type<typeof rearmScheduleCommandSchema>
 
 export const settleScheduleRunCommandSchema = Schema.Struct({
   runId: scheduleRunIdSchema,
