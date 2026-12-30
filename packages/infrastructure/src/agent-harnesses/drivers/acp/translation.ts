@@ -16,6 +16,7 @@ import type {
 } from '@watchtower/shared/schemas/execution'
 import * as Schema from 'effect/Schema'
 
+import { DIRECTOR_MCP_SERVER, DIRECTOR_TOOLS, hasDirectorEndpoint } from '../../director-instructions.js'
 import { hasLedgerEndpoint, LEDGER_MCP_SERVER, LEDGER_TOOLS } from '../../ledger-instructions.js'
 import {
   isOrchestratorToolTitle,
@@ -112,11 +113,24 @@ const isLedgerToolTitle = (
   endpoints: ReadonlyArray<{ readonly name: string }> | undefined,
 ): boolean => typeof title === 'string' && hasLedgerEndpoint(endpoints) && LEDGER_TOOL_TITLE.test(title.trim())
 
+const DIRECTOR_TOOL_TITLE = new RegExp(
+  `^(?:(?:mcp__)?watchtower[-_]director(?:__|_|\\s*[:/.]\\s*))?(?:${DIRECTOR_TOOLS.join('|')})(?:\\s*\\([^)]*\\))?$`,
+)
+const DIRECTOR_SERVER_TOKEN = new RegExp(`(?<![\\w-])${DIRECTOR_MCP_SERVER}(?![\\w-])`)
+
+/** Counts only while the Director endpoint is attached, for the same reason as a ledger tool. */
+const isDirectorToolTitle = (
+  title: string | null | undefined,
+  endpoints: ReadonlyArray<{ readonly name: string }> | undefined,
+): boolean => typeof title === 'string' && hasDirectorEndpoint(endpoints) && DIRECTOR_TOOL_TITLE.test(title.trim())
+
 /** Codex wrapped as an ACP agent asks before an MCP tool call with a field-less form tagged `mcp_tool_call`. */
 export function mcpToolApproval(
   request: Schema.Schema.Type<typeof elicitationRequestSchema>,
   endpoints: ReadonlyArray<{ readonly name: string }> | undefined,
-): { readonly toolName: string; readonly orchestration: boolean; readonly ledger: boolean } | undefined {
+):
+  | { readonly toolName: string; readonly orchestration: boolean; readonly ledger: boolean; readonly director: boolean }
+  | undefined {
   if (request._meta?.['codex_approval_kind'] !== 'mcp_tool_call') return undefined
   const form = decodeFieldlessForm(request.requestedSchema)
   if (form._tag === 'None' || Object.keys(form.value.properties ?? {}).length > 0) return undefined
@@ -125,6 +139,7 @@ export function mcpToolApproval(
     toolName,
     orchestration: isOrchestratorToolTitle(toolName) && request.message.includes(ORCHESTRATOR_MCP_SERVER),
     ledger: isLedgerToolTitle(toolName, endpoints) && LEDGER_SERVER_TOKEN.test(request.message),
+    director: isDirectorToolTitle(toolName, endpoints) && DIRECTOR_SERVER_TOKEN.test(request.message),
   }
 }
 
@@ -543,6 +558,7 @@ export function automaticPermission(
     READ_TOOL_KINDS.includes(kind) ||
     isReadOnlyOrchestratorToolTitle(title) ||
     isLedgerToolTitle(title, mcpEndpoints) ||
+    isDirectorToolTitle(title, mcpEndpoints) ||
     (orchestrationAutoApproved(accessMode) && isOrchestratorToolTitle(title)) ||
     accessMode === 'full-access' ||
     ((accessMode === 'auto-accept-edits' || accessMode === 'auto') && EDIT_TOOL_KINDS.includes(kind))

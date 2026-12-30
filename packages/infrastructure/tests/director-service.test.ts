@@ -1,0 +1,383 @@
+import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'
+import * as NodePath from '@effect/platform-node/NodePath'
+import type { DelegationCallerScope } from '@watchtower/core/application/commands/delegation-service'
+import { DirectorService, readDirectorOverview } from '@watchtower/core/application/commands/director-service'
+import { ExecutionService } from '@watchtower/core/application/commands/execution-service'
+import { AgentDriver, type AgentDriverSession } from '@watchtower/core/ports/agent-driver'
+import { AgentDriverRegistry } from '@watchtower/core/ports/agent-driver-registry'
+import { CheckoutResolver } from '@watchtower/core/ports/checkout-resolver'
+import { HarnessConnectionResolver } from '@watchtower/core/ports/harness-connections'
+import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
+import { chatMessageBody } from '@watchtower/shared/chat-message-text'
+import type { DirectorSettings } from '@watchtower/shared/schemas/director'
+import { DEFAULT_DIRECTOR_SETTINGS, isDirectorCheckRun } from '@watchtower/shared/schemas/director'
+import type { AgentCapabilities, AgentDriverEvent } from '@watchtower/shared/schemas/execution'
+import { describe, expect, it } from '@watchtower/test-support/effect'
+import * as Context from 'effect/Context'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import * as Queue from 'effect/Queue'
+import * as Stream from 'effect/Stream'
+import * as TestClock from 'effect/testing/TestClock'
+
+import { harnessInstallationGateLayer } from '../src/agent-harnesses/maintenance/installation-gate.js'
+import { IdGeneratorLive } from '../src/platform/id-generator-live.js'
+import { WorkspaceStoreLive } from '../src/sqlite/workspace/workspace-store.js'
+
+const AGENT = { id: 'connection-1', driverId: 'driver-1' }
+const home = { projectId: 'workspace-director-project' as never, checkoutId: 'workspace-director-checkout' as never }
+const supported = { support: 'supported' as const, restrictions: [], evidence: [{ source: 'driver' as const }] }
+const capabilities: AgentCapabilities = {
+  openSession: supported,
+  loadSession: supported,
+  submit: supported,
+  interrupt: supported,
+  steer: supported,
+  respond: supported,
+  reconcile: supported,
+  models: [],
+  modes: [],
+}
+const learning: DirectorSettings = {
+  ...DEFAULT_DIRECTOR_SETTINGS,
+  mode: 'learning',
+  projectIds: ['p-1' as never],
+  agent: { connectionId: AGENT.id, driverId: AGENT.driverId, modelId: null, modeId: null },
+}
+
+const harness = Effect.gen(function* () {
+  yield* TestClock.setTime(Date.parse('2026-12-30T10:00:00Z'))
+  const submitted = yield* Queue.unbounded<{ readonly runId: string; readonly prompt: string }>()
+  const finished = yield* Queue.unbounded<string>()
+  const scripts = new Map<string, Queue.Queue<AgentDriverEvent>>()
+  const scriptOf = (runId: string) =>
+    Effect.gen(function* () {
+      const existing = scripts.get(runId)
+      if (existing) return existing
+      const created = yield* Queue.unbounded<AgentDriverEvent>()
+      scripts.set(runId, created)
+      return created
+    })
+  const sessionFor = (runId: string, nativeSessionId = `native-${runId}`): AgentDriverSession => ({
+    identity: { nativeSessionId, generation: 1 },
+    capabilities,
+    submit: input =>
+      Effect.gen(function* () {
+        yield* Queue.offer(yield* scriptOf(runId), { kind: 'turnStarted' })
+        yield* Queue.offer(submitted, { runId, prompt: input.messages.map(message => message.content).join('\n') })
+        return { nativeSessionId, nativeTurnId: `turn-${runId}`, generation: 1 }
+      }),
+    events: () => Stream.unwrap(Effect.map(scriptOf(runId), script => Stream.fromQueue(script))),
+    interrupt: () => Effect.succeed({ acknowledged: true, termination: 'stillRunning' as const }),
+    steer: () => Effect.succeed({ outcome: 'accepted' as const }),
+    respond: () => Effect.succeed({ outcome: 'accepted' as const }),
+    reconcile: () => Stream.empty,
+  })
+  const driver = AgentDriver.of({
+    driverId: AGENT.driverId,
+    connect: () =>
+      Effect.succeed({
+        identity: { id: AGENT.id, driverId: AGENT.driverId, authentication: 'authenticated' },
+        discover: () => Effect.succeed(capabilities),
+        openSession: context => Effect.succeed(sessionFor(context.runId ?? 'unknown')),
+        loadSession: (context, request) =>
+          Effect.succeed(sessionFor(context.runId ?? 'unknown', request.nativeSessionId)),
+        close: () => Effect.void,
+      }),
+  })
+  const base = Layer.mergeAll(
+    WorkspaceStoreLive({ filename: ':memory:' }),
+    Layer.succeed(AgentDriverRegistry, AgentDriverRegistry.fromDrivers([driver])),
+    Layer.succeed(
+      HarnessConnectionResolver,
+      HarnessConnectionResolver.of({ resolve: connectionId => Effect.succeed({ connectionId }) }),
+    ),
+    Layer.succeed(
+      CheckoutResolver,
+      CheckoutResolver.of({
+        resolve: path => Effect.succeed({ canonicalPath: path, kind: 'directory' } as never),
+        createIsolatedWorktree: () => Effect.die('Unexpected worktree creation'),
+        removeWorktree: () => Effect.die('Unexpected worktree removal'),
+      }),
+    ),
+    NodeFileSystem.layer,
+    NodePath.layer,
+    IdGeneratorLive,
+    harnessInstallationGateLayer,
+  )
+  const ts = DateTime.formatIso(yield* DateTime.now)
+  const prepareHome = Effect.gen(function* () {
+    const store = yield* WorkspaceStore
+    yield* store.registerProject({
+      project: { id: home.projectId, name: 'Director', isDirector: true, createdAt: ts, updatedAt: ts },
+      mainCheckout: { id: home.checkoutId, kind: 'directory', path: 'C:/director', createdAt: ts },
+    })
+    return home
+  })
+  const context = yield* Layer.build(
+    Layer.unwrap(
+      Effect.map(WorkspaceStore, store =>
+        DirectorService.layer({
+          prepareHome: prepareHome.pipe(Effect.provideService(WorkspaceStore, store)),
+        }),
+      ),
+    ).pipe(
+      Layer.provideMerge(
+        ExecutionService.layer({
+          ownerEpoch: 7,
+          onRunFinished: claim => Effect.asVoid(Queue.offer(finished, claim.runId)),
+        }),
+      ),
+      Layer.provideMerge(base),
+    ),
+  )
+  const store = Context.get(context, WorkspaceStore)
+  const execution = Context.get(context, ExecutionService)
+  const director = Context.get(context, DirectorService)
+
+  yield* store.registerProject({
+    project: { id: 'p-1' as never, name: 'Storefront', createdAt: ts, updatedAt: ts },
+    mainCheckout: { id: 'co-1' as never, kind: 'directory', path: 'C:/one', createdAt: ts },
+  })
+  const nextSubmitted = Queue.take(submitted)
+  const complete = (runId: string, answer: string) =>
+    Effect.gen(function* () {
+      yield* Queue.offerAll(yield* scriptOf(runId), [{ kind: 'textDelta', text: answer }, { kind: 'turnCompleted' }])
+      while ((yield* Queue.take(finished)) !== runId);
+    })
+  const start = (input: {
+    readonly run: string
+    readonly task: string
+    readonly conversation: string
+    readonly checkout: string
+    readonly prompt: string
+  }) =>
+    execution.start({
+      commandId: `cmd-${input.run}`,
+      issuedAt: ts,
+      runId: input.run as never,
+      taskId: input.task as never,
+      conversationId: input.conversation as never,
+      checkoutId: input.checkout as never,
+      provisionalAgentSessionId: `session-${input.run}`,
+      generation: 1,
+      driverId: AGENT.driverId,
+      connectionId: AGENT.id,
+      prompt: input.prompt,
+      accessMode: 'approval-required',
+    })
+  /** A chat whose agent finished its turn with `answer`. */
+  const stoppedChat = (id: string, answer: string) =>
+    Effect.gen(function* () {
+      yield* store.createTask({
+        task: {
+          id: `t-${id}` as never,
+          projectId: 'p-1' as never,
+          title: `Chat ${id}`,
+          description: '',
+          createdAt: ts,
+        },
+        conversation: { id: `c-${id}` as never, title: `Chat ${id}`, createdAt: ts },
+      })
+      yield* start({ run: `r-${id}`, task: `t-${id}`, conversation: `c-${id}`, checkout: 'co-1', prompt: 'Fix it' })
+      yield* nextSubmitted
+      yield* complete(`r-${id}`, answer)
+      yield* TestClock.adjust('5 minutes')
+    })
+  /** The Run Director's own chat runs now, as the tools see it. */
+  const callerOf = (runId: string) =>
+    Effect.gen(function* () {
+      const chat = yield* store.getDirectorChat()
+      if (!chat) return yield* Effect.die('Director has no chat.')
+      return {
+        ...chat,
+        projectId: home.projectId,
+        runId: runId as never,
+        accessMode: 'approval-required',
+      } satisfies DelegationCallerScope
+    })
+  const check = Effect.gen(function* () {
+    expect(yield* director.checkNow).toMatchObject({ _tag: 'started' })
+    const run = yield* nextSubmitted
+    return { ...run, caller: yield* callerOf(run.runId) }
+  })
+  const userTurn = (run: string, prompt: string) =>
+    Effect.gen(function* () {
+      const chat = yield* store.getDirectorChat()
+      if (!chat) return yield* Effect.die('Director has no chat.')
+      yield* start({ run, task: chat.taskId, conversation: chat.conversationId, checkout: home.checkoutId, prompt })
+      yield* nextSubmitted
+      return yield* callerOf(run)
+    })
+  return { store, execution, director, nextSubmitted, complete, stoppedChat, check, userTurn }
+})
+
+describe('DirectorService', () => {
+  it.effect('starts no agent without an agent, a project or a stopped chat', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        expect(yield* h.director.checkNow).toEqual({ _tag: 'noAgent' })
+        yield* h.director.saveSettings({ ...learning, projectIds: [] })
+        expect(yield* h.director.checkNow).toEqual({ _tag: 'noProjects' })
+        yield* h.director.saveSettings(learning)
+        expect(yield* h.director.checkNow).toEqual({ _tag: 'nothingStopped' })
+        expect(yield* h.store.getDirectorChat()).toBeNull()
+      }),
+    ),
+  )
+
+  it.effect('proposes in Learning, and the approved text reaches the chat once', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        yield* h.stoppedChat('1', 'Shall I run the tests?')
+        yield* h.director.saveSettings(learning)
+        const run = yield* h.check
+        expect(isDirectorCheckRun(run.runId)).toBe(true)
+        expect(run.prompt).toContain('"Chat 1" in "Storefront", chat id `t-1`, last run completed')
+        expect(yield* h.director.checkNow).toEqual({ _tag: 'busy' })
+
+        const chats = yield* h.director.toolChats(run.caller, false)
+        expect(chats.items).toMatchObject([{ chat: 't-1', project: 'Storefront', lastRun: 'completed' }])
+        const transcript = yield* h.director.toolRead(run.caller, { chat: 't-1', limit: 10 })
+        expect(transcript.messages.map(message => message.text)).toEqual(['Fix it', 'Shall I run the tests?'])
+
+        const proposed = yield* h.director.toolPropose(run.caller, {
+          chat: 't-1',
+          outcome: 'message',
+          reason: 'It asks for a go-ahead.',
+          message: 'Yes, run them.',
+        })
+        expect(proposed).toMatchObject({ status: 'waiting', message: 'Yes, run them.' })
+        const again = yield* Effect.flip(h.director.toolSend(run.caller, { chat: 't-1', message: 'Yes, run them.' }))
+        expect(again.code).toBe('order-required')
+        yield* h.complete(run.runId, 'One proposal.')
+
+        const [waiting] = (yield* readDirectorOverview(h.store)).waiting
+        expect(waiting).toMatchObject({
+          chatTitle: 'Chat 1',
+          directorRunId: run.runId,
+          excerpt: 'Shall I run the tests?',
+        })
+        const approve = h.director.approve(waiting!.id, 'Yes, run all of them.')
+        expect(yield* approve).toMatchObject({ status: 'sent', sentMessage: 'Yes, run all of them.' })
+        yield* approve
+        yield* h.execution.wakeQueuedFollowUps()
+        const delivered = yield* h.nextSubmitted
+        expect(delivered.prompt).toContain('the user approved it')
+        expect(chatMessageBody(delivered.prompt)).toBe('Yes, run all of them.')
+        const snapshot = yield* h.store.readTaskSnapshot('t-1' as never, 50)
+        expect(snapshot.runs).toHaveLength(2)
+        expect((yield* readDirectorOverview(h.store)).waiting).toEqual([])
+        yield* h.complete(delivered.runId, 'All pass.')
+      }),
+    ),
+  )
+
+  it.effect('teaches a correction to the next check of the chats it covers', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        yield* h.stoppedChat('1', 'Done?')
+        yield* h.director.saveSettings(learning)
+        const run = yield* h.check
+        yield* h.director.toolPropose(run.caller, {
+          chat: 't-1',
+          outcome: 'message',
+          reason: 'It waits.',
+          message: 'Go on.',
+        })
+        yield* h.complete(run.runId, 'Proposed.')
+        const [waiting] = (yield* readDirectorOverview(h.store)).waiting
+        yield* h.director.dismiss(waiting!.id, {
+          text: 'Ask for the changelog first.',
+          scope: { _tag: 'project', projectId: 'p-1' as never },
+        })
+        yield* h.director.saveLesson({
+          text: 'Only for another chat.',
+          scope: { _tag: 'chat', taskId: 't-9' as never },
+        })
+        const paused = yield* h.director.saveLesson({ text: 'Always say please.', scope: { _tag: 'everywhere' } })
+        yield* h.director.saveLesson({ text: paused.text, scope: paused.scope, paused: true }, paused.id)
+
+        // A dismissed proposal is not made again for the same turn.
+        expect(yield* h.director.checkNow).toEqual({ _tag: 'nothingStopped' })
+        yield* h.stoppedChat('2', 'Released?')
+        const next = yield* h.check
+        expect(next.prompt).toContain('Lesson: Ask for the changelog first.')
+        expect(next.prompt).not.toContain('Only for another chat.')
+        expect(next.prompt).not.toContain('Always say please.')
+        yield* h.complete(next.runId, 'Nothing to propose.')
+      }),
+    ),
+  )
+
+  it.effect('sends at once when the user orders it in the chat, and closes the waiting proposal', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        yield* h.stoppedChat('1', 'Which name?')
+        yield* h.director.saveSettings(learning)
+        const run = yield* h.check
+        yield* h.director.toolPropose(run.caller, { chat: 't-1', outcome: 'needsUser', reason: 'A naming choice.' })
+        yield* h.complete(run.runId, 'It needs you.')
+        expect((yield* readDirectorOverview(h.store)).waiting).toHaveLength(1)
+
+        const caller = yield* h.userTurn('user-run', 'Tell it to use Watchtower')
+        const sent = yield* h.director.toolSend(caller, { chat: 't-1', message: 'Use Watchtower.' })
+        expect(sent).toMatchObject({ status: 'sent', message: 'Use Watchtower.' })
+        expect((yield* readDirectorOverview(h.store)).waiting).toEqual([])
+        const outside = yield* Effect.flip(h.director.toolSend(caller, { chat: 't-404', message: 'Hello.' }))
+        expect(outside.code).toBe('not-found')
+        yield* h.director.toolLesson(caller, { text: 'Names are Watchtower.', scope: 'chat', chat: 't-1' })
+        expect((yield* readDirectorOverview(h.store)).lessons).toMatchObject([
+          { text: 'Names are Watchtower.', scope: { _tag: 'chat', taskId: 't-1' }, directorRunId: 'user-run' },
+        ])
+        yield* h.complete('user-run', 'Sent.')
+        const delivered = yield* h.nextSubmitted
+        expect(chatMessageBody(delivered.prompt)).toBe('Use Watchtower.')
+        yield* h.complete(delivered.runId, 'Renamed.')
+      }),
+    ),
+  )
+
+  it.effect('keeps one chat, and archives it for a new one only when idle', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        const first = yield* h.director.openChat(false)
+        expect(yield* h.director.openChat(false)).toEqual(first)
+        yield* h.userTurn('user-run', 'Hello')
+        expect((yield* Effect.flip(h.director.openChat(true))).code).toBe('busy')
+        yield* h.complete('user-run', 'Hi.')
+        const second = yield* h.director.openChat(true)
+        expect(second.taskId).not.toBe(first.taskId)
+        expect(yield* h.store.getDirectorChat()).toEqual(second)
+      }),
+    ),
+  )
+
+  it.effect('refuses a Run outside the Director project', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness
+        yield* h.stoppedChat('1', 'Done.')
+        const refused = yield* Effect.flip(
+          h.director.toolChats(
+            {
+              projectId: 'p-1' as never,
+              taskId: 't-1' as never,
+              conversationId: 'c-1' as never,
+              runId: 'r-1' as never,
+              accessMode: 'approval-required',
+            },
+            true,
+          ),
+        )
+        expect(refused.code).toBe('caller-not-active')
+      }),
+    ),
+  )
+})

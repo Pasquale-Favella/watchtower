@@ -1,13 +1,9 @@
 import type { DirectorChatFacts } from '@watchtower/shared/schemas/director'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 
-import {
-  DIRECTOR_MAX_IDLE_MS,
-  DIRECTOR_MIN_IDLE_MS,
-  directorSkip,
-  stoppedChats,
-} from '../src/domain/director/stopped-chats.js'
+import { DIRECTOR_MAX_IDLE_MS, directorSkip, stoppedChats } from '../src/domain/director/stopped-chats.js'
 
+const IDLE_MS = 3 * 60_000
 const now = Date.parse('2026-12-30T10:00:00Z')
 const stoppedFor = (ms: number) => new Date(now - ms).toISOString()
 const chat = {
@@ -17,7 +13,7 @@ const chat = {
   title: 'Chat',
   runId: 'run-1',
   runStatus: 'completed',
-  stoppedAt: stoppedFor(DIRECTOR_MIN_IDLE_MS),
+  stoppedAt: stoppedFor(IDLE_MS),
   accessMode: 'auto',
   pendingRequest: false,
   queued: false,
@@ -30,6 +26,7 @@ describe('chats Director may look at', () => {
   it('takes a completed or failed chat once it has been still long enough', () => {
     expect(directorSkip(chat, now)).toBeNull()
     expect(directorSkip({ ...chat, runStatus: 'failed' }, now)).toBeNull()
+    expect(directorSkip(chat, now, 10)).toBe('recent')
   })
 
   it.each([
@@ -41,7 +38,7 @@ describe('chats Director may look at', () => {
     [{ queued: true }, 'queued-message'],
     [{ activeDelegation: true }, 'active-delegation'],
     [{ handled: true }, 'already-handled'],
-    [{ stoppedAt: stoppedFor(DIRECTOR_MIN_IDLE_MS - 1) }, 'recent'],
+    [{ stoppedAt: stoppedFor(IDLE_MS - 1) }, 'recent'],
     [{ stoppedAt: stoppedFor(DIRECTOR_MAX_IDLE_MS + 1) }, 'old'],
   ] as const)('leaves %o alone: %s', (change, reason) => {
     const skipped = { ...chat, ...change } as DirectorChatFacts

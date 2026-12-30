@@ -3,6 +3,7 @@ import {
   DelegationService,
   type DelegationServiceOptions,
 } from '@watchtower/core/application/commands/delegation-service'
+import { DirectorService } from '@watchtower/core/application/commands/director-service'
 import { ExecutionService, ExecutionServiceError } from '@watchtower/core/application/commands/execution-service'
 import { DelegationCoordinator } from '@watchtower/core/application/execution/delegation-coordinator'
 import { makeOutboxDispatcher, type OutboxDispatcher } from '@watchtower/core/application/execution/outbox-dispatcher'
@@ -26,6 +27,7 @@ import type { DamagedDatabaseInfo } from '@watchtower/shared/schemas/damaged-dat
 import { type AgentPromptCatalog, DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
 import type { HarnessConnection } from '@watchtower/shared/schemas/harness-connections'
 import { harnessKindSchema } from '@watchtower/shared/schemas/harness-settings'
+import type { AgentRunId } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceConnection } from '@watchtower/shared/schemas/workspace-connections'
 import type { WorkspaceConnectionInspection } from '@watchtower/shared/schemas/workspace-connections'
 import { WORKSPACE_DATABASE_DAMAGED, WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
@@ -49,6 +51,7 @@ import * as Semaphore from 'effect/Semaphore'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 
+import { acquireDirectorMcp } from '../director/director-mcp.js'
 import { acquireOrchestratorMcp, type OrchestrationRunner } from '../orchestrator/orchestrator-mcp.js'
 import { ShutdownGate } from '../shutdown-gate.js'
 import { COACH_PROJECT_ID, sweepCoachChats } from './coach-project.js'
@@ -57,7 +60,7 @@ import {
   discoverWorkspacePromptCatalog,
   inspectWorkspaceConnection,
 } from './connection-inspection.js'
-import { DIRECTOR_PROJECT_ID } from './director-project.js'
+import { DIRECTOR_CHECKOUT_ID, DIRECTOR_PROJECT_ID, ensureDirectorProject } from './director-project.js'
 import { withEventWatermark } from './event-watermark.js'
 import { withOutboxSignal } from './outbox-signal.js'
 import type { WorkspaceWorkerSupervisorOptions } from './supervisor.js'
@@ -65,6 +68,13 @@ import { WorkspaceWorkerSupervisor, WorkspaceWorkerSupervisorLive } from './supe
 
 const NO_ORCHESTRATOR: ReadonlySet<string> = new Set([COACH_PROJECT_ID, DIRECTOR_PROJECT_ID])
 const UNAVAILABLE = 'Workspace execution is unavailable until owned resources are confirmed closed.'
+const callerOf = (context: AgentSessionContext, runId: AgentRunId) => ({
+  projectId: context.projectId,
+  taskId: context.taskId,
+  conversationId: context.conversationId,
+  runId,
+  accessMode: context.accessMode ?? DEFAULT_AGENT_ACCESS_MODE,
+})
 const isHarnessKind = Schema.is(harnessKindSchema)
 
 export class WorkspaceHostError extends Schema.TaggedError<WorkspaceHostError>()('WorkspaceHostError', {
@@ -91,6 +101,12 @@ export interface WorkspaceHostOptions extends WorkspaceWorkerSupervisorOptions {
     readonly url: string
     readonly token: string
   }) => NonNullable<AgentMcpEndpoint['stdio']>
+  readonly directorStdio?: (endpoint: {
+    readonly url: string
+    readonly token: string
+  }) => NonNullable<AgentMcpEndpoint['stdio']>
+  /** The folder of the hidden Director project. Absent means Director cannot start a check. */
+  readonly directorDirectory?: string
   /** Absent means worktrees are unavailable. */
   readonly createWorktree?: DelegationServiceOptions['createWorktree']
   /** Absent means no orchestrator endpoint is attached. */
@@ -115,6 +131,7 @@ interface OwnedExecution {
   readonly ownerEpoch: number
   readonly service: Execution
   readonly delegations: DelegationService['Service']
+  readonly director: DirectorService['Service']
   readonly outbox: OutboxDispatcher
   readonly scope: Scope.Closeable
   // eslint-disable-next-line watchtower-effect/no-fiber-collection -- each lease is forked into `scope`, which the last lease to finish closes during retirement; a FiberSet would close with its own scope instead.
@@ -134,6 +151,7 @@ export class WorkspaceHost extends Context.Service<
         execution: Execution,
         ownerEpoch: number,
         delegations: DelegationService['Service'],
+        director: DirectorService['Service'],
       ) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<
       A,
@@ -622,12 +640,27 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           coordinator?: DelegationCoordinator['Service'] | undefined
           delegations?: DelegationService['Service'] | undefined
           chats?: ChatMessageService['Service'] | undefined
+          director?: DirectorService['Service'] | undefined
         } = {}
         const composeSession = (
           context: AgentSessionContext,
         ): Effect.Effect<AgentSessionContext, AgentDriverFailure, Scope.Scope> =>
           Effect.gen(function* () {
             const prepared = options.prepareSession ? yield* options.prepareSession(context) : context
+            if (context.runId && options.runOrchestration && context.projectId === DIRECTOR_PROJECT_ID) {
+              const { director } = delegationBox
+              if (!director) return yield* new InvalidDriverStateError({ operation: 'prepareSession' })
+              const endpoint = yield* acquireDirectorMcp({
+                caller: callerOf(context, context.runId),
+                director,
+                run: options.runOrchestration,
+              })
+              const stdio = options.directorStdio?.(endpoint)
+              return {
+                ...prepared,
+                mcpEndpoints: [...(prepared.mcpEndpoints ?? []), stdio ? { ...endpoint, stdio } : endpoint],
+              }
+            }
             // Coach and Director never delegate or message chats through the orchestrator.
             if (!context.runId || !options.runOrchestration || NO_ORCHESTRATOR.has(context.projectId)) return prepared
             const delegations = delegationBox.delegations
@@ -636,13 +669,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
               // Orchestration is not ready yet.
               return yield* new InvalidDriverStateError({ operation: 'prepareSession' })
             const endpoint = yield* acquireOrchestratorMcp({
-              caller: {
-                projectId: context.projectId,
-                taskId: context.taskId,
-                conversationId: context.conversationId,
-                runId: context.runId,
-                accessMode: context.accessMode ?? DEFAULT_AGENT_ACCESS_MODE,
-              },
+              caller: callerOf(context, context.runId),
               delegations,
               chats,
               run: options.runOrchestration,
@@ -741,6 +768,17 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           // A parent's message to its running Delegated Task travels as a chat message (ADR 0054).
           Layer.provideMerge(ChatMessageService.layer({ ownerEpoch, loadConnections })),
           Layer.provideMerge(DelegationCoordinator.layer),
+          Layer.provideMerge(
+            DirectorService.layer({
+              prepareHome: options.directorDirectory
+                ? ensureDirectorProject(adaptStore(owner.store), options.directorDirectory).pipe(
+                    Effect.as({ projectId: DIRECTOR_PROJECT_ID, checkoutId: DIRECTOR_CHECKOUT_ID }),
+                    Effect.provideService(CheckoutResolver, checkoutResolver),
+                    Effect.provideService(FileSystem.FileSystem, filesystem),
+                  )
+                : Effect.fail(new WorkspaceHostError({ message: 'Director has no folder.' })),
+            }),
+          ),
           Layer.provide(Layer.merge(layers, Layer.succeed(ExecutionService, service))),
         )
         const delegationContext = yield* Layer.buildWithScope(delegationLayer, serviceScope).pipe(
@@ -749,6 +787,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         delegationBox.coordinator = Context.get(delegationContext, DelegationCoordinator)
         delegationBox.delegations = Context.get(delegationContext, DelegationService)
         delegationBox.chats = Context.get(delegationContext, ChatMessageService)
+        delegationBox.director = Context.get(delegationContext, DirectorService)
         const coordinator = delegationBox.coordinator
         // Dead entries persist, so the count starts from the store; an unreadable count keeps the last one.
         yield* owner.store.countDeadOutboxEffects().pipe(
@@ -773,6 +812,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           ownerEpoch,
           service,
           delegations: delegationBox.delegations,
+          director: delegationBox.director,
           outbox,
           scope: serviceScope,
           leases: new Set(),
@@ -867,7 +907,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
                       SubscriptionRef.getUnsafe(supervisor.ownerEpoch) !== owned.ownerEpoch
                     )
                       return yield* closedExecution()
-                    return yield* use(owned.service, owned.ownerEpoch, owned.delegations)
+                    return yield* use(owned.service, owned.ownerEpoch, owned.delegations, owned.director)
                   }).pipe(
                     Effect.ensuring(
                       Effect.suspend(() => {

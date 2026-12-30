@@ -296,13 +296,18 @@ const unsupported = unsupportedOperations('acp')
 const SIGNED_OUT_MESSAGE = 'This agent needs an account. Sign in to it, then refresh providers.'
 
 /**
- * Ledger tools and reading orchestration tools never ask; other orchestration tools ask only under
+ * Ledger and Director tools and reading orchestration tools never ask; other orchestration tools ask only under
  * approval-required, any other tool unless full access.
  */
 async function requestToolConsent(
   stateRef: AcpStateRef,
   request: Schema.Schema.Type<typeof elicitationRequestSchema>,
-  approval: { readonly toolName: string; readonly orchestration: boolean; readonly ledger: boolean },
+  approval: {
+    readonly toolName: string
+    readonly orchestration: boolean
+    readonly ledger: boolean
+    readonly director: boolean
+  },
 ): Promise<CreateElicitationResponse> {
   const state = stateRef.current
   const run = state?.activeRun
@@ -319,6 +324,7 @@ async function requestToolConsent(
   const automatic =
     accessMode === 'full-access' ||
     approval.ledger ||
+    approval.director ||
     (approval.orchestration &&
       (orchestrationAutoApproved(accessMode) || isReadOnlyOrchestratorToolTitle(approval.toolName)))
   if (automatic) return { action: 'accept', content: {} }

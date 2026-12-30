@@ -106,8 +106,9 @@ never appears in Project pickers, listings, search, delegation, side chats, fork
 _Avoid_: director workspace
 
 **Stopped chat**:
-A top-level chat in a Project chosen for Director whose last Run completed or failed at least 3 minutes and at most
-7 days ago, with no open request, queued message or active Delegated Task, and no Director proposal for that Run.
+A top-level chat in a Project chosen for Director whose last Run completed or failed at most 7 days ago, with no
+open request, queued message or active Delegated Task, and no Director proposal for that Run. An automatic check also
+waits the minutes set by the user, 3 by default.
 _Avoid_: blocked chat, stuck chat
 
 **Director proposal**:

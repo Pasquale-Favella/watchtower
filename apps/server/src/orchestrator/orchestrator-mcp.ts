@@ -41,6 +41,8 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import type * as Scope from 'effect/Scope'
 
+import { toolErrorResult, toolInputSchema, toolResult } from '../mcp/agent-tools.js'
+
 /**
  * One endpoint is bound to one Agent Run, so the caller identity never comes from tool arguments.
  * Errors are typed tool results, never thrown past the transport.
@@ -151,10 +153,7 @@ const advertised = TOOLS.map(tool => ({
   description: tool.description,
   annotations: { readOnlyHint: tool.readOnly },
   ...(ALWAYS_LOADED.has(tool.name) ? { _meta: { 'anthropic/alwaysLoad': true } } : {}),
-  inputSchema: {
-    ...Schema.toStandardJSONSchemaV1(tool.input)['~standard'].jsonSchema.input({ target: 'draft-2020-12' }),
-    type: 'object' as const,
-  },
+  inputSchema: toolInputSchema(tool.input),
 }))
 
 const delegateAdvertised = advertised.flatMap(tool => {
@@ -180,7 +179,7 @@ const toolError = (code: string, message: string) => {
   const payload = decodeToolError({ code, message })
   const body =
     payload._tag === 'Success' ? payload.success : { code: 'unavailable', message: 'Delegation is unavailable.' }
-  return { isError: true as const, content: [{ type: 'text' as const, text: JSON.stringify(body) }] }
+  return toolErrorResult(body)
 }
 
 const unavailable = () => toolError('unavailable', 'Delegation is unavailable.')
@@ -447,10 +446,7 @@ async function callTool(scope: OrchestratorMcpScope, name: string, args: unknown
     )
     .catch(() => ({ ok: false as const, error: null }))
   if (!outcome.ok) return outcome.error ? toolError(outcome.error.code, outcome.error.message) : unavailable()
-  return {
-    content: [{ type: 'text' as const, text: JSON.stringify(outcome.value) }],
-    structuredContent: outcome.value as Record<string, unknown>,
-  }
+  return toolResult(outcome.value)
 }
 
 export function createOrchestratorMcpServer(scope: OrchestratorMcpScope): Server {

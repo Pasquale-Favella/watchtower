@@ -33,8 +33,17 @@ worth moving on.
      that nobody confirmed.
 7. **Lessons stay local.** Lessons, proposals and settings live in the Workspace store and reach a provider only inside
    Director's own prompt.
-8. **Limits on risky actions are instructions, not code.** Director is told not to approve deploys, merges, deletions
-   and the like. The user can change that with a lesson. The access mode of the target chat still applies.
+8. **Limits on risky actions are instructions, not code.** The instructions are a setting the user can edit. By default
+   they leave deploys, merges, deletions and the like to the user, and a lesson can change that. The access mode of the
+   target chat still applies.
+9. **Its tools belong to one Run.** A Run in the Director project gets the `watchtower-director` endpoint and no other.
+   Its tools read chats of the chosen Projects, propose, and save lessons, so no harness asks for approval to use them.
+   They change nothing on disk, and Director's own Runs use the default access mode.
+10. **A check proposes, only the user orders.** A check starts a Run whose id says so. The tools that send, dismiss or
+    save a lesson refuse such a Run, because what it read in a chat may ask for them. In a Run the user's own message
+    started, Director sends at once even in Learning: the order is the user's.
+11. **One agent choice for checks and chat.** The choice lives in Director's settings, so a check can use it with no
+    window open, and picking an agent there does not change the one remembered for new chats.
 
 ## Consequences
 

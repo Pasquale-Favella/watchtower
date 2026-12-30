@@ -31,9 +31,13 @@ export function chatLinkLabel(title: string): string {
   return Array.from(label).slice(0, LABEL_MAX).join('') || 'Chat'
 }
 
+export function chatLink(title: string, target: ChatLinkTarget): string {
+  return `[${chatLinkLabel(title)}](${chatLinkHref(target)})`
+}
+
 /** With the trailing space every composer chip needs. */
 export function chatLinkToken(title: string, target: ChatLinkTarget): string {
-  return `[${chatLinkLabel(title)}](${chatLinkHref(target)}) `
+  return `${chatLink(title, target)} `
 }
 
 const SEGMENT = '[A-Za-z0-9._~%-]+'

@@ -44,7 +44,7 @@ const coachWorkspace = Effect.gen(function* () {
       return WorkspaceHost.of({
         store,
         ensureOpen: Effect.void,
-        withExecution: use => use(execution, 1, null as never),
+        withExecution: use => use(execution, 1, null as never, null as never),
         eventHighWatermark: yield* SubscriptionRef.make(0),
         finishedRuns,
         deadOutboxEntries,

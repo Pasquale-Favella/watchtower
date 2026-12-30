@@ -1,4 +1,4 @@
-import { chatLinkHref, chatLinkLabel } from './chat-links.js'
+import { chatLink } from './chat-links.js'
 import type { ChatMessageSender } from './schemas/chat-messages.js'
 import type { DirectorApproval } from './schemas/director-message.js'
 
@@ -11,7 +11,7 @@ const DIRECTOR_NOTE_PREFIX = '[Watchtower: Director '
  * it twice and start a chain of replies.
  */
 export function chatMessagePrompt(sender: ChatMessageSender, message: string): string {
-  const link = `[${chatLinkLabel(sender.title)}](${chatLinkHref({ taskId: sender.taskId, conversationId: sender.conversationId })})`
+  const link = chatLink(sender.title, sender)
   return `${SENDER_NOTE_PREFIX}${link} sent this message, not the user. ${replyNote(sender)}]\n\n${message}`
 }
 
@@ -32,7 +32,7 @@ function replyNote(sender: ChatMessageSender): string {
  * wants an answer through `chat_send`, so the note must not forbid it.
  */
 export function chatOpenPrompt(sender: ChatMessageSender, message: string, reportBack: boolean): string {
-  const link = `[${chatLinkLabel(sender.title)}](${chatLinkHref({ taskId: sender.taskId, conversationId: sender.conversationId })})`
+  const link = chatLink(sender.title, sender)
   const reply = reportBack
     ? `When you finish, send your result to that chat with chat_send (chat "${sender.taskId}"), once; it waits for it.`
     : 'Do the work in this chat; the user follows it here. Do not answer with chat_send.'

@@ -13,7 +13,6 @@ import {
   directorProposalQuerySchema,
   directorProposalSchema,
   type DirectorProposalView,
-  directorProposalViewSchema,
   directorSettingsSchema,
   dismissDirectorProposalCommandSchema,
 } from '@watchtower/shared/schemas/director'
@@ -348,7 +347,8 @@ export function makeDirector(
             const row = yield* requireProposal(proposalId)
             const { payload: proposal } = row
             if (proposal.status === 'sent') return proposalView(row)
-            if (proposal.status !== 'waiting')
+            // The user may still answer a chat after dismissing Director's draft for it.
+            if (proposal.status !== 'waiting' && approvedBy !== 'user')
               return yield* safeError('invalid-transition', 'Director proposal is already settled')
             const chat = yield* storedData(findChatState(proposal))
             if (row.stale || Option.isNone(chat) || !chat.value.open) return proposalView({ ...row, stale: true })
