@@ -49,7 +49,6 @@ const startRun = Effect.fnUntraced(function* (store: Store, id: string, minute: 
   yield* store.claimDispatch(runId, EPOCH, at(minute))
   yield* store.bindNativeSession(runId, {
     ownerEpoch: EPOCH,
-    agentSessionId: `session-${runId}`,
     nativeSessionId: `native-${runId}`,
     generation: 1,
     recordedAt: at(minute),
