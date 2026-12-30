@@ -77,7 +77,9 @@ export const makeDirectorAutomations = (options: DirectorAutomationsOptions) => 
       return { _tag: 'interval', minutes: schedule.everyMinutes } satisfies ScheduleTiming
     if (schedule.at !== undefined) {
       const at = DateTime.makeZoned(schedule.at, { timeZone: timeZone(), adjustForTimeZone: true })
-      if (Option.isNone(at)) return yield* invalid('That date does not exist.')
+      // A day past the end of its month would move into the next one.
+      if (Option.isNone(at) || DateTime.formatIsoDate(at.value) !== schedule.at.slice(0, 10))
+        return yield* invalid('That date does not exist.')
       return { _tag: 'once', at: DateTime.toEpochMillis(at.value) } satisfies ScheduleTiming
     }
     const expression = schedule.cron ?? ''
@@ -205,7 +207,7 @@ export const makeDirectorAutomations = (options: DirectorAutomationsOptions) => 
           ? { id: existing.id }
           : {
               newId:
-                `automation-${yield* ids.derivedKey(`${caller.runId}:automation:${name.toLowerCase()}`)}` as ScheduleId,
+                `automation-${yield* ids.derivedKey(`${caller.runId}:automation:${JSON.stringify([name, projectId, prompt, timing])}`)}` as ScheduleId,
             }),
         directorRunId: caller.runId,
       })

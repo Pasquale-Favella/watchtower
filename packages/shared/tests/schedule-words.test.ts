@@ -30,6 +30,11 @@ describe('cron in words', () => {
     ['0 9 1-7 1,7 *', 'At 09:00, on days 1 to 7 of January and July'],
     ['0 9 * 12 *', 'At 09:00, every day in December'],
     ['0 9 1 * 1', 'At 09:00, on day 1 of the month, and also Monday'],
+    ['0 9 1 1 1', 'At 09:00, on day 1 of January, and also Monday in January'],
+    ['0 9 1-31 * 1', 'At 09:00, every day'],
+    ['0 9 1 * 0-6', 'At 09:00, every day'],
+    ['0 9 */10 * 1,3', 'At 09:00, on days 1, 11, 21 and 31 of the month, only if Monday or Wednesday'],
+    ['0 9 */1 * 1', 'At 09:00, Monday'],
   ])('%s', (expression, words) => {
     expect(cronInWords(expression)).toBe(words)
   })
@@ -38,7 +43,7 @@ describe('cron in words', () => {
     expect(timingInWords({ _tag: 'interval', minutes: 90 })).toBe('Every 90 minutes')
     expect(timingInWords({ _tag: 'interval', minutes: 2880 })).toBe('Every 2 days')
     expect(timingInWords({ _tag: 'once', at: Date.parse('2026-12-31T08:00:00Z') }, 'Europe/Rome')).toBe(
-      'Once, Thu, Dec 31, 09:00',
+      'Once, Thu, Dec 31, 2026, 09:00',
     )
   })
 })
@@ -53,6 +58,7 @@ describe('cron problems', () => {
     ['0 9 L * *', 'day', `can't use L`, undefined],
     ['0 22-6 * * *', 'hour', 'goes backwards', '0 22-23,0-6 * * *'],
     ['0 9 * * 5-1', 'weekday', 'goes backwards', '0 9 * * 5-6,0-1'],
+    ['0 9 * * 7-2', 'weekday', 'goes backwards', '0 9 * * 0-2'],
     ['0 9 * * 1,', 'weekday', 'extra comma', '0 9 * * 1'],
     ['*/0 * * * *', 'minute', 'every 1 to 59', undefined],
     ['0 9 * *', 'weekday', 'Add weekday', '0 9 * * *'],
@@ -119,6 +125,22 @@ describe('cron problems', () => {
 })
 
 describe('daily times and previews', () => {
+  it('says every day exactly when it starts every day', () => {
+    const days = ['*', '*/1', '*/2', '1-31', '1', '1,15']
+    const weekdays = ['*', '*/1', '*/2', '0-6', '1', '1-5']
+    for (const day of days)
+      for (const weekday of weekdays) {
+        const expression = `0 9 ${day} * ${weekday}`
+        const starts = upcomingTimes(
+          { _tag: 'cron', expression },
+          { now: Date.parse('2027-01-01T00:00:00Z'), timeZone: 'UTC' },
+          31,
+        )
+        const everyDay = starts.at(-1) === Date.parse('2027-01-31T09:00:00Z')
+        expect([expression, cronInWords(expression)?.endsWith('every day')]).toEqual([expression, everyDay])
+      }
+  })
+
   it('stores a daily time as cron and reads it back', () => {
     const time = { hour: 9, minute: 5, weekdays: [1, 2, 3] }
     expect(dailyCron(time)).toBe('5 9 * * 1-3')

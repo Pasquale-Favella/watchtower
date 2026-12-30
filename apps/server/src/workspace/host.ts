@@ -812,7 +812,10 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         )
         const director = Context.get(delegationContext, DirectorService)
         const runSchedule = makeScheduleRunner(adaptStore(owner.store), {
-          'director.check': (_action, runId) => director.scheduledCheck(runId),
+          'director.check': {
+            findStarted: (_action, runId) => director.findScheduledCheck(runId),
+            start: (_action, runId) => director.scheduledCheck(runId),
+          },
           'automation.run': makeAutomationRunner({ store: adaptStore(owner.store), execution: service }),
         })
         const outbox = yield* makeOutboxDispatcher({

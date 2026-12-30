@@ -67,9 +67,10 @@ export const makeAutomationCommands = ({ store, ids, timeZone }: AutomationComma
     if (existing?.projectId !== draft.projectId) yield* requireProject(draft.projectId)
     const now = yield* Clock.currentTimeMillis
     const { timing, ...content } = draft
-    // One that already ran at its only time has nothing left to pause, so a new time starts it again.
+    // One whose only time has passed has nothing left to pause: a new time starts it again, another edit does not.
     const finished = existing?.timing._tag === 'once' && existing.timing.at <= now
-    const enabled = options.enabled ?? (finished || (existing?.enabled ?? true))
+    const newTiming = JSON.stringify(existing?.timing) !== JSON.stringify(timing)
+    const enabled = options.enabled ?? (finished ? newTiming : (existing?.enabled ?? true))
     const next = enabled ? nextDueAt(timing, { from: now, now, timeZone: timeZone() }) : null
     if (enabled && next === null)
       return yield* new AutomationError({

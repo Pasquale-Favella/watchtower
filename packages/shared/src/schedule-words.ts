@@ -24,11 +24,11 @@ const TIMES_SHOWN_MAX = 4
 const two = (value: number) => String(value).padStart(2, '0')
 const clock = (hour: number, minute: number) => `${two(hour)}:${two(minute)}`
 
-const listed = (items: ReadonlyArray<string>) =>
-  items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`
+const listed = (items: ReadonlyArray<string>, last: 'and' | 'or' = 'and') =>
+  items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} ${last} ${items.at(-1)}`
 
 /** Runs of three or more neighbours become `first to last`. */
-function ranges(values: ReadonlyArray<number>, name: (value: number) => string): string {
+function ranges(values: ReadonlyArray<number>, name: (value: number) => string, last?: 'and' | 'or'): string {
   const items: Array<string> = []
   for (let start = 0; start < values.length;) {
     let end = start
@@ -38,7 +38,7 @@ function ranges(values: ReadonlyArray<number>, name: (value: number) => string):
     else items.push(...run)
     start = end + 1
   }
-  return listed(items)
+  return listed(items, last)
 }
 
 const isEven = (values: ReadonlyArray<number>, step: number) =>
@@ -84,29 +84,33 @@ function timeInWords(minutes: ReadonlyArray<number>, hours: ReadonlyArray<number
   return `${minutesInWords(minutes)}, ${hoursInWords(hours, minutes)}`
 }
 
-function weekdaysInWords(weekdays: ReadonlyArray<number>): string {
+function weekdaysInWords(weekdays: ReadonlyArray<number>, last?: 'and' | 'or'): string {
   if (weekdays.join() === '1,2,3,4,5') return 'Monday to Friday'
-  if (weekdays.join() === '0,6') return 'Saturday and Sunday'
+  if (weekdays.join() === '0,6') return listed(['Saturday', 'Sunday'], last)
   // A week reads from Monday.
   return ranges(
     weekdays.map(day => (day === 0 ? 7 : day)).toSorted((left, right) => left - right),
     day => WEEKDAYS[day % 7] ?? '',
+    last,
   )
 }
 
-function daysInWords(cron: Cron.Cron): string {
+function daysInWords(cron: Cron.Cron, expression: string): string {
   const days = inOrder(cron.days)
   const weekdays = inOrder(cron.weekdays)
+  const [, , dayField = '', , weekdayField = ''] = cronParts(expression)
   const months = inOrder(cron.months)
   const everyDay = days.length === 0 || days.length === 31
   const everyWeekday = weekdays.length === 0 || weekdays.length === 7
   const inMonths = months.length === 0 || months.length === 12 ? '' : ranges(months, month => MONTHS[month - 1] ?? '')
   const dates = `on ${days.length === 1 ? 'day' : 'days'} ${ranges(days, String)} of ${inMonths || 'the month'}`
-  if (everyDay && everyWeekday) return inMonths && `every day in ${inMonths}`
-  if (everyDay) return `${weekdaysInWords(weekdays)}${inMonths && ` in ${inMonths}`}`
+  const onWeekdays = `${weekdaysInWords(weekdays)}${inMonths && ` in ${inMonths}`}`
+  // Cron starts when either field matches, unless one of them begins with a star.
+  const needsBoth = dayField.startsWith('*') || weekdayField.startsWith('*')
+  if (needsBoth ? everyDay && everyWeekday : everyDay || everyWeekday) return inMonths && `every day in ${inMonths}`
+  if (everyDay) return onWeekdays
   if (everyWeekday) return dates
-  // Cron starts when either matches, which surprises people, so it is said in full.
-  return `${dates}, and also ${weekdaysInWords(weekdays)}`
+  return needsBoth ? `${dates}, only if ${weekdaysInWords(weekdays, 'or')}` : `${dates}, and also ${onWeekdays}`
 }
 
 /** Written from what the parser understood, so the words always say when it really starts. */
@@ -114,7 +118,7 @@ export function cronInWords(expression: string): string | null {
   const cron = parseCron(expression)
   if (!cron) return null
   const time = timeInWords(inOrder(cron.minutes), inOrder(cron.hours))
-  const days = daysInWords(cron)
+  const days = daysInWords(cron, expression)
   if (days) return `${time}, ${days}`
   return time.startsWith('At ') ? `${time}, every day` : time
 }
@@ -132,6 +136,7 @@ export const dateInWords = (at: number, timeZone?: string) =>
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    year: 'numeric',
     hourCycle: 'h23',
     ...(timeZone ? { timeZone } : {}),
   })

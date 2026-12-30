@@ -108,7 +108,9 @@ function fieldProblem(field: CronField, value: string): CronProblem | null {
     const [from = min, to = from] = numbers
     if (from > to) {
       const last = field === 'weekday' ? 6 : max
-      const suggestion = step === undefined && value === item ? wrapped(from, to, min, last) : undefined
+      // Sunday is also 7, so 7-2 means 0-2.
+      const fixed = from > last ? `0-${to}` : wrapped(from, to, min, last)
+      const suggestion = step === undefined && value === item ? fixed : undefined
       return problem(`${name} range ${range} goes backwards.`, suggestion)
     }
   }

@@ -184,6 +184,7 @@ export class DirectorService extends Context.Service<
     /** The user asked, so it does not wait `idleMinutes`. */
     readonly checkNow: Effect.Effect<DirectorCheckResult, DirectorError>
     /** An automatic check. A repeated call for the same start changes nothing. */
+    readonly findScheduledCheck: (startId: ScheduleRunId) => Effect.Effect<AgentRunId | null, DirectorError>
     readonly scheduledCheck: (startId: ScheduleRunId) => Effect.Effect<ScheduleActionResult, DirectorError>
     readonly approve: (
       proposalId: DirectorProposalId,
@@ -345,6 +346,7 @@ export class DirectorService extends Context.Service<
           const session = resumableSession(
             yield* latestSession(store, chat, snapshot.runs).pipe(Effect.mapError(storeFailure)),
             agent.connectionId,
+            snapshot.runs,
           )
           const names = yield* projectNames(stopped.map(item => item.projectId))
           return yield* execution
@@ -400,19 +402,20 @@ export class DirectorService extends Context.Service<
 
         const checkNow = Effect.flatMap(ids.randomUuid, key => check(key, 'user'))
 
+        const findScheduledCheck = Effect.fn('DirectorService.findScheduledCheck')(function* (startId: ScheduleRunId) {
+          const chat = yield* store.getDirectorChat().pipe(Effect.mapError(storeFailure))
+          if (!chat) return null
+          const { runs } = yield* store.readTaskSnapshot(chat.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
+          return runs.find(run => run.id === checkRunId(startId))?.id ?? null
+        })
+
         const scheduledCheck = Effect.fn('DirectorService.scheduledCheck')(function* (startId: ScheduleRunId) {
-          const started = { status: 'started' as const, reason: null, agentRunId: checkRunId(startId) }
           // The outbox can hold a start prepared before the mode was turned off.
           if ((yield* settingsNow).mode === 'off') return skippedAction('changed')
-          const chat = yield* store.getDirectorChat().pipe(Effect.mapError(storeFailure))
-          if (chat) {
-            const { runs } = yield* store.readTaskSnapshot(chat.taskId, RUN_SCAN).pipe(Effect.mapError(storeFailure))
-            if (runs.some(run => run.id === started.agentRunId)) return started
-          }
           const result = yield* check(startId, 'schedule')
           switch (result._tag) {
             case 'started':
-              return started
+              return { status: 'started' as const, reason: null, agentRunId: checkRunId(startId) }
             case 'nothingStopped':
               return skippedAction('nothing-to-do')
             case 'busy':
@@ -753,6 +756,7 @@ export class DirectorService extends Context.Service<
             ).pipe(Effect.mapError(storeFailure)),
           openChat,
           checkNow,
+          findScheduledCheck,
           scheduledCheck,
           approve: (proposalId, message, draft) => approve(proposalId, message, draft ? { draft } : {}),
           dismiss,
