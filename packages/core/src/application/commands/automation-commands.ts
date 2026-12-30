@@ -29,7 +29,7 @@ export interface AutomationCommandsOptions {
 export interface SaveAutomationOptions {
   /** Absent for a new one. */
   readonly id?: ScheduleId | undefined
-  /** The id a new one gets. When it is already taken, the save changes that one, so repeating it adds nothing. */
+  /** The id a new one gets. When it is already taken, the stored one is returned unchanged, so a retry is safe. */
   readonly newId?: ScheduleId | undefined
   /** Absent keeps it as it is; a new one starts enabled. */
   readonly enabled?: boolean | undefined
@@ -64,6 +64,7 @@ export const makeAutomationCommands = ({ store, ids, timeZone }: AutomationComma
   ) {
     const existing = (yield* list).find(automation => automation.id === (options.id ?? options.newId))
     if (options.id !== undefined && !existing) return yield* notFound()
+    if (options.id === undefined && existing) return existing
     if (existing?.projectId !== draft.projectId) yield* requireProject(draft.projectId)
     const now = yield* Clock.currentTimeMillis
     const { timing, ...content } = draft

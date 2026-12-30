@@ -1,3 +1,4 @@
+import { draftOf } from '@watchtower/core/application/commands/automation-commands'
 import {
   type AutomationCommands,
   makeAutomationCommands,
@@ -334,6 +335,11 @@ describe('automations in the chat with Director', () => {
         const evening = yield* automations.save(caller, { ...input, schedule: { cron: '0 18 * * 1-5' } })
         expect(evening.automation).not.toBe(created.automation)
         yield* automations.remove(caller, evening.automation)
+        const written = yield* h.commands.find(created.automation as never)
+        yield* h.commands.save({ ...draftOf(written), name: 'Renamed by the user' }, { id: written.id })
+        yield* automations.save(caller, input)
+        expect((yield* h.commands.find(written.id)).name).toBe('Renamed by the user')
+        yield* h.commands.save(draftOf(written), { id: written.id })
         const [stored, ...others] = yield* h.commands.list
         expect(others).toEqual([])
         expect(stored).toMatchObject({ directorRunId: 'order-1', accessMode: 'approval-required' })

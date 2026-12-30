@@ -1,15 +1,15 @@
 import type {
   DirectorLesson,
   DirectorLessonDraft,
+  DirectorLessonScope,
   DirectorProposal,
   DirectorSettings,
 } from '@watchtower/shared/schemas/director'
 import type { ProjectId } from '@watchtower/shared/schemas/workspace'
-import * as Effect from 'effect/Effect'
 import * as Atom from 'effect/reactivity/Atom'
 
 import { registerScopedWorkspaceQueries } from '@/renderer/features/workspace/public.js'
-import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
+import { applicationCommand } from '@/renderer/platform/atoms/application-command.js'
 import { createRpcQuerySlot } from '@/renderer/platform/atoms/rpc-query.js'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
 import { type SessionRequest, sessionRequestKey } from '@/renderer/platform/lib/query-keys.js'
@@ -21,6 +21,12 @@ export const directorOverviewSlot = createRpcQuerySlot({
     ApplicationClient.query('director:overview', {}, { serializationKey }),
 })
 
+export const directorActivitySlot = createRpcQuerySlot({
+  key: ({ projectId }: { readonly projectId: ProjectId }) => `director-activity:${projectId}`,
+  query: (request: { readonly projectId: ProjectId }, serializationKey) =>
+    ApplicationClient.query('director:activity', request, { serializationKey }),
+})
+
 export const chatRequest = {}
 /** Opens the chat on its first read. Not polled: only New chat replaces it. */
 export const directorChatSlot = createRpcQuerySlot({
@@ -29,12 +35,22 @@ export const directorChatSlot = createRpcQuerySlot({
     ApplicationClient.query('director:openChat', { fresh: false }, { serializationKey }),
 })
 
-registerScopedWorkspaceQueries([directorOverviewSlot])
+registerScopedWorkspaceQueries([directorOverviewSlot, directorActivitySlot])
 
 export type DirectorTab = 'chat' | 'review' | 'activity' | 'lessons'
 export const directorTabAtom = Atom.keepAlive(Atom.make<DirectorTab>('chat'))
 /** Review and Activity show the same project. Null shows all. */
 export const directorProjectAtom = Atom.keepAlive(Atom.make<ProjectId | null>(null))
+
+export interface ProposalReplyDraft {
+  readonly reply: string
+  readonly remember: 'no' | DirectorLessonScope['_tag']
+  readonly lesson: string
+}
+/** What the user is writing outlives the card, which a filter or another tab removes. Null while not writing. */
+export const proposalReplyAtom = Atom.family((_: DirectorProposal['id']) =>
+  Atom.keepAlive(Atom.make<ProposalReplyDraft | null>(null)),
+)
 
 /** Shown instead of the stored settings until they catch up. */
 export const pendingSettingsAtom = Atom.keepAlive(Atom.make<DirectorSettings | null>(null))
@@ -58,23 +74,18 @@ export interface DirectorLessonEdit extends DirectorLessonDraft {
   readonly paused?: boolean | undefined
 }
 
-type DirectorCall<Arg, Value, Failure> = (
-  rpc: Effect.Success<typeof ApplicationClient>,
-  arg: Arg,
-) => Effect.Effect<Value, Failure>
-
-/** `ApplicationClient.mutation` is one shared atom per tag, so a second run would start from the first one's result. */
-const command = <Arg, Value, Failure>(call: DirectorCall<Arg, Value, Failure>) =>
-  isolatedCommand(() =>
-    ApplicationClient.runtime.fn<Arg>()(arg => Effect.flatMap(ApplicationClient, rpc => call(rpc, arg))),
-  )
-
-export const saveSettingsCommand = command((rpc, settings: DirectorSettings) => rpc('director:saveSettings', settings))
-export const newChatCommand = command(rpc => rpc('director:openChat', { fresh: true }))
-export const checkCommand = command(rpc => rpc('director:checkNow', {}))
-export const approveCommand = command((rpc, answer: DirectorApproval) => rpc('director:approve', answer))
-export const dismissCommand = command((rpc, answer: Pick<DirectorApproval, 'proposalId'>) =>
+export const saveSettingsCommand = applicationCommand((rpc, settings: DirectorSettings) =>
+  rpc('director:saveSettings', settings),
+)
+export const newChatCommand = applicationCommand(rpc => rpc('director:openChat', { fresh: true }))
+export const checkCommand = applicationCommand(rpc => rpc('director:checkNow', {}))
+export const approveCommand = applicationCommand((rpc, answer: DirectorApproval) => rpc('director:approve', answer))
+export const dismissCommand = applicationCommand((rpc, answer: Pick<DirectorApproval, 'proposalId'>) =>
   rpc('director:dismiss', answer),
 )
-export const saveLessonCommand = command((rpc, lesson: DirectorLessonEdit) => rpc('director:saveLesson', lesson))
-export const deleteLessonCommand = command((rpc, id: DirectorLesson['id']) => rpc('director:deleteLesson', { id }))
+export const saveLessonCommand = applicationCommand((rpc, lesson: DirectorLessonEdit) =>
+  rpc('director:saveLesson', lesson),
+)
+export const deleteLessonCommand = applicationCommand((rpc, id: DirectorLesson['id']) =>
+  rpc('director:deleteLesson', { id }),
+)

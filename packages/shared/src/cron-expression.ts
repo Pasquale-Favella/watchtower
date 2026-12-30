@@ -25,7 +25,7 @@ const FIELD_NAMES: Record<CronField, string> = {
   month: 'Month',
   weekday: 'Weekday',
 }
-const SHORTCUTS: Readonly<Record<string, string>> = {
+export const CRON_SHORTCUTS: Readonly<Record<string, string>> = {
   '@hourly': '0 * * * *',
   '@daily': '0 0 * * *',
   '@midnight': '0 0 * * *',
@@ -62,8 +62,9 @@ export interface CronProblem {
   readonly suggestion?: string
 }
 
-const listed = (words: ReadonlyArray<string>) =>
-  words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`
+/** `a, b and c`. */
+export const listed = (words: ReadonlyArray<string>, last: 'and' | 'or' = 'and') =>
+  words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} ${last} ${words.at(-1)}`
 
 const numberIn = (field: CronField, value: string): number | null => {
   if (/^\d+$/.test(value)) return Number(value)
@@ -139,7 +140,7 @@ function findProblem(expression: string): CronProblem | null {
   if (parts.length === 0) return { field: null, message: 'Enter five fields, such as 0 9 * * 1-5.' }
   const [first = ''] = parts
   if (first.startsWith('@')) {
-    const suggestion = parts.length === 1 ? SHORTCUTS[first.toLowerCase()] : undefined
+    const suggestion = parts.length === 1 ? CRON_SHORTCUTS[first.toLowerCase()] : undefined
     return {
       field: null,
       message: suggestion

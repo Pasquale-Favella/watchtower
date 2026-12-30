@@ -76,6 +76,8 @@ describe('cron field', () => {
     ['0 9 * * Monday', '0 9 * * Monday'],
     ['0 9 L * *', '0 9 L * *'],
     ['12 tests', null],
+    ['CRON_TZ=America/New_York\n0 9 * * *', 'TZ=America/New_York 0 9 * * *'],
+    ["schedule: '0 9 * * *'\ntimezone: 'Europe/Rome'", 'TZ=Europe/Rome 0 9 * * *'],
   ])('reads the pasted %j', (pasted, expression) => {
     expect(pastedCron(pasted)).toBe(expression)
   })
@@ -84,16 +86,30 @@ describe('cron field', () => {
 describe('an expression still being typed', () => {
   const typed = (value: string) => isUnfinished(value, fieldAt(value, value.length))
 
-  it.each(['', '0', '0 9 ', '0 9 * *', '0 9-', '0 9 * * 1,', '*/', '0 9 * * M', '0 9 * * MON-F', '0 9-1', '0 22-2'])(
-    'waits for the rest of %j',
+  it.each([
+    '',
+    '0',
+    '0 9 ',
+    '0 9 * *',
+    '0 9-',
+    '0 9 * * 1,',
+    '*/',
+    '0 9 * * M',
+    '0 9 * * MON-F',
+    '0 9-1',
+    '0 22-2',
+    '@',
+    '@dail',
+  ])('waits for the rest of %j', value => {
+    expect(typed(value)).toBe(true)
+  })
+
+  it.each(['0 25', '0 9 * * 1-5', '60', '0 9 * * MOX', '0 22-6', '0 9 * * 5-1', '@noon'])(
+    'judges %j at once',
     value => {
-      expect(typed(value)).toBe(true)
+      expect(typed(value)).toBe(false)
     },
   )
-
-  it.each(['0 25', '0 9 * * 1-5', '60', '0 9 * * MOX', '0 22-6', '0 9 * * 5-1'])('judges %j at once', value => {
-    expect(typed(value)).toBe(false)
-  })
 
   it('fills the fields before the one the user picks', () => {
     expect(padTo('0 9', 'weekday')).toBe('0 9 * * ')

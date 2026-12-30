@@ -1,4 +1,4 @@
-import type { DirectorProposalView } from '@watchtower/shared/schemas/director'
+import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 
 import { Button } from '@/renderer/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/renderer/components/ui/empty'
@@ -7,40 +7,39 @@ import { useProjectName } from '@/renderer/features/workspace/public'
 import { ProjectLabel } from '@/renderer/features/workspace/public-ui'
 
 import { useDirectorProject } from './director-hooks.js'
-import { projectCounts } from './proposal-view.js'
+import type { ProjectChoice } from './proposal-view.js'
 
-/** Hidden while there is nothing to choose between. */
-export function ProjectFilter({
-  proposals,
-  shown = proposals,
-}: {
-  readonly proposals: ReadonlyArray<DirectorProposalView>
-  /** The ones the other filters leave, which the numbers count. */
-  readonly shown?: ReadonlyArray<DirectorProposalView>
-}) {
+export function ProjectFilter({ choices }: { readonly choices: ReadonlyArray<ProjectChoice> }) {
   const [project, setProject] = useDirectorProject()
-  const projects = projectCounts(proposals, shown, project)
-  if (projects.length < 2 && project === null) return null
+  const total = choices.reduce((sum, { count = 0 }) => sum + count, 0)
   return (
     <Select value={project} onValueChange={setProject}>
       <SelectTrigger size="sm" aria-label="Project" className="max-w-56 text-xs">
         <SelectValue>{project === null ? 'All projects' : <ProjectLabel projectId={project} />}</SelectValue>
       </SelectTrigger>
       <SelectContent align="start" alignItemWithTrigger={false} className="w-64">
-        <SelectItem value={null}>
+        <SelectItem value={null} label="All projects">
           <span className="flex-1 text-xs">All projects</span>
-          <ItemCount value={shown.length} />
+          {total > 0 && <ItemCount value={total} />}
         </SelectItem>
-        {projects.map(({ projectId, count }) => (
-          <SelectItem key={projectId} value={projectId}>
-            <span className="flex min-w-0 flex-1">
-              <ProjectLabel projectId={projectId} />
-            </span>
-            <ItemCount value={count} />
-          </SelectItem>
+        {choices.map(choice => (
+          <ProjectItem key={choice.projectId} {...choice} />
         ))}
       </SelectContent>
     </Select>
+  )
+}
+
+function ProjectItem({ projectId, count }: ProjectChoice) {
+  // Typing finds the name, without the letter of the avatar.
+  const name = useProjectName(projectId)
+  return (
+    <SelectItem value={projectId} label={name}>
+      <span className="flex min-w-0 flex-1">
+        <ProjectLabel projectId={projectId} />
+      </span>
+      {count !== undefined && <ItemCount value={count} />}
+    </SelectItem>
   )
 }
 
@@ -49,16 +48,24 @@ function ItemCount({ value }: { readonly value: number }) {
 }
 
 /** Says that the filter hides the rest, so an empty list is not mistaken for the whole. */
-export function NothingInProject({ title, elsewhere }: { readonly title: string; readonly elsewhere: string }) {
-  const [project, setProject] = useDirectorProject()
-  const name = useProjectName(project ?? undefined)
+export function NothingInProject({
+  projectId,
+  title,
+  children,
+}: {
+  readonly projectId: ProjectId
+  readonly title: string
+  readonly children: string
+}) {
+  const [, setProject] = useDirectorProject()
+  const name = useProjectName(projectId)
   return (
     <Empty>
       <EmptyHeader>
         <EmptyTitle>
           {title} in {name}
         </EmptyTitle>
-        <EmptyDescription>{elsewhere}</EmptyDescription>
+        <EmptyDescription>{children}</EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
         <Button variant="outline" size="sm" onClick={() => setProject(null)}>

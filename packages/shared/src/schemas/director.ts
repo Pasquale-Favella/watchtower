@@ -175,6 +175,7 @@ export type DismissDirectorProposalCommand = Schema.Schema.Type<typeof dismissDi
 
 export const directorProposalQuerySchema = Schema.Struct({
   waitingOnly: Schema.Boolean,
+  projectId: Schema.optional(projectIdSchema),
   /** Only the proposal for this turn. */
   turn: Schema.optional(Schema.Struct({ conversationId: conversationIdSchema, afterRunId: agentRunIdSchema })),
   limit: count.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(DIRECTOR_PROPOSALS_PAGE_MAX)),

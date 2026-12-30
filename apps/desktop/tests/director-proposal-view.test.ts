@@ -6,7 +6,7 @@ import {
   approvalRecord,
   inProject,
   matchesFilter,
-  projectCounts,
+  projectChoices,
   proposalLabel,
   resultText,
 } from '@/renderer/features/director/proposal-view'
@@ -45,19 +45,16 @@ describe('Director activity', () => {
     expect(proposalLabel(proposal(change)).text).toBe(label)
   })
 
-  it('counts each project under the other filters, and keeps the chosen one', () => {
-    const items = [
-      proposal({ projectId: 'site' as never }),
-      proposal({ projectId: 'api' as never, status: 'waiting' }),
-      proposal({ projectId: 'site' as never, status: 'waiting' }),
-    ]
-    const waiting = items.filter(item => matchesFilter(item, 'waiting'))
-    expect(projectCounts(items, waiting, null)).toEqual([
-      { projectId: 'site', count: 1 },
-      { projectId: 'api', count: 1 },
+  it('offers projects only when there is a choice, and keeps the chosen one', () => {
+    const [site, api] = ['site' as never, 'api' as never]
+    const items = [proposal({ projectId: site }), proposal({ projectId: api }), proposal({ projectId: site })]
+    expect(projectChoices([site, api, site], null, items)).toEqual([
+      { projectId: site, count: 2 },
+      { projectId: api, count: 1 },
     ])
-    expect(projectCounts([], [], 'api' as never)).toEqual([{ projectId: 'api', count: 0 }])
-    expect(inProject(items, 'site' as never)).toHaveLength(2)
+    expect(projectChoices([site, api], null)).toEqual([{ projectId: site }, { projectId: api }])
+    expect(projectChoices([site], null)).toEqual([])
+    expect(projectChoices([], api, [])).toEqual([{ projectId: api, count: 0 }])
     expect(inProject(items, null)).toBe(items)
   })
 

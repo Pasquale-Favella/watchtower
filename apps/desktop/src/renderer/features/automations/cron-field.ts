@@ -1,4 +1,11 @@
-import { CRON_FIELDS, CRON_LIMITS, type CronField, cronParts, cronProblem } from '@watchtower/shared/cron-expression'
+import {
+  CRON_FIELDS,
+  CRON_LIMITS,
+  CRON_SHORTCUTS,
+  type CronField,
+  cronParts,
+  cronProblem,
+} from '@watchtower/shared/cron-expression'
 
 interface TextRange {
   readonly start: number
@@ -33,11 +40,12 @@ function leadingFields(text: string): ReadonlyArray<string> {
   return (end < 0 ? parts : parts.slice(0, end)).slice(0, CRON_FIELDS.length + 1)
 }
 
-const SHORTCUT = /^@(?:hourly|daily|midnight|weekly|monthly|yearly|annually|reboot)$/i
+const isShortcut = (text: string) =>
+  Object.hasOwn(CRON_SHORTCUTS, text.toLowerCase()) || text.toLowerCase() === '@reboot'
 
 function expressionIn(text: string): string | null {
   const [first = ''] = cronParts(text)
-  if (SHORTCUT.test(first)) return first
+  if (isShortcut(first)) return first
   const fields = leadingFields(text.replace(/[;,\s]+$/, ''))
   return fields.length >= CRON_FIELDS.length ? fields.join(' ') : null
 }
@@ -51,6 +59,16 @@ export function pastedCron(pasted: string): string | null {
     .split(/\r?\n/)
     .map(line => line.replace(/^\s*-\s+/, '').trim())
     .filter(line => line !== '' && !line.startsWith('#'))
+  // A time zone beside the expression changes when it starts, so it stays for the error to explain.
+  const zone = /^(?:(?:CRON_)?TZ\s*=|["']?time_?zone["']?\s*:)\s*["']?([\w/+-]+)["',]*$/im.exec(lines.join('\n'))?.[1]
+  const found = firstExpression(lines)
+  if (found !== null) return zone && !found.startsWith('@') ? `TZ=${zone} ${found}` : found
+  const [only = ''] = lines
+  const looksLikeCron = /^(?:[\d*?]|(?:CRON_)?TZ=)/.test(only) && cronParts(only).length >= CRON_FIELDS.length
+  return lines.length === 1 && looksLikeCron ? cronParts(only).join(' ') : null
+}
+
+function firstExpression(lines: ReadonlyArray<string>): string | null {
   for (const line of lines) {
     // The start of the line comes first: a command after it can have numbers in quotes.
     const quoted = [...line.matchAll(/["'`“‘](.*?)["'`”’]/g)].map(match => match[1] ?? '')
@@ -59,9 +77,7 @@ export function pastedCron(pasted: string): string | null {
       if (expression !== null) return expression
     }
   }
-  const [only = ''] = lines
-  const looksLikeCron = /^(?:[\d*?]|(?:CRON_)?TZ=)/.test(only) && cronParts(only).length >= CRON_FIELDS.length
-  return lines.length === 1 && looksLikeCron ? cronParts(only).join(' ') : null
+  return null
 }
 
 /** Types like the user, so Undo brings back what was there. */
@@ -91,6 +107,8 @@ export function isMidField(value: string, active: CronField | null): boolean {
 export function isUnfinished(value: string, active: CronField | null): boolean {
   const problem = cronProblem(value)
   if (problem === null) return false
+  if (/^@[a-z]*$/i.test(value.trim()))
+    return Object.keys(CRON_SHORTCUTS).some(name => name.startsWith(value.trim().toLowerCase()))
   const { length } = cronParts(value)
   return length === 0 || problem.field === CRON_FIELDS[length] || isMidField(value, active)
 }

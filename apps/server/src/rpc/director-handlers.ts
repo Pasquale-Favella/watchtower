@@ -1,4 +1,8 @@
-import { type DirectorService, readDirectorOverview } from '@watchtower/core/application/commands/director-service'
+import {
+  type DirectorService,
+  readDirectorActivity,
+  readDirectorOverview,
+} from '@watchtower/core/application/commands/director-service'
 import { rpcBoundary } from '@watchtower/infrastructure/rpc/rpc-boundary'
 import { DirectorRpcGroup } from '@watchtower/shared/rpc/director'
 import { DirectorError, directorUnavailable } from '@watchtower/shared/schemas/director'
@@ -32,6 +36,8 @@ export const directorHandlers = Layer.unwrap(
       safe(awaitReacquired(run(use)))
     return DirectorRpcGroup.toLayer({
       'director:overview': () => safe(Effect.andThen(host.ensureOpen, readDirectorOverview(host.store))),
+      'director:activity': ({ projectId }) =>
+        safe(Effect.andThen(host.ensureOpen, readDirectorActivity(host.store, projectId))),
       'director:openChat': ({ fresh }) => read(director => director.openChat(fresh)),
       'director:saveSettings': settings => call(director => director.saveSettings(settings)),
       'director:checkNow': () => call(director => director.checkNow),

@@ -101,7 +101,8 @@ function AutomationForm({
   const defaultAgent = useDefaultAgent()
   const [name, setName] = useState(automation?.name ?? '')
   const [prompt, setPrompt] = useState(automation?.prompt ?? '')
-  const [when, setWhen] = useState(() => (automation ? timingDraftOf(automation.timing, now) : newTimingDraft(now)))
+  const [openedWhen] = useState(() => (automation ? timingDraftOf(automation.timing, now) : newTimingDraft(now)))
+  const [when, setWhen] = useState(openedWhen)
   const [projectId, setProjectId] = useState<ProjectId | null>(automation?.projectId ?? null)
   const [chosenAgent, setChosenAgent] = useState<AgentChoice | null>(automation?.agent ?? null)
   const [accessMode, setAccessMode] = useState(automation?.accessMode ?? preferences.accessMode)
@@ -110,7 +111,9 @@ function AutomationForm({
   const agent = chosenAgent ?? defaultAgent
   const inspection = remoteData(useWorkspaceConnectionCatalog(agent?.connectionId ?? '').inspection)
   const access = resolveAccessMode(accessMode, inspection?.accessModes)
-  const timing = readTiming(when)
+  // Reading an untouched form could write the same time in another way, which would count as an edit.
+  const untouched = automation && JSON.stringify(when) === JSON.stringify(openedWhen)
+  const timing = untouched ? automation.timing : readTiming(when)
   const sameTiming = automation !== undefined && JSON.stringify(automation.timing) === JSON.stringify(timing)
   // A finished single start turns on again with a new time, as the server does.
   const finished = automation?.timing._tag === 'once' && !automation.enabled && automation.timing.at <= now

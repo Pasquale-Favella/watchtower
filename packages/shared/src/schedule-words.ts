@@ -1,6 +1,6 @@
 import type * as Cron from 'effect/Cron'
 
-import { cronParts, nextCronDate, parseCron } from './cron-expression.js'
+import { cronParts, listed, nextCronDate, parseCron } from './cron-expression.js'
 import type { ScheduleTiming } from './schemas/schedule.js'
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -23,9 +23,6 @@ const TIMES_SHOWN_MAX = 4
 
 const two = (value: number) => String(value).padStart(2, '0')
 const clock = (hour: number, minute: number) => `${two(hour)}:${two(minute)}`
-
-const listed = (items: ReadonlyArray<string>, last: 'and' | 'or' = 'and') =>
-  items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} ${last} ${items.at(-1)}`
 
 /** Runs of three or more neighbours become `first to last`. */
 function ranges(values: ReadonlyArray<number>, name: (value: number) => string, last?: 'and' | 'or'): string {

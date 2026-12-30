@@ -1,26 +1,21 @@
 import { type DirectorProposalView, isDirectorCheckRun } from '@watchtower/shared/schemas/director'
 import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 
-export interface ProjectCount {
+export interface ProjectChoice {
   readonly projectId: ProjectId
-  readonly count: number
+  /** Absent when only a part of its proposals is loaded. */
+  readonly count?: number
 }
 
-/**
- * The projects of `proposals`, the most recent first, with how many are in `shown`. `chosen` stays in the list when
- * its last proposal leaves, so the filter never changes by itself.
- */
-export function projectCounts(
-  proposals: ReadonlyArray<DirectorProposalView>,
-  shown: ReadonlyArray<DirectorProposalView>,
+/** `chosen` stays when its last proposal leaves, so the filter never changes by itself. Empty when there is no choice. */
+export function projectChoices(
+  projects: ReadonlyArray<ProjectId>,
   chosen: ProjectId | null,
-): ReadonlyArray<ProjectCount> {
-  const projects = new Set(proposals.map(proposal => proposal.projectId))
-  if (chosen !== null) projects.add(chosen)
-  return [...projects].map(projectId => ({
-    projectId,
-    count: shown.filter(proposal => proposal.projectId === projectId).length,
-  }))
+  counted?: ReadonlyArray<DirectorProposalView>,
+): ReadonlyArray<ProjectChoice> {
+  const all = [...new Set(chosen === null ? projects : [...projects, chosen])]
+  if (all.length < 2 && chosen === null) return []
+  return all.map(projectId => ({ projectId, ...(counted && { count: inProject(counted, projectId).length }) }))
 }
 
 export const inProject = (proposals: ReadonlyArray<DirectorProposalView>, projectId: ProjectId | null) =>

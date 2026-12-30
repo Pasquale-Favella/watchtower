@@ -6,6 +6,7 @@ import type {
   DirectorProposalView,
   DirectorSettings,
 } from '@watchtower/shared/schemas/director'
+import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import { useContext } from 'react'
 
 import {
@@ -17,6 +18,7 @@ import {
 import type { IsolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import { restartRpcQuery } from '@/renderer/platform/atoms/rpc-query.js'
 import { remoteErrorOf, useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
+import { useReportedCommand } from '@/renderer/platform/hooks/use-reported-command.js'
 import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store.js'
 import { reportOperation, showErrorToast, showSuccessToast } from '@/renderer/platform/lib/error-toast.js'
 import { type Remote, remoteMap } from '@/renderer/platform/lib/remote.js'
@@ -28,6 +30,7 @@ import {
   chatRequest,
   checkCommand,
   deleteLessonCommand,
+  directorActivitySlot,
   directorChatSlot,
   type DirectorLessonEdit,
   directorOverviewSlot,
@@ -38,11 +41,12 @@ import {
   newChatCommand,
   overviewRequest,
   pendingSettingsAtom,
+  proposalReplyAtom,
   saveLessonCommand,
 } from './director-atoms.js'
 import { changeDirectorSettings } from './director-settings.js'
 
-export type { DirectorTab } from './director-atoms.js'
+export type { DirectorTab, ProposalReplyDraft } from './director-atoms.js'
 
 export function useDirectorOverview() {
   const pending = useAtomValue(pendingSettingsAtom)
@@ -51,6 +55,11 @@ export function useDirectorOverview() {
 }
 
 export const useDirectorTab = () => useAtom(directorTabAtom)
+export const useProposalReply = (id: DirectorProposalView['id']) => useAtom(proposalReplyAtom(id))
+/** Null while all projects are shown. */
+export function useDirectorProjectActivity(projectId: ProjectId | null) {
+  return useWorkspaceQuery(directorActivitySlot, projectId === null ? null : { projectId })
+}
 export const useDirectorProject = () => useAtom(directorProjectAtom)
 
 export function useOpenDirector() {
@@ -116,19 +125,8 @@ export function useNewDirectorChat() {
   return { startNew, opening }
 }
 
-function useDirectorCommand<Arg, Value>(command: IsolatedCommand<Arg, Value>, name: string, failure: string) {
-  const registry = useContext(RegistryContext)
-  const running = useAtomValue(command.inFlightAtom) > 0
-  /** `target` names what the command acts on, so a retry replaces only its own failure. */
-  const run = (target: string, arg: Arg): Promise<boolean> =>
-    reportOperation(
-      `director:${name}:${target}`,
-      failure,
-      command.run(registry, arg).finally(() => registry.set(directorOverviewSlot.refreshAtom, undefined)),
-      cause => remoteErrorOf(cause).message,
-    )
-  return { run, running }
-}
+const useDirectorCommand = <Arg, Value>(command: IsolatedCommand<Arg, Value>, name: string, failure: string) =>
+  useReportedCommand(command, `director:${name}`, failure, directorOverviewSlot)
 
 export function useProposalActions(proposalId: DirectorProposalView['id']) {
   const approve = useDirectorCommand(approveCommand, 'approve', "Couldn't send the reply")
