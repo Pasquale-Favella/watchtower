@@ -6,6 +6,7 @@ import {
 import { ExecutionService, ExecutionServiceError } from '@watchtower/core/application/commands/execution-service'
 import { DelegationCoordinator } from '@watchtower/core/application/execution/delegation-coordinator'
 import { makeOutboxDispatcher, type OutboxDispatcher } from '@watchtower/core/application/execution/outbox-dispatcher'
+import { queuedHeadDisposition } from '@watchtower/core/application/execution/queued-follow-up'
 import { shutdownBudget } from '@watchtower/core/application/execution/shutdown-budget'
 import type { AgentMcpEndpoint, AgentSessionContext } from '@watchtower/core/ports/agent-driver'
 import {
@@ -819,21 +820,13 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
               const page = yield* owner.store.listQueuedFollowUpHeads({ afterPosition, limit: 50 })
               for (const head of page.items) {
                 afterPosition = head.position
-                if (!head.held) {
-                  const runStatus = head.context?.runStatus
-                  if (runStatus === 'completed') {
-                    hasEligibleQueue = true
-                    break
-                  }
-                  if (
-                    runStatus !== 'queued' &&
-                    runStatus !== 'starting' &&
-                    runStatus !== 'running' &&
-                    runStatus !== 'awaitingInput' &&
-                    runStatus !== 'interruptRequested'
-                  )
-                    yield* owner.store.holdQueuedFollowUps(head.conversationId, ownerEpoch)
+                if (head.held) continue
+                const disposition = queuedHeadDisposition(head.context?.runStatus, head.origin)
+                if (disposition === 'promote') {
+                  hasEligibleQueue = true
+                  break
                 }
+                if (disposition !== 'wait') yield* owner.store.holdQueuedFollowUps(head.conversationId, ownerEpoch)
               }
               if (hasEligibleQueue || !page.nextAfterPosition) break
             }
