@@ -211,12 +211,16 @@ function buildHarness(options: HarnessOptions = {}) {
 
 type Built = ReturnType<typeof buildHarness>
 
-async function openParent(built: Built, isCoach = false, parent: Partial<BeginRunCommand> = {}) {
+async function openParent(
+  built: Built,
+  marker: Partial<Pick<typeof project & { isCoach: boolean; isDirector: boolean }, 'isCoach' | 'isDirector'>> = {},
+  parent: Partial<BeginRunCommand> = {},
+) {
   const store = await built.runtime.runPromise(WorkspaceStore)
   const service = await built.runtime.runPromise(DelegationService)
   built.lifecycle.coordinator = await built.runtime.runPromise(DelegationCoordinator)
   built.lifecycle.service = service
-  await built.runtime.runPromise(store.registerProject({ project: { ...project, isCoach }, mainCheckout: checkout }))
+  await built.runtime.runPromise(store.registerProject({ project: { ...project, ...marker }, mainCheckout: checkout }))
   await built.runtime.runPromise(store.createTask({ task: parentTask, conversation: parentConversation }))
   await built.runtime.runPromise(acceptRun(store, { ...parentCommand, ...parent }))
   return { store, service }
@@ -249,26 +253,29 @@ describe('model search', () => {
 })
 
 describe('DelegationService', () => {
-  it('offers no delegation capability or child listing for a Coach Run', async () => {
-    const built = buildHarness()
-    try {
-      const { service } = await openParent(built, true)
-      await expect(built.runtime.runPromise(service.capabilities(parentCaller))).resolves.toMatchObject({
-        remainingDepth: 0,
-        connections: [],
-      })
-      await expect(built.runtime.runPromise(service.list(parentCaller, 10))).resolves.toEqual({
-        items: [],
-        truncated: false,
-      })
-      await expect(built.runtime.runPromise(service.start(parentCaller, request()))).rejects.toMatchObject({
-        code: 'parent-not-active',
-      })
-      expect(built.starts).toEqual([])
-    } finally {
-      await built.runtime.dispose()
-    }
-  })
+  it.each([{ isCoach: true }, { isDirector: true }])(
+    'offers no delegation to a Run of a hidden Project: %j',
+    async marker => {
+      const built = buildHarness()
+      try {
+        const { service } = await openParent(built, marker)
+        await expect(built.runtime.runPromise(service.capabilities(parentCaller))).resolves.toMatchObject({
+          remainingDepth: 0,
+          connections: [],
+        })
+        await expect(built.runtime.runPromise(service.list(parentCaller, 10))).resolves.toEqual({
+          items: [],
+          truncated: false,
+        })
+        await expect(built.runtime.runPromise(service.start(parentCaller, request()))).rejects.toMatchObject({
+          code: 'parent-not-active',
+        })
+        expect(built.starts).toEqual([])
+      } finally {
+        await built.runtime.dispose()
+      }
+    },
+  )
 
   it('filters each catalog by search before any cap and counts the matches', async () => {
     const built = buildHarness()
@@ -415,7 +422,7 @@ describe('DelegationService', () => {
   it('resumes a settled delegated task with a follow-up Run in its own Conversation', async () => {
     const built = buildHarness({ settleChildOnLaunch: true })
     try {
-      const { store, service } = await openParent(built, false, { configValues: { thought_level: 'high' } })
+      const { store, service } = await openParent(built, {}, { configValues: { thought_level: 'high' } })
       const start = vi.spyOn(await built.runtime.runPromise(ExecutionService), 'start')
       const settled = await built.runtime.runPromise(
         service.start(parentCaller, request({ wait: true, waitTimeoutMs: 5_000 })),
@@ -767,10 +774,14 @@ describe('DelegationService', () => {
   it("runs a delegate without a target on the parent's model and effort, and one with a target on its own", async () => {
     const built = buildHarness()
     try {
-      const { store, service } = await openParent(built, false, {
-        modeId: 'high',
-        configValues: { thought_level: 'high' },
-      })
+      const { store, service } = await openParent(
+        built,
+        {},
+        {
+          modeId: 'high',
+          configValues: { thought_level: 'high' },
+        },
+      )
       const summary = await built.runtime.runPromise(service.start(parentCaller, request({ clientRequestId: 'same' })))
       expect(built.starts[0]).toMatchObject({
         modelId: 'gpt-5',

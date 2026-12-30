@@ -40,6 +40,7 @@ import {
   decodeInput,
   decodeJson,
   encode,
+  hiddenProject,
   payloadColumn,
   safeError,
   storedData,
@@ -141,9 +142,7 @@ const snapshotRunRow = Schema.Struct({
 })
 const deliveryCountsRow = Schema.Struct({ total: Schema.Number, pending: Schema.Number, uncertain: Schema.Number })
 
-const listedProject = (sql: WorkspaceStoreContext['sql']) =>
-  sql`COALESCE(json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.isCoach'), 0) = 0
-    AND COALESCE(json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.isDirector'), 0) = 0`
+const listedProject = (sql: WorkspaceStoreContext['sql']) => sql`NOT ${hiddenProject(sql, sql`payload`)}`
 
 export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUpRows, 'queuedFollowUpFromRow'>) {
   const { sql, guard } = ctx

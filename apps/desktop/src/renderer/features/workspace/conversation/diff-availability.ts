@@ -1,4 +1,4 @@
-import type { WorkspaceCheckout } from '@watchtower/shared/schemas/workspace'
+import { isHiddenProject, type WorkspaceCheckout } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceProjectDetail } from '@watchtower/shared/schemas/workspace-store'
 
 /**
@@ -10,6 +10,6 @@ export function isDiffAvailable(
   checkout?: Pick<WorkspaceCheckout, 'kind'> | null,
 ): boolean {
   if (!detail) return true
-  if (detail.project.isScratch || detail.project.isCoach) return false
+  if (detail.project.isScratch || isHiddenProject(detail.project)) return false
   return (checkout ?? detail.mainCheckout).kind !== 'directory'
 }

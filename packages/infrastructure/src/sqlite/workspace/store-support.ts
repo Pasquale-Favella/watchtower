@@ -4,6 +4,7 @@ import type * as FileSystem from 'effect/FileSystem'
 import type * as Path from 'effect/Path'
 import * as Schema from 'effect/Schema'
 import * as SqlClient from 'effect/sql/SqlClient'
+import type { Fragment } from 'effect/sql/Statement'
 
 import { decodeInputWith, mapNoSuchElement, mapSchemaError } from '../sql-schema-support.js'
 
@@ -17,6 +18,13 @@ export const safeError = (code: ConstructorParameters<typeof WorkspaceStoreError
 export const withCause = (error: WorkspaceStoreError, cause: unknown): WorkspaceStoreError => {
   Object.defineProperty(error, 'cause', { value: cause, enumerable: false, configurable: true, writable: true })
   return error
+}
+
+/** Coach and Director Projects, which no list, search or delegation shows. `payload` names the Project's column. */
+export const hiddenProject = (sql: SqlClient.SqlClient, payload: Fragment) => {
+  const flagged = (path: string) =>
+    sql`COALESCE(json_extract(CASE WHEN json_valid(${payload}) THEN ${payload} END, ${path}), 0) <> 0`
+  return sql`(${flagged('$.isCoach')} OR ${flagged('$.isDirector')})`
 }
 
 export const timestampSchema = Schema.String.check(
