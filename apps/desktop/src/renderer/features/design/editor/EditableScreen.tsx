@@ -36,6 +36,7 @@ export function EditableScreen({
       srcDoc={copy.html}
       title={screen.name}
       sandbox="allow-same-origin"
+      scrolling="no"
       referrerPolicy="no-referrer"
       tabIndex={-1}
       onLoad={event => onAttach(copy, event.currentTarget.contentDocument)}

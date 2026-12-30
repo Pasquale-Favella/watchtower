@@ -234,7 +234,7 @@ function OpenDesign({
               ? `Delete ${pageScreens.find(({ id }) => id === dialog.screenIds[0])?.name ?? 'the screen'}?`
               : `Delete ${dialog.screenIds.length} screens?`
           }
-          description="All their versions are deleted too. This can't be undone."
+          description={`${dialog.screenIds.length === 1 ? 'All its' : 'All their'} versions are deleted too. This can't be undone.`}
           onDelete={() => void deleteScreens(dialog.screenIds)}
           onClose={() => setDialog(null)}
         />

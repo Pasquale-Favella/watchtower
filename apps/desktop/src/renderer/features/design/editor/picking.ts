@@ -96,6 +96,17 @@ export function snapTargets(elements: readonly LayerElement[], screen: Size): re
   ].filter(({ width, height }) => width > 0 && height > 0)
 }
 
+/** How far down the content of a screen goes. */
+export function contentHeight(document: Document): number {
+  const bottoms = childLayers(document.body).map(element => {
+    const { y, height } = boxOf(element)
+    const margin = document.defaultView?.getComputedStyle(element).marginBottom
+    return y + height + (isFree(element) ? 0 : Number.parseFloat(margin ?? '') || 0)
+  })
+  const padding = document.defaultView?.getComputedStyle(document.body).paddingBottom
+  return Math.ceil(Math.max(0, ...bottoms) + (Number.parseFloat(padding ?? '') || 0))
+}
+
 export const displayOf = (element: Element): string | undefined =>
   element.ownerDocument.defaultView?.getComputedStyle(element).display
 

@@ -100,8 +100,7 @@ Switch to **Design** in the sidebar to lay out the screens of a project before a
 own library, and every worktree of the project shows the same designs. They are stored on your computer.
 
 A design has one or more pages, and each page is a canvas of screens. **Add screen** imports an HTML file, or
-adds a blank phone, tablet or desktop screen. The canvas cannot edit what a screen contains yet, so a blank one only
-holds a place.
+adds a blank phone, tablet or desktop screen. Select a screen, then click inside it to edit its layers.
 
 | On the canvas                                    | Action                                      |
 | ------------------------------------------------ | ------------------------------------------- |
@@ -113,7 +112,36 @@ holds a place.
 | `+`, `-`, `Mod+0`, `Shift+1`                     | Zoom in, zoom out, actual size, show it all |
 | `Esc`                                            | Clear the selection                         |
 
-- **Versions.** Every change to what a screen contains adds a version. Select a screen to look at an earlier one or restore it.
+### Edit a screen
+
+The toolbar holds the tools: **Select** (`V`), **Hand** (`H`), **Frame** (`F`), **Rectangle** (`R`), **Ellipse** (`O`),
+**Pen** (`P`), **Text** (`T`) and **Image** (`I`). Drawing a frame outside the screens adds a screen of that size.
+
+| With layers                         | Action                                           |
+| ----------------------------------- | ------------------------------------------------ |
+| Click, or `Mod` and click           | Select the layer, or the innermost one           |
+| Double-click, or `Enter`            | Go inside a layer, or type in a text             |
+| `Esc`                               | Go back to what holds the layer                  |
+| `Shift` and click, or drag a box    | Select several                                   |
+| Drag                                | Move the layer, or change its order in a layout  |
+| `Mod` and drag                      | Move it out of the layout, without snapping      |
+| `Alt` and drag                      | Copy it                                          |
+| `Alt` over another layer            | Show the distances                               |
+| Arrow keys, ten times with `Shift`  | Move by a pixel, or change the order in a layout |
+| `Mod+D`, `Mod+G`, `Mod+Shift+G`     | Duplicate, group, ungroup                        |
+| `Mod+C`, `Mod+X`, `Mod+V`, `Delete` | Copy, cut, paste, delete                         |
+| `Mod+Z`, `Mod+Shift+Z`              | Undo, redo                                       |
+
+- **Layers** lists what the selected screen holds. Drag to reorder, double-click to rename, and hide or lock a layer.
+- **Style** changes size, layout, fill, stroke, shadow and text. Drag a field's label to change its number, or type a
+  sum such as `100/3`. **HTML** shows the same layer as code, which you can edit and apply.
+- **Rulers** (`Shift+R`) measure the page. Drag from a ruler to add a guide that layers snap to, and back to remove it.
+- **Saving** is automatic. If an agent changes the screen while you edit it, your changes are applied to its version.
+
+### Versions and statuses
+
+- **Versions.** Changes to what a screen contains add a version; your own edits within ten minutes share one. Select a
+  screen to look at an earlier version or restore it.
 - **Statuses.** A screen is a draft, ready for review, approved or implemented. Only you can approve one, and approval
   holds for the version you saw. If the screen changes later, it reads **Changed since approval**.
 - **What a screen can show.** A screen runs no script and loads nothing from the internet, so remote images and fonts in

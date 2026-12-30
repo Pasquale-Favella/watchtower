@@ -20,6 +20,7 @@ import {
   panelTabAtom,
   screenColorsAtom,
 } from './panel-atoms.js'
+import { contentHeight } from './picking.js'
 import {
   alignLayers,
   type Alignment,
@@ -102,6 +103,15 @@ export function useInspector({ designId, pageId }: CanvasPlace, screen: DesignSc
     const found = target()
     if (found) command(found)
   }
+  const placeScreen = (label: string, change: Partial<Box>) =>
+    run(({ editor }) => {
+      const { id: screenId, x, y, width, height } = screen
+      editor.changeDesign({
+        label,
+        operations: [{ _tag: 'updateScreen', screenId, ...change }],
+        undo: [{ _tag: 'updateScreen', screenId, x, y, width, height }],
+      })
+    })
   return {
     items,
     preview: (styles: StylesOf | null) => run(found => previewStyles(found, styles)),
@@ -109,14 +119,12 @@ export function useInspector({ designId, pageId }: CanvasPlace, screen: DesignSc
     align: (to: Alignment) => run(found => alignLayers(found, to)),
     distribute: (axis: 'x' | 'y') => run(found => distributeLayers(found, axis)),
     toggleFree: () => run(toggleFree),
-    placeScreen: (label: string, change: Partial<Box>) =>
+    placeScreen,
+    fitHeight: () =>
       run(({ editor }) => {
-        const { id: screenId, x, y, width, height } = screen
-        editor.changeDesign({
-          label,
-          operations: [{ _tag: 'updateScreen', screenId, ...change }],
-          undo: [{ _tag: 'updateScreen', screenId, x, y, width, height }],
-        })
+        const document = editor.liveOf(screen.id)
+        const height = document ? contentHeight(document) : 0
+        if (height > 0) placeScreen('Resized a screen', { height })
       }),
     setAttribute: (label: string, name: string, value: string) =>
       run(({ editor, keys }) =>

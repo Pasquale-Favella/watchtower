@@ -18,6 +18,7 @@ import {
   Baseline,
   Blend,
   ChevronDown,
+  FoldVertical,
   Grid2x2,
   Italic,
   Move,
@@ -103,7 +104,14 @@ const SCREEN_FIELDS = [
 
 function ScreenPlace({ screen, actions }: { readonly screen: DesignScreen; readonly actions: InspectorActions }) {
   return (
-    <Section title="Position and size">
+    <Section
+      title="Position and size"
+      action={
+        <IconButton label="Fit the height to the content" onClick={actions.fitHeight}>
+          <FoldVertical />
+        </IconButton>
+      }
+    >
       <div className="grid grid-cols-2 gap-2">
         {SCREEN_FIELDS.map(({ side, change, ...field }) => (
           <NumberField

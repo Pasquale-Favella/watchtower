@@ -42,7 +42,7 @@ const isScreenAddress = (value: string): boolean => {
 /** Shows the screen at its own size, scaled to the image, above the rows that tell which frame is which. */
 const wrapperOf = ({ url, width, height }: HostDesignCapture, image: Size, scale: number, mark: number): string =>
   `data:text/html,${encodeURIComponent(
-    `<!doctype html><body style="margin:0;overflow:hidden;background:rgb(254,254,254)"><div style="height:${image.height}px;overflow:hidden"><iframe sandbox src="${url}" style="display:block;border:0;width:${width}px;height:${height}px;transform-origin:0 0;transform:scale(${scale})"></iframe></div><div style="height:1px;background:rgb(${mark},${mark},${mark})"></div>`,
+    `<!doctype html><body style="margin:0;overflow:hidden;background:rgb(254,254,254)"><div style="height:${image.height}px;overflow:hidden"><iframe sandbox scrolling="no" src="${url}" style="display:block;border:0;width:${width}px;height:${height}px;transform-origin:0 0;transform:scale(${scale})"></iframe></div><div style="height:1px;background:rgb(${mark},${mark},${mark})"></div>`,
   )}`
 
 /** Screens hold HTML nobody reviewed: the page gets no script and may not leave its address. */
