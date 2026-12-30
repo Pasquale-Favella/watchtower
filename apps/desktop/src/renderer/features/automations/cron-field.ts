@@ -51,10 +51,12 @@ function expressionIn(text: string): string | null {
 }
 
 const ZONE_BEFORE = /^(?:export\s+)?(?:CRON_)?TZ\s*[=:]\s*["']?([\w/+-]+)["']?[;,]?\s*/i
-const ZONE_SETTING = /(?:^|[{,\s])["']?time_?zone["']?\s*[:=]\s*["']?([\w/+-]+)/i
+const ZONE_SETTING = /(?:^|[{,\s])["']?(?:time_?zone|tz)["']?\s*[:=]\s*["']?([\w/+-]+)/i
 
 function zoneIn(lines: ReadonlyArray<string>): string | undefined {
   for (const line of lines) {
+    // After an expression comes its command, whose own time zone does not change when it starts.
+    if (expressionIn(line) !== null) continue
     const zone = (ZONE_BEFORE.exec(line) ?? ZONE_SETTING.exec(line))?.[1]
     if (zone) return zone
   }
@@ -73,7 +75,7 @@ export function pastedCron(pasted: string): string | null {
   // A time zone beside the expression changes when it starts, so it stays for the error to explain.
   const zone = zoneIn(lines)
   const found = firstExpression(lines)
-  if (found !== null) return zone && !found.startsWith('@') ? `TZ=${zone} ${found}` : found
+  if (found !== null) return zone ? `TZ=${zone} ${found}` : found
   const [only = ''] = lines
   const looksLikeCron = /^(?:[\d*?]|(?:CRON_)?TZ=)/.test(only) && cronParts(only).length >= CRON_FIELDS.length
   return lines.length === 1 && looksLikeCron ? cronParts(only).join(' ') : null
