@@ -67,10 +67,18 @@ describe('approve and deny', () => {
     expect(requestSummary(request)).toBe('Run a command\n  rm -r build[2K')
   })
 
-  it('show what the agent adds about the action', () => {
+  it('show every part of the action', () => {
     const description = '{"repo":"acme/prod"}'
-    const request = approval(undefined, { tool: { category: 'other', description } })
-    expect(requestSummary(request)).toBe(`Run a command\n  ${description}`)
+    const tool = {
+      category: 'other',
+      command: 'rm -r build',
+      cwd: '/srv/prod',
+      url: 'https://example.com',
+      description,
+    } as const
+    expect(requestSummary(approval(undefined, { tool }))).toBe(
+      ['Run a command', 'rm -r build', 'in /srv/prod', 'https://example.com', description].join('\n  '),
+    )
   })
 })
 
