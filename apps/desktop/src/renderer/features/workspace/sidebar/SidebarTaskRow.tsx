@@ -3,12 +3,14 @@ import type { ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
 import { Archive, ArchiveRestore, Pencil } from 'lucide-react'
 import { memo, useCallback, useRef, useState } from 'react'
 
+import { ProjectAvatar } from '@/renderer/components/blocks/ProjectAvatar'
 import { Button } from '@/renderer/components/ui/button'
 import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
 import { Input } from '@/renderer/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
 import { openContextMenuFromKeyboard } from '@/renderer/platform/lib/context-menu-keyboard.js'
+import { compactElapsedTime } from '@/renderer/platform/lib/elapsed-time'
 import { dismissErrorToast, showErrorToast, showSuccessToast } from '@/renderer/platform/lib/error-toast.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
@@ -16,8 +18,6 @@ import { sidebarTaskPresentation } from '../delegation/sidebar-delegation.js'
 import { useRenameTask, useSetTaskArchived } from '../hooks.js'
 import { modelDisplayName } from '../model-picker/catalog.js'
 import { taskActivityAt } from '../projects/project-ui.js'
-import { ProjectAvatar } from '../projects/ProjectAvatar.js'
-import { compactElapsedTime } from './elapsed-time.js'
 import {
   SIDEBAR_TASK_COPY_NOTICE,
   sidebarTaskArchiveBlock,

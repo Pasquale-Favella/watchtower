@@ -385,7 +385,10 @@ use the captured Clock. Quit blocks new shell activity, interrupts pending tray
 acquisition and delayed work, then runtime disposal releases subscriptions and
 windows. The orb and its panel are released a minute after the main window
 returns, and created again the next time the app goes away. The first-close
-explanation is consumed only when its panel appears.
+explanation is consumed only when its panel appears. The orb receives counts of
+the chats that need the user; its panel receives those chats and can answer a
+request or settle a Director proposal
+([ADR 0070](./adr/0070-orb-chats.md)).
 Shell preferences retain their existing `shell-preferences.json` representation,
 with a Schema-derived contract and typed read, decode and write failures.
 

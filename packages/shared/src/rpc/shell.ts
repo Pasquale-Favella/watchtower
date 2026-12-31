@@ -4,6 +4,15 @@ import * as Schema from 'effect/Schema'
 import { rendererNoticeSchema } from '../schemas/ipc.js'
 import { sectionSchema } from '../schemas/navigation.js'
 import { orbPanelRequestSchema, orbPlacementSchema } from '../schemas/orb.js'
+import { conversationIdSchema, projectIdSchema, taskIdSchema } from '../schemas/workspace.js'
+
+/** Enough to select a chat in the app window. */
+export const chatTargetSchema = Schema.Struct({
+  projectId: projectIdSchema,
+  taskId: taskIdSchema,
+  conversationId: conversationIdSchema,
+})
+export type ChatTarget = Schema.Schema.Type<typeof chatTargetSchema>
 
 export const orbCommandSchema = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal('Panel'), request: orbPanelRequestSchema }),
@@ -11,6 +20,7 @@ export const orbCommandSchema = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal('DragMove'), dx: Schema.Finite, dy: Schema.Finite }),
   Schema.Struct({ _tag: Schema.Literal('DragEnd') }),
   Schema.Struct({ _tag: Schema.Literal('OpenApp'), section: Schema.optional(sectionSchema) }),
+  Schema.Struct({ _tag: Schema.Literal('OpenChat'), chat: chatTargetSchema }),
   Schema.Struct({ _tag: Schema.Literal('Hide') }),
   Schema.Struct({ _tag: Schema.Literal('Quit') }),
   Schema.Struct({ _tag: Schema.Literal('PanelPainted') }),
@@ -22,6 +32,7 @@ export const shellEventSchema = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal('Ready'), placement: Schema.NullOr(orbPlacementSchema) }),
   Schema.Struct({ _tag: Schema.Literal('Placement'), placement: orbPlacementSchema }),
   Schema.Struct({ _tag: Schema.Literal('Navigate'), section: sectionSchema }),
+  Schema.Struct({ _tag: Schema.Literal('OpenChat'), chat: chatTargetSchema }),
 ])
 export type ShellEvent = Schema.Schema.Type<typeof shellEventSchema>
 

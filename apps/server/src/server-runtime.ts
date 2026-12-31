@@ -82,6 +82,7 @@ import { harnessMaintenanceHandlers } from './rpc/harness-maintenance-handlers.j
 import { harnessSettingsHandlers } from './rpc/harness-settings-handlers.js'
 import { ledgerHandlers } from './rpc/ledger-handlers.js'
 import { lifecycleLayer } from './rpc/lifecycle.js'
+import { orbChatsHandlers } from './rpc/orb-chats-handlers.js'
 import { sourceControlHandlers } from './rpc/source-control-handlers.js'
 import { terminalHandlers } from './rpc/terminal-handlers.js'
 import { lifecycleEventFromWorker } from './rpc/worker-events.js'
@@ -450,6 +451,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
         conversationForkHandlers,
         workspaceDelegationHandlers,
         directorHandlers,
+        orbChatsHandlers,
         automationHandlers,
         Layer.unwrap(
           Effect.map(

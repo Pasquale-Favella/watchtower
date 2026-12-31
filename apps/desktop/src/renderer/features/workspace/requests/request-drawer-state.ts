@@ -1,9 +1,10 @@
-import type { AgentRequest, AgentRequestDecision } from '@watchtower/shared/schemas/execution'
+import type { AgentRequest } from '@watchtower/shared/schemas/execution'
 import type { TaskId } from '@watchtower/shared/schemas/workspace'
 import type { WorkspacePendingRuntimeRequest } from '@watchtower/shared/schemas/workspace-store'
 
+import { validatedQuestionAnswer } from '@/renderer/platform/lib/agent-request-answers.js'
+
 import type { WorkspaceRequest } from '../lib.js'
-import { approvalDecision, eligibleApprovalOptions, validatedQuestionAnswer } from './request-controls.js'
 
 export const PENDING_REQUEST_PAGE_SIZE = 50
 
@@ -14,45 +15,7 @@ export const firstPendingRequest = (taskId: TaskId): WorkspaceRequest<'workspace
   limit: PENDING_REQUEST_PAGE_SIZE,
 })
 
-type ApprovalOption = NonNullable<AgentRequest['options']>[number]
 type Question = AgentRequest['questions'][number]
-
-export interface ApprovalAction {
-  readonly option: ApprovalOption
-  readonly decision: AgentRequestDecision
-}
-
-/** The remaining options sit behind a menu. */
-export interface ApprovalActions {
-  readonly approve: ApprovalAction | null
-  readonly decline: ApprovalAction | null
-  readonly more: readonly ApprovalAction[]
-  /** Their response semantics are unknown, so they are listed but cannot be chosen. */
-  readonly unavailable: readonly ApprovalOption[]
-}
-
-const isBroadScope = (option: ApprovalOption) => option.scope === 'session' || option.scope === 'project'
-
-/** Prefers a single-use approval as primary. */
-export function approvalActions(request: AgentRequest): ApprovalActions {
-  const eligible = new Set(eligibleApprovalOptions(request).map(option => option.id))
-  const actions: ApprovalAction[] = []
-  const unavailable: ApprovalOption[] = []
-  for (const option of request.options ?? []) {
-    const decision = eligible.has(option.id) ? approvalDecision(request, option) : null
-    if (decision) actions.push({ option, decision })
-    else unavailable.push(option)
-  }
-  const approvals = actions.filter(action => action.decision.kind === 'approve')
-  const approve = approvals.find(action => !isBroadScope(action.option)) ?? approvals[0] ?? null
-  const decline = actions.find(action => action.decision.kind === 'deny') ?? null
-  return {
-    approve,
-    decline,
-    more: actions.filter(action => action !== approve && action !== decline),
-    unavailable,
-  }
-}
 
 export type QuestionAnswers = Readonly<Record<string, string | readonly string[]>>
 

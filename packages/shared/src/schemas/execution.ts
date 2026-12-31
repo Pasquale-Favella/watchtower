@@ -184,6 +184,8 @@ export const agentRequestDecisionSchema = Schema.Union([
 export type AgentRequestDecision = Schema.Schema.Type<typeof agentRequestDecisionSchema>
 
 export const agentToolMetadataSchema = Schema.Struct({
+  /** The request holds something that no text can show, such as an image. */
+  partial: Schema.optional(Schema.Boolean),
   category: Schema.optional(
     Schema.Literals(['command', 'fileRead', 'fileWrite', 'search', 'web', 'subagent', 'delegation', 'mcp', 'other']),
   ),

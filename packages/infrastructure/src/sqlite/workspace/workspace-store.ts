@@ -11,6 +11,7 @@ import * as SqlClient from 'effect/sql/SqlClient'
 import { configureOwnedStoreConnection, recogniseDamagedDatabase } from '../owned-store.js'
 import { runSqliteMigrations, UnsupportedLedgerSchemaVersion } from '../sqlite-migrations.js'
 import { makeAutomations } from './automations.js'
+import { makeChatActivity } from './chat-activity.js'
 import { makeCoachChats } from './coach-chats.js'
 import { makeConversationForks } from './conversation-forks.js'
 import { makeConversationReads } from './conversation-reads.js'
@@ -62,6 +63,7 @@ const makeService = Effect.gen(function* () {
   const projects = makeProjects(ctx, { ...receipts, ...projectReads, ...outbox })
   const tasks = makeTasks(ctx, receipts)
   const conversationForks = makeConversationForks(ctx, receipts)
+  const chatActivity = makeChatActivity(ctx)
   const coachChats = makeCoachChats(ctx)
   const dispatchOwnership = makeDispatchOwnership(ctx)
   const sideChats = makeSideChats(ctx, { ...dispatchOwnership, ...outbox })
@@ -153,6 +155,7 @@ const makeService = Effect.gen(function* () {
     saveDirectorLesson: director.saveDirectorLesson,
     deleteDirectorLesson: director.deleteDirectorLesson,
     listDirectorChats: director.listDirectorChats,
+    listChatActivity: chatActivity.listChatActivity,
     listDirectorProposals: director.listDirectorProposals,
     createDirectorProposal: director.createDirectorProposal,
     approveDirectorProposal: director.approveDirectorProposal,

@@ -5,6 +5,7 @@ import * as Atom from 'effect/reactivity/Atom'
 import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 
 import { BeaconRoleClient } from '@/renderer/orb/beacon-role-client.js'
+import { orbSummaryAtom } from '@/renderer/orb/chats-atoms.js'
 import { placementAtom } from '@/renderer/orb/placement-atoms.js'
 import { scanStateAtom } from '@/renderer/platform/atoms/scan-atoms'
 import { RendererProtocolLayer } from '@/renderer/platform/lib/rpc-connection'
@@ -109,14 +110,30 @@ const placementEventsAtom = beaconRuntime.atom(get =>
   }),
 )
 
-/** The beacon receives only lifecycle activity and its main-owned placement. */
+const chatsReadyAtom = Atom.keepAlive(Atom.make<RoleConnectionReadiness>('inactive'))
+const chatSummaryEventsAtom = beaconRuntime.atom(get =>
+  runRoleLifecycle(get, {
+    readinessAtom: chatsReadyAtom,
+    events: () => Effect.map(BeaconRoleClient, rpc => rpc('orb-chats:summary', undefined)),
+    apply: summary =>
+      Effect.sync(() => {
+        get.registry.set(orbSummaryAtom, summary)
+        get.registry.set(chatsReadyAtom, 'ready')
+        return true
+      }),
+  }),
+)
+
+/** The beacon receives lifecycle activity, its main-owned placement and counts of chats, never their text. */
 export function subscribeToOrbBeacon(owner: AtomRegistry.AtomRegistry = registry): () => void {
   const stopLifecycle = owner.mount(beaconLifecycleAtom)
   const stopPlacement = owner.mount(placementEventsAtom)
+  const stopChats = owner.mount(chatSummaryEventsAtom)
   let mounted = true
   return () => {
     if (!mounted) return
     mounted = false
+    stopChats()
     stopPlacement()
     stopLifecycle()
   }

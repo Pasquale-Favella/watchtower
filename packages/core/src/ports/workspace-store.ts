@@ -25,6 +25,7 @@ import type {
   DismissDirectorProposalCommand,
   SaveDirectorSettingsCommand,
 } from '@watchtower/shared/schemas/director'
+import type { ChatActivity, ChatActivityQuery } from '@watchtower/shared/schemas/orb-chats'
 import type {
   AnswerDirectorSuggestionsCommand,
   DirectorLearningRecord,
@@ -359,6 +360,10 @@ export class WorkspaceStore extends Context.Service<
       directorRunId: AgentRunId,
       runIds: ReadonlyArray<AgentRunId>,
     ) => Effect.Effect<void, WorkspaceStoreError>
+    /** What each chat is doing, the ones that need the user first. Reads only. */
+    readonly listChatActivity: (
+      query: ChatActivityQuery,
+    ) => Effect.Effect<ReadonlyArray<ChatActivity>, WorkspaceStoreError>
     readonly listDirectorProposals: (
       query: DirectorProposalQuery,
     ) => Effect.Effect<ReadonlyArray<DirectorProposalView>, WorkspaceStoreError>

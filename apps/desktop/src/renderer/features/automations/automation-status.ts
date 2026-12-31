@@ -2,7 +2,7 @@ import type { AutomationView } from '@watchtower/shared/schemas/automation'
 import type { ScheduleRun } from '@watchtower/shared/schemas/schedule'
 import { differenceInCalendarDays } from 'date-fns'
 
-import { compactElapsedTime } from '@/renderer/features/workspace/public.js'
+import { compactElapsedTime } from '@/renderer/platform/lib/elapsed-time.js'
 import { clockTime } from '@/renderer/platform/lib/local-time.js'
 
 function nearDay(at: number, now: number): string {

@@ -1203,6 +1203,9 @@ describe('Claude Agent SDK native driver', () => {
               signal,
               toolUseID: 'native-tool-approval',
               requestId: 'native-request-approval',
+              title: 'Claude wants to run git status',
+              description: 'Claude will have write access to ~/Downloads',
+              blockedPath: '/home/me/Downloads',
               defaultToNo: true,
               suppressAlwaysAllowRule: true,
             },
@@ -1211,6 +1214,8 @@ describe('Claude Agent SDK native driver', () => {
           expect(approvalEvent.request).toMatchObject({
             kind: 'approval',
             nativeRequestId: 'native-request-approval',
+            prompt:
+              'Claude wants to run git status\nClaude will have write access to ~/Downloads\nPath: /home/me/Downloads',
             toolCallId: 'native-tool-approval',
             tool: { category: 'command', command: 'git status' },
             options: [{ id: 'allow-once' }, { id: 'deny-once' }, { id: 'cancel' }],

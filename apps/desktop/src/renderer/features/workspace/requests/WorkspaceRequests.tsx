@@ -1,4 +1,4 @@
-import type { AgentRequest, AgentRequestDecision } from '@watchtower/shared/schemas/execution'
+import type { AgentRequestDecision } from '@watchtower/shared/schemas/execution'
 import type { ConversationId, TaskId } from '@watchtower/shared/schemas/workspace'
 import type { WorkspacePendingRuntimeRequest } from '@watchtower/shared/schemas/workspace-store'
 import { ChevronDown, MessageCircleQuestion, ShieldQuestion, X } from 'lucide-react'
@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { approvalActions, approvalScopeLabel } from '@/renderer/platform/lib/agent-request-answers.js'
 import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
@@ -34,12 +35,7 @@ import {
 } from './request-card.js'
 import { useRequestCard } from './request-card-context.js'
 import { requestIsCurrent, requestResponseState, type ResponseDeliveryState } from './request-controls.js'
-import {
-  approvalActions,
-  firstPendingRequest,
-  orderRequestsForDrawer,
-  PENDING_REQUEST_PAGE_SIZE,
-} from './request-drawer-state.js'
+import { firstPendingRequest, orderRequestsForDrawer, PENDING_REQUEST_PAGE_SIZE } from './request-drawer-state.js'
 import { RequestToolDetails } from './request-tool-details.js'
 
 const PAGE_SIZE = PENDING_REQUEST_PAGE_SIZE
@@ -60,20 +56,6 @@ type ResponseRecord = ResponseItem | SnapshotResponseItem
 
 const requestKey = (request: Pick<PendingRequest['request'], 'requestId' | 'runId' | 'generation'>) =>
   `${request.runId}:${request.generation}:${request.requestId}`
-
-function approvalScopeLabel(scope: NonNullable<AgentRequest['options']>[number]['scope']): string {
-  switch (scope) {
-    case 'once':
-      return 'One request only'
-    case 'session':
-      return 'For this session'
-    case 'project':
-      return 'For this project'
-    case 'persistent':
-    case undefined:
-      return 'Scope set by agent'
-  }
-}
 
 /** One request is answerable at a time: the oldest current one. */
 export function WorkspaceRequests({

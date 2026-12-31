@@ -1,3 +1,4 @@
+import type { ChatTarget } from '@watchtower/shared/rpc/shell'
 import { type RoutedSection, ROUTES, type Section, SECTIONS } from '@watchtower/shared/schemas/navigation'
 
 export type AppVertical = 'analytics' | 'workspace'
@@ -23,6 +24,7 @@ type Navigate = (to: string, sourceId?: number) => void
 
 let navigate: Navigate | null = null
 let openSettings: (() => void) | null = null
+let selectChat: ((chat: ChatTarget) => void) | null = null
 
 /** Injected at startup: the router graph touches window.api at import time, which would break headless tests. */
 export function setRouter(navigateImpl: Navigate): void {
@@ -40,6 +42,16 @@ export function navigateToSection(section: Section): void {
     return
   }
   if (navigate) navigate(routeFor(section))
+}
+
+/** The selected chat is state of the Workspace feature, which platform code cannot import. */
+export function setChatSelector(select: (chat: ChatTarget) => void): void {
+  selectChat = select
+}
+
+export function navigateToChat(chat: ChatTarget): void {
+  selectChat?.(chat)
+  navigateToSection('workspace')
 }
 
 export function navigateToSession(id: string, sourceId?: number | null): void {

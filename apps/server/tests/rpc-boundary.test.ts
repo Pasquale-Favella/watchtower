@@ -147,6 +147,7 @@ function hostWith(store: Partial<WorkspaceHost['Service']['store']>, extra: Part
         store: store as WorkspaceHost['Service']['store'],
         withExecution: () => Effect.die('unused'),
         eventHighWatermark: yield* SubscriptionRef.make(0),
+        chatActivity: yield* SubscriptionRef.make(0),
         finishedRuns: yield* SubscriptionRef.make(0),
         deadOutboxEntries: yield* SubscriptionRef.make(0),
         status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'ready', ownerEpoch: undefined }),

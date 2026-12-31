@@ -12,7 +12,7 @@ export { useWorkspaceNavigation } from './navigation/use-workspace-navigation'
 export { useNewChatHandoff } from './new-chat/use-new-chat-handoff'
 export { useAllProjects, useProjectName } from './projects/use-all-projects'
 export { usePullRequestByUrl } from './pull-requests/use-pull-requests'
-export { compactElapsedTime } from './sidebar/elapsed-time'
+export { selectWorkspaceChat } from './navigation/navigation-atoms'
 export {
   DEFAULT_SOURCE_CONTROL_PREFERENCES,
   MERGE_METHOD_OPTIONS,

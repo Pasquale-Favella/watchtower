@@ -28,6 +28,7 @@ export function withWriteSignal(
   store: WorkspaceStore['Service'],
   writes: ReadonlyArray<string>,
   signal: Effect.Effect<void>,
+  when: (...args: ReadonlyArray<unknown>) => boolean = () => true,
 ): WorkspaceStore['Service'] {
   return new Proxy(store, {
     get(target, key) {
@@ -35,7 +36,9 @@ export function withWriteSignal(
       if (typeof key !== 'string' || typeof value !== 'function' || !writes.includes(key)) return value
       const operation = value as (...args: Array<unknown>) => Effect.Effect<unknown, unknown>
       return (...args: Array<unknown>) =>
-        operation.apply(target, args).pipe(Effect.onExit(exit => (Exit.isSuccess(exit) ? signal : Effect.void)))
+        operation
+          .apply(target, args)
+          .pipe(Effect.onExit(exit => (Exit.isSuccess(exit) && when(...args) ? signal : Effect.void)))
     },
   })
 }

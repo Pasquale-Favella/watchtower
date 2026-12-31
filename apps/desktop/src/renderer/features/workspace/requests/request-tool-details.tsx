@@ -1,9 +1,11 @@
+import { requestDescription } from '@watchtower/shared/lib/request-text'
 import type { AgentRequest } from '@watchtower/shared/schemas/execution'
 
 import { FileChangesBlock } from '../timeline/FileChangesBlock.js'
 
 export function RequestToolDetails({ request }: { readonly request: AgentRequest }): React.JSX.Element | null {
   const tool = request.tool
+  const description = requestDescription(request)
   const hasMetadata = Boolean(
     request.toolCallId ||
     tool?.category ||
@@ -36,9 +38,7 @@ export function RequestToolDetails({ request }: { readonly request: AgentRequest
         )}
       </summary>
       <div className="mt-2 max-h-40 space-y-2 overflow-y-auto">
-        {tool?.description && tool.description !== request.prompt && (
-          <p className="break-words whitespace-pre-wrap">{tool.description}</p>
-        )}
+        {description && <p className="break-words whitespace-pre-wrap">{description}</p>}
         {tool?.command && (
           <div>
             <p className="text-muted-foreground mb-1">Command</p>

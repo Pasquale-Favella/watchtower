@@ -182,6 +182,7 @@ describe('workspace connection catalog RPC', () => {
             return undefined as A
           }),
         eventHighWatermark: yield* SubscriptionRef.make(0),
+        chatActivity: yield* SubscriptionRef.make(0),
         finishedRuns: yield* SubscriptionRef.make(0),
         deadOutboxEntries: yield* SubscriptionRef.make(0),
         status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'not-started', ownerEpoch: undefined }),

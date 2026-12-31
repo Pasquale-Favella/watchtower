@@ -46,6 +46,7 @@ const coachWorkspace = Effect.gen(function* () {
         ensureOpen: Effect.void,
         withExecution: use => use(execution, 1, null as never, null as never),
         eventHighWatermark: yield* SubscriptionRef.make(0),
+        chatActivity: yield* SubscriptionRef.make(0),
         finishedRuns,
         deadOutboxEntries,
         status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'ready', ownerEpoch: 1 }),

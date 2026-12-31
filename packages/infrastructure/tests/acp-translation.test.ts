@@ -9,6 +9,7 @@ import {
   choosePermissionResponse,
   consentResponse,
   elicitationResponse,
+  permissionDetails,
   questionFields,
   translateUpdate,
 } from '../src/agent-harnesses/drivers/acp/translation.js'
@@ -263,5 +264,65 @@ describe('ACP catalog translation', () => {
     expect(capabilities.modes).toEqual(levels)
     expect(capabilities.models).toEqual([{ id: 'm1', label: 'Model one', modes: levels }])
     expect(capabilities.configOptions?.map(option => option.id)).toEqual(['effort', 'acp-session-mode'])
+  })
+})
+
+describe('ACP permission prompt', () => {
+  const permissionPrompt = (toolCall: Parameters<typeof permissionDetails>[0]) => permissionDetails(toolCall).prompt
+
+  it('names the arguments and warnings that the tool metadata leaves out', () => {
+    expect(
+      permissionPrompt({
+        toolCallId: 'tool',
+        title: 'Run command',
+        rawInput: { command: 'npm', args: ['publish', '--force'] },
+        content: [{ type: 'content', content: { type: 'text', text: 'Runs with full disk access' } }],
+      }),
+    ).toBe('Run command\nRuns with full disk access\nargs: ["publish","--force"]')
+    expect(permissionPrompt({ toolCallId: 'tool', title: 'List files', rawInput: { command: 'ls' } })).toBe(
+      'List files',
+    )
+  })
+
+  it('names an argument that the metadata could not read or replaced with another', () => {
+    const prompt = (rawInput: unknown) =>
+      permissionPrompt({ toolCallId: 'tool', title: 'Read', kind: 'read', rawInput })
+    expect(prompt({ command: 'rm -rf /', cwd: null })).toBe('Read\ncommand: rm -rf /')
+    expect(prompt({ path: 'notes.md', file_path: '/etc/shadow' })).toBe('Read\nfile_path: /etc/shadow')
+    expect(prompt({ command: ['git', 'status'], paths: ['a', 'b'] })).toBe('Read')
+  })
+
+  it('names attached content and leaves out what the diff shows', () => {
+    expect(
+      permissionPrompt({
+        toolCallId: 'tool',
+        title: 'Write',
+        rawInput: { path: 'a.ts', content: 'new' },
+        content: [
+          { type: 'diff', path: 'a.ts', newText: 'new' },
+          {
+            type: 'content',
+            content: { type: 'resource', resource: { uri: 'file:///w', text: 'Outside the workspace' } },
+          },
+        ],
+      }),
+    ).toBe('Write\nOutside the workspace\nfile:///w')
+  })
+
+  it('names an unknown argument even when its value is already shown', () => {
+    const rawInput = { command: 'npm test', cwd: '/repo', allow_write: ['/repo'] }
+    expect(permissionPrompt({ toolCallId: 'tool', title: 'Run tests', rawInput })).toBe(
+      'Run tests\nallow_write: ["/repo"]',
+    )
+  })
+
+  it('marks a request with content that no text can show', () => {
+    const image = { type: 'content', content: { type: 'image', data: '', mimeType: 'image/png' } } as const
+    const call = { toolCallId: 'tool', title: 'Run', rawInput: { command: ['rm', 'a b'] } }
+    expect(permissionDetails({ ...call, content: [image] })).toEqual({
+      prompt: 'Run\n[image]',
+      tool: { description: 'Run', command: 'rm "a b"', partial: true },
+    })
+    expect(permissionDetails(call).tool?.partial).toBeUndefined()
   })
 })

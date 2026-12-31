@@ -49,6 +49,7 @@ function makeHandlers(options: { readonly failSnapshot?: boolean } = {}) {
         store: store as unknown as WorkspaceHost['Service']['store'],
         withExecution: (() => Effect.sync(() => void executionAccesses++)) as WorkspaceHost['Service']['withExecution'],
         eventHighWatermark: yield* SubscriptionRef.make(9),
+        chatActivity: yield* SubscriptionRef.make(0),
         finishedRuns: yield* SubscriptionRef.make(0),
         deadOutboxEntries: yield* SubscriptionRef.make(0),
         status: yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'ready', ownerEpoch: 1 }),

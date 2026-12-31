@@ -1,4 +1,4 @@
-import type { OrbCommand } from '@watchtower/shared/rpc/shell'
+import type { ChatTarget, OrbCommand } from '@watchtower/shared/rpc/shell'
 import type { Section } from '@watchtower/shared/schemas/navigation'
 import * as Effect from 'effect/Effect'
 
@@ -22,6 +22,8 @@ export const orbControls = {
   dragMove: (dx: number, dy: number): void => send({ _tag: 'DragMove', dx, dy }),
   dragEnd: (): void => send({ _tag: 'DragEnd' }),
   openApp: (section?: Section): void => send({ _tag: 'OpenApp', section }),
+  openChat: ({ projectId, taskId, conversationId }: ChatTarget): void =>
+    send({ _tag: 'OpenChat', chat: { projectId, taskId, conversationId } }),
   hide: (): void => send({ _tag: 'Hide' }),
   quit: (): void => send({ _tag: 'Quit' }),
   panelPainted: (): void => send({ _tag: 'PanelPainted' }),

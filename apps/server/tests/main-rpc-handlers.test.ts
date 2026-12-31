@@ -41,6 +41,10 @@ describe('main RPC worker forwarding', () => {
           PanelRpcGroup.omit(
             'panel:events',
             'scan:start',
+            'orb-chats:list',
+            'workspace:respond',
+            'director:approve',
+            'director:dismiss',
             'shell:events',
             'shell:notice',
             'orb:placement',

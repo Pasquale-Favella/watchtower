@@ -163,9 +163,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
                 RpcServer.make(ServerApplicationRpcGroup, rpcOptions).pipe(Effect.provide(shared)),
               ).pipe(provideHandlers)
             case 'panel':
-              return RpcServer.make(ServerPanelRpcGroup, rpcOptions).pipe(provideHandlers)
+              return Effect.flatMap(appRpc.context, shared =>
+                RpcServer.make(ServerPanelRpcGroup, rpcOptions).pipe(Effect.provide(shared)),
+              ).pipe(provideHandlers)
             case 'beacon':
-              return RpcServer.make(ServerBeaconRpcGroup, rpcOptions).pipe(provideHandlers)
+              return Effect.flatMap(appRpc.context, shared =>
+                RpcServer.make(ServerBeaconRpcGroup, rpcOptions).pipe(Effect.provide(shared)),
+              ).pipe(provideHandlers)
             case 'host':
               return RpcServer.make(ServerHostRpcGroup, rpcOptions).pipe(
                 Effect.provide(hostHandlers({ shutdown: requestShutdown })),

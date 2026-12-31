@@ -58,6 +58,7 @@ import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { acquireDirectorMcp } from '../director/director-mcp.js'
 import { acquireOrchestratorMcp, type OrchestrationRunner } from '../orchestrator/orchestrator-mcp.js'
 import { ShutdownGate } from '../shutdown-gate.js'
+import { withChatActivitySignal } from './chat-activity-signal.js'
 import { COACH_PROJECT_ID, sweepCoachChats } from './coach-project.js'
 import { computerTimeZone } from './computer-time-zone.js'
 import {
@@ -165,6 +166,8 @@ export class WorkspaceHost extends Context.Service<
       R | ChildProcessSpawner.ChildProcessSpawner
     >
     readonly eventHighWatermark: SubscriptionRef.SubscriptionRef<number>
+    /** Moves when a chat starts, stops or asks something, never while it only writes. */
+    readonly chatActivity: SubscriptionRef.SubscriptionRef<number>
     /**
      * Counts Runs whose worker ended (settled, released or failed). A wait for a Run to stop reads it before checking
      * the store and waits for it to move, so no end is missed.
@@ -253,6 +256,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       const gate = yield* Semaphore.make(1)
       const executionGate = yield* Semaphore.make(1)
       const eventHighWatermark = yield* SubscriptionRef.make(0)
+      const chatActivity = yield* SubscriptionRef.make(0)
       const finishedRuns = yield* SubscriptionRef.make(0)
       const deadOutboxEntries = yield* SubscriptionRef.make(0)
       const status = yield* SubscriptionRef.make<WorkspaceHostStatus>({ state: 'not-started', ownerEpoch: undefined })
@@ -284,7 +288,14 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
       const signalOutbox = Effect.suspend(() => outboxDispatcher?.wake ?? Effect.void)
       const adaptStore = (store: WorkspaceStore['Service']) =>
         withWriteSignal(
-          withWriteSignal(withEventWatermark(store, advanceEventWatermark(store)), OUTBOX_WRITES, signalOutbox),
+          withWriteSignal(
+            withChatActivitySignal(
+              withEventWatermark(store, advanceEventWatermark(store)),
+              SubscriptionRef.update(chatActivity, revision => revision + 1),
+            ),
+            OUTBOX_WRITES,
+            signalOutbox,
+          ),
           SCHEDULE_WRITES,
           Effect.suspend(() => (schedulesOpen ? scheduler.wake : Effect.void)),
         )
@@ -593,7 +604,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
         yield* retireExecution().pipe(
           Effect.catch(error => (error.nativeCleanup === 'confirmed' ? Effect.void : Effect.fail(error))),
         )
-        yield* owner.store.releaseRetiredDispatches(ownerEpoch)
+        yield* adaptStore(owner.store).releaseRetiredDispatches(ownerEpoch)
         const scope = hostScope
         if (!scope) return yield* new WorkspaceHostError({ message: 'Workspace application scope is unavailable.' })
         driverRegistry = yield* getDrivers()
@@ -1006,6 +1017,7 @@ export const WorkspaceHostLive = (options: WorkspaceHostOptions) =>
           ensureOpen,
           withExecution,
           eventHighWatermark,
+          chatActivity,
           finishedRuns,
           deadOutboxEntries,
           status,

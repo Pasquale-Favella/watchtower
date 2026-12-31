@@ -1,11 +1,11 @@
 import { GitBranch } from 'lucide-react'
 
+import { ProjectAvatar } from '@/renderer/components/blocks/ProjectAvatar'
 import { WatchtowerMascot } from '@/renderer/components/mascot/WatchtowerMascot.js'
 import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import type { SidebarTaskMood } from '../delegation/sidebar-delegation.js'
-import { ProjectAvatar } from '../projects/ProjectAvatar.js'
 
 export type SidebarTaskTone = 'amber' | 'indigo' | 'blue'
 

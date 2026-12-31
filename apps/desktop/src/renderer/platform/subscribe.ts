@@ -6,7 +6,7 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc'
 import { RendererProtocolLayer } from '@/renderer/platform/lib/rpc-connection'
 import { type RoleConnectionReadiness, runRoleLifecycle } from '@/renderer/platform/lib/rpc-events'
-import { navigateToSection } from '@/renderer/platform/navigation.js'
+import { navigateToChat, navigateToSection } from '@/renderer/platform/navigation.js'
 import { registry, runtime } from '@/renderer/platform/renderer-runtime.js'
 
 export const navigationReadinessAtom = Atom.keepAlive(Atom.make<RoleConnectionReadiness>('inactive'))
@@ -19,6 +19,7 @@ export const navigationAtom = navigationRuntime.atom(get =>
       Effect.sync(() => {
         if (event._tag === 'Ready') get.registry.set(navigationReadinessAtom, 'ready')
         else if (event._tag === 'Navigate') navigateToSection(event.section)
+        else if (event._tag === 'OpenChat') navigateToChat(event.chat)
         return true
       }),
   }),

@@ -322,6 +322,8 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
         () => options.store.recordDirectorCheck(request.directorRunId, request.runIds),
         true,
       ),
+    'workspace-worker:listChatActivity': query =>
+      execute('workspace-worker:listChatActivity', query, () => options.store.listChatActivity(query)),
     'workspace-worker:listDirectorProposals': query =>
       execute('workspace-worker:listDirectorProposals', query, () => options.store.listDirectorProposals(query)),
     'workspace-worker:createDirectorProposal': command =>

@@ -30,7 +30,13 @@ import type { RoleLifecycleCursor } from '../src/renderer/platform/lib/rpc-event
 import { runRoleLifecycle } from '../src/renderer/platform/lib/rpc-events.js'
 
 let registry: AtomRegistry.AtomRegistry
-const placement = { expanded: false, peek: false, horizontal: 'left', vertical: 'top' } satisfies OrbPlacement
+const placement = {
+  expanded: false,
+  peek: false,
+  horizontal: 'left',
+  vertical: 'top',
+  awaySince: null,
+} satisfies OrbPlacement
 
 function orbWindow() {
   const storage = new Map<string, string>()
@@ -255,6 +261,10 @@ describe('panel RPC lifecycle and placement adapter', () => {
         'shell:notice': () => Effect.void,
         'shell:open-external': () => Effect.void,
         'shell:open-settings': () => Effect.succeed(false),
+        'orb-chats:list': () => Stream.empty,
+        'workspace:respond': () => Effect.die('not used'),
+        'director:approve': () => Effect.die('not used'),
+        'director:dismiss': () => Effect.die('not used'),
         'orb:placement': () => Effect.succeed(placement),
         'orb:command': () => Effect.succeed(placement),
       }),

@@ -464,6 +464,10 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
           invoke('workspace-worker:recordDirectorCheck', { directorRunId, runIds }, client =>
             client['workspace-worker:recordDirectorCheck']({ directorRunId, runIds }),
           ),
+        listChatActivity: query =>
+          invoke('workspace-worker:listChatActivity', query, client =>
+            client['workspace-worker:listChatActivity'](query),
+          ),
         listDirectorProposals: query =>
           invoke('workspace-worker:listDirectorProposals', query, client =>
             client['workspace-worker:listDirectorProposals'](query),

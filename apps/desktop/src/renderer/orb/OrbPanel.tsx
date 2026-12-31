@@ -1,29 +1,20 @@
 import { ExternalLink, EyeOff, Power, RefreshCw } from 'lucide-react'
-import type { ReactNode } from 'react'
 
-import { SkeletonBars } from '@/renderer/components/blocks/skeletons'
+import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader } from '@/renderer/components/ui/card'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
-import { DailySpendChart } from '@/renderer/features/overview/public'
-import { formatChartDate, formatChartValue, spendTrend } from '@/renderer/features/overview/public'
+import { OrbNow } from '@/renderer/orb/OrbNow'
+import { OrbSpend } from '@/renderer/orb/OrbSpend'
+import { Empty, IconAction, Slot } from '@/renderer/orb/panel-parts'
 import { useOrbPanelStore } from '@/renderer/orb/panel-store'
+import { FADE_IN } from '@/renderer/orb/panel-styles'
 import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
 import { cn } from '@/renderer/platform/lib/utils'
 import { displayShortcutForAction } from '@/renderer/platform/shortcuts'
 
 /** The main process decides when this first-close note shows. */
 const BACKGROUNDED_PEEK = 'Still watching in the background'
-
-const LABEL = 'text-muted-foreground text-[10px] font-medium tracking-wide uppercase'
-
-const FADE_IN = 'animate-in fade-in-0 duration-300 motion-reduce:animate-none'
-
-/** Fixed height: the skeleton and its value measure the same, so arriving data never shifts the layout. */
-function Slot({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn('flex items-center', className)}>{children}</div>
-}
 
 export function OrbPanel({ className }: { className?: string }) {
   const {
@@ -37,15 +28,15 @@ export function OrbPanel({ className }: { className?: string }) {
     scanCommandError,
     startScan,
     orbControls,
+    view,
+    showView,
+    waiting,
+    ready,
   } = useOrbPanelStore()
   const today = remoteData(todayQuery)
-  const recent = remoteData(recentQuery)
   // A settled slice with nothing to show (no ledger yet) shows a dash, never a skeleton that would not resolve.
   const todaySettled = todayQuery._tag !== 'Loading'
-  const recentSettled = recentQuery._tag !== 'Loading'
   const loadError = remoteErrorMessage(recentQuery) ?? remoteErrorMessage(todayQuery)
-  const failed = loadError !== null && recent === null
-  const trend = recent ? spendTrend(recent.daily) : null
 
   return (
     <Card
@@ -54,7 +45,7 @@ export function OrbPanel({ className }: { className?: string }) {
         className,
       )}
     >
-      <CardHeader className="border-border flex flex-row items-start justify-between gap-2 border-b px-4 py-3">
+      <CardHeader className="border-border flex flex-row items-start justify-between gap-2 border-b px-4 pt-3 pb-3!">
         <div className="flex min-w-0 flex-col">
           <p className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">Today</p>
           <Slot className="mt-1 h-[26px]">
@@ -84,19 +75,30 @@ export function OrbPanel({ className }: { className?: string }) {
             )}
           </Slot>
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          <IconAction label="Scan now" onClick={() => startScan(undefined)} disabled={scanning || scanPending}>
-            <RefreshCw className={cn((scanning || scanPending) && 'animate-spin')} />
-          </IconAction>
-          <IconAction
-            label={`Hide orb · ${displayShortcutForAction('summonOrb')} brings it back`}
-            onClick={orbControls.hide}
-          >
-            <EyeOff />
-          </IconAction>
-          <IconAction label="Quit Watchtower" onClick={orbControls.quit}>
-            <Power />
-          </IconAction>
+        <div className="flex shrink-0 flex-col items-end gap-2.5">
+          <div className="flex items-center gap-0.5">
+            <IconAction label="Scan now" onClick={() => startScan(undefined)} disabled={scanning || scanPending}>
+              <RefreshCw className={cn((scanning || scanPending) && 'animate-spin')} />
+            </IconAction>
+            <IconAction
+              label={`Hide orb · ${displayShortcutForAction('summonOrb')} brings it back`}
+              onClick={orbControls.hide}
+            >
+              <EyeOff />
+            </IconAction>
+            <IconAction label="Quit Watchtower" onClick={orbControls.quit}>
+              <Power />
+            </IconAction>
+          </div>
+          <SegTabs
+            aria-label="Panel view"
+            value={view}
+            onChange={next => showView(next === 'now' ? 'now' : 'spend')}
+            options={[
+              { value: 'now', label: waiting > 0 ? `Now ${waiting}` : 'Now' },
+              { value: 'spend', label: 'Spend' },
+            ]}
+          />
         </div>
       </CardHeader>
 
@@ -106,101 +108,23 @@ export function OrbPanel({ className }: { className?: string }) {
             {scanCommandError}
           </p>
         )}
-        {failed ? (
-          <p
-            className="text-muted-foreground grid h-full place-items-center text-center text-[11.5px]"
-            title={loadError ?? undefined}
-          >
-            Couldn&apos;t load spend data — open Watchtower for details.
-          </p>
+        {view === 'now' ? (
+          <OrbNow />
         ) : (
-          <>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="min-w-0">
-                <p className={LABEL}>Last 30 days</p>
-                <Slot className="mt-0.5 h-6">
-                  {recent ? (
-                    <p
-                      className={cn(
-                        FADE_IN,
-                        'text-foreground truncate font-mono text-[16px] font-semibold tabular-nums',
-                      )}
-                    >
-                      {formatUsd(recent.kpis.cost)}
-                      {trend !== null && (
-                        <span
-                          className={cn(
-                            'ml-1.5 font-sans text-[11px] font-medium',
-                            trend >= 0 ? 'text-muted-foreground' : 'text-primary',
-                          )}
-                        >
-                          {trend >= 0 ? '+' : ''}
-                          {Math.round(trend * 100)}% wk
-                        </span>
-                      )}
-                    </p>
-                  ) : recentSettled ? (
-                    <Empty />
-                  ) : (
-                    <Skeleton className="h-4 w-20" />
-                  )}
-                </Slot>
-              </div>
-              <div className="min-w-0">
-                <p className={LABEL}>Via local models</p>
-                <Slot className="mt-0.5 h-6">
-                  {recent ? (
-                    <p
-                      className={cn(
-                        FADE_IN,
-                        'text-foreground truncate font-mono text-[16px] font-semibold tabular-nums',
-                      )}
-                    >
-                      {formatUsd(recent.kpis.savingsUSD)}
-                    </p>
-                  ) : recentSettled ? (
-                    <Empty />
-                  ) : (
-                    <Skeleton className="h-4 w-16" />
-                  )}
-                </Slot>
-              </div>
-            </div>
-
-            <div className="flex min-h-0 flex-1 flex-col">
-              <div className="flex items-center justify-between">
-                <p className={LABEL}>Spend over time</p>
-                <Button
-                  variant="link"
-                  size="xs"
-                  className="h-auto px-0 text-[11px]"
-                  onClick={() => orbControls.openApp('overview')}
-                >
-                  See overview ›
-                </Button>
-              </div>
-              {/* The chart takes the remaining height, so it can never push the footer. */}
-              <div className="relative mt-1 min-h-0 flex-1">
-                {recent === null && !recentSettled ? (
-                  <SkeletonBars className="absolute inset-0" />
-                ) : recent === null || recent.daily.length === 0 ? (
-                  <p className="text-muted-foreground grid h-full place-items-center text-[11.5px]">No spend yet.</p>
-                ) : (
-                  <DailySpendChart
-                    data={recent.daily}
-                    formatDate={formatChartDate}
-                    formatValue={value => formatChartValue(value, currency)}
-                    className={cn(FADE_IN, 'absolute inset-0 aspect-auto h-full')}
-                  />
-                )}
-              </div>
-            </div>
-          </>
+          <OrbSpend
+            recentQuery={recentQuery}
+            loadError={loadError}
+            currency={currency}
+            formatUsd={formatUsd}
+            onOpenOverview={() => orbControls.openApp('overview')}
+          />
         )}
       </CardContent>
 
       <CardFooter className="border-border justify-between gap-2 px-3 py-2">
-        <p className="text-muted-foreground min-w-0 truncate pl-1 text-[11px]">{peek ? BACKGROUNDED_PEEK : null}</p>
+        <p className="text-muted-foreground min-w-0 truncate pl-1 text-[11px]">
+          {peek ? BACKGROUNDED_PEEK : ready > 0 ? `${ready} ready for you` : null}
+        </p>
         <Button size="sm" className="shrink-0" onClick={() => orbControls.openApp()}>
           Open Watchtower
           <ExternalLink data-icon="inline-end" />
@@ -208,40 +132,4 @@ export function OrbPanel({ className }: { className?: string }) {
       </CardFooter>
     </Card>
   )
-}
-
-function IconAction({
-  label,
-  onClick,
-  disabled,
-  children,
-}: {
-  label: string
-  onClick: () => void
-  disabled?: boolean
-  children: ReactNode
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={label}
-            onClick={onClick}
-            disabled={disabled}
-            className="text-muted-foreground"
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipContent side="bottom">{label}</TooltipContent>
-    </Tooltip>
-  )
-}
-
-function Empty() {
-  return <span className="text-muted-foreground font-mono text-[16px]">—</span>
 }

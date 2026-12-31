@@ -136,8 +136,14 @@
   --s-gpt: #008300;
   --s-other: #8b93a1;
   /* Type ladder (theme-independent). */
-  --fs-hero: 40px; --fs-stat: 24px; --fs-kpi: 17px; --fs-subhead: 13px;
-  --fs-body: 12.5px; --fs-meta: 11.5px; --fs-label: 10.5px; --fs-micro: 9.5px;
+  --fs-hero: 40px;
+  --fs-stat: 24px;
+  --fs-kpi: 17px;
+  --fs-subhead: 13px;
+  --fs-body: 12.5px;
+  --fs-meta: 11.5px;
+  --fs-label: 10.5px;
+  --fs-micro: 9.5px;
 
   /* Scrollbars: one thin, trackless style for every native scroller and ScrollArea. */
   --app-scrollbar-width: 6px;
@@ -195,16 +201,36 @@
 
 /* Accent colour (Settings › General). Teal is the default above and has no override.
  * Keep these in step with ACCENT_OPTIONS in platform/lib/appearance.ts. */
-:root[data-accent='indigo'] { --accent-tint: #4f46e5; }
-:root.dark[data-accent='indigo'] { --accent-tint: #6366f1; }
-:root[data-accent='violet'] { --accent-tint: #7c3aed; }
-:root.dark[data-accent='violet'] { --accent-tint: #8b5cf6; }
-:root[data-accent='rose'] { --accent-tint: #e11d48; }
-:root.dark[data-accent='rose'] { --accent-tint: #f43f5e; }
-:root[data-accent='orange'] { --accent-tint: #ea580c; }
-:root.dark[data-accent='orange'] { --accent-tint: #f97316; }
-:root[data-accent='emerald'] { --accent-tint: #059669; }
-:root.dark[data-accent='emerald'] { --accent-tint: #10b981; }
+:root[data-accent='indigo'] {
+  --accent-tint: #4f46e5;
+}
+:root.dark[data-accent='indigo'] {
+  --accent-tint: #6366f1;
+}
+:root[data-accent='violet'] {
+  --accent-tint: #7c3aed;
+}
+:root.dark[data-accent='violet'] {
+  --accent-tint: #8b5cf6;
+}
+:root[data-accent='rose'] {
+  --accent-tint: #e11d48;
+}
+:root.dark[data-accent='rose'] {
+  --accent-tint: #f43f5e;
+}
+:root[data-accent='orange'] {
+  --accent-tint: #ea580c;
+}
+:root.dark[data-accent='orange'] {
+  --accent-tint: #f97316;
+}
+:root[data-accent='emerald'] {
+  --accent-tint: #059669;
+}
+:root.dark[data-accent='emerald'] {
+  --accent-tint: #10b981;
+}
 :root[data-accent] {
   --primary: var(--accent-tint);
   --ring: var(--accent-tint);
@@ -317,8 +343,14 @@
   animation: section-in 180ms ease-out;
 }
 @keyframes section-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .switch-line.on {
@@ -327,10 +359,17 @@
   animation: switch-line-shimmer 1.1s linear infinite;
 }
 @keyframes switch-line-shimmer {
-  from { background-position: 200% 0; }
-  to { background-position: -200% 0; }
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .section-fade, .switch-line.on { animation: none; }
+  .section-fade,
+  .switch-line.on {
+    animation: none;
+  }
 }

@@ -12,8 +12,9 @@ import { SegTabs } from '@/renderer/components/blocks/SegTabs'
 import { Button } from '@/renderer/components/ui/button'
 import { Input } from '@/renderer/components/ui/input'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
-import { compactElapsedTime, useProjectName } from '@/renderer/features/workspace/public'
+import { useProjectName } from '@/renderer/features/workspace/public'
 import { useTick } from '@/renderer/platform/hooks/use-tick'
+import { compactElapsedTime } from '@/renderer/platform/lib/elapsed-time'
 
 import {
   useOpenProposalChat,

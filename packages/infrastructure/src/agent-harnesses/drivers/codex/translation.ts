@@ -96,6 +96,8 @@ export const RequestDetails = Schema.Struct({
   command: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Array(Schema.String)]))),
   reason: Schema.optional(Schema.NullOr(Schema.String)),
   permissions: Schema.optional(Schema.Unknown),
+  additionalPermissions: Schema.optional(Schema.Unknown),
+  networkApprovalContext: Schema.optional(Schema.Unknown),
   questions: Schema.optional(
     Schema.NullOr(
       Schema.Array(
@@ -786,6 +788,21 @@ export function reviewCodexRequest(input: {
         ),
       }
     : codexRequestTool(method, details)
+  const prompt =
+    elicitation?.message ??
+    details.prompt ??
+    details.reason ??
+    (questionRequest && questions.length > 0
+      ? questions.map(question => question.prompt).join('\n')
+      : typeof details.command === 'string'
+        ? details.command
+        : (details.command?.join(' ') ??
+          (permissionRequest ? 'Codex requests additional permissions.' : 'Codex requests permission.')))
+  // The tool metadata has no place for these, and the user must know them before approving.
+  const extras = [
+    details.additionalPermissions ? `Extra permissions: ${JSON.stringify(details.additionalPermissions)}` : '',
+    details.networkApprovalContext ? `Network access: ${JSON.stringify(details.networkApprovalContext)}` : '',
+  ]
   const allowOnce = {
     id: 'allow-once',
     label: 'Allow once',
@@ -823,14 +840,7 @@ export function reviewCodexRequest(input: {
         runId: run.id,
         generation: run.generation,
         kind: questionRequest ? 'question' : 'approval',
-        prompt:
-          elicitation?.message ??
-          details.prompt ??
-          details.reason ??
-          (typeof details.command === 'string'
-            ? details.command
-            : (details.command?.join(' ') ??
-              (permissionRequest ? 'Codex requests additional permissions.' : 'Codex requests permission.'))),
+        prompt: [prompt, ...extras].filter(Boolean).join('\n'),
         ...(details.itemId ? { toolCallId: details.itemId } : {}),
         ...(requestTool ? { tool: requestTool } : {}),
         ...(approvalOptions ? { options: approvalOptions } : {}),

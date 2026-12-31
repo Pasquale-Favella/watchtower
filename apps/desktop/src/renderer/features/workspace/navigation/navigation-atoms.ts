@@ -1,4 +1,6 @@
+import type { ChatTarget } from '@watchtower/shared/rpc/shell'
 import * as Atom from 'effect/reactivity/Atom'
+import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 
 import { persistedAtom } from '@/renderer/platform/atoms/persisted.js'
 
@@ -23,3 +25,8 @@ export const updateWorkspaceNavigationAtom = Atom.writable(
     context.set(workspaceNavigationAtom, mergeWorkspaceNavigation(context.get(workspaceNavigationAtom), update))
   },
 )
+
+/** Switches Project when the chat belongs to another one. */
+export function selectWorkspaceChat(registry: AtomRegistry.AtomRegistry, chat: ChatTarget): void {
+  registry.set(updateWorkspaceNavigationAtom, chat)
+}

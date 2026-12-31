@@ -3,14 +3,16 @@ import type { WorkspacePendingRuntimeRequest, WorkspaceRunContext } from '@watch
 import { describe, expect, it } from 'vitest'
 
 import {
-  approvalDecision,
-  eligibleApprovalOptions,
   questionAnswerLabels,
-  questionDecision,
   requestIsCurrent,
   requestLabel,
   requestResponseState,
 } from '../src/renderer/features/workspace/requests/request-controls.js'
+import {
+  approvalDecision,
+  eligibleApprovalOptions,
+  questionDecision,
+} from '../src/renderer/platform/lib/agent-request-answers.js'
 
 const approval: AgentRequest = {
   requestId: 'request-a',
