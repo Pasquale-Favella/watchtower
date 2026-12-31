@@ -1,5 +1,5 @@
 import type { ProjectRemoteSource, WorkspaceProjectRegistration } from '@watchtower/shared/schemas/workspace-projects'
-import { useRef, useState } from 'react'
+import { type RefObject, useRef, useState } from 'react'
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
 import { remoteData } from '@/renderer/platform/lib/remote.js'
@@ -52,6 +52,7 @@ function errorText(error: unknown): string {
 
 export function WorkspaceProjectDialog(): React.JSX.Element {
   const dialog = useWorkspaceProjectDialog()
+  const popupRef = useRef<HTMLDivElement>(null)
   const addedRef = useRef(false)
   /** An added Project continues in its composer; a cancel returns to where the dialog was opened. */
   const finalFocus = () => {
@@ -68,6 +69,7 @@ export function WorkspaceProjectDialog(): React.JSX.Element {
       }}
     >
       <DialogContent
+        ref={popupRef}
         showCloseButton={false}
         finalFocus={finalFocus}
         className="top-1/3 translate-y-0 gap-0 overflow-hidden rounded-xl! p-0 sm:max-w-lg"
@@ -77,6 +79,7 @@ export function WorkspaceProjectDialog(): React.JSX.Element {
           <DialogDescription>Add a project from a folder, a new repository or a remote.</DialogDescription>
         </DialogHeader>
         <AddProjectPalette
+          popupRef={popupRef}
           onAdded={() => {
             addedRef.current = true
           }}
@@ -87,7 +90,13 @@ export function WorkspaceProjectDialog(): React.JSX.Element {
 }
 
 /** Mounted per open, so each open starts from the source list with fresh readiness and listings. */
-function AddProjectPalette({ onAdded }: { readonly onAdded: () => void }) {
+function AddProjectPalette({
+  popupRef,
+  onAdded,
+}: {
+  readonly popupRef: RefObject<HTMLDivElement | null>
+  readonly onAdded: () => void
+}) {
   const dialog = useWorkspaceProjectDialog()
   const { selectProject } = useWorkspaceNavigation()
   const register = useRegisterProject()
@@ -111,12 +120,15 @@ function AddProjectPalette({ onAdded }: { readonly onAdded: () => void }) {
 
   const run = async (operation: () => Promise<WorkspaceProjectRegistration>) => {
     setError(null)
+    const popup = popupRef.current
     try {
       const receipt = await operation()
       selectProject(receipt.project.id)
       dialog.confirmAdded(
         receipt.reused ? `Using the existing Project "${receipt.project.name}".` : `Added "${receipt.project.name}".`,
       )
+      // Dismissed meanwhile: the focus, and a dialog opened since, belong to the user.
+      if (popupRef.current !== popup) return
       onAdded()
       dialog.close()
     } catch (cause) {
