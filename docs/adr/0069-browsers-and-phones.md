@@ -35,7 +35,8 @@ account and a hosted service for sign-in and delivery. The renderer already talk
 - A paired browser can run commands in the terminal. What needs a window or a dialog on the computer, such as opening a
   file in an editor, is not offered.
 - Another user of the computer who takes the preferred port while the server is down can show a false page at the
-  phone's address. It gets the cookie but not the key.
+  phone's address and take both secrets. A port has no owner while nothing listens on it, so a server that other people
+  can sign in to should not serve browsers.
 - The computer must be on, and the phone must be able to reach it.
 - The desktop app does not serve browsers: only the standalone server does.
 - A push service learns that a message was sent to a device, and when.

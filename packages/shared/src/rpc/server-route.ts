@@ -56,8 +56,19 @@ function answeredBy(frame: string, isOtherMachine: boolean): { readonly tag: unk
     const [, tag, id = ''] = ANSWER_PREFIX.exec(frame) ?? []
     return { tag, id }
   }
-  const message = JSON.parse(frame) as ClientFrame
+  const message = JSON.parse(frame) as ClientFrame | null
+  // The client also reads a list of one, and any other list ends the connection anyway.
+  if (typeof message !== 'object' || message === null || Array.isArray(message)) throw new Error('unexpected frame')
   return { tag: message._tag, id: String(message.requestId) }
+}
+
+/** Never one for the shell: a server that leaves requests open could otherwise answer it. */
+function forgetOldest(routes: Map<string, 'desktop' | 'server'>): void {
+  for (const [id, target] of routes)
+    if (target === 'server') {
+      routes.delete(id)
+      return
+    }
 }
 
 interface ActiveRoute {
@@ -153,7 +164,15 @@ export function createServerRoutedBridge(
     }
     const route: ActiveRoute = { generation, role, socket, routes: new Map(), stops: [] }
     active = route
-    route.stops.push(desktop.onMessage(frame => deliver(generation, frame), generation))
+    route.stops.push(
+      desktop.onMessage(frame => {
+        if (typeof frame === 'string') {
+          const answer = answeredBy(frame, false)
+          if (answer.tag === 'Exit') route.routes.delete(answer.id)
+        }
+        deliver(generation, frame)
+      }, generation),
+    )
     route.stops.push(desktop.onClose(() => closeActive(route), generation))
     const isOtherMachine = new URL(server.url).pathname !== SERVER_RPC_PATH
     socket.addEventListener('message', event => {
@@ -210,10 +229,7 @@ export function createServerRoutedBridge(
           const target = rpcRouteFor(route.role, String(message.tag))
           const id = String(message.id)
           route.routes.set(id, target)
-          if (route.routes.size > MAX_ROUTED_REQUESTS) {
-            const oldest = route.routes.keys().next()
-            if (!oldest.done) route.routes.delete(oldest.value)
-          }
+          if (route.routes.size > MAX_ROUTED_REQUESTS) forgetOldest(route.routes)
           return sendTo(route, target, frame)
         }
         case 'Interrupt': {

@@ -2,6 +2,7 @@ import type { ProjectRemoteSource, WorkspaceProjectRegistration } from '@watchto
 import { useState } from 'react'
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
+import { isMachineAtHand } from '@/renderer/platform/lib/browser-api.js'
 import { remoteData } from '@/renderer/platform/lib/remote.js'
 
 import { useCloneProject, useCreateProject, useRegisterProject } from '../hooks.js'
@@ -119,11 +120,11 @@ function AddProjectPalette() {
       setError(errorText(cause))
     }
   }
-  const fileManager = (
+  const fileManager = isMachineAtHand() ? (
     <FooterAction disabled={busy} onClick={() => void openFromFileManager()}>
       {`Open in ${fileManagerName}`}
     </FooterAction>
-  )
+  ) : null
 
   const continueRemote = async (kind: RemoteSourceKind, value: string) => {
     setError(null)

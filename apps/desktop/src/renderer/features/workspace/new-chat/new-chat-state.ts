@@ -1,8 +1,10 @@
+import { machineStorageKey } from '@/renderer/platform/lib/window-machine.js'
+
 import { type NewChatDraftEffect, type NewChatDraftEvent, transitionNewChatDraft } from './new-chat-machine.js'
 
 export { NEW_CHAT_DRAFT_MAX_LENGTH, type StoredNewChatDraft } from './new-chat-machine.js'
 
-const STORAGE_KEY = 'watchtower.workspace.new-chat-draft.v1'
+const STORAGE_KEY = machineStorageKey('watchtower.workspace.new-chat-draft.v1')
 
 export type NewChatDraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 

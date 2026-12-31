@@ -1,9 +1,15 @@
 import { writeFileAtomic } from '@watchtower/infrastructure/filesystem/atomic-write'
 import { listChatSummaries } from '@watchtower/shared/rpc/chat-list'
 import { MachinesRpcError } from '@watchtower/shared/rpc/machines'
-import { clientProtocolLayer, type RpcMessagePort } from '@watchtower/shared/rpc/port-protocol'
+import { clientProtocolLayer, MAX_FRAME_CHARS, type RpcMessagePort } from '@watchtower/shared/rpc/port-protocol'
 import { WorkspaceRpcGroup } from '@watchtower/shared/rpc/workspace'
-import { type Machine, machineHostSchema, type MachineState, MAX_MACHINES } from '@watchtower/shared/schemas/machines'
+import {
+  type ChatSummary,
+  type Machine,
+  machineHostSchema,
+  type MachineState,
+  MAX_MACHINES,
+} from '@watchtower/shared/schemas/machines'
 import * as Context from 'effect/Context'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -33,6 +39,16 @@ const FIRST_RETRY = Duration.seconds(5)
 const LONGEST_RETRY = Duration.minutes(5)
 /** An agent at work sends many events; the list needs only their outcome. */
 const CHATS_PAUSE = '1 second'
+
+/** What one machine may add to the list, in JSON characters. The whole list must fit in one frame. */
+const MACHINE_SHARE = MAX_FRAME_CHARS / (2 * MAX_MACHINES)
+
+/** The newest that fit. */
+function withinShare(chats: readonly ChatSummary[]): readonly ChatSummary[] {
+  let size = 0
+  const end = chats.findIndex(chat => (size += JSON.stringify(chat).length) > MACHINE_SHARE)
+  return end < 0 ? chats : chats.slice(0, end)
+}
 
 export class Machines extends Context.Service<
   Machines,
@@ -87,7 +103,7 @@ export const MachinesLive = (options: MachinesOptions) =>
         )
         const { highWatermark } = yield* client['workspace:status']()
         const publishChats = Effect.flatMap(listChatSummaries(client), chats =>
-          setState(host, { _tag: 'Connected', chats }),
+          setState(host, { _tag: 'Connected', chats: withinShare(chats) }),
         )
         yield* publishChats
         yield* client['workspace:events']({ afterSequence: highWatermark }).pipe(

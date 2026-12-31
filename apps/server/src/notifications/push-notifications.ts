@@ -138,7 +138,8 @@ export const PushNotificationsLive = (file: string) =>
           })),
         subscribe: (browserId, subscription) =>
           replace(subscriptions => [
-            ...subscriptions.filter(item => item.browserId !== browserId),
+            // One device paired twice still gets each message once.
+            ...subscriptions.filter(item => item.browserId !== browserId && item.endpoint !== subscription.endpoint),
             { browserId, ...subscription },
           ]),
         unsubscribe,

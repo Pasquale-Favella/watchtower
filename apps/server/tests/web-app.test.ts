@@ -11,6 +11,7 @@ import * as Effect from 'effect/Effect'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as HttpClientResponse from 'effect/http/HttpClientResponse'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import WebSocket from 'ws'
 
 import { PushNotifications, PushNotificationsLive } from '../src/notifications/push-notifications.js'
@@ -89,6 +90,11 @@ const redeem = (origin: string, code: string, from = origin) =>
     const { key = '' } = response.ok ? ((await response.json()) as { key?: string }) : {}
     return { status: response.status, cookie: response.headers.get('set-cookie') ?? '', key }
   })
+
+const pairAgain = Effect.fnUntraced(function* (browsers: PairedBrowsers['Service']) {
+  const secrets = yield* browsers.redeem((yield* browsers.pair).code, 'iPhone')
+  return yield* browsers.authenticate(Option.getOrThrow(secrets))
+})
 
 describe('Watchtower in a browser (ADR 0069)', () => {
   it.live('shows an unpaired browser the pairing page and nothing else', () =>
@@ -248,6 +254,13 @@ describe('Watchtower in a browser (ADR 0069)', () => {
             url: subscription.endpoint,
             headers: { 'content-encoding': 'aes128gcm', authorization: expect.stringMatching(/^vapid t=/) },
           })
+
+          // The same device, paired once more, is still told once.
+          const { id: secondPairing } = Option.getOrThrow(yield* pairAgain(yield* PairedBrowsers))
+          yield* push.subscribe(secondPairing, subscription)
+          yield* push.send(message)
+          expect(sent).toHaveLength(2)
+          expect(yield* change('PUT', subscription)).toBe(204)
 
           // The device subscribed again while the answer about its old address was on the way.
           answer = 410

@@ -105,6 +105,7 @@ test('opens a chat of another machine, survives its server stopping and comes ba
     // With the other machine gone and nothing loaded, the way back must still work.
     await stop(server)
     await window.reload()
+    await expect(window.getByRole('status')).not.toContainText('reconnecting', { timeout: 30_000 })
     await window.getByRole('status').getByRole('button', { name: 'Back to this computer' }).click({ timeout: 30_000 })
     await expect(window.getByText('What should we work on?')).toBeVisible({ timeout: 30_000 })
     await expect(window.getByText('Workspace', { exact: true })).toBeVisible()

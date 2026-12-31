@@ -2,6 +2,7 @@ import { createRequire } from 'node:module'
 
 import { type ServerFatalCode, serverProcessLineSchema } from '@watchtower/shared/rpc/host'
 import { PREFERRED_PORT } from '@watchtower/shared/rpc/web'
+import * as Config from 'effect/Config'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as Option from 'effect/Option'
@@ -56,7 +57,7 @@ export const serve = Effect.fn('Serve.run')(function* (options: {
     ],
     {
       extendEnv: true,
-      ...(process.platform === 'win32' ? {} : { env: { PATH: userPath(process.env['PATH'] ?? '') } }),
+      ...(process.platform === 'win32' ? {} : { env: { PATH: userPath(yield* Config.String('PATH')) } }),
       // Closes with this process however it ends, and the server stops with it.
       stdin: 'pipe',
       stderr: 'ignore',

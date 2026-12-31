@@ -153,9 +153,16 @@ describe('the preload bridge routed between the shell and the server (ADR 0060)'
     await bridge.send(request('1', 'shell:notice'), 7)
     server.receive(answer)
     server.receive(disguised)
+    // Requests the machine leaves open do not push out what the shell is asked.
+    for (let id = 10; id < 4_200; id += 1) await bridge.send(request(String(id), 'store:status'), 7)
+    server.receive(answer)
     expect(received).toEqual([])
     desktop.deliver(answer)
     expect(received).toEqual([answer])
+
+    server.receive(`[${answer}]`)
+    expect(received).toEqual([answer])
+    expect(desktop.disconnected).toEqual([7])
   })
 
   it('closes the whole connection when either side closes', async () => {
