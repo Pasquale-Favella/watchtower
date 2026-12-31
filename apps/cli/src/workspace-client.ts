@@ -30,6 +30,14 @@ const notRunning = new CliFailure({
   exit: 'notRunning',
 })
 
+const isAlive = (pid: number): boolean => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
 export const readEndpoint = Effect.fn('WorkspaceClient.readEndpoint')(function* (dataDir: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -42,7 +50,8 @@ export const readEndpoint = Effect.fn('WorkspaceClient.readEndpoint')(function* 
 /** Open for the lifetime of the scope. */
 export const connectToServer = Effect.fn('WorkspaceClient.connect')(function* (dataDir: string) {
   const endpoint = yield* readEndpoint(dataDir)
-  // A crashed server leaves its file behind.
+  // A crashed server leaves its file behind, and another program may have its port since.
+  if (!isAlive(endpoint.pid)) return yield* notRunning
   const socket = yield* openServerSocket(endpoint.port, SERVER_RPC_PATH, endpoint.token).pipe(
     Effect.mapError(() => notRunning),
   )

@@ -680,6 +680,7 @@ export const workspaceTaskRuntimeSummarySchema = Schema.Struct({
   lastActivityAt: Schema.optional(timestamp),
   runStatus: Schema.NullOr(agentRunStatusSchema),
   pendingRequestKind: Schema.NullOr(Schema.Literals(['approval', 'question'])),
+  pendingRequestId: Schema.optional(Schema.NullOr(Schema.String)),
   latestRun: Schema.NullOr(workspaceTaskLatestRunSchema),
   delegatedFrom: Schema.optional(
     Schema.NullOr(

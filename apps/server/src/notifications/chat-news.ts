@@ -2,13 +2,14 @@ import type { ChatSummary } from '@watchtower/shared/schemas/machines'
 
 export type ChatNews = 'needs-you' | 'finished' | 'failed'
 
-type Seen = Pick<ChatSummary, 'needsYou' | 'status' | 'lastRunStatus'>
+type Seen = Pick<ChatSummary, 'needsYou' | 'pendingRequestId' | 'status' | 'lastRunStatus'>
 
 const WORKING: ReadonlySet<ChatSummary['status']> = new Set(['queued', 'starting', 'running', 'awaitingInput'])
 
 /** What changed that the user would want to hear about. A run they stopped is not news. */
 export function chatNews(before: Seen | undefined, now: Seen): ChatNews | undefined {
-  if (now.needsYou) return before?.needsYou ? undefined : 'needs-you'
+  if (now.needsYou)
+    return before?.needsYou && before.pendingRequestId === now.pendingRequestId ? undefined : 'needs-you'
   if (!before || !WORKING.has(before.status)) return undefined
   if (now.status === 'uncertain' || now.status === 'recoveryRequired') return 'failed'
   if (now.status !== 'idle') return undefined

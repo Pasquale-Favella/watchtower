@@ -164,8 +164,10 @@ or finishes, also when Watchtower is closed. It needs the HTTPS address, and on 
 iPhone or iPad the installed app. The message names the chat, its project and its
 machine, and is encrypted so that only your device can read it.
 
-A paired browser can do everything the app can, including running commands in the
-terminal, so pair only your own devices. On a touch keyboard Enter adds a line,
+A paired browser can run commands in the terminal, so pair only your own devices.
+If you lose one, remove it, restart the server and check that `pnpm cli browsers`
+no longer lists it. Opening files in an editor, downloads, exports, the browser
+preview and app updates stay on the computer. On a touch keyboard Enter adds a line,
 and holding a chat in the sidebar opens its menu.
 
 ## Updates

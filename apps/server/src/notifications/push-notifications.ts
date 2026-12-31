@@ -112,8 +112,9 @@ export const PushNotificationsLive = (file: string) =>
             ),
           )
           const { status } = yield* http.execute(request)
-          // The browser withdrew the subscription.
-          if (status === 404 || status === 410) return yield* unsubscribe(subscription.browserId)
+          // The browser withdrew this subscription, and may have made another since.
+          if (status === 404 || status === 410)
+            return yield* replace(items => items.filter(item => item.endpoint !== subscription.endpoint))
           if (status >= 300)
             yield* Effect.logWarning('notifications.refused').pipe(Effect.annotateLogs({ code: String(status) }))
         },

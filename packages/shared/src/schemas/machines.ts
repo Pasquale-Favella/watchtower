@@ -21,6 +21,8 @@ export const chatSummarySchema = Schema.Struct({
   /** How the last run stands or ended. `status` says `idle` once it ended. */
   lastRunStatus: Schema.NullOr(agentRunStatusSchema),
   needsYou: Schema.Boolean,
+  /** Tells one wait from the next. */
+  pendingRequestId: Schema.NullOr(Schema.String),
   connectionId: Schema.NullOr(Schema.String),
   lastActivityAt: Schema.String,
 })

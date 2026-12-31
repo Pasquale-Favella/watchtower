@@ -242,7 +242,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   /** Closing it closes every connection, the shell's capability connection included. */
   const endpointScope = Effect.runSync(Scope.make())
-  const listen = (requested: number) =>
+  const listen = (requested: number, webRoot: string | undefined) =>
     serveEndpoint({
       tokens: bootstrap.tokens,
       port: requested,
@@ -250,11 +250,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       attachHost,
       serveMachine,
       serveBrowser,
-      webRoot: options.webRoot,
+      webRoot,
     })
   const port = await runtime.runPromise(
-    listen(options.port).pipe(
-      Effect.catchTag('ServeError', error => (options.portIsPreference ? listen(0) : Effect.fail(error))),
+    listen(options.port, options.webRoot).pipe(
+      // Phones are sent to the preferred port, and another program answers there: no browser may pair here meanwhile.
+      Effect.catchTag('ServeError', error => (options.portIsPreference ? listen(0, undefined) : Effect.fail(error))),
       Scope.provide(endpointScope),
     ),
   )

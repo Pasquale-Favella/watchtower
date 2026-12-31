@@ -22,17 +22,20 @@ export interface ChatSource<E> {
 }
 
 const PAGE_LIMIT = 50
+/** Another machine answers these reads, so its pages must end even when it never says so. */
+const MAX_PAGES = 40
 
 const listProjects = Effect.fnUntraced(function* <E>(source: ChatSource<E>) {
   const projects: Array<{ readonly id: ProjectId; readonly name: string }> = []
   let afterId: ProjectId | null = null
+  let pages = 0
   do {
     const page: ProjectPage = yield* source.listProjects({ limit: PAGE_LIMIT, ...(afterId ? { afterId } : {}) })
     for (const project of page.items)
       if (!project.isCoach && !project.archivedAt)
         projects.push({ id: project.id, name: project.isScratch ? 'No project' : project.name })
     afterId = page.nextAfterId
-  } while (afterId)
+  } while (afterId && ++pages < MAX_PAGES)
   return projects
 })
 
@@ -42,6 +45,7 @@ const listProjectChats = Effect.fnUntraced(function* <E>(
 ) {
   const chats: ChatSummary[] = []
   let afterId: TaskId | null = null
+  let pages = 0
   do {
     const page: TaskPage = yield* source.listTasks(project.id, { limit: PAGE_LIMIT, ...(afterId ? { afterId } : {}) })
     for (const { runtime, ...task } of page.items)
@@ -53,11 +57,12 @@ const listProjectChats = Effect.fnUntraced(function* <E>(
         status: runtime.runStatus ?? 'idle',
         lastRunStatus: runtime.latestRun?.status ?? null,
         needsYou: runtime.pendingRequestKind !== null,
+        pendingRequestId: runtime.pendingRequestId ?? null,
         connectionId: runtime.latestRun?.connectionId ?? null,
         lastActivityAt: runtime.lastActivityAt ?? task.updatedAt,
       })
     afterId = page.nextAfterId
-  } while (afterId)
+  } while (afterId && ++pages < MAX_PAGES)
   return chats
 })
 

@@ -19,6 +19,7 @@ import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/contex
 import { DropdownMenuContent, DropdownMenuItem } from '@/renderer/components/ui/dropdown-menu'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { useStableHandler } from '@/renderer/platform/hooks/use-stable-handler.js'
+import { isMachineAtHand } from '@/renderer/platform/lib/browser-api.js'
 
 import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navigation.js'
 import {
@@ -492,22 +493,26 @@ function DiffReviewContent({ viewerRef, ...props }: Props): React.JSX.Element {
           <DropdownMenuItem disabled={!contextPath} onClick={() => contextPath && props.onReferencePath?.(contextPath)}>
             Add to chat
           </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!contextPath || navigation.pending}
-            onClick={() => {
-              void navigation.open()
-            }}
-          >
-            Open in editor
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!contextPath || navigation.pending}
-            onClick={() => {
-              void navigation.reveal()
-            }}
-          >
-            Reveal in file manager
-          </DropdownMenuItem>
+          {isMachineAtHand() && (
+            <>
+              <DropdownMenuItem
+                disabled={!contextPath || navigation.pending}
+                onClick={() => {
+                  void navigation.open()
+                }}
+              >
+                Open in editor
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!contextPath || navigation.pending}
+                onClick={() => {
+                  void navigation.reveal()
+                }}
+              >
+                Reveal in file manager
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </ContextMenu>
     </div>

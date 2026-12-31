@@ -12,6 +12,7 @@ import {
   SidebarMenuItem,
   SidebarProvider,
 } from '@/renderer/components/ui/sidebar'
+import { isMachineAtHand } from '@/renderer/platform/lib/browser-api.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { useSettingsDialogStore } from '../../platform/hooks/use-settings-dialog-store'
@@ -73,7 +74,8 @@ function SettingsPaneContent({ pane }: { readonly pane: SettingsPane }): React.J
 
 export function SettingsDialog(): React.JSX.Element {
   const { open, setOpen, group, pane, selectGroup, selectPane } = useSettingsDialogStore()
-  const items = SETTINGS_PANES[group]
+  // An export opens a save dialog on the computer that has the data.
+  const items = SETTINGS_PANES[group].filter(item => item.id !== 'export' || isMachineAtHand())
   const title = items.find(item => item.id === pane)?.label ?? ''
 
   return (

@@ -1,9 +1,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { NodeServices } from '@effect/platform-node'
 import { SERVER_RPC_PROTOCOL } from '@watchtower/shared/rpc/host'
+import { BROWSER_KEY_HEADER } from '@watchtower/shared/rpc/web'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 import * as HttpClient from 'effect/http/HttpClient'
@@ -19,9 +21,9 @@ import { PairedBrowsers, PairedBrowsersLive } from '../src/web/paired-browsers.j
 const tokens = { app: 'app-token', panel: 'panel-token', beacon: 'beacon-token', host: 'host-token' }
 
 /** 101 when the server accepts the connection. */
-const socketStatus = (url: string, headers: Record<string, string>) =>
+const socketStatus = (url: string, headers: Record<string, string>, key?: string) =>
   Effect.callback<number>(resume => {
-    const socket = new WebSocket(url, [SERVER_RPC_PROTOCOL], { headers })
+    const socket = new WebSocket(url, key ? [SERVER_RPC_PROTOCOL, key] : [SERVER_RPC_PROTOCOL], { headers })
     socket.on('open', () => {
       socket.close()
       resume(Effect.succeed(101))
@@ -84,7 +86,8 @@ const redeem = (origin: string, code: string, from = origin) =>
       headers: { origin: from },
       body: JSON.stringify({ code, name: 'iPhone' }),
     })
-    return { status: response.status, cookie: response.headers.get('set-cookie') ?? '' }
+    const { key = '' } = response.ok ? ((await response.json()) as { key?: string }) : {}
+    return { status: response.status, cookie: response.headers.get('set-cookie') ?? '', key }
   })
 
 describe('Watchtower in a browser (ADR 0069)', () => {
@@ -108,8 +111,8 @@ describe('Watchtower in a browser (ADR 0069)', () => {
         const browsers = yield* PairedBrowsers
         const { code } = yield* browsers.pair
         expect((yield* redeem(origin, 'WRONG234')).status).toBe(403)
-        const { status, cookie } = yield* redeem(origin, `${code.slice(0, 4)}-${code.slice(4).toLowerCase()}`)
-        expect(status).toBe(204)
+        const { status, cookie, key } = yield* redeem(origin, `${code.slice(0, 4)}-${code.slice(4).toLowerCase()}`)
+        expect(status).toBe(200)
         expect(cookie).toMatch(/HttpOnly/)
         expect(cookie).toMatch(/SameSite=Strict/)
         expect((yield* redeem(origin, code)).status).toBe(403)
@@ -117,18 +120,53 @@ describe('Watchtower in a browser (ADR 0069)', () => {
         const signedIn = { cookie: cookie.split(';')[0] ?? '' }
         const token = signedIn.cookie.split('=')[1] ?? ''
         expect(readFileSync(join(directory, 'browsers.json'), 'utf8')).not.toContain(token)
+        expect(readFileSync(join(directory, 'browsers.json'), 'utf8')).not.toContain(key)
         expect((yield* get(origin, signedIn)).body).toBe('the app')
         const asset = yield* get(`${origin}/assets/index-abc.js`, signedIn)
         expect(asset.headers.get('content-type')).toContain('text/javascript')
         expect((yield* get(`${origin}/..%2fsecret.txt`, signedIn)).body).not.toContain('secret')
 
         const rpc = `ws://127.0.0.1:${port}/rpc`
-        expect(yield* socketStatus(rpc, { ...signedIn, origin })).toBe(101)
-        expect(yield* socketStatus(`ws://127.0.0.1:${port}/browser`, { ...signedIn, origin })).toBe(101)
-        expect(yield* socketStatus(`ws://127.0.0.1:${port}/capabilities`, { ...signedIn, origin })).toBe(401)
+        expect(yield* socketStatus(rpc, { ...signedIn, origin }, key)).toBe(101)
+        expect(yield* socketStatus(`ws://127.0.0.1:${port}/browser`, { ...signedIn, origin }, key)).toBe(101)
+        expect(yield* socketStatus(`ws://127.0.0.1:${port}/capabilities`, { ...signedIn, origin }, key)).toBe(401)
         // Another site cannot use the browser's cookie.
-        expect(yield* socketStatus(rpc, { ...signedIn, origin: 'https://example.com' })).toBe(401)
-        expect(yield* socketStatus(rpc, signedIn)).toBe(401)
+        expect(yield* socketStatus(rpc, { ...signedIn, origin: 'https://example.com' }, key)).toBe(401)
+        expect(yield* socketStatus(rpc, signedIn, key)).toBe(401)
+        // Nor can another program on this host, which gets the cookie but not the key.
+        expect(yield* socketStatus(rpc, { ...signedIn, origin })).toBe(401)
+        expect(yield* socketStatus(rpc, { ...signedIn, origin }, 'guess')).toBe(401)
+        expect((yield* get(`${origin}/push`, signedIn)).status).toBe(401)
+      }),
+    ),
+  )
+
+  it.live('trusts plain HTTP only from this computer', () =>
+    withServer(({ origin }) =>
+      Effect.gen(function* () {
+        const { code } = yield* (yield* PairedBrowsers).pair
+        const from = (scheme: string) =>
+          Effect.promise(
+            () =>
+              new Promise<{ status: number; cookie: string }>((done, fail) => {
+                const body = JSON.stringify({ code, name: 'iPhone' })
+                const headers = {
+                  host: 'nas.example.ts.net',
+                  origin: `${scheme}://nas.example.ts.net`,
+                  'content-length': body.length,
+                }
+                request(`${origin}/pair`, { method: 'POST', headers }, response => {
+                  response.resume()
+                  done({ status: response.statusCode ?? 0, cookie: String(response.headers['set-cookie']) })
+                })
+                  .on('error', fail)
+                  .end(body)
+              }),
+          )
+        expect((yield* from('http')).status).toBe(403)
+        const paired = yield* from('https')
+        expect(paired.status).toBe(200)
+        expect(paired.cookie).toMatch(/^__Host-.*Secure/)
       }),
     ),
   )
@@ -156,15 +194,15 @@ describe('Watchtower in a browser (ADR 0069)', () => {
     withServer(({ origin, port }) =>
       Effect.gen(function* () {
         const browsers = yield* PairedBrowsers
-        const { cookie } = yield* redeem(origin, (yield* browsers.pair).code)
+        const { cookie, key } = yield* redeem(origin, (yield* browsers.pair).code)
         const signedIn = { cookie: cookie.split(';')[0] ?? '', origin }
-        const socket = new WebSocket(`ws://127.0.0.1:${port}/rpc`, [SERVER_RPC_PROTOCOL], { headers: signedIn })
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/rpc`, [SERVER_RPC_PROTOCOL, key], { headers: signedIn })
         yield* Effect.promise(() => new Promise(done => socket.on('open', done)))
         const closed = new Promise(done => socket.on('close', done))
         const [browser] = yield* browsers.list
         yield* browsers.remove(browser?.id ?? '')
         yield* Effect.promise(() => closed)
-        expect(yield* socketStatus(`ws://127.0.0.1:${port}/rpc`, signedIn)).toBe(401)
+        expect(yield* socketStatus(`ws://127.0.0.1:${port}/rpc`, signedIn, key)).toBe(401)
       }),
     ),
   )
@@ -172,15 +210,16 @@ describe('Watchtower in a browser (ADR 0069)', () => {
   it.live('sends notifications to a browser that asked, until it withdraws', () => {
     const sent: Array<{ url: string; headers: Record<string, string | undefined> }> = []
     let answer = 201
+    let replaceMeanwhile: Effect.Effect<number> = Effect.succeed(204)
     const http = HttpClient.make(request => {
       sent.push({ url: request.url, headers: request.headers })
-      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: answer })))
+      return Effect.as(replaceMeanwhile, HttpClientResponse.fromWeb(request, new Response(null, { status: answer })))
     })
     return withServer(
       ({ origin }) =>
         Effect.gen(function* () {
-          const { cookie } = yield* redeem(origin, (yield* (yield* PairedBrowsers).pair).code)
-          const signedIn = { cookie: cookie.split(';')[0] ?? '' }
+          const { cookie, key } = yield* redeem(origin, (yield* (yield* PairedBrowsers).pair).code)
+          const signedIn = { cookie: cookie.split(';')[0] ?? '', [BROWSER_KEY_HEADER]: key }
           const change = (method: string, body?: object, from = origin) =>
             Effect.promise(async () => {
               const init = { method, headers: { ...signedIn, origin: from } }
@@ -210,7 +249,12 @@ describe('Watchtower in a browser (ADR 0069)', () => {
             headers: { 'content-encoding': 'aes128gcm', authorization: expect.stringMatching(/^vapid t=/) },
           })
 
+          // The device subscribed again while the answer about its old address was on the way.
           answer = 410
+          replaceMeanwhile = change('PUT', { ...subscription, endpoint: 'https://push.example/new' })
+          yield* push.send(message)
+          expect(yield* isSubscribed).toBe(true)
+          replaceMeanwhile = Effect.succeed(204)
           yield* push.send(message)
           expect(yield* isSubscribed).toBe(false)
         }),

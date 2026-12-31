@@ -126,8 +126,8 @@ export function SidebarMachines() {
   const others = machines?.filter(machine => machine.host !== current) ?? []
   if (others.length === 0 && current === null) return null
 
-  const move = (host: string | null, beforeReload?: () => void) =>
-    void reportCommand(TOAST_ID, `Couldn't switch to ${host ?? 'this computer'}`, moveTo(host, beforeReload))
+  const move = (host: string | null, select?: () => void) =>
+    void reportCommand(TOAST_ID, `Couldn't switch to ${host ?? 'this computer'}`, moveTo(host, select))
 
   return (
     <section

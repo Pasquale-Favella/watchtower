@@ -20,7 +20,11 @@ import * as Semaphore from 'effect/Semaphore'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 
-const storedBrowserSchema = Schema.Struct({ ...pairedBrowserSchema.fields, tokenHash: Schema.String })
+const storedBrowserSchema = Schema.Struct({
+  ...pairedBrowserSchema.fields,
+  tokenHash: Schema.String,
+  keyHash: Schema.String,
+})
 type StoredBrowser = Schema.Schema.Type<typeof storedBrowserSchema>
 const browsersFileSchema = Schema.Struct({ version: Schema.Literal(1), browsers: Schema.Array(storedBrowserSchema) })
 const decodeBrowsersFile = Schema.decodeUnknownEffect(Schema.fromJsonString(browsersFileSchema))
@@ -41,15 +45,28 @@ const same = (a: string, b: string): boolean => {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
+/** What a browser gets when it is paired. */
+export interface BrowserSecrets {
+  /** For the cookie, which the browser also sends to every other port of this host. */
+  readonly token: string
+  /** For the page's own storage, which no other port can read. */
+  readonly key: string
+}
+
 export class PairedBrowsers extends Context.Service<
   PairedBrowsers,
   {
     readonly list: Effect.Effect<readonly PairedBrowser[]>
     readonly pair: Effect.Effect<PairingCode, PairedBrowsersRpcError>
     readonly remove: (id: string) => Effect.Effect<void, PairedBrowsersRpcError>
-    /** The new browser's token, or none when the code is wrong or too old. A code works once. */
-    readonly redeem: (code: string, name: string) => Effect.Effect<Option.Option<string>, PairedBrowsersRpcError>
-    readonly authenticate: (token: string) => Effect.Effect<Option.Option<PairedBrowser>>
+    /** None when the code is wrong or too old. A code works once. */
+    readonly redeem: (
+      code: string,
+      name: string,
+    ) => Effect.Effect<Option.Option<BrowserSecrets>, PairedBrowsersRpcError>
+    /** Enough for the app's own files, which hold no data. */
+    readonly recognizes: (token: string) => Effect.Effect<boolean>
+    readonly authenticate: (secrets: BrowserSecrets) => Effect.Effect<Option.Option<PairedBrowser>>
     /** Completes when the browser is removed. */
     readonly removed: (id: string) => Effect.Effect<void>
   }
@@ -80,6 +97,11 @@ export const PairedBrowsersLive = (file: string) =>
         )
       const publicBrowser = ({ id, name, pairedAt }: StoredBrowser): PairedBrowser => ({ id, name, pairedAt })
 
+      const isTokenOf = (token: string) => {
+        const hash = hashOf(token)
+        return (browser: StoredBrowser) => same(browser.tokenHash, hash)
+      }
+
       return PairedBrowsers.of({
         list: Effect.map(SubscriptionRef.get(browsers), list => list.map(publicBrowser)),
         pair: Effect.gen(function* () {
@@ -103,24 +125,23 @@ export const PairedBrowsersLive = (file: string) =>
             if (pending.wrong >= MAX_WRONG_CODES) pending = undefined
             return Option.none()
           }
-          const token = randomBytes(32).toString('base64url')
+          const secrets = { token: randomBytes(32).toString('base64url'), key: randomBytes(32).toString('base64url') }
           const browser: StoredBrowser = {
             id: randomUUID(),
             name: name.trim().slice(0, 80) || DEFAULT_NAME,
             pairedAt: new Date(now).toISOString(),
-            tokenHash: hashOf(token),
+            tokenHash: hashOf(secrets.token),
+            keyHash: hashOf(secrets.key),
           }
           yield* replace([...(yield* SubscriptionRef.get(browsers)), browser])
           pending = undefined
-          return Option.some(token)
+          return Option.some(secrets)
         }, gate.withPermit),
-        authenticate: token =>
+        recognizes: token => Effect.map(SubscriptionRef.get(browsers), list => list.some(isTokenOf(token))),
+        authenticate: ({ token, key }) =>
           Effect.map(SubscriptionRef.get(browsers), list => {
-            const hash = hashOf(token)
-            return Option.map(
-              Option.fromUndefinedOr(list.find(browser => same(browser.tokenHash, hash))),
-              publicBrowser,
-            )
+            const browser = list.find(isTokenOf(token))
+            return browser && same(browser.keyHash, hashOf(key)) ? Option.some(publicBrowser(browser)) : Option.none()
           }),
         removed: id =>
           SubscriptionRef.changes(browsers).pipe(

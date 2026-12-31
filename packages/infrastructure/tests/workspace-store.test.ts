@@ -3332,6 +3332,7 @@ describe('WorkspaceStore', () => {
             runtime: {
               runStatus: 'awaitingInput',
               pendingRequestKind: 'approval',
+              pendingRequestId: `${command.runId}:sidebar-request`,
               latestRun: {
                 runId: command.runId,
                 driverId: command.driverId,

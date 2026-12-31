@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Dependencies left external load from node_modules, as the shell's packaged app ships them (ADR 0060).
-import { readFileSync, rmSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { build } from 'esbuild'
+import { writeBundle } from '../../../scripts/write-bundle.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
@@ -25,8 +25,7 @@ const external = [
 
 // The desktop build passes its own `out/server`.
 const outdir = process.argv[2] ? resolve(process.argv[2]) : join(root, 'dist')
-rmSync(outdir, { recursive: true, force: true })
-await build({
+await writeBundle({
   absWorkingDir: root,
   entryPoints: {
     bin: 'src/bin.ts',

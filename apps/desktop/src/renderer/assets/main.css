@@ -344,4 +344,5 @@
   [data-slot='context-menu-item'], [data-slot='dropdown-menu-item'] { min-height: 2.75rem; }
 }
 /* The strip an installed app shares with the system's own gesture bar. */
+#root { box-sizing: border-box; height: 100dvh; }
 #root, [data-slot='sidebar'][data-mobile='true'] { padding-bottom: env(safe-area-inset-bottom, 0px); }

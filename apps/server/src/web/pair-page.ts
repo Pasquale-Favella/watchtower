@@ -1,3 +1,5 @@
+import { BROWSER_KEY_STORAGE } from '@watchtower/shared/rpc/web'
+
 /** Shown to a browser that is not paired. Holds no data, so anyone who reaches the server may load it. */
 export const PAIR_PAGE = `<!doctype html>
 <html lang="en">
@@ -52,7 +54,10 @@ async function pair() {
   problem.textContent = ''
   try {
     const response = await fetch('/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: code.value, name }) })
-    if (response.ok) return location.replace('/')
+    if (response.ok) {
+      localStorage.setItem('${BROWSER_KEY_STORAGE}', (await response.json()).key)
+      return location.replace('/')
+    }
     problem.textContent = response.status === 403 ? 'This code is wrong or too old. Run watchtower pair again.' : 'Could not connect. Try again.'
   } catch {
     problem.textContent = 'Watchtower does not answer. Check that the computer is on.'
@@ -62,7 +67,7 @@ async function pair() {
 form.addEventListener('submit', event => { event.preventDefault(); void pair() })
 if (location.hash.length > 1) {
   code.value = decodeURIComponent(location.hash.slice(1))
-  history.replaceState(null, '', '/')
+  history.replaceState(null, '', location.pathname)
   // On iOS the installed app does not share this browser's sign-in, so the code is left for it.
   if (!ios) void pair()
 }

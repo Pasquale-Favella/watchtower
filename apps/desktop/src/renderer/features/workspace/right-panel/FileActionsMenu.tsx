@@ -24,6 +24,7 @@ import {
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
+import { isMachineAtHand } from '@/renderer/platform/lib/browser-api.js'
 
 import type { ExternalEditorPicker } from '../checkout-navigation/use-external-editors.js'
 import { fileManagerName, submitModifier } from '../platform-labels.js'
@@ -56,31 +57,35 @@ export function FileActionsMenu(props: FileActionsMenuProps): React.JSX.Element 
         }
       />
       <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Open</DropdownMenuLabel>
-          <DropdownMenuItem disabled={pending || picker.preferred === null} onClick={() => props.onOpen()}>
-            {picker.preferred ? (
-              <EditorIcon icon={picker.preferred.icon} className="size-4" />
-            ) : (
-              <SquareArrowOutUpRight />
-            )}
-            {picker.preferred ? `Open in ${picker.preferred.label}` : 'Open in editor'}
-          </DropdownMenuItem>
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>
-              <SquareArrowOutUpRight />
-              Open with
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-52">
-              <EditorMenuItems picker={picker} disabled={pending} onOpen={props.onOpen} />
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-          <DropdownMenuItem disabled={pending} onClick={props.onReveal}>
-            <FolderOpen />
-            Reveal in {fileManagerName}
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
+        {isMachineAtHand() && (
+          <>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Open</DropdownMenuLabel>
+              <DropdownMenuItem disabled={pending || picker.preferred === null} onClick={() => props.onOpen()}>
+                {picker.preferred ? (
+                  <EditorIcon icon={picker.preferred.icon} className="size-4" />
+                ) : (
+                  <SquareArrowOutUpRight />
+                )}
+                {picker.preferred ? `Open in ${picker.preferred.label}` : 'Open in editor'}
+              </DropdownMenuItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <SquareArrowOutUpRight />
+                  Open with
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="w-52">
+                  <EditorMenuItems picker={picker} disabled={pending} onOpen={props.onOpen} />
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+              <DropdownMenuItem disabled={pending} onClick={props.onReveal}>
+                <FolderOpen />
+                Reveal in {fileManagerName}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuGroup>
           <DropdownMenuLabel>File</DropdownMenuLabel>
           <DropdownMenuItem onClick={props.onReference}>
@@ -91,10 +96,12 @@ export function FileActionsMenu(props: FileActionsMenuProps): React.JSX.Element 
             <Copy />
             Copy file path
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={pending} onClick={props.onDownload}>
-            <Download />
-            Download file
-          </DropdownMenuItem>
+          {isMachineAtHand() && (
+            <DropdownMenuItem disabled={pending} onClick={props.onDownload}>
+              <Download />
+              Download file
+            </DropdownMenuItem>
+          )}
           {props.writable && (
             <DropdownMenuItem onClick={props.onSave}>
               <Save />

@@ -17,6 +17,7 @@ const chat = (change: Partial<ChatSummary> = {}): ChatSummary => ({
     status: 'running',
     lastRunStatus: 'running',
     needsYou: false,
+    pendingRequestId: null,
     connectionId: null,
     lastActivityAt: '2026-12-30T10:00:00.000Z',
   }),
@@ -31,6 +32,7 @@ describe('chat notifications', () => {
     expect(news({})).toEqual([])
     expect(news({ status: 'awaitingInput', needsYou: true })).toEqual(['needs-you'])
     expect(news({ status: 'awaitingInput', needsYou: true })).toEqual([])
+    expect(news({ status: 'awaitingInput', needsYou: true, pendingRequestId: 'run:2' })).toEqual(['needs-you'])
     expect(news({})).toEqual([])
     expect(news({ status: 'idle', lastRunStatus: 'completed' })).toEqual(['finished'])
     expect(news({ status: 'idle', lastRunStatus: 'completed' })).toEqual([])

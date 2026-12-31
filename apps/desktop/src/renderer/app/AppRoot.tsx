@@ -41,7 +41,11 @@ export function AppRoot() {
     <>
       <TooltipProvider delay={0}>
         <SettingsDialog />
-        <SidebarProvider className="h-dvh" resize={sidebarWidth} defaultOpenMobile={isBrowser() && !isOpenedOnChat}>
+        <SidebarProvider
+          className="h-full min-h-0"
+          resize={sidebarWidth}
+          defaultOpenMobile={isBrowser() && !isOpenedOnChat}
+        >
           <SidebarToggleShortcut />
           <AppSidebar />
           <SidebarInset className="min-h-0 min-w-0 md:peer-data-[state=collapsed]:[--titlebar-row-start:var(--sidebar-width-icon)] md:peer-data-[state=expanded]:[--titlebar-row-start:var(--sidebar-width)]">

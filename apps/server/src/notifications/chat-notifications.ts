@@ -3,6 +3,7 @@ import type { ChatSummary } from '@watchtower/shared/schemas/machines'
 import { chatLinkPath } from '@watchtower/shared/schemas/push'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Schedule from 'effect/Schedule'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 
@@ -13,6 +14,7 @@ import { type PushMessage, PushNotifications } from './push-notifications.js'
 
 /** An agent at work records many events; only their outcome matters here. */
 const LIST_PAUSE = '1 second'
+const STORE_RETRY = '30 seconds'
 /** Push services limit a message to 4 KB. */
 const MAX_TITLE = 120
 
@@ -45,8 +47,9 @@ export const ChatNotificationsLive = Layer.effectDiscard(
           Effect.tap(() => Effect.sleep(LIST_PAUSE)),
         ),
       ),
-      // Without its store this server still has news of the other machines.
-      Stream.catchCause(() => Stream.empty),
+      // Meanwhile this server still has news of the other machines.
+      Stream.tapError(() => Effect.logWarning('notifications.store.failed')),
+      Stream.retry(Schedule.spaced(STORE_RETRY)),
     )
     const others = Stream.map(machines.changes, list =>
       list.flatMap(({ host: machine, state }) => (state._tag === 'Connected' ? [{ machine, chats: state.chats }] : [])),

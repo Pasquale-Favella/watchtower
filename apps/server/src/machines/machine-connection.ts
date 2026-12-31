@@ -1,4 +1,4 @@
-import { type RpcMessagePort, RpcPortError } from '@watchtower/shared/rpc/port-protocol'
+import { MAX_FRAME_CHARS, type RpcMessagePort, RpcPortError } from '@watchtower/shared/rpc/port-protocol'
 import { bridgeGreetingSchema, type MachineProblem, machineProblemSchema } from '@watchtower/shared/schemas/machines'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
@@ -53,8 +53,14 @@ export const connectMachine = Effect.fn('MachineConnection.connect')(function* (
     ),
     stderr: 'ignore',
   }).pipe(Effect.mapError(() => failWith('unreachable')))
+  let unfinished = 0
   yield* ssh.stdout.pipe(
     Stream.decodeText(),
+    Stream.tap(chunk => {
+      const lastBreak = chunk.lastIndexOf('\n')
+      unfinished = lastBreak < 0 ? unfinished + chunk.length : chunk.length - lastBreak - 1
+      return unfinished > MAX_FRAME_CHARS ? Effect.fail('frame-too-large' as const) : Effect.void
+    }),
     Stream.splitLines,
     Stream.runForEach(line => Queue.offer(inbox, line)),
     Effect.ignore,

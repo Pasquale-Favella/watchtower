@@ -103,10 +103,10 @@ export const serveEndpoint = Effect.fnUntraced(function* <R>(
       return yield* serveWebApp(options.webRoot, request, pathname)
     const [protocol, token] = offeredProtocols(request.headers['sec-websocket-protocol'])
     if (protocol !== SERVER_RPC_PROTOCOL) return HttpServerResponse.empty({ status: 400 })
-    // A browser holds no token: its cookie names the browser, and it may only act as the app.
+    // A browser offers its key in place of a token, and may only act as the app.
     const browser =
-      token === undefined && options.webRoot !== undefined && isSameOrigin(request)
-        ? Option.getOrUndefined(yield* pairedBrowser(request))
+      options.webRoot !== undefined && isSameOrigin(request)
+        ? Option.getOrUndefined(yield* pairedBrowser(request, token))
         : undefined
     const role = browser ? 'app' : roleForToken(options.tokens, token)
     if (

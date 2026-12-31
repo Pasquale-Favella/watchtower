@@ -6,6 +6,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { LoadingRegion } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Skeleton } from '@/renderer/components/ui/skeleton'
+import { isMachineAtHand } from '@/renderer/platform/lib/browser-api.js'
 import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
@@ -223,33 +224,37 @@ export function FileExplorer({ root = '', ...props }: FileExplorerProps): React.
                   Open file
                 </button>
               )}
-              {editorChoices(navigation.editors).map(editor => (
-                <button
-                  key={editor.id}
-                  type="button"
-                  role="menuitem"
-                  className={menuClass}
-                  onClick={() =>
-                    action(() => {
-                      void navigation.open(editor.id)
-                    })
-                  }
-                >
-                  Open in {editor.label}
-                </button>
-              ))}
-              <button
-                type="button"
-                role="menuitem"
-                className={menuClass}
-                onClick={() =>
-                  action(() => {
-                    void navigation.reveal()
-                  })
-                }
-              >
-                Reveal in file manager
-              </button>
+              {isMachineAtHand() && (
+                <>
+                  {editorChoices(navigation.editors).map(editor => (
+                    <button
+                      key={editor.id}
+                      type="button"
+                      role="menuitem"
+                      className={menuClass}
+                      onClick={() =>
+                        action(() => {
+                          void navigation.open(editor.id)
+                        })
+                      }
+                    >
+                      Open in {editor.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuClass}
+                    onClick={() =>
+                      action(() => {
+                        void navigation.reveal()
+                      })
+                    }
+                  >
+                    Reveal in file manager
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 role="menuitem"

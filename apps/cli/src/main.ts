@@ -7,7 +7,7 @@ import * as Stdio from 'effect/Stdio'
 import { cli } from './command.js'
 import { CliFailure } from './failure.js'
 import { remoteInvocation, runRemote } from './remote.js'
-import { printActivity } from './run-output.js'
+import { printActivity } from './terminal.js'
 import { CLI_VERSION } from './version.js'
 
 const program = Effect.gen(function* () {

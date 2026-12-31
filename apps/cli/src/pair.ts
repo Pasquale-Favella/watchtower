@@ -1,4 +1,4 @@
-import { PAIR_PATH } from '@watchtower/shared/rpc/web'
+import { PAIR_PATH, PREFERRED_PORT } from '@watchtower/shared/rpc/web'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as ChildProcess from 'effect/process/ChildProcess'
@@ -7,7 +7,7 @@ import * as Schema from 'effect/Schema'
 import { renderUnicodeCompact } from 'uqr'
 
 import { CliFailure } from './failure.js'
-import { printLine } from './run-output.js'
+import { printLine } from './terminal.js'
 import { readEndpoint, WorkspaceClient } from './workspace-client.js'
 
 const tailscaleStatusSchema = Schema.Struct({
@@ -45,7 +45,9 @@ export const pair = Effect.fn('Pair.run')(function* (dataDir: string) {
   const { port } = yield* readEndpoint(dataDir)
   if (!(yield* isServingBrowsers(port)))
     return yield* CliFailure.failed(
-      'This server has no interface for browsers. In the Watchtower folder run "pnpm build", then start the server again.',
+      port === PREFERRED_PORT
+        ? 'This server has no interface for browsers. In the Watchtower folder run "pnpm build", then start the server again.'
+        : `This server does not serve browsers. Another program may use port ${PREFERRED_PORT}: stop it, or start the server with --port. If the interface is missing, run "pnpm build" in the Watchtower folder.`,
     )
   const address = yield* tailscaleAddress(port)
   const client = yield* WorkspaceClient

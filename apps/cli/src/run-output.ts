@@ -1,22 +1,13 @@
 import type { TaskId } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
-import * as Stdio from 'effect/Stdio'
-import * as Stream from 'effect/Stream'
 
 import { displayId } from './chats.js'
 import { plainText } from './plain-text.js'
 import { requestSummary } from './requests.js'
 import type { RunUpdate } from './run-events.js'
+import { printActivity, printJson, write } from './terminal.js'
 
 export type OutputFormat = 'text' | 'json'
-
-const write = (target: 'stdout' | 'stderr', text: string) =>
-  Effect.flatMap(Stdio.Stdio, stdio => Stream.run(Stream.make(text), stdio[target]({ endOnDone: false })))
-
-export const printLine = (text: string) => write('stdout', `${text}\n`)
-/** Kept off stdout, so a pipe receives only the agent's answer. */
-export const printActivity = (text: string) => write('stderr', `${text}\n`)
-export const printJson = (value: unknown) => printLine(JSON.stringify(value))
 
 /** Separates the agent's messages, which arrive as unmarked fragments. */
 export const makeRunPrinter = (format: OutputFormat, chatId: TaskId) => {

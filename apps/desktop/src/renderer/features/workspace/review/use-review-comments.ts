@@ -3,10 +3,12 @@ import * as Atom from 'effect/reactivity/Atom'
 import * as Schema from 'effect/Schema'
 import { useContext } from 'react'
 
+import { machineStorageKey } from '@/renderer/platform/lib/window-machine.js'
+
 import { type ReviewComment, withoutCapturedReviewComments } from './review-comments.js'
 import { ReviewOwnerContext } from './review-context.js'
 
-const STORAGE_KEY = 'watchtower.workspace.review-comments.v1'
+const STORAGE_KEY = machineStorageKey('watchtower.workspace.review-comments.v1')
 const commentSchema = Schema.Struct({
   id: Schema.String,
   sectionId: Schema.String,
