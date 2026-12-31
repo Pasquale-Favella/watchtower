@@ -103,10 +103,9 @@ import {
   elicitationRequestSchema,
   elicitationResponse,
   mcpToolApproval,
+  permissionDetails,
   permissionOptions,
-  permissionPrompt,
   questionFields,
-  toolMetadata,
   translateUpdate,
 } from './translation.js'
 
@@ -712,11 +711,10 @@ function makeClient(stateRef: AcpStateRef): Client {
               sessionId: state.context.sessionId,
               generation: state.context.generation,
               kind: 'approval',
-              prompt: permissionPrompt(params.toolCall),
+              ...permissionDetails(params.toolCall),
               options: permissionOptions(params.options),
               questions: [],
               toolCallId: params.toolCall.toolCallId,
-              tool: toolMetadata(params.toolCall),
             },
           }),
         )

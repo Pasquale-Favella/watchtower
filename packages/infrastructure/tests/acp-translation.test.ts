@@ -9,7 +9,7 @@ import {
   choosePermissionResponse,
   consentResponse,
   elicitationResponse,
-  permissionPrompt,
+  permissionDetails,
   questionFields,
   translateUpdate,
 } from '../src/agent-harnesses/drivers/acp/translation.js'
@@ -268,6 +268,8 @@ describe('ACP catalog translation', () => {
 })
 
 describe('ACP permission prompt', () => {
+  const permissionPrompt = (toolCall: Parameters<typeof permissionDetails>[0]) => permissionDetails(toolCall).prompt
+
   it('names the arguments and warnings that the tool metadata leaves out', () => {
     expect(
       permissionPrompt({
@@ -304,6 +306,23 @@ describe('ACP permission prompt', () => {
           },
         ],
       }),
-    ).toBe('Write\nOutside the workspace')
+    ).toBe('Write\nOutside the workspace\nfile:///w')
+  })
+
+  it('names an unknown argument even when its value is already shown', () => {
+    const rawInput = { command: 'npm test', cwd: '/repo', allow_write: ['/repo'] }
+    expect(permissionPrompt({ toolCallId: 'tool', title: 'Run tests', rawInput })).toBe(
+      'Run tests\nallow_write: ["/repo"]',
+    )
+  })
+
+  it('marks a request with content that no text can show', () => {
+    const image = { type: 'content', content: { type: 'image', data: '', mimeType: 'image/png' } } as const
+    const call = { toolCallId: 'tool', title: 'Run', rawInput: { command: ['rm', 'a b'] } }
+    expect(permissionDetails({ ...call, content: [image] })).toEqual({
+      prompt: 'Run\n[image]',
+      tool: { description: 'Run', command: 'rm "a b"', partial: true },
+    })
+    expect(permissionDetails(call).tool?.partial).toBeUndefined()
   })
 })

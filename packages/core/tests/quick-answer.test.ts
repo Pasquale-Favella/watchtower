@@ -52,6 +52,7 @@ describe('approving from the orb', () => {
     expect(canAnswerQuickly(approval({ tool: { category: 'web' } }))).toBe(false)
     expect(canAnswerQuickly(approval({ tool: { category: 'fileRead', paths: ['a.ts'] } }))).toBe(true)
     expect(canAnswerQuickly(approval({ tool: { category: 'web', url: 'https://example.com' } }))).toBe(true)
+    expect(canAnswerQuickly(approval({ tool: { ...approval().tool, partial: true } }))).toBe(false)
     const changes = [{ path: 'a.ts', kind: 'update' as const }]
     expect(canAnswerQuickly(approval({ tool: { ...approval().tool, changes } }))).toBe(false)
   })

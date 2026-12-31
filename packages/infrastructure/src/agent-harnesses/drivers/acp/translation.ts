@@ -5,12 +5,14 @@ import {
   type RequestPermissionResponse,
   type SessionConfigOption,
   type SessionUpdate,
+  type ToolCallContent,
   type ToolCallUpdate,
 } from '@agentclientprotocol/sdk'
 import type {
   AgentAccessMode,
   AgentCapabilities,
   AgentDriverEvent,
+  AgentRequest,
   AgentRequestDecision,
   AgentToolMetadata,
 } from '@watchtower/shared/schemas/execution'
@@ -196,11 +198,15 @@ function filePatch(path: string, oldText: string | null | undefined, newText: st
     .slice(0, budget)
 }
 
+/** Quotes what a plain join would make read as several arguments. */
+const commandLine = (words: ReadonlyArray<unknown>) =>
+  words.map(word => (/^[\w@%+=:,./-]+$/.test(String(word)) ? word : JSON.stringify(word))).join(' ')
+
 export function toolMetadata(update: ToolCallUpdate, knownOrchestration = false): AgentToolMetadata {
   const input = toolHints(update.rawInput)
   const output = toolHints(update.rawOutput)
   const nativeCommand = input?.command ?? input?.cmd
-  const command = typeof nativeCommand === 'string' ? nativeCommand : nativeCommand?.join(' ')
+  const command = typeof nativeCommand === 'string' ? nativeCommand : nativeCommand && commandLine(nativeCommand)
   // Classified by tool name, whatever the ACP tool kind reports.
   const delegation = knownOrchestration || isOrchestratorToolTitle(update.title)
   const category = delegation ? 'delegation' : toolCategory(update.kind)
@@ -250,27 +256,69 @@ function contentText(content: ContentBlock): string | undefined {
 
 const MAX_PROMPT_ARGUMENT = 2048
 
-/** Adds the warnings and arguments that the tool metadata leaves out, so nobody approves without them. */
-export function permissionPrompt(toolCall: ToolCallUpdate): string {
-  const { rawInput, content } = toolCall
-  const { command, cwd, url, paths = [] } = toolMetadata(toolCall)
-  const diffs = (content ?? []).flatMap(item => (item.type === 'diff' ? [item.oldText, item.newText] : []))
-  const shown = new Set<unknown>([command, cwd, url, ...paths, ...diffs, null, undefined])
-  const isShown = (value: unknown) =>
-    shown.has(value) || (Array.isArray(value) && (shown.has(value.join(' ')) || value.every(entry => shown.has(entry))))
-  const describe = (value: unknown) => {
-    const text = displayValue(value) ?? ''
-    return text.length > MAX_PROMPT_ARGUMENT ? `${text.slice(0, MAX_PROMPT_ARGUMENT)}… [truncated]` : text
+function argumentText(value: unknown): string {
+  const text = displayValue(value) ?? ''
+  return text.length > MAX_PROMPT_ARGUMENT ? `${text.slice(0, MAX_PROMPT_ARGUMENT)}… [truncated]` : text
+}
+
+/** Matches the name too: a path under an unknown name can grant or upload something. */
+function isArgumentShown(name: string, value: unknown, tool: AgentToolMetadata, diffs: ReadonlySet<unknown>): boolean {
+  if (value == null) return true
+  const paths: ReadonlyArray<unknown> = tool.paths ?? []
+  switch (name) {
+    case 'command':
+    case 'cmd':
+      return tool.command === (Array.isArray(value) ? commandLine(value) : value)
+    case 'cwd':
+      return tool.cwd === value
+    case 'url':
+      return tool.url === value
+    case 'path':
+    case 'filePath':
+    case 'file_path':
+    case 'paths':
+      return [value].flat().every(path => paths.includes(path))
+    case 'content':
+    case 'old_string':
+    case 'new_string':
+      return diffs.has(value)
+    default:
+      return false
   }
-  const notes = (content ?? []).flatMap(item =>
-    item.type === 'content' ? [contentText(item.content) ?? `[${item.content.type}]`] : [],
-  )
+}
+
+function permissionNote(item: ToolCallContent): string | undefined {
+  if (item.type === 'diff') return undefined
+  if (item.type === 'terminal') return '[terminal]'
+  const { content } = item
+  const uri = content.type === 'resource' ? content.resource.uri : undefined
+  const about = content.type === 'resource_link' ? content.description : undefined
+  return [contentText(content) ?? `[${content.type}]`, uri, about].filter(Boolean).join('\n')
+}
+
+/** Adds the warnings and arguments that the tool metadata leaves out, so nobody approves without them. */
+export function permissionDetails(toolCall: ToolCallUpdate): Pick<AgentRequest, 'prompt' | 'tool'> {
+  const { rawInput, locations } = toolCall
+  const content = (toolCall.content ?? []).slice(0, MAX_TOOL_ITEMS)
+  const tool = toolMetadata(toolCall)
+  const diffs = new Set(content.flatMap(item => (item.type === 'diff' ? [item.oldText, item.newText] : [])))
   const hidden =
     typeof rawInput === 'object' && rawInput !== null && !Array.isArray(rawInput)
-      ? Object.entries(rawInput).flatMap(([key, value]) => (isShown(value) ? [] : [`${key}: ${describe(value)}`]))
-      : [describe(rawInput)]
+      ? Object.entries(rawInput)
+          .filter(([name, value]) => !isArgumentShown(name, value, tool, diffs))
+          .map(([name, value]) => `${name}: ${argumentText(value)}`)
+      : [argumentText(rawInput)]
+  const partial =
+    (toolCall.content?.length ?? 0) > MAX_TOOL_ITEMS ||
+    (locations?.length ?? 0) > MAX_TOOL_ITEMS ||
+    content.some(
+      item => item.type === 'terminal' || (item.type === 'content' && contentText(item.content) === undefined),
+    )
   const title = toolCall.title ?? 'The agent requests permission to run a tool.'
-  return boundedToolText([title, ...notes, ...hidden].filter(Boolean).join('\n'))
+  return {
+    prompt: boundedToolText([title, ...content.map(permissionNote), ...hidden].filter(Boolean).join('\n')),
+    tool: { ...tool, ...(partial ? { partial } : {}) },
+  }
 }
 
 function imageEvent(

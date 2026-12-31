@@ -25,7 +25,7 @@ const labelsFit = (options: ReadonlyArray<{ readonly label: string }>) =>
 
 /** The other tools name what they do and leave out its arguments, so only the chat can show them. */
 function showsWhatItDoes({ tool }: AgentRequest): boolean {
-  if (tool?.changes?.length) return false
+  if (tool?.partial || tool?.changes?.length) return false
   switch (tool?.category) {
     case 'command':
       return Boolean(tool.command?.trim())
