@@ -18,8 +18,11 @@ const REQUEST_PAGE_LIMIT = 50
 
 /** The exact action an approval allows, as the agent reported it. */
 export const requestSummary = (request: AgentRequest): string => {
-  const action = request.tool?.command ?? request.tool?.paths?.join(', ') ?? request.tool?.url
-  return plainText(action && !request.prompt.includes(action) ? `${request.prompt}\n  ${action}` : request.prompt)
+  const { command, paths, url, description } = request.tool ?? {}
+  const details = [command ?? paths?.join(', ') ?? url, description].filter(
+    detail => detail && !request.prompt.includes(detail),
+  )
+  return plainText([request.prompt, ...details].join('\n  '))
 }
 
 /** The narrowest option of that kind: never one that also allows later requests. */
