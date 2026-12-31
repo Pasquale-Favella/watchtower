@@ -1,6 +1,7 @@
 import type { DateRange } from '@watchtower/core/domain/observations/types'
 import { extractBashCommands } from '@watchtower/core/ingestion/parsers/bash-utils'
 import { catchUnlessScanAborted } from '@watchtower/core/ingestion/reconciliation/scan-control'
+import { safeDecode } from '@watchtower/shared/lib/safe-decode'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
@@ -142,14 +143,6 @@ function decodeSignals(raw: string): GrokSignals | null {
     primaryModelId: decodedString(result.success.primaryModelId),
     // Only the first model is used, so a malformed later one must not discard it.
     modelsUsed: firstModel === null ? [] : [firstModel],
-  }
-}
-
-function safeDecode(name: string): string {
-  try {
-    return decodeURIComponent(name)
-  } catch {
-    return name
   }
 }
 

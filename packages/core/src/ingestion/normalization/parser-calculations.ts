@@ -1,3 +1,5 @@
+import { azureWebRepository } from '@watchtower/shared/lib/azure-repository'
+
 export function isAbsoluteProjectPath(projectPath: string): boolean {
   const trimmed = projectPath.trim()
   return process.platform === 'win32' ? /^[a-zA-Z]:[/\\]/.test(trimmed) : trimmed.startsWith('/')
@@ -64,12 +66,9 @@ const PR_URL_TRAILING_PUNCT_RE = /[.,;:!?)\]}'"]+$/
 /** One pull request has several addresses (`org.visualstudio.com`, an omitted project), and each would get its own row. */
 function canonicalAzurePrUrl([, scheme = '', host = '', parents = '', repository = '', number = '']: string[]): string {
   const normalizedHost = host.toLowerCase()
-  const legacyOrganization = /^([a-z0-9-]+)\.visualstudio\.com$/.exec(normalizedHost)?.[1]
-  const segments = parents.split('/').filter(part => part && part.toLowerCase() !== 'defaultcollection')
-  if (legacyOrganization) segments.unshift(legacyOrganization)
-  const [organization, project = repository] = segments
-  return organization && (legacyOrganization || normalizedHost === 'dev.azure.com')
-    ? `https://dev.azure.com/${organization.toLowerCase()}/${project}/_git/${repository}/pullrequest/${number}`
+  const azure = azureWebRepository(normalizedHost, [...parents.split('/').slice(0, -1), '_git', repository])
+  return azure
+    ? `https://dev.azure.com/${azure.organization.toLowerCase()}/${azure.project}/_git/${azure.repository}/pullrequest/${number}`
     : `${scheme}${normalizedHost}/${parents}_git/${repository}/pullrequest/${number}`
 }
 

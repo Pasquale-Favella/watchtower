@@ -1,5 +1,7 @@
 import * as Schema from 'effect/Schema'
 
+import { type AzureRepository, azureWebRepository } from '../lib/azure-repository.js'
+
 /** The services that host pull requests: not a telemetry Provider and not a Harness (ADR 0050). */
 export const FORGE_KINDS = ['github', 'gitlab', 'bitbucket', 'azure-devops', 'forgejo'] as const
 export const forgeKindSchema = Schema.Literals(FORGE_KINDS)
@@ -258,29 +260,17 @@ export interface ForgeRemote {
   readonly webUrl: string
 }
 
-function azureRemote(parsed: ParsedRemote): { host: string; repository: string } | null {
+function azureSshRepository([version, organization, project, repository, ...rest]: readonly string[]) {
+  // git@ssh.dev.azure.com:v3/{organization}/{project}/{repository}
+  if (version !== 'v3' || !organization || !project || !repository || rest.length > 0) return null
+  return { organization, project, repository }
+}
+
+function azureRemote(parsed: ParsedRemote): AzureRepository | null {
   const segments = parsed.path.split('/')
-  if (parsed.host === 'ssh.dev.azure.com' || parsed.host === 'vs-ssh.visualstudio.com') {
-    // git@ssh.dev.azure.com:v3/{organization}/{project}/{repository}
-    const [version, organization, project, repository] = segments
-    if (version !== 'v3' || !organization || !project || !repository || segments.length !== 4) return null
-    return { host: 'dev.azure.com', repository: `${organization}/${project}/_git/${repository}` }
-  }
-  const legacy = /^([a-z0-9-]+)\.visualstudio\.com$/.exec(parsed.host)
-  const gitIndex = segments.indexOf('_git')
-  if (gitIndex < 0 || gitIndex !== segments.length - 2) return null
-  const repository = segments[gitIndex + 1]
-  const before = segments.slice(0, gitIndex).filter(part => part.toLowerCase() !== 'defaultcollection')
-  if (legacy?.[1]) {
-    const organization = legacy[1]
-    const project = before[0] ?? repository
-    if (!repository || !project || before.length > 1) return null
-    return { host: 'dev.azure.com', repository: `${organization}/${project}/_git/${repository}` }
-  }
-  if (parsed.host !== 'dev.azure.com') return null
-  const [organization, project = repository] = before
-  if (!organization || !project || !repository || before.length > 2) return null
-  return { host: 'dev.azure.com', repository: `${organization}/${project}/_git/${repository}` }
+  return parsed.host === 'ssh.dev.azure.com' || parsed.host === 'vs-ssh.visualstudio.com'
+    ? azureSshRepository(segments)
+    : azureWebRepository(parsed.host, segments)
 }
 
 function isAzureHost(host: string): boolean {
@@ -320,12 +310,12 @@ export function recognizeForgeRemote(
   if (kind === 'azure-devops') {
     const azure = azureRemote(parsed)
     if (!azure) return null
-    const [organization, project, , repository] = azure.repository.split('/')
+    const { organization, project, repository } = azure
     return {
       kind,
-      host: azure.host,
-      repository: azure.repository,
-      webUrl: `https://dev.azure.com/${encodeURIComponent(organization ?? '')}/${encodeURIComponent(project ?? '')}/_git/${encodeURIComponent(repository ?? '')}`,
+      host: 'dev.azure.com',
+      repository: `${organization}/${project}/_git/${repository}`,
+      webUrl: `https://dev.azure.com/${encodeURIComponent(organization)}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repository)}`,
     }
   }
   const segments = parsed.path.split('/')
