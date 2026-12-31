@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { _electron as electron, expect, type Locator, test } from '@playwright/test'
+import { _electron as electron, expect, type Locator, type Page, test } from '@playwright/test'
 import tailwindcss from '@tailwindcss/vite'
 import { build } from 'vite'
 
@@ -24,7 +24,7 @@ async function readingAnchor(messages: Locator): Promise<ReadingAnchor> {
   return anchor
 }
 
-test('chat virtualizes variable heights and holds the reader through streaming, prepends and conversation switches', async () => {
+async function withTimeline(body: (page: Page) => Promise<void>): Promise<void> {
   const directory = mkdtempSync(join(resolve('.'), '.watchtower-timeline-'))
   let app: Awaited<ReturnType<typeof electron.launch>> | undefined
   try {
@@ -49,7 +49,15 @@ test('chat virtualizes variable heights and holds the reader through streaming, 
         `--user-data-dir=${join(directory, 'profile')}`,
       ],
     })
-    const page = await app.firstWindow()
+    await body(await app.firstWindow())
+  } finally {
+    await app?.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+test('chat virtualizes variable heights and holds the reader through streaming, prepends and conversation switches', async () => {
+  await withTimeline(async page => {
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
     await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -167,8 +175,17 @@ test('chat virtualizes variable heights and holds the reader through streaming, 
     await expect(preview).toBeHidden()
     expect(errors).toEqual([])
     await page.screenshot({ path: test.info().outputPath('workspace-timeline.png') })
-  } finally {
-    await app?.close()
-    rmSync(directory, { recursive: true, force: true })
-  }
+  })
+})
+
+test('a conversation that grows while hidden opens without freezing the window', async () => {
+  test.setTimeout(120_000)
+  await withTimeline(async page => {
+    await page.getByRole('button', { name: 'Open hidden conversation', exact: true }).click()
+    await page.getByRole('button', { name: 'Append to hidden conversation', exact: true }).click()
+    await page.getByRole('button', { name: 'Show hidden conversation', exact: true }).click()
+    const messages = page.getByRole('region', { name: 'Messages', exact: true })
+    await expect(messages.getByText('Message 2000', { exact: true })).toBeVisible()
+    await expect(messages.getByText('Message 2001', { exact: true })).toBeVisible()
+  })
 })
