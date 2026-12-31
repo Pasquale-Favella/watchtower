@@ -25,7 +25,6 @@ jobs:
           icacls C:/ProgramData/ssh/administrators_authorized_keys /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F'
           "Host workstation`n  HostName 127.0.0.1`n  StrictHostKeyChecking accept-new`n" | Set-Content -Encoding ascii $HOME/.ssh/config
           ssh -o BatchMode=yes workstation "whoami & cd"
-          query user
       - name: try
         shell: pwsh
         run: ./scripts/windows-try.ps1
