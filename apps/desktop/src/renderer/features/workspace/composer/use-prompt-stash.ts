@@ -1,10 +1,12 @@
 import { type RefObject, useState } from 'react'
 
+import { machineStorageKey } from '@/renderer/platform/lib/window-machine.js'
+
 import { type PromptStashEntry, readPromptStash, writePromptStash } from '../prompt/prompt-stash.js'
 import type { PromptInputHandle } from '../prompt/WorkspacePromptEditor.js'
 import type { PromptAttachments } from './composer-types.js'
 
-const PROMPT_STASH_STORAGE_KEY = 'watchtower.workspace.prompt-stash.v1'
+const PROMPT_STASH_STORAGE_KEY = machineStorageKey('watchtower.workspace.prompt-stash.v1')
 const PROMPT_STASH_LIMIT = 10
 
 function readStashes(): readonly PromptStashEntry[] {
