@@ -145,7 +145,8 @@ const windowsTasks = Effect.gen(function* () {
   const stop = schtasks('/end', '/tn', WINDOWS_TASK)
   return {
     file,
-    definition: (settings: ServiceSettings) => windowsTask(settings, user),
+    // The one encoding `schtasks` reads.
+    definition: (settings: ServiceSettings) => Buffer.from(windowsTask(settings, user), 'utf16le'),
     start: (dataDir: string) =>
       Effect.gen(function* () {
         yield* stop
@@ -194,13 +195,13 @@ const isReplaceable = Effect.fnUntraced(function* (file: string) {
   return (yield* fs.readFileString(file)).includes(LAUNCHER_MARK)
 })
 
-const write = Effect.fnUntraced(function* (file: string, content: string, mode: number) {
+const write = Effect.fnUntraced(function* (file: string, content: string | Uint8Array, mode: number) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   yield* fs.makeDirectory(path.dirname(file), { recursive: true })
   // A crash must not leave half of it: the next install would take it for another program.
   const complete = `${file}.new`
-  yield* fs.writeFileString(complete, content)
+  yield* fs.writeFile(complete, typeof content === 'string' ? Buffer.from(content) : content)
   yield* fs.chmod(complete, mode)
   yield* fs.rename(complete, file)
 })

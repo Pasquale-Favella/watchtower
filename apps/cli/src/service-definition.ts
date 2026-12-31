@@ -79,7 +79,7 @@ const windowsQuoted = (value: string): string => `"${value.replace(/\\+$/, '$&$&
  * A task of the user, started at sign-in: starting before it would need an administrator and a session without the
  * user's credentials. `conhost --headless` gives the server a console without a window.
  */
-export const windowsTask = (settings: ServiceSettings, user: string): string => `\uFEFF<?xml version="1.0"?>
+export const windowsTask = (settings: ServiceSettings, user: string): string => `\uFEFF<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <Triggers>
     <LogonTrigger>
