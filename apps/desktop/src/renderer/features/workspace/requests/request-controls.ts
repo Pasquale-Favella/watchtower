@@ -1,3 +1,4 @@
+import { validatedQuestionAnswer } from '@watchtower/shared/lib/question-answer'
 import type { AgentRequest, AgentRequestDecision, AgentRun } from '@watchtower/shared/schemas/execution'
 import type { WorkspacePendingRuntimeRequest, WorkspaceRunContext } from '@watchtower/shared/schemas/workspace-store'
 
@@ -70,29 +71,6 @@ export function requestIsCurrent(
   )
 }
 
-export function eligibleApprovalOptions(request: AgentRequest) {
-  if (request.kind !== 'approval' || request.options === undefined) return []
-  const denyOptions = request.options.filter(option => option.kind === 'deny')
-  return request.options.filter(option => {
-    if (option.decision !== undefined) return true
-    if (option.kind === 'allow' && option.scope !== 'session' && option.scope !== 'project') return true
-    return option.kind === 'deny' && denyOptions.length === 1
-  })
-}
-
-export function approvalDecision(
-  request: AgentRequest,
-  option: NonNullable<AgentRequest['options']>[number],
-): AgentRequestDecision | null {
-  if (!eligibleApprovalOptions(request).some(candidate => candidate.id === option.id)) return null
-  if (option.decision !== undefined) return option.decision
-  if (option.kind === 'allow' && option.scope !== 'session' && option.scope !== 'project') {
-    return { kind: 'approve', optionId: option.id }
-  }
-  if (option.kind === 'deny') return { kind: 'deny' }
-  return null
-}
-
 export function questionDecision(
   request: AgentRequest,
   answers: Readonly<Record<string, string | ReadonlyArray<string>>>,
@@ -105,19 +83,6 @@ export function questionDecision(
     result[question.id] = answer
   }
   return { kind: 'answers', answers: result }
-}
-
-export function validatedQuestionAnswer(
-  question: AgentRequest['questions'][number],
-  answer: string | readonly string[] | undefined,
-): string | string[] | null {
-  if (answer === undefined || Array.isArray(answer) !== question.multiSelect) return null
-  const values = typeof answer === 'string' ? [answer] : [...answer]
-  if (values.length === 0 || values.some(value => value.trim().length === 0)) return null
-  if (new Set(values).size !== values.length) return null
-  const customAllowed = question.options.length === 0 || question.allowCustomAnswer === true
-  if (!customAllowed && values.some(value => !question.options.some(option => option.id === value))) return null
-  return question.multiSelect ? values : (values[0] ?? null)
 }
 
 export function questionAnswerLabels(

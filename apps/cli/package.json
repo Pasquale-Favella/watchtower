@@ -1,0 +1,28 @@
+{
+  "name": "watchtower-cli",
+  "version": "0.3.1",
+  "private": true,
+  "description": "The watchtower command: runs a Watchtower server without the desktop app and starts, follows and answers chats on it.",
+  "license": "MIT",
+  "bin": {
+    "watchtower": "./dist/watchtower.js"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "node ../../scripts/typecheck.mjs .",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "watchtower-server": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "@watchtower/shared": "workspace:*",
+    "@watchtower/test-support": "workspace:*",
+    "effect": "catalog:",
+    "esbuild": "catalog:",
+    "vitest": "catalog:"
+  }
+}

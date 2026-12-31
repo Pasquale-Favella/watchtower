@@ -28,8 +28,8 @@ have to be invented, only moved off Electron IPC.
    `ELECTRON_RUN_AS_NODE=1`, so no separate Node runtime ships. The bootstrap (data directory, app path, version,
    tokens) goes as one JSON line on stdin, never in the environment or arguments. The server answers on
    stdout with a `Listening` line, or a `Fatal` line whose code the shell turns into a fixed text; the end of stdin is the shutdown signal, so the server cannot outlive a
-   shell that dies. Run alone (`--data-dir`), it generates its tokens, prints them in the `Listening` line and holds a
-   `server.lock` in the data directory.
+   shell that dies. Run alone (`--data-dir`), it generates its tokens, prints them in the `Listening` line, publishes the
+   app token in `server.json` (ADR 0067) and holds a `server.lock` in the data directory.
 4. **The shell is a host client.** It connects to `/rpc` with the host token (`ServerHostRpcGroup`: task lookups,
    update settings, scan requests, shutdown) and serves `/capabilities` (`HostCapabilityRpcGroup`): the secret
    cipher (safeStorage), file dialogs, reveal/open, and the Workspace browser session. A server without a host

@@ -4,6 +4,7 @@ import {
   type SupervisedRpcWorkerUseOptions,
 } from '@watchtower/infrastructure/runtime/supervised-rpc-worker'
 import type { HostCapabilityRpcGroup } from '@watchtower/shared/rpc/host'
+import type { ServerConnectionError } from '@watchtower/shared/rpc/server-socket'
 import * as Context from 'effect/Context'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -17,7 +18,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 
-import { connectServerHost, type ServerConnectionError, type ServerHostClient } from './server-host.js'
+import { connectServerHost, type ServerHostClient } from './server-host.js'
 import { launchServer, type LaunchServerOptions, type ServerExit, type ServerProcessError } from './server-process.js'
 
 const serverUnavailableMessages = {

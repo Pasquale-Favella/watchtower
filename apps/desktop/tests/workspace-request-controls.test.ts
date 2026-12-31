@@ -1,10 +1,9 @@
+import { approvalDecision, eligibleApprovalOptions } from '@watchtower/shared/lib/approval-decision'
 import type { AgentRequest, AgentRun } from '@watchtower/shared/schemas/execution'
 import type { WorkspacePendingRuntimeRequest, WorkspaceRunContext } from '@watchtower/shared/schemas/workspace-store'
 import { describe, expect, it } from 'vitest'
 
 import {
-  approvalDecision,
-  eligibleApprovalOptions,
   questionAnswerLabels,
   questionDecision,
   requestIsCurrent,

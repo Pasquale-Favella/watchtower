@@ -29,6 +29,7 @@ const EFFECT_COMPOSITION_ROOTS = [
   'apps/server/src/main-runtime.ts',
   'apps/server/src/server.ts',
   'apps/server/src/bin.ts',
+  'apps/cli/src/main.ts',
   // Electron's before-quit callback: the quit phases run outside the runtime they dispose.
   'packages/infrastructure/src/runtime/quit-coordinator.ts',
   // Runs after the quit disposed the main runtime, on a clock of its own.
@@ -91,6 +92,11 @@ const processBoundaryZones = [
     from: ['apps/desktop/**'],
     message:
       'The Watchtower server runs without the desktop shell; native capabilities reach it over the host connection (ADR 0060).',
+  },
+  {
+    target: 'apps/cli/src/**',
+    from: ['apps/server/src/**', 'apps/desktop/**', 'packages/core/src/**', 'packages/infrastructure/src/**'],
+    message: 'The command line is a client: it reaches the engine only through shared contracts (ADR 0060).',
   },
   {
     target: 'apps/desktop/src/platform/electron/main/**',
@@ -245,6 +251,7 @@ export default tseslint.config(
             'packages/*/tsconfig*.json',
             'apps/desktop/tsconfig.*.json',
             'apps/server/tsconfig*.json',
+            'apps/cli/tsconfig*.json',
           ],
           noWarnOnMultipleProjects: true,
         }),
@@ -309,6 +316,7 @@ export default tseslint.config(
       'apps/desktop/src/platform/**/*.{ts,mts,cts}',
       'apps/desktop/src/platform/electron/main/**/*.{ts,mts,cts}',
       'apps/server/src/**/*.{ts,mts,cts}',
+      'apps/cli/src/**/*.{ts,mts,cts}',
       'apps/desktop/src/platform/electron/preload/**/*.ts',
       '{scripts,packages/*/scripts,apps/*/scripts}/**/*.?(c|m)js',
       '{tests,packages/*/tests,packages/test-support/src,apps/*/tests}/**/*.ts',
@@ -479,6 +487,7 @@ export default tseslint.config(
     files: [
       'apps/desktop/src/platform/electron/main/**/*.ts',
       'apps/server/src/**/*.ts',
+      'apps/cli/src/**/*.ts',
       'packages/core/src/**/*.ts',
       'packages/infrastructure/src/**/*.ts',
       'apps/desktop/src/platform/electron/preload/**/*.ts',
@@ -508,6 +517,7 @@ export default tseslint.config(
     files: [
       'apps/desktop/src/platform/**/*.ts',
       'apps/server/src/**/*.ts',
+      'apps/cli/src/**/*.ts',
       'packages/core/src/**/*.ts',
       'packages/infrastructure/src/**/*.ts',
     ],
@@ -522,7 +532,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['packages/core/src/**/*.ts', 'packages/infrastructure/src/**/*.ts', 'apps/server/src/**/*.ts'],
+    files: ['packages/core/src/**/*.ts', 'packages/infrastructure/src/**/*.ts', 'apps/{server,cli}/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',

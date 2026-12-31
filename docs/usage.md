@@ -94,6 +94,23 @@ Double-click restores the default width; a click collapses the sidebar to icons.
 The [Workspace browser](workspace-browser.md) guide covers the Task browser
 and the agent's browser tools.
 
+## From the terminal
+
+The `watchtower` command runs agents on a machine without the desktop app. It is
+not in the installers yet: run it from a clone of the repository as `pnpm cli`.
+
+```bash
+pnpm cli serve                               # keep this running
+pnpm cli run "Fix the login test" --dir ~/shop
+pnpm cli chats                               # what is working, what needs you
+pnpm cli watch 3f2a91c0                      # follow a chat and answer its agent
+pnpm cli run --continue "Now add a test"
+```
+
+`approve`, `deny` and `stop` act on a chat without opening it, and `--json` gives
+output for scripts. Chats are shared with the desktop app, but only one of the
+two can be open on the same data: close the app first, or pass `--data-dir`.
+
 ## Updates
 
 The sidebar footer has two icon buttons. **Settings** opens Settings (`Mod+,`).
