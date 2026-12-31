@@ -172,7 +172,7 @@ export function DesignCanvas({
             <Ruler />
           </CanvasButton>
         </div>
-        <Toolbar onChosen={focus} />
+        <Toolbar place={place} onChosen={focus} />
       </div>
     </div>
   )

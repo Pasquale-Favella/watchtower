@@ -26,6 +26,7 @@ import {
 import { type Place, placeOf, type ScreenEdit } from './edits.js'
 import { coveringStyle, freeMover, movedInto, styleOf, wrappingStyles } from './layout-edits.js'
 import { boxOf, isFree, outermostLayers } from './picking.js'
+import { SHEET, sheetEditOf, sheetOf, sheetsIn, usesSheet } from './sheets.js'
 
 /** What the commands act on. */
 export interface Target {
@@ -334,7 +335,13 @@ export function toggleHidden({ editor, screen }: Target, key: string): void {
 export const layersHtml = (target: Target): string => {
   const document = target.editor.documentOf(target.screen.id)
   const elements = document ? outermostLayers(document, target.keys) : []
-  return elements.map(element => element.outerHTML).join('\n')
+  if (!document) return ''
+  // An instance of a component takes the look it has with it.
+  const sheets = sheetsIn(document).filter(sheet => {
+    const name = sheet.getAttribute(SHEET) ?? ''
+    return elements.some(element => usesSheet(element, name))
+  })
+  return [...sheets, ...elements].map(element => element.outerHTML).join('\n')
 }
 
 /** What the clipboard holds as HTML; plain words become a paragraph. */
@@ -357,7 +364,7 @@ function asideOf(document: Document, element: LayerElement): void {
 }
 
 /** Pastes after the selected layer, or on top of the screen. Goes outwards until HTML allows the layers there. */
-export function pasteLayers(target: Target, html: string): readonly string[] | null {
+export function pasteLayers(target: Target, html: string, name = 'Pasted'): readonly string[] | null {
   const page = target.editor.documentOf(target.screen.id)
   if (!page) return null
   // A template takes any element, where a page drops a table row without its table.
@@ -373,8 +380,13 @@ export function pasteLayers(target: Target, html: string): readonly string[] | n
   const copies = pasted.map(copyHtml)
   const at = after ? placeOf(after) : { parentKey: null, beforeKey: null }
   target.editor.edit(target.screen.id, {
-    label: plural(copies.length, 'Pasted a layer', 'Pasted layers'),
-    edits: copies.map(copy => ({ _tag: 'insert', at, html: copy.html })),
+    label: `${name} ${plural(copies.length, 'a layer', 'layers')}`,
+    edits: [
+      ...sheetsIn(template.content)
+        .filter(sheet => !sheetOf(page, sheet.getAttribute(SHEET) ?? ''))
+        .map(sheetEditOf),
+      ...copies.map(copy => ({ _tag: 'insert', at, html: copy.html }) as const),
+    ],
   })
   return copies.map(({ key }) => key)
 }

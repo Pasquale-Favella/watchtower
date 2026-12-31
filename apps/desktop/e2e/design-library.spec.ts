@@ -43,3 +43,65 @@ test('tokens are shared by the designs of a project, and a screen keeps those it
     await window.screenshot({ path: test.info().outputPath('token-in-use.png') })
   })
 })
+
+test('a component made of a layer is inserted, given a variant and updated from one of its copies', async () => {
+  test.setTimeout(180_000)
+  await withDesign(1, async ({ launched, designName }) => {
+    const { window } = launched
+    const main = window.getByRole('main', { name: 'Design' })
+    const shot = (name: string) => window.screenshot({ path: test.info().outputPath(`${name}.png`) })
+    await main.getByRole('listitem').filter({ hasText: designName }).getByRole('button').click()
+    const canvas = main.getByRole('application', { name: 'Canvas' })
+    await canvas.getByRole('button', { name: 'Select Cart 1', exact: true }).dblclick()
+    const page = canvas.frameLocator('iframe[sandbox="allow-same-origin"]')
+    const copies = page.locator('[data-component]')
+    const panel = main.getByRole('complementary', { name: 'Screen Cart 1', exact: true })
+    const component = panel.getByRole('region', { name: 'Component' })
+    const layers = main.getByRole('tree', { name: 'Layers of Cart 1' })
+    const type = async (name: string) => {
+      await window.getByRole('dialog').getByRole('textbox').fill(name)
+      await window.keyboard.press('Enter')
+    }
+
+    const pay = page.locator('a')
+    const look = () =>
+      pay.first().evaluate(element => {
+        const { backgroundColor, color, padding, borderRadius, width, font } = getComputedStyle(element)
+        return { backgroundColor, color, padding, borderRadius, width, font }
+      })
+    await layers.getByRole('treeitem', { name: 'Go to checkout' }).click()
+    const before = await look()
+    await panel.getByRole('button', { name: 'Make component' }).click()
+    await type('Button')
+    await expect(copies).toHaveCount(1)
+    expect(await look()).toEqual(before)
+    await expect(component).toContainText('Button')
+
+    await main.getByRole('button', { name: 'Insert a component' }).click()
+    await expect(window.getByRole('dialog').locator('iframe')).toHaveCSS('opacity', '1')
+    await shot('insert')
+    await window.getByRole('dialog').getByRole('button', { name: 'Button' }).click()
+    await expect(copies).toHaveCount(2)
+    await expect(copies.nth(1)).toHaveCSS('background-color', before.backgroundColor)
+
+    // A new variant looks as before until the copy that shows it is changed and handed back.
+    await component.getByRole('button', { name: 'Add a variant' }).click()
+    await type('tone')
+    await type('quiet')
+    await expect(component.getByRole('combobox', { name: 'tone' })).toContainText('quiet')
+    await panel.getByRole('textbox', { name: 'Fill', exact: true }).fill('112233')
+    await window.keyboard.press('Enter')
+    await component.getByRole('button', { name: 'Update component' }).click()
+    await expect(component.getByText('Changed here only')).toHaveCount(0)
+    await expect(copies.nth(1)).toHaveCSS('background-color', 'rgb(17, 34, 51)')
+    await expect(copies.nth(0)).toHaveCSS('background-color', before.backgroundColor)
+    await shot('variant')
+    await component.getByRole('combobox', { name: 'tone' }).click()
+    await window.getByRole('option', { name: 'default' }).click()
+    await expect(copies.nth(1)).toHaveCSS('background-color', before.backgroundColor)
+
+    await window.getByRole('button', { name: 'Components and tokens' }).click()
+    await expect(main.getByRole('region', { name: 'Components' }).getByText('2 uses')).toBeVisible()
+    await shot('components')
+  })
+})

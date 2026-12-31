@@ -1,6 +1,18 @@
-import { type applyDesignRequestSchema, DesignRpcError } from '@watchtower/shared/rpc/design'
+import {
+  type applyDesignLibraryRequestSchema,
+  type applyDesignRequestSchema,
+  DesignRpcError,
+} from '@watchtower/shared/rpc/design'
 import type { DesignId, DesignScreenId } from '@watchtower/shared/schemas/design'
-import type { DesignLibrary, DesignTokenSet } from '@watchtower/shared/schemas/design-library'
+import {
+  componentMark,
+  type DesignComponentContent,
+  designComponentIdSchema,
+  type DesignComponentRef,
+  type DesignLibrary,
+  type DesignTokenSet,
+  libraryUsesOf,
+} from '@watchtower/shared/schemas/design-library'
 import { isHiddenProject, type Project, type ProjectId } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -14,6 +26,7 @@ import { type RoleConnectionReadiness, runRoleLifecycle } from '@/renderer/platf
 import { runtime } from '@/renderer/platform/renderer-runtime.js'
 
 import { type DesignNavigation, designNavigationAtom } from './design-navigation-atoms.js'
+import { componentPage } from './library/component-page.js'
 
 export const designRuntime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
@@ -147,5 +160,59 @@ export const changeTokensAtom = () =>
       // The client refuses a request that breaks a rule of the schema with a defect.
       Effect.catchDefect(() => Effect.fail(DesignRpcError.of('invalid-request'))),
       Effect.retry({ times: 3, while: cause => cause instanceof DesignRpcError && cause.code === 'conflict' }),
+    ),
+  )
+
+/** A revision never changes, so it is read once. */
+export const componentContentAtom = Atom.family((mark: string) => {
+  const [componentId = '', revision] = mark.split(':')
+  const ref = { componentId: designComponentIdSchema.make(componentId), revision: Number(revision) }
+  return ApplicationClient.query('design:component', ref, { serializationKey: `design-component:${mark}` })
+})
+
+/** What a component looks like on its own, as a page. Null until everything in it was read. */
+export const componentPageAtom = Atom.family(
+  ({ projectId, mark }: { readonly projectId: ProjectId; readonly mark: string }) =>
+    Atom.make((get): string | null => {
+      const library = Option.getOrNull(AsyncResult.value(get(designLibraryAtom(projectId))))
+      const contents = new Map<string, DesignComponentContent>()
+      const waiting = [mark]
+      for (let next = waiting.pop(); next !== undefined; next = waiting.pop()) {
+        if (contents.has(next)) continue
+        const content = Option.getOrNull(AsyncResult.value(get(componentContentAtom(next))))
+        if (!content) return null
+        contents.set(next, content)
+        for (const { componentId, revision } of libraryUsesOf(content.html))
+          if (componentId !== null) waiting.push(componentMark({ componentId, revision }))
+      }
+      return library && componentPage(mark, contents, library.tokens)
+    }),
+)
+
+/** By their marks. A revision that is gone is left out. */
+export const readComponentsAtom = () =>
+  designRuntime.fn<{ readonly refs: readonly DesignComponentRef[] }>()(({ refs }) =>
+    Effect.gen(function* () {
+      const rpc = yield* ApplicationClient
+      const read = yield* Effect.forEach(
+        refs,
+        ref =>
+          rpc('design:component', ref).pipe(
+            Effect.map(content => [[componentMark(ref), content] as const]),
+            Effect.catchIf(
+              cause => cause instanceof DesignRpcError && cause.code === 'not-found',
+              () => Effect.succeed([]),
+            ),
+          ),
+        { concurrency: 8 },
+      )
+      return new Map(read.flat())
+    }),
+  )
+
+export const applyLibraryAtom = () =>
+  designRuntime.fn<typeof applyDesignLibraryRequestSchema.Type>()(request =>
+    Effect.flatMap(ApplicationClient, rpc => rpc('design:applyLibrary', request)).pipe(
+      Effect.catchDefect(() => Effect.fail(DesignRpcError.of('invalid-request'))),
     ),
   )

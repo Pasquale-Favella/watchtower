@@ -1,3 +1,5 @@
+import { COMPONENT_ATTRIBUTE } from '@watchtower/shared/schemas/design-library'
+
 /** Names an element in every copy of a screen, so an edit finds it again in a newer version. */
 export const KEY = 'data-el'
 export const NAME = 'data-name'
@@ -89,8 +91,9 @@ export const serializeDocument = (document: Document): string =>
 const POLICY =
   "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'"
 
-export const editableHtml = (document: Document): string =>
-  `<!doctype html><meta http-equiv="content-security-policy" content="${POLICY}">${document.documentElement.outerHTML}`
+export const guardedHtml = (html: string): string =>
+  `<!doctype html><meta http-equiv="content-security-policy" content="${POLICY}">${html}`
+export const editableHtml = (document: Document): string => guardedHtml(document.documentElement.outerHTML)
 
 /** The HTML of a copy, which gets keys of its own. */
 export function copyHtml(element: Element): { readonly key: string; readonly html: string } {
@@ -129,6 +132,8 @@ export interface Layer {
   readonly kind: LayerKind
   readonly locked: boolean
   readonly hidden: boolean
+  /** Made from a component. */
+  readonly instance: boolean
   readonly children: readonly Layer[]
 }
 
@@ -252,6 +257,7 @@ export const layerTree = (parent: Element, parentName = ''): readonly Layer[] =>
       kind,
       locked: element.hasAttribute(LOCKED),
       hidden: element.hasAttribute(HIDDEN),
+      instance: element.hasAttribute(COMPONENT_ATTRIBUTE),
       children: kind === 'text' ? [] : layerTree(element, own),
     }
   })

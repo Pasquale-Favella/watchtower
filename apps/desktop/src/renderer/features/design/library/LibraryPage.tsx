@@ -4,6 +4,7 @@ import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
 import { ProjectAvatar } from '@/renderer/features/workspace/public-ui'
 
 import { DesignHeader } from '../DesignHeader'
+import { ComponentGrid } from './ComponentGrid'
 import { TokensPanel } from './TokensPanel'
 import { useLibrary, useRetryLibrary } from './use-library'
 
@@ -20,7 +21,9 @@ export function LibraryPage({ project }: { readonly project: Project }) {
       <RemoteBoundary remote={library} onRetry={retry} loadingLabel="Loading components and tokens…">
         {data => (
           <div className="flex min-h-0 flex-1">
-            <div className="min-w-0 flex-1 overflow-y-auto" />
+            <div className="min-w-0 flex-1 overflow-y-auto">
+              <ComponentGrid library={data} />
+            </div>
             <TokensPanel library={data} />
           </div>
         )}

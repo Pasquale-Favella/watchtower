@@ -46,7 +46,8 @@ function partsOf(root: Element): ReadonlyMap<string, Element> {
 }
 
 /** Its content is one thing: a slot's, or that of another component. */
-const isClosed = (element: Element): boolean => element.hasAttribute(SLOT) || element.hasAttribute(COMPONENT_ATTRIBUTE)
+export const isClosed = (element: Element): boolean =>
+  element.hasAttribute(SLOT) || element.hasAttribute(COMPONENT_ATTRIBUTE)
 
 /** The HTML of a component made from a layer, or from an instance that was changed. */
 export function templateOf(element: Element): string {
@@ -68,7 +69,7 @@ export function templateOf(element: Element): string {
   return template.outerHTML
 }
 
-function parse(document: Document, html: string): Element | null {
+export function parseOne(document: Document, html: string): Element | null {
   const holder = document.createElement('template')
   holder.innerHTML = html
   return holder.content.firstElementChild
@@ -76,7 +77,7 @@ function parse(document: Document, html: string): Element | null {
 
 /** A new instance, with keys of its own. */
 export function instantiate(document: Document, html: string, ref: DesignComponentRef): Element | null {
-  const root = parse(document, html)
+  const root = parseOne(document, html)
   if (!root) return null
   root.setAttribute(COMPONENT_ATTRIBUTE, componentMark(ref))
   for (const item of [root, ...root.querySelectorAll('*')]) item.setAttribute(KEY, newKey())
@@ -137,10 +138,10 @@ export function carryInstance(
   ref: DesignComponentRef,
 ): Element | null {
   const document = instance.ownerDocument
-  const before = parse(document, html.from)
+  const before = parseOne(document, html.from)
   const next = instantiate(document, html.to, ref)
   if (!before || !next) return null
-  const [own, old, result] = [partsOf(instance), partsOf(before), partsOf(next)]
+  const [own, old, result] = [partsOf(instance), partsOf(before), new Map(partsOf(next))]
   // The root carries the mark of its own component, which does not close it.
   const isOpen = (part: string, element: Element) => (part === '' ? !element.hasAttribute(SLOT) : !isClosed(element))
   const holdsParts = (part: string, element: Element) =>
@@ -149,6 +150,18 @@ export function carryInstance(
   for (const [part, target] of result) {
     const [mine, theirs] = [own.get(part), old.get(part)]
     if (!mine || !theirs) continue
+    if (part !== '' && mine.hasAttribute(COMPONENT_ATTRIBUTE)) {
+      // An instance inside has its own revision and its own changes.
+      if (
+        mine.getAttribute(COMPONENT_ATTRIBUTE) !== theirs.getAttribute(COMPONENT_ATTRIBUTE) ||
+        bare(mine) !== bare(theirs)
+      ) {
+        const kept = mine.cloneNode(true) as Element
+        target.replaceWith(kept)
+        result.set(part, kept)
+      } else carryAttributes(mine, theirs, target)
+      continue
+    }
     carryAttributes(mine, theirs, target)
     const whole = !holdsParts(part, mine) && !holdsParts(part, theirs)
     const reworded = whole ? bare(mine) !== bare(theirs) : ownText(mine) !== ownText(theirs)
@@ -173,6 +186,8 @@ export function carryInstance(
       last = item
     }
   }
+  const place = instance.getAttribute(PART)
+  if (place !== null) next.setAttribute(PART, place)
   // Whatever is new in this revision gets a key, and the rest keeps its own.
   ensureKeys(next)
   return next

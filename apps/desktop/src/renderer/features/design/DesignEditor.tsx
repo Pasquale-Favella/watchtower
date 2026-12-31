@@ -27,10 +27,12 @@ import { showErrorToast } from '@/renderer/platform/lib/error-toast'
 import { DeleteDialog } from './DeleteDialog'
 import { type CanvasHandle, DesignCanvas } from './DesignCanvas'
 import { DesignHeader } from './DesignHeader'
+import type { CanvasPlace } from './editor/canvas-commands'
 import { CanvasMenu } from './editor/CanvasMenu'
 import { History } from './editor/History'
 import { onHistoryKey } from './editor/history-key'
 import { Layers } from './editor/Layers'
+import { useComponentCommands, useMakingComponent } from './editor/use-components'
 import { useEditorActions, useKeepEditor, usePageScreens, usePreview, useSelection } from './editor/use-editor'
 import { addScreenOperation, blankScreen, DEVICES, type NewScreen, readHtmlScreen } from './new-screen'
 import { PagePanel } from './PagePanel'
@@ -232,6 +234,7 @@ function OpenDesign({
           )}
         </div>
       </div>
+      <MakeComponentDialog place={place} />
       {dialog === 'rename' && (
         <RenameDialog
           title="Rename design"
@@ -261,6 +264,22 @@ function OpenDesign({
         />
       )}
     </>
+  )
+}
+
+function MakeComponentDialog({ place }: { readonly place: CanvasPlace }) {
+  const [name, setName] = useMakingComponent()
+  const { make } = useComponentCommands(place)
+  if (name === null) return null
+  return (
+    <RenameDialog
+      title="Make component"
+      name={name}
+      action="Make component"
+      always
+      onRename={next => void make(next)}
+      onClose={() => setName(null)}
+    />
   )
 }
 

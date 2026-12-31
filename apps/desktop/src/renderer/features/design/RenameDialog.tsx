@@ -8,11 +8,16 @@ import { Input } from '@/renderer/components/ui/input'
 export function RenameDialog({
   title,
   name,
+  action = 'Rename',
+  always = false,
   onRename,
   onClose,
 }: {
   readonly title: string
   readonly name: string
+  readonly action?: string
+  /** The name counts even when it stays as offered. */
+  readonly always?: boolean
   readonly onRename: (name: string) => void
   readonly onClose: () => void
 }) {
@@ -30,7 +35,7 @@ export function RenameDialog({
             const value = data.get('name')
             const next = typeof value === 'string' ? value.trim() : ''
             if (next.length === 0) return
-            if (next !== name) onRename(next)
+            if (always || next !== name) onRename(next)
             onClose()
           }}
         >
@@ -43,7 +48,7 @@ export function RenameDialog({
               Cancel
             </Button>
             <Button type="submit" size="sm">
-              Rename
+              {action}
             </Button>
           </DialogFooter>
         </form>

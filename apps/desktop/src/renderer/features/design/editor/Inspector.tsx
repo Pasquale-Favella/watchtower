@@ -19,6 +19,7 @@ import {
   Baseline,
   Blend,
   ChevronDown,
+  Component,
   FoldVertical,
   Grid2x2,
   Italic,
@@ -44,6 +45,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { NameForm } from '../library/NamePopover'
 import { roomForTokens } from '../library/token-changes'
 import type { CanvasPlace } from './canvas-commands'
+import { ComponentSection } from './ComponentSection'
 import { BODY } from './document'
 import {
   AddButton,
@@ -69,6 +71,7 @@ import {
 import { Opening } from './Opening'
 import { type Alignment, FLOW_STYLES, sizeModeStyles, type StylesOf } from './style-commands'
 import { tokenNamed, tokensOf } from './tokens'
+import { useMakeComponent } from './use-components'
 import { type InspectorActions, useInspector, useScreenColors } from './use-panels'
 
 const BLACK: Color = { hex: '#000000', alpha: 1 }
@@ -98,6 +101,7 @@ interface PartProps {
 /** The styles of the selected layers, or of the page when none is selected. */
 export function Inspector({ place, screen }: { readonly place: CanvasPlace; readonly screen: DesignScreen }) {
   const actions = useInspector(place, screen)
+  const making = useMakeComponent(place)
   const { items } = actions
   const [first] = items ?? []
   if (!items) return <Opening place={place} screen={screen} />
@@ -111,9 +115,17 @@ export function Inspector({ place, screen }: { readonly place: CanvasPlace; read
   )
   return (
     <div className="flex flex-col">
-      <h3 className="truncate border-b px-3 py-2 text-[13px] font-medium">
-        {isPage ? 'Screen' : items.length === 1 ? first.name : `${items.length} layers`}
-      </h3>
+      <div className="flex min-h-9 items-center gap-1 border-b px-3">
+        <h3 className="min-w-0 flex-1 truncate text-[13px] font-medium">
+          {isPage ? 'Screen' : items.length === 1 ? first.name : `${items.length} layers`}
+        </h3>
+        {making.possible && (
+          <IconButton label="Make component" onClick={making.start}>
+            <Component />
+          </IconButton>
+        )}
+      </div>
+      {!isPage && <ComponentSection key={first.key} place={place} />}
       {!isPage && first.top >= screen.height && (
         <div className="text-muted-foreground flex items-center justify-between gap-2 border-b px-3 py-2 text-xs">
           This is below the end of the screen.
