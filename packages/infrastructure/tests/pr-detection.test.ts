@@ -39,6 +39,7 @@ const GH = 'https://github.com/acme/repo/pull/12'
 const GHE = 'https://ghe.corp.example.com/acme/widget/pull/34'
 const GITLAB = 'https://gitlab.com/group/sub/repo/-/merge_requests/56'
 const BITBUCKET = 'https://bitbucket.org/acme/repo/pull-requests/78'
+const AZURE = 'https://dev.azure.com/acme/My%20Project/_git/repo/pullrequest/90'
 
 describe('extractPrUrlsFromText (provider-neutral shapes)', () => {
   it('keeps matching classic github.com pull URLs', () => {
@@ -60,6 +61,40 @@ describe('extractPrUrlsFromText (provider-neutral shapes)', () => {
     expect(extractPrUrlsFromText(`see ${BITBUCKET}`)).toEqual([BITBUCKET])
   })
 
+  it.each([
+    ['the page address', `${AZURE}?_a=files`],
+    ['a Markdown link', `[PR 90](${AZURE}).`],
+    ['JSON output', JSON.stringify({ url: AZURE, status: 'active' })],
+    ['a clone address with a token', 'https://acme:secret@dev.azure.com/acme/My%20Project/_git/repo/pullrequest/90'],
+    ['the older host', 'https://acme.visualstudio.com/My%20Project/_git/repo/pullrequest/90'],
+    ['an organization in capitals', 'https://dev.azure.com/ACME/My%20Project/_git/repo/pullrequest/90'],
+    ['the older collection', 'https://acme.visualstudio.com/DefaultCollection/My%20Project/_git/repo/pullrequest/90'],
+  ])('reads one Azure DevOps address from %s', (_, text) => {
+    expect(extractPrUrlsFromText(text)).toEqual([AZURE])
+  })
+
+  it('names the project that an Azure DevOps address leaves out', () => {
+    expect(extractPrUrlsFromText('https://dev.azure.com/acme/repo/_git/repo/pullrequest/9')).toEqual(
+      extractPrUrlsFromText('https://dev.azure.com/acme/_git/repo/pullrequest/9'),
+    )
+  })
+
+  it('matches Azure DevOps Server on its own host, without credentials', () => {
+    expect(
+      extractPrUrlsFromText('see https://me:secret@tfs.corp.example/tfs/Main/app/_git/repo/pullrequest/5'),
+    ).toEqual(['https://tfs.corp.example/tfs/Main/app/_git/repo/pullrequest/5'])
+  })
+
+  it('never keeps a password with an unescaped slash', () => {
+    expect(extractPrUrlsFromText('https://me:se/cret@tfs.corp.example/Main/app/_git/repo/pullrequest/5')).toEqual([])
+  })
+
+  it('keeps an Azure DevOps address that cannot be decoded', () => {
+    const url = 'https://dev.azure.com/acme/100%/_git/repo/pullrequest/5'
+    expect(extractPrUrlsFromText(url)).toEqual([url])
+    expect(shortenPrUrl(url)).toBe('100%/repo#5')
+  })
+
   it('strips trailing prose punctuation', () => {
     expect(extractPrUrlsFromText(`(${GH}).`)).toEqual([GH])
     expect(extractPrUrlsFromText(`see ${GH}, then deploy`)).toEqual([GH])
@@ -72,6 +107,8 @@ describe('extractPrUrlsFromText (provider-neutral shapes)', () => {
   it('ignores bare issue numbers and non-PR URLs', () => {
     expect(extractPrUrlsFromText('fixes #123')).toEqual([])
     expect(extractPrUrlsFromText('https://github.com/acme/repo/issues/12')).toEqual([])
+    expect(extractPrUrlsFromText('https://dev.azure.com/acme/app/_git/repo')).toEqual([])
+    expect(extractPrUrlsFromText('https://dev.azure.com/acme/app/_git/repo/pullrequestcreate')).toEqual([])
     expect(extractPrUrlsFromText('')).toEqual([])
   })
 })
@@ -116,6 +153,10 @@ describe('shortenPrUrl', () => {
 
   it('labels Bitbucket pull-requests URLs', () => {
     expect(shortenPrUrl(BITBUCKET)).toBe('acme/repo#78')
+  })
+
+  it('labels Azure DevOps URLs by project and repository', () => {
+    expect(shortenPrUrl(AZURE)).toBe('My Project/repo#90')
   })
 
   it('falls back to the raw URL', () => {
@@ -166,6 +207,19 @@ describe('Claude assistant / tool-result PR capture', () => {
     collectSessionMeta(assistantEntry(`Working on ${GH}`), meta)
     collectSessionMeta({ type: 'pr-link', prUrl: GHE } as unknown as JournalEntry, meta)
     expect(meta.prLinks).toEqual([GH, GHE])
+  })
+
+  it('gives a pr-link entry the same address as the text', () => {
+    const meta = emptySessionMeta()
+    collectSessionMeta(assistantEntry(`Opened ${AZURE}`), meta)
+    collectSessionMeta(
+      {
+        type: 'pr-link',
+        prUrl: 'https://acme.visualstudio.com/My%20Project/_git/repo/pullrequest/90',
+      } as unknown as JournalEntry,
+      meta,
+    )
+    expect(meta.prLinks).toEqual([AZURE])
   })
 
   it('groupIntoTurns attributes assistant and tool-result URLs to the turn', () => {
@@ -222,6 +276,15 @@ describe('end-to-end: pre-capture shaped sessions reach the PR section', () => {
     )
     expect(payload.rows.map(r => r.url)).toEqual([GHE])
     expect(payload.rows[0]!.label).toBe('acme/widget#34')
+  })
+
+  it('a session whose only evidence is an Azure DevOps link gets a cost', () => {
+    const runtime = ledgerWithTurns([buildFixtureCachedTurn(0, `continue work on ${AZURE}`)])
+    const payload = runtime.runSync(
+      atTime(queryPullRequestsView(viewInputs({ period: 'lifetime' })), new Date(2026, 7, 6)),
+    )
+    expect(payload.rows.map(r => r.url)).toEqual([AZURE])
+    expect(payload.rows[0]!.cost).toBeGreaterThan(0)
   })
 
   it('a session whose only evidence is a gh command in the turn appears', () => {
@@ -339,10 +402,10 @@ describe('codex assistant text reaches the PR seam', () => {
 })
 
 describe('one-shot PR-evidence re-parse marker', () => {
-  it('fires for sections written before the capture', () => {
+  it('fires for sections written before the current capture', () => {
     expect(sectionNeedsPrEvidenceReparse({})).toBe(true)
-    expect(sectionNeedsPrEvidenceReparse({ prEvidenceV1: false })).toBe(true)
-    expect(sectionNeedsPrEvidenceReparse({ prEvidenceV1: true })).toBe(false)
+    expect(sectionNeedsPrEvidenceReparse({ prEvidenceV2: false })).toBe(true)
+    expect(sectionNeedsPrEvidenceReparse({ prEvidenceV2: true })).toBe(false)
   })
 
   it('the section schema accepts old sections and stamped ones', () => {
@@ -350,8 +413,8 @@ describe('one-shot PR-evidence re-parse marker', () => {
     const stamped = Schema.decodeUnknownSync(providerSectionSchema)({
       envFingerprint: 'x',
       files: {},
-      prEvidenceV1: true,
+      prEvidenceV2: true,
     })
-    expect(stamped.prEvidenceV1).toBe(true)
+    expect(stamped.prEvidenceV2).toBe(true)
   })
 })

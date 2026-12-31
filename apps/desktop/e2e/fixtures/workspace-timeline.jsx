@@ -27,6 +27,7 @@ function Fixture() {
   const [rows, setRows] = useState(() => Array.from({ length: 300 }, (_, index) => message(index)))
   const [conversation, setConversation] = useState('first')
   const [streaming, setStreaming] = useState(false)
+  const [hiddenRows, setHiddenRows] = useState(() => [message(2000)])
   const [chunks, setChunks] = useState(0)
   useEffect(() => {
     if (!streaming) return
@@ -58,28 +59,45 @@ function Fixture() {
         <button onClick={() => setConversation(current => (current === 'first' ? 'second' : 'first'))}>
           Switch conversation
         </button>
+        <button onClick={() => setConversation('hidden')}>Open hidden conversation</button>
+        <button onClick={() => setHiddenRows(current => [...current, message(2000 + current.length)])}>
+          Append to hidden conversation
+        </button>
+        <button onClick={() => setConversation('shown')}>Show hidden conversation</button>
         <output aria-label="Chunks">{chunks}</output>
       </div>
-      <TimelineScroller
-        key={conversation}
-        conversationId={conversation}
-        rows={conversation === 'first' ? rows : [message(1000)]}
-        getRowType={rowType}
-        minimapItems={
-          conversation === 'first'
-            ? rows.flatMap((row, rowIndex) =>
-                rowIndex % 25 === 0
-                  ? [{ id: row.id, rowIndex, userText: row.text.split('\n')[0], assistantText: 'A reply preview.' }]
-                  : [],
-              )
-            : undefined
-        }
-        renderRow={row => (
-          <div className="typeset">
-            <Markdown>{row.text}</Markdown>
-          </div>
-        )}
-      />
+      {(conversation === 'first' || conversation === 'second') && (
+        <TimelineScroller
+          key={conversation}
+          conversationId={conversation}
+          rows={conversation === 'first' ? rows : [message(1000)]}
+          getRowType={rowType}
+          minimapItems={
+            conversation === 'first'
+              ? rows.flatMap((row, rowIndex) =>
+                  rowIndex % 25 === 0
+                    ? [{ id: row.id, rowIndex, userText: row.text.split('\n')[0], assistantText: 'A reply preview.' }]
+                    : [],
+                )
+              : undefined
+          }
+          renderRow={row => (
+            <div className="typeset">
+              <Markdown>{row.text}</Markdown>
+            </div>
+          )}
+        />
+      )}
+      {(conversation === 'hidden' || conversation === 'shown') && (
+        <div className={conversation === 'hidden' ? 'hidden' : 'contents'}>
+          <TimelineScroller
+            conversationId="hidden"
+            rows={hiddenRows}
+            getRowType={rowType}
+            renderRow={row => <p>{row.text.split('\n')[0]}</p>}
+          />
+        </div>
+      )}
       <textarea aria-label="Prompt" className="h-16 shrink-0" onKeyDown={handleTimelinePageKey} />
     </main>
   )
