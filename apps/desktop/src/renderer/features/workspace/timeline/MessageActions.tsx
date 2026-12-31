@@ -8,13 +8,13 @@ import { cn } from '@/renderer/platform/lib/utils'
 import { formatMessageTime } from './message-time.js'
 import { useCopyStatus } from './use-copy-status.js'
 
-/** Hover or focus reveals the row; without a mouse it is always there. */
+/** Hover or focus reveals the row. Without a mouse `main.css` always shows it. */
 function MessageActions({ className, ...props }: React.ComponentProps<'div'>): React.JSX.Element {
   return (
     <div
       data-slot="message-actions"
       className={cn(
-        'text-muted-foreground flex flex-wrap items-center gap-2 text-xs opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:opacity-100',
+        'text-muted-foreground flex flex-wrap items-center gap-2 text-xs opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100',
         className,
       )}
       {...props}
