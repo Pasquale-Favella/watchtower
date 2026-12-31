@@ -1,4 +1,5 @@
 import type { ProjectId } from '@watchtower/shared/schemas/workspace'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceProjectReadPage } from '@watchtower/shared/schemas/workspace-store'
 import { Command as CommandPrimitive, defaultFilter } from 'cmdk'
 import { Folder, FolderPlus, MessageSquare, SearchIcon } from 'lucide-react'
@@ -103,13 +104,13 @@ export function WorkspaceProjectPicker({
           <CommandList className="p-1">
             <CommandEmpty className="py-2">No matching projects.</CommandEmpty>
             <CommandItem
-              value="No project"
+              value={NO_PROJECT_LABEL}
               data-current={projectId === null}
               className={ITEM_CLASS}
               onSelect={() => select(null)}
             >
               <MessageSquare className="text-muted-foreground" />
-              No project
+              {NO_PROJECT_LABEL}
               {withoutProjectShortcut && <CommandShortcut>{withoutProjectShortcut}</CommandShortcut>}
             </CommandItem>
             {projects.map(project => (

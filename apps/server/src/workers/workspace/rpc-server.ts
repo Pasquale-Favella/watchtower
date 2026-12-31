@@ -458,6 +458,8 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
           ? options.store.searchPromptConversations(request)
           : Effect.fail(safeError('database-unavailable')),
       ),
+    'workspace-worker:searchChats': request =>
+      execute('workspace-worker:searchChats', request, () => options.store.searchChats(request)),
     'workspace-worker:listNativeAgentSessions': ({ taskId, options: pageOptions }) =>
       execute('workspace-worker:listNativeAgentSessions', { taskId, options: pageOptions }, () =>
         options.store.listNativeAgentSessions(taskId, pageOptions),

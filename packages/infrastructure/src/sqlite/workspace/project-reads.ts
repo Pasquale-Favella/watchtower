@@ -42,6 +42,7 @@ import {
   payloadColumn,
   safeError,
   storedData,
+  taskActivityAt,
   type WorkspaceStoreContext,
 } from './store-support.js'
 
@@ -280,10 +281,7 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
     Request: Schema.Struct({ projectId: Schema.String, includeArchived: Schema.BooleanFromBit, cursor: Schema.String }),
     Result: cursorActivityRow,
     execute: ({ projectId, includeArchived, cursor }) => sql`
-      SELECT MAX(
-        COALESCE(json_extract(CASE WHEN json_valid(payload) THEN payload ELSE '{}' END, '$.updatedAt'), ''),
-        COALESCE((SELECT MAX(e.occurred_at) FROM workspace_execution_event e WHERE e.task_id = workspace_task.id), '')
-      ) AS "activityAt"
+      SELECT ${taskActivityAt(sql, 'workspace_task')} AS "activityAt"
       FROM workspace_task
       WHERE id = ${cursor} AND project_id = ${projectId}
         AND (${includeArchived} = 1 OR archived = 0) AND side_chat = 0
@@ -301,10 +299,7 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
     execute: ({ projectId, includeArchived, includeDelegated, cursor, cursorActivityAt, pageSize }) => sql`
       WITH task_activity AS (
         SELECT task.id, task.project_id, task.archived,
-          MAX(
-            COALESCE(json_extract(CASE WHEN json_valid(task.payload) THEN task.payload ELSE '{}' END, '$.updatedAt'), ''),
-            COALESCE((SELECT MAX(e.occurred_at) FROM workspace_execution_event e WHERE e.task_id = task.id), '')
-          ) AS activity_at
+          ${taskActivityAt(sql, 'task')} AS activity_at
         FROM workspace_task task
         WHERE task.project_id = ${projectId}
           AND (${includeArchived} = 1 OR task.archived = 0)

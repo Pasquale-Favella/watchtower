@@ -175,7 +175,7 @@ test:e2e`); Windows and macOS run headed as-is. There is no headless mode:
 | `e2e/app.ts`                  | `launchApp` (isolated `--user-data-dir`, `pageErrors` tap), `dismissOnboarding`, `waitForAnyVisible`, `withApp` (lifecycle + zero-`pageerror` assert) |
 | `e2e/smoke.spec.ts`           | Boot, onboarding dismissal, Overview ↔ Sessions                                                                                                       |
 | `e2e/sections.spec.ts`        | Every sidebar destination renders (extend the `MARKERS` map for new sections)                                                                         |
-| `e2e/command-palette.spec.ts` | Mod+K → filter → Enter navigates                                                                                                                      |
+| `e2e/command-palette.spec.ts` | Mod+K in Analytics and Workspace: chat search, chat commands, pages                                                                                   |
 
 Rules (the boot scan reads the host's real sources read-only, so content
 varies machine to machine): never assert data values, row counts, or URLs

@@ -1,5 +1,5 @@
-import { PanelLeft, RefreshCw } from 'lucide-react'
-import type { ReactElement, ReactNode } from 'react'
+import { ArrowLeft, ChevronRight } from 'lucide-react'
+import { type ReactElement, useState } from 'react'
 
 import {
   Command,
@@ -9,142 +9,185 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-  CommandSeparator,
   CommandShortcut,
 } from '@/renderer/components/ui/command'
-import { useSidebar } from '@/renderer/components/ui/sidebar'
-import { SECTION_ICONS } from '@/renderer/features/shell/section-icons'
+import { KeyHint } from '@/renderer/components/ui/kbd'
+import { usePaletteHotkey } from '@/renderer/features/shell/use-palette-hotkey'
+import { usePaletteContributions } from '@/renderer/platform/hooks/use-palette-commands'
 import { usePaletteStore } from '@/renderer/platform/hooks/use-palette-store'
-import { usePaletteSearch } from '@/renderer/platform/hooks/use-search'
-import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote'
-import { navigateToSection, navigateToSession } from '@/renderer/platform/navigation'
-import { displayShortcutForAction, NAV_SECTIONS, type Section, shortcutForAction } from '@/renderer/platform/shortcuts'
+import {
+  findPalettePage,
+  groupsLedBy,
+  highlightedCommandId,
+  isPalettePage,
+  leadingActionId,
+  orderedPaletteGroups,
+  PALETTE_ACTIONS_PREFIX,
+  type PaletteCommand,
+  type PaletteGroup,
+  visiblePaletteGroups,
+} from '@/renderer/platform/lib/palette'
 
-/** The palette's own trigger is never a row. */
-export const PALETTE_SECTIONS: readonly Section[] = NAV_SECTIONS
-export const PALETTE_ACTIONS = ['refresh', 'toggleSidebar'] as const
-export type PaletteAction = (typeof PALETTE_ACTIONS)[number]
-
-/** The groups below are views over PALETTE_ROWS, so a new source plugs in as data. */
-export type PaletteRow = { action: Section; source: 'section' } | { action: PaletteAction; source: 'action' }
-
-export const PALETTE_ROWS: readonly PaletteRow[] = [
-  ...PALETTE_SECTIONS.map((action): PaletteRow => ({ action, source: 'section' })),
-  ...PALETTE_ACTIONS.map((action): PaletteRow => ({ action, source: 'action' })),
-]
-
-const SECTION_ROWS: readonly PaletteRow[] = PALETTE_ROWS.filter(row => row.source === 'section')
-const ACTION_ROWS: readonly PaletteRow[] = PALETTE_ROWS.filter(row => row.source === 'action')
-
-const ACTION_ICONS: Record<PaletteAction, ReactNode> = {
-  refresh: <RefreshCw />,
-  toggleSidebar: <PanelLeft />,
-}
-
-export function rowLabel(row: PaletteRow): string {
-  return shortcutForAction(row.action)?.label ?? row.action
-}
-
-function iconFor(row: PaletteRow): ReactNode {
-  return row.source === 'section' ? SECTION_ICONS[row.action] : ACTION_ICONS[row.action]
-}
-
-/** Includes the registry id, so `pullrequests` and `coachskills` match as well as the labels. */
-export function rowFilterValue(row: PaletteRow): string {
-  return `${rowLabel(row)} ${row.action}`
-}
-
-/** Mount inside SidebarProvider. */
+/** One per window. Its rows come from the mounted `usePaletteCommands` callers. */
 export function CommandPalette(): ReactElement {
-  const { open, setOpen, refreshScan: refresh, searchText, setSearchText, resetSearch } = usePaletteStore()
-  const search = usePaletteSearch(open, searchText)
-  const searchData = remoteData(search.remote)
-  const searchError = remoteErrorMessage(search.remote)
-  const { toggleSidebar } = useSidebar()
+  usePaletteHotkey()
+  const { open, setOpen, resetSearch } = usePaletteStore()
+  const [wasOpen, setWasOpen] = useState(open)
+  const [opening, setOpening] = useState(0)
+
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) setOpening(opening + 1)
+  }
 
   function onOpenChange(nextOpen: boolean): void {
     setOpen(nextOpen)
     if (!nextOpen) resetSearch(undefined)
   }
 
-  function runCommand(action: Section | PaletteAction): void {
-    onOpenChange(false)
-    if (action === 'refresh') {
-      refresh(undefined)
-      return
-    }
-    if (action === 'toggleSidebar') {
-      toggleSidebar()
-      return
-    }
-    navigateToSection(action)
+  return (
+    <CommandDialog open={open} onOpenChange={onOpenChange} className="top-[18%] sm:max-w-xl">
+      <PaletteContent key={opening} onClose={() => onOpenChange(false)} />
+    </CommandDialog>
+  )
+}
+
+/** Keyed by opening: a palette reopened during its exit animation is still mounted, and must start on the first list. */
+function PaletteContent({ onClose }: { readonly onClose: () => void }): ReactElement {
+  const { searchText, setSearchText } = usePaletteStore()
+  const contributions = usePaletteContributions()
+  const [pageId, setPageId] = useState<string | null>(null)
+  const [pageChanged, setPageChanged] = useState(false)
+  const [pageQuery, setPageQuery] = useState('')
+  const [lead, setLead] = useState<{ readonly query: string; readonly id: string } | null>(null)
+  const [picked, setPicked] = useState<{ readonly query: string; readonly id: string } | null>(null)
+
+  const rootGroups = orderedPaletteGroups(contributions.values())
+  const page = findPalettePage(rootGroups, pageId)
+  const query = page ? pageQuery : searchText
+  const leadId = !page && lead?.query === query ? lead.id : null
+  const groups = groupsLedBy(visiblePaletteGroups(page ? page.groups : rootGroups, query), leadId)
+  const nextLeadId = page ? null : leadingActionId(groups, query)
+  if (nextLeadId !== null && nextLeadId !== leadId) setLead({ query, id: nextLeadId })
+  const highlighted = highlightedCommandId(groups, picked?.query === query ? picked.id : null)
+
+  function showPage(id: string | null): void {
+    setPageId(id)
+    setPageQuery('')
+    setPageChanged(true)
   }
 
-  function runSearchResult(sessionId: string): void {
-    onOpenChange(false)
-    navigateToSession(sessionId)
-  }
-
-  function renderRow(row: PaletteRow): ReactNode {
-    const label = rowLabel(row)
-    return (
-      <CommandItem key={row.action} value={rowFilterValue(row)} onSelect={() => runCommand(row.action)}>
-        {iconFor(row)}
-        <span>{label}</span>
-        <CommandShortcut>{displayShortcutForAction(row.action)}</CommandShortcut>
-      </CommandItem>
-    )
+  function select(command: PaletteCommand): void {
+    if (isPalettePage(command)) {
+      showPage(command.id)
+      return
+    }
+    onClose()
+    command.run()
   }
 
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange}>
-      {/* Command owns the cmdk store; every sub-component below throws without it. */}
-      <Command>
-        <CommandInput
-          value={searchText}
-          onValueChange={setSearchText}
-          placeholder="Go to a section or run an action..."
-        />
-        <CommandList>
-          <CommandEmpty>No matching section, action, or session.</CommandEmpty>
-          {search.active && search.remote._tag === 'Loading' && (
-            <CommandGroup heading="Sessions">
-              <CommandItem value={`searching ${searchText}`} disabled>
-                Searching sessions…
-              </CommandItem>
-            </CommandGroup>
+    <Command
+      key={page?.id ?? 'root'}
+      shouldFilter={false}
+      loop
+      vimBindings={false}
+      className="p-0"
+      value={highlighted}
+      onValueChange={id => setPicked(id === highlightedCommandId(groups, null) ? null : { query, id })}
+    >
+      <CommandInput
+        // The dialog focuses the first list itself; doing it here too would make it return focus to this input on close.
+        autoFocus={pageChanged}
+        aria-label={page?.label ?? 'Search commands'}
+        value={query}
+        onValueChange={page ? setPageQuery : setSearchText}
+        onKeyDown={event => {
+          if (!page || event.key !== 'Backspace' || event.repeat || pageQuery !== '') return
+          event.preventDefault()
+          showPage(null)
+        }}
+        placeholder={page?.placeholder ?? 'Search or run a command…'}
+        leading={
+          page && (
+            <button
+              type="button"
+              aria-label="Back"
+              onClick={() => showPage(null)}
+              onKeyDown={event => {
+                // Otherwise the list also takes Enter and runs its highlighted command.
+                if (event.key === 'Enter') event.stopPropagation()
+              }}
+              className="text-muted-foreground hover:text-foreground focus-visible:outline-ring flex shrink-0 cursor-pointer items-center rounded-sm focus-visible:outline-2"
+            >
+              <ArrowLeft className="size-4" />
+            </button>
+          )
+        }
+      />
+      <CommandList className="max-h-[min(26rem,60vh)] p-1">
+        <CommandEmpty>Nothing matches your search.</CommandEmpty>
+        {groups.map(group => (
+          <PaletteGroupRows key={group.id} group={group} onSelect={select} />
+        ))}
+      </CommandList>
+      <PaletteFooter page={page !== null} />
+    </Command>
+  )
+}
+
+function PaletteGroupRows({
+  group,
+  onSelect,
+}: {
+  readonly group: PaletteGroup
+  readonly onSelect: (command: PaletteCommand) => void
+}): ReactElement {
+  return (
+    <CommandGroup heading={group.heading}>
+      {group.commands.map(command => (
+        <CommandItem
+          key={command.id}
+          value={command.id}
+          disabled={command.disabled ?? false}
+          onSelect={() => onSelect(command)}
+        >
+          {command.icon}
+          <span className="min-w-0 truncate">{command.label}</span>
+          {command.detail && (
+            <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">{command.detail}</span>
           )}
-          {search.active && searchError && (
-            <CommandGroup heading="Sessions">
-              <CommandItem value={`search error ${searchText}`} disabled>
-                {searchError}
-              </CommandItem>
-            </CommandGroup>
+          {command.current && <span className="text-muted-foreground ml-auto text-xs">Current</span>}
+          {isPalettePage(command) ? (
+            <CommandShortcut>
+              <ChevronRight />
+            </CommandShortcut>
+          ) : (
+            <CommandShortcut className={command.current ? 'ml-0' : ''}>{command.shortcut}</CommandShortcut>
           )}
-          {search.active && searchData && (
-            <CommandGroup heading="Sessions">
-              {searchData.map(hit => (
-                <CommandItem
-                  key={`${hit.sessionId}:${hit.timestamp}:${hit.kind}:${hit.snippet}`}
-                  value={`${hit.sessionId} ${hit.project} ${hit.snippet}`}
-                  onSelect={() => runSearchResult(hit.sessionId)}
-                >
-                  <span className="min-w-0 flex-1 truncate">{hit.snippet}</span>
-                  <CommandShortcut>{hit.project}</CommandShortcut>
-                </CommandItem>
-              ))}
-              {searchData.length === 0 && (
-                <CommandItem value={`no sessions ${searchText}`} disabled>
-                  No matching sessions.
-                </CommandItem>
-              )}
-            </CommandGroup>
-          )}
-          <CommandGroup heading="Sections">{SECTION_ROWS.map(renderRow)}</CommandGroup>
-          <CommandSeparator />
-          <CommandGroup heading="Actions">{ACTION_ROWS.map(renderRow)}</CommandGroup>
-        </CommandList>
-      </Command>
-    </CommandDialog>
+        </CommandItem>
+      ))}
+      {group.status !== undefined && (
+        <CommandItem value={`${group.id}:status`} disabled>
+          {group.status}
+          <CommandShortcut />
+        </CommandItem>
+      )}
+    </CommandGroup>
+  )
+}
+
+function PaletteFooter({ page }: { readonly page: boolean }): ReactElement {
+  return (
+    <div className="bg-muted/50 text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-2 text-xs">
+      <KeyHint keys={['↑', '↓']}>Navigate</KeyHint>
+      <KeyHint keys={['Enter']}>Select</KeyHint>
+      {page ? (
+        <KeyHint keys={['Backspace']}>Back</KeyHint>
+      ) : (
+        <KeyHint keys={[PALETTE_ACTIONS_PREFIX]}>Actions only</KeyHint>
+      )}
+      <KeyHint keys={['Esc']}>Close</KeyHint>
+    </div>
   )
 }

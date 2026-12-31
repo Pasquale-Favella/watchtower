@@ -1,6 +1,6 @@
 import { Outlet } from '@tanstack/react-router'
 
-import { CommandPalette } from '@/renderer/features/shell/CommandPalette'
+import { AnalyticsPaletteCommands } from '@/renderer/features/shell/AnalyticsPaletteCommands'
 import { ScanIndicator } from '@/renderer/features/shell/ScanIndicator'
 import { useAppHotkeys } from '@/renderer/platform/hooks/use-app-hotkeys'
 
@@ -10,7 +10,7 @@ export function AnalyticsProvider() {
 
   return (
     <>
-      <CommandPalette />
+      <AnalyticsPaletteCommands />
       <ScanIndicator />
       <Outlet />
     </>

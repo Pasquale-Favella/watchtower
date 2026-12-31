@@ -5,6 +5,7 @@ import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.j
 
 import type { WorkspaceRequest } from '../lib.js'
 import { useNewChatProjects } from '../new-chat/new-chat-hooks.js'
+import { isUserProject } from '../projects/project-list-state.js'
 
 type ProjectItem = WorkspaceProjectReadPage['items'][number]
 
@@ -21,7 +22,7 @@ export function useNewChatProjectPicker(selectedProject: ProjectItem | null, ena
   const registeredProjects = useMemo(() => {
     const byId = new Map<string, ProjectItem>()
     for (const candidate of [...priorProjectPages, ...(projectsPage?.items ?? [])]) {
-      if (!candidate.isScratch && !candidate.isCoach && !candidate.archivedAt) byId.set(candidate.id, candidate)
+      if (isUserProject(candidate)) byId.set(candidate.id, candidate)
     }
     return [...byId.values()]
   }, [priorProjectPages, projectsPage])

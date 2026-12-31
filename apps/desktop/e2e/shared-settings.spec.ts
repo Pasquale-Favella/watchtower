@@ -51,9 +51,9 @@ test('shared compact settings preserve the active vertical and saved preferences
     await dialog.getByRole('button', { name: 'Done', exact: true }).click()
     await expect(window.getByRole('button', { name: 'Overview', exact: true })).toBeVisible()
     await window.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
-    await window.getByPlaceholder('Go to a section or run an action...').fill('Settings')
+    await window.getByRole('combobox', { name: 'Search commands' }).fill('Settings')
     await window.screenshot({ path: test.info().outputPath('settings-palette.png') })
-    await window.getByPlaceholder('Go to a section or run an action...').press('Enter')
+    await window.getByRole('combobox', { name: 'Search commands' }).press('Enter')
     await expect(dialog).toBeVisible()
     await window.setViewportSize({ width: 900, height: 650 })
     // The dialog re-lays out after the viewport change.

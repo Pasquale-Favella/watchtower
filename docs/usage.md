@@ -25,7 +25,7 @@ macOS and `Ctrl` on Windows and Linux.
 | `Mod+,`     | Settings                                                    |
 | `Mod+R`     | Refresh                                                     |
 | `Mod+B`     | Toggle sidebar                                              |
-| `Mod+K`     | Command palette                                             |
+| `Mod+K`     | Command palette, in Workspace and Analytics                 |
 | `Mod+O`     | Add project (Workspace)                                     |
 | `Mod+Alt+N` | New chat without a project (Workspace)                      |
 | `Mod+Alt+O` | Summon Watchtower (global — works with every window hidden) |

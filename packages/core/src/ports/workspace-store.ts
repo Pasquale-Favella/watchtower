@@ -11,6 +11,10 @@ import type {
 } from '@watchtower/shared/schemas/prompt-context'
 import type { AgentRunId, ConversationId, ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
 import type {
+  workspaceChatMatchesSchema,
+  workspaceChatSearchSchema,
+} from '@watchtower/shared/schemas/workspace-chat-search'
+import type {
   ClaimOutboxEffectsCommand,
   SettleOutboxEffectCommand,
   WorkspaceOutboxClaim,
@@ -233,6 +237,9 @@ export class WorkspaceStore extends Context.Service<
     readonly searchPromptConversations?: (
       request: Schema.Schema.Type<typeof promptConversationSearchSchema>,
     ) => Effect.Effect<Schema.Schema.Type<typeof promptConversationMatchesSchema>, WorkspaceStoreError>
+    readonly searchChats: (
+      request: Schema.Schema.Type<typeof workspaceChatSearchSchema>,
+    ) => Effect.Effect<Schema.Schema.Type<typeof workspaceChatMatchesSchema>, WorkspaceStoreError>
     readonly readTaskDetail: (
       taskId: TaskId,
       options?: WorkspaceEntityPageOptions,

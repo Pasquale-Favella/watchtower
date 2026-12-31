@@ -43,3 +43,9 @@ export function applyAppearance(root: HTMLElement, appearance: Appearance, prefe
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute('content', getComputedStyle(root).getPropertyValue('--background').trim())
 }
+
+export const THEME_OPTIONS: ReadonlyArray<{ readonly value: Theme; readonly label: string }> = [
+  { value: 'system', label: 'System' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+]

@@ -1,5 +1,6 @@
 import { taskTitleFromPrompt } from '@watchtower/shared/lib/task-title'
 import type { ConversationId, ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace'
 import { type ComponentType, useMemo, useRef } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
@@ -50,6 +51,7 @@ import { resolveAccessMode } from '../model-picker/access-mode.js'
 import { useWorkspaceAgentPreferences } from '../model-picker/agent-preferences.js'
 import { configOptionsForModel, configValuesForOptions } from '../model-picker/config-values.js'
 import { useAgentChoice } from '../model-picker/use-agent-choice.js'
+import { ChatPaletteCommands } from '../palette/ChatPaletteCommands.js'
 import { useDraftPanelContext } from '../panel-host/use-workspace-panel-context.js'
 import { useWorkspacePanelResources } from '../panel-host/use-workspace-panel-resources.js'
 import type { WorkspaceImageContext } from '../panel-host/WorkspaceImageAnnotation.js'
@@ -280,7 +282,7 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
       {!coach && (
         <ChatHeader>
           <ChatHeaderBreadcrumb>
-            <ChatHeaderProject>{selectedProject?.name ?? 'No project'}</ChatHeaderProject>
+            <ChatHeaderProject>{selectedProject?.name ?? NO_PROJECT_LABEL}</ChatHeaderProject>
             <ChatHeaderTitle>New chat</ChatHeaderTitle>
           </ChatHeaderBreadcrumb>
           <ChatHeaderToggles>
@@ -289,6 +291,15 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
             <ChatHeaderPanelToggle open={panel.open} onToggle={panel.toggle} />
           </ChatHeaderToggles>
         </ChatHeader>
+      )}
+      {!coach && (
+        <ChatPaletteCommands
+          diffAvailable={diffAvailable && checkout.mode === 'local'}
+          panel={panel}
+          onToggleDetails={toggleDetails}
+          onToggleTerminal={terminal.toggle}
+          onOpenBrowser={() => resources.openBrowser()}
+        />
       )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
@@ -336,7 +347,7 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
                           <div className="text-muted-foreground text-sm">
                             <WorkspaceProjectPicker
                               projectId={null}
-                              label="No project"
+                              label={NO_PROJECT_LABEL}
                               projects={projectPicker.projects}
                               hasMore={projectPicker.hasMore}
                               disabled={creating || starting}

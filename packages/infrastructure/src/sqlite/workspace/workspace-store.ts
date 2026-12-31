@@ -10,6 +10,7 @@ import * as SqlClient from 'effect/sql/SqlClient'
 
 import { configureOwnedStoreConnection, recogniseDamagedDatabase } from '../owned-store.js'
 import { runSqliteMigrations, UnsupportedLedgerSchemaVersion } from '../sqlite-migrations.js'
+import { makeChatSearch } from './chat-search.js'
 import { makeCoachChats } from './coach-chats.js'
 import { makeConversationForks } from './conversation-forks.js'
 import { makeConversationReads } from './conversation-reads.js'
@@ -65,9 +66,11 @@ const makeService = Effect.gen(function* () {
   const workerRecovery = makeWorkerRecovery(ctx, { ...delegations, ...sideChats, ...outbox })
   const runtimeIntents = makeRuntimeIntents(ctx, { ...receipts, ...dispatchOwnership })
   const followUps = makeFollowUps(ctx, { ...receipts, ...followUpRows, ...dispatch, ...delegations })
+  const chatSearch = makeChatSearch(ctx)
   const promptConversationSearch = makePromptConversationSearch(ctx)
 
   return WorkspaceStore.of({
+    searchChats: request => guard(chatSearch.searchChats(request)),
     searchPromptConversations: request => guard(promptConversationSearch.searchPromptConversations(request)),
     registerProject: command =>
       '_tag' in command ? projects.convertDirectoryProject(command) : projects.registerNewOrExistingProject(command),

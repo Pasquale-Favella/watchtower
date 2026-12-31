@@ -12,6 +12,7 @@ import {
   workspaceCheckoutIdSchema,
   workspaceCheckoutSchema,
 } from '../schemas/workspace.js'
+import { workspaceChatMatchesSchema, workspaceChatSearchSchema } from '../schemas/workspace-chat-search.js'
 import * as Connections from '../schemas/workspace-connections.js'
 import {
   browseWorkspaceDirectoriesSchema,
@@ -342,6 +343,11 @@ export const WorkspaceRpcGroup = RpcGroup.make(
       options: Schema.optional(Store.workspaceTaskPageOptionsSchema),
     }),
     success: Store.workspaceTaskReadPageSchema,
+    error,
+  }),
+  Rpc.make('workspace:searchChats', {
+    payload: workspaceChatSearchSchema,
+    success: workspaceChatMatchesSchema,
     error,
   }),
   Rpc.make('workspace:readTaskDetail', {

@@ -2,7 +2,7 @@ import { Radio } from '@base-ui/react/radio'
 import { RadioGroup } from '@base-ui/react/radio-group'
 import { Check } from 'lucide-react'
 
-import { type Accent, ACCENT_OPTIONS, accentOption } from '@/renderer/platform/lib/appearance'
+import { type Accent, ACCENT_OPTIONS, accentOption, THEME_OPTIONS } from '@/renderer/platform/lib/appearance'
 import type { Theme } from '@/renderer/platform/lib/shell'
 import { cn } from '@/renderer/platform/lib/utils'
 
@@ -21,12 +21,6 @@ const THUMBNAIL_BARS = [
   { id: 'sat', height: 92, tinted: true },
   { id: 'sun', height: 70 },
 ] as const
-
-const THEME_OPTIONS: ReadonlyArray<{ readonly value: Theme; readonly label: string }> = [
-  { value: 'system', label: 'System' },
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' },
-]
 
 function ThemeThumbnailLayer({
   mode,
