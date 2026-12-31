@@ -1,4 +1,5 @@
 import { MAX_FRAME_CHARS, type RpcMessagePort, RpcPortError } from '@watchtower/shared/rpc/port-protocol'
+import { sshCommandLine } from '@watchtower/shared/rpc/ssh-command'
 import { bridgeGreetingSchema, type MachineProblem, machineProblemSchema } from '@watchtower/shared/schemas/machines'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
@@ -12,8 +13,6 @@ export class MachineConnectionError extends Schema.TaggedError<MachineConnection
   problem: machineProblemSchema,
 }) {}
 
-/** Where `watchtower service install` puts the command. */
-const BRIDGE_COMMAND = '~/.local/bin/watchtower bridge'
 /** Covers the SSH sign-in and the remote command's start. */
 const GREETING_TIMEOUT = '30 seconds'
 const OUTBOX_CAPACITY = 64
@@ -30,6 +29,9 @@ const SSH_OPTIONS = [
 /** What the exit code of `ssh`, or of the command it ran, says. */
 const PROBLEM_OF_EXIT: Readonly<Record<number, MachineProblem>> = {
   4: 'not-running',
+  // PowerShell and cmd, when they do not find the command.
+  0: 'not-installed',
+  1: 'not-installed',
   127: 'not-installed',
   255: 'unreachable',
 }
@@ -45,7 +47,7 @@ export const connectMachine = Effect.fn('MachineConnection.connect')(function* (
   const inbox = yield* Queue.bounded<string>(1)
   const closed = yield* Deferred.make<undefined>()
   const failWith = (problem: MachineProblem) => new MachineConnectionError({ problem })
-  const ssh = yield* ChildProcess.make('ssh', [...SSH_OPTIONS, '-T', '--', host, BRIDGE_COMMAND], {
+  const ssh = yield* ChildProcess.make('ssh', [...SSH_OPTIONS, '-T', '--', host, sshCommandLine({ host, args: ['bridge'] })], {
     extendEnv: true,
     stdin: Stream.fromQueue(outbox).pipe(
       Stream.map(frame => `${frame}\n`),

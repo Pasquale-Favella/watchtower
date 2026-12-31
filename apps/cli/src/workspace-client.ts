@@ -47,6 +47,13 @@ export const readEndpoint = Effect.fn('WorkspaceClient.readEndpoint')(function* 
   )
 })
 
+/** Also true while the server is stopping. */
+export const isServerProcessAlive = (dataDir: string) =>
+  readEndpoint(dataDir).pipe(
+    Effect.map(({ pid }) => isAlive(pid)),
+    Effect.orElseSucceed(() => false),
+  )
+
 /** Open for the lifetime of the scope. */
 export const connectToServer = Effect.fn('WorkspaceClient.connect')(function* (dataDir: string) {
   const endpoint = yield* readEndpoint(dataDir)

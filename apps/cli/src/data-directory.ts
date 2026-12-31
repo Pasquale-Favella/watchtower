@@ -6,8 +6,10 @@ import * as Path from 'effect/Path'
 /** Electron names its `userData` directory after the desktop package, so both see the same chats. */
 const DESKTOP_APP_NAME = 'watchtower-desktop'
 
+export const homeDirectory = Config.String(process.platform === 'win32' ? 'USERPROFILE' : 'HOME')
+
 const environment = Config.all({
-  home: Config.String('HOME').pipe(Config.orElse(() => Config.String('USERPROFILE'))),
+  home: homeDirectory,
   appData: Config.option(Config.String('APPDATA')),
   xdgConfigHome: Config.option(Config.String('XDG_CONFIG_HOME')),
 })

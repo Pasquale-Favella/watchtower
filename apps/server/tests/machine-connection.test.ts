@@ -37,7 +37,7 @@ describe('a connection to another machine (ADR 0068)', () => {
         'exit 255': 'unreachable',
         'exit 127': 'not-installed',
         'exit 4': 'not-running',
-        'exit 1': 'different-version',
+        'exit 1': 'not-installed',
         'echo "Welcome to Ubuntu"; cat': 'different-version',
         [`echo '{"_tag":"WatchtowerBridge","appVersion":"0.9.0"}'; cat`]: 'different-version',
       }

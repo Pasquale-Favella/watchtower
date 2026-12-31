@@ -1,20 +1,11 @@
+import { sshCommandLine, type SshInvocation } from '@watchtower/shared/rpc/ssh-command'
 import * as Effect from 'effect/Effect'
 import * as ChildProcess from 'effect/process/ChildProcess'
 import * as Runtime from 'effect/Runtime'
 import * as Schema from 'effect/Schema'
 import * as Stdio from 'effect/Stdio'
 
-import { SSH_NAME_VARIABLE } from './command-name.js'
 import { CliFailure } from './failure.js'
-
-export interface RemoteInvocation {
-  readonly host: string
-  /** The command as typed, without its `--on`. */
-  readonly args: readonly string[]
-}
-
-/** Where `service install` puts the command: an SSH command does not read the profile that extends PATH. */
-const REMOTE_COMMAND = '~/.local/bin/watchtower'
 
 const SSH_FAILED = 255
 const COMMAND_NOT_FOUND = 127
@@ -28,8 +19,8 @@ class RemoteFailure extends Schema.TaggedError<RemoteFailure>()('RemoteFailure',
   }
 }
 
-/** Null when the command is for this machine. Read before parsing, since the other machine's version parses it. */
-export function remoteInvocation(args: readonly string[]): RemoteInvocation | null {
+/** The command as typed, without its `--on`. Null when the command is for this machine. Read before parsing, since the other machine's version parses it. */
+export function remoteInvocation(args: readonly string[]): SshInvocation | null {
   const end = args.indexOf('--')
   const index = args.findIndex((arg, at) => (end < 0 || at < end) && (arg === '--on' || arg.startsWith('--on=')))
   const flag = args[index]
@@ -40,20 +31,15 @@ export function remoteInvocation(args: readonly string[]): RemoteInvocation | nu
   return { host: host ?? '', args: args.toSpliced(index, separate ? 2 : 1) }
 }
 
-/** Literal in sh and in fish, which reads a backslash inside single quotes. */
-const quoted = (arg: string): string => `'${arg.replace(/['\\]/g, char => `'\\${char}'`)}'`
-
-export function sshArguments({ host, args }: RemoteInvocation, terminal: boolean): readonly string[] {
-  return [
-    terminal ? '-t' : '-T',
-    '--',
-    host,
-    [`${SSH_NAME_VARIABLE}=${quoted(host)}`, REMOTE_COMMAND, ...args.map(quoted)].join(' '),
-  ]
-}
+export const sshArguments = (invocation: SshInvocation, terminal: boolean): readonly string[] => [
+  terminal ? '-t' : '-T',
+  '--',
+  invocation.host,
+  sshCommandLine(invocation),
+]
 
 /** Runs the command on another machine through the user's own SSH setup: its names, keys and known hosts. */
-export const runRemote = Effect.fn('Remote.run')(function* (invocation: RemoteInvocation) {
+export const runRemote = Effect.fn('Remote.run')(function* (invocation: SshInvocation) {
   const { host, args } = invocation
   if (!host) return yield* CliFailure.failed('Write the machine after --on, as you would after ssh.')
   const stdio = yield* Stdio.Stdio

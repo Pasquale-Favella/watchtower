@@ -1,8 +1,13 @@
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import * as NodeServices from '@effect/platform-node/NodeServices'
 import { describe, expect, it } from '@watchtower/test-support/effect'
+import { receivedOverSsh } from '@watchtower/shared/rpc/ssh-command'
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 
 import { remoteInvocation, runRemote, sshArguments } from '../src/remote.js'
 
@@ -40,10 +45,19 @@ describe('commands for another machine', () => {
     expect(args.slice(0, 3)).toEqual(['-T', '--', '-oProxyCommand=touch /tmp/x'])
   })
 
-  it.skipIf(process.platform === 'win32')('delivers a message through the remote shell unchanged', () => {
-    const message = `it's "quoted" $HOME \`id\` ; ls\nsecond \\'; line\\`
-    const command = sshArguments({ host: "o'host", args: ['run', message] }, false).at(-1) ?? ''
-    const shown = command.replace('~/.local/bin/watchtower', `sh -c 'printf "%s|" "$WATCHTOWER_SSH_NAME" "$@"' sh`)
-    expect(execFileSync('/bin/sh', ['-c', shown], { encoding: 'utf8' })).toBe(`o'host|run|${message}|`)
-  })
+  it.effect.skipIf(process.platform === 'win32')('delivers a message through the remote shell unchanged', () =>
+    Effect.gen(function* () {
+      const invocation = { host: "o'host", args: ['run', `it's "quoted" $HOME \`id\` & %PATH% ; ls\nsecond \\'; è\\`] }
+      const home = mkdtempSync(join(tmpdir(), 'watchtower-home-'))
+      const launcher = join(home, '.local', 'bin', 'watchtower')
+      mkdirSync(join(launcher, '..'), { recursive: true })
+      writeFileSync(launcher, '#!/bin/sh\nprintf "%s|" "$@"\nexit 4\n', { mode: 0o755 })
+      const command = sshArguments(invocation, false).at(-1) ?? ''
+      const { status, stdout } = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8', env: { HOME: home } })
+      rmSync(home, { recursive: true })
+      expect(status).toBe(4)
+      expect(yield* receivedOverSsh(stdout.split('|'))).toEqual(Option.some(invocation))
+      expect(yield* receivedOverSsh(['run', 'over-ssh it'])).toEqual(Option.none())
+    }),
+  )
 })

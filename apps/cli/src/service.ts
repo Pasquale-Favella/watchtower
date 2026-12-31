@@ -7,6 +7,7 @@ import * as ChildProcess from 'effect/process/ChildProcess'
 import * as Schedule from 'effect/Schedule'
 
 import { sshName } from './command-name.js'
+import { homeDirectory } from './data-directory.js'
 import { CliFailure } from './failure.js'
 import {
   LAUNCHD_LABEL,
@@ -15,10 +16,13 @@ import {
   launcherScript,
   type ServiceSettings,
   systemdUnit,
+  windowsLauncher,
+  windowsTask,
 } from './service-definition.js'
 import { userPath } from './user-path.js'
-import { WorkspaceClient, WorkspaceClientLive } from './workspace-client.js'
+import { isServerProcessAlive, WorkspaceClient, WorkspaceClientLive } from './workspace-client.js'
 
+const WINDOWS_TASK = 'Watchtower'
 const SYSTEMD_UNIT = 'watchtower.service'
 const START_CHECKS = 30
 const STOP_CHECKS = 25
@@ -51,8 +55,6 @@ const required = (command: string, args: readonly string[], failure: string, opt
     code === 0 ? Effect.void : Effect.fail(CliFailure.failed(failure)),
   )
 
-const homeDirectory = Config.String('HOME')
-
 const systemd = Effect.gen(function* () {
   const path = yield* Path.Path
   const home = yield* homeDirectory
@@ -72,11 +74,12 @@ const systemd = Effect.gen(function* () {
       SYSTEMD_UNIT,
     ),
     definition: systemdUnit,
-    start: Effect.gen(function* () {
-      yield* systemctl('daemon-reload')
-      yield* systemctl('enable', SYSTEMD_UNIT)
-      yield* systemctl('restart', SYSTEMD_UNIT)
-    }),
+    start: () =>
+      Effect.gen(function* () {
+        yield* systemctl('daemon-reload')
+        yield* systemctl('enable', SYSTEMD_UNIT)
+        yield* systemctl('restart', SYSTEMD_UNIT)
+      }),
     stop: systemctl('disable', '--now', SYSTEMD_UNIT),
     forget: systemctl('daemon-reload'),
     isActive: Effect.map(
@@ -110,14 +113,15 @@ const launchd = Effect.gen(function* () {
   return {
     file,
     definition: launchdAgent,
-    start: Effect.gen(function* () {
-      yield* stop
-      yield* required(
-        'launchctl',
-        ['bootstrap', domain, file],
-        'macOS did not start the server. Sign in on the screen of this Mac once, then try again.',
-      )
-    }),
+    start: () =>
+      Effect.gen(function* () {
+        yield* stop
+        yield* required(
+          'launchctl',
+          ['bootstrap', domain, file],
+          'macOS did not start the server. Sign in on the screen of this Mac once, then try again.',
+        )
+      }),
     stop,
     forget: Effect.void,
     isActive,
@@ -126,17 +130,61 @@ const launchd = Effect.gen(function* () {
   }
 })
 
+const windowsTasks = Effect.gen(function* () {
+  const path = yield* Path.Path
+  const user = `${yield* Config.String('USERDOMAIN')}\\${yield* Config.String('USERNAME')}`
+  const file = path.join(yield* homeDirectory, '.local', 'share', 'watchtower', 'service.xml')
+  const schtasks = (...args: string[]) => run('schtasks', args, { quiet: true })
+  // The states that `schtasks` prints are translated.
+  const isActive = Effect.map(
+    run('powershell', ['-NoProfile', '-Command', `exit ((Get-ScheduledTask ${WINDOWS_TASK}).State -ne 'Running')`], {
+      quiet: true,
+    }),
+    code => code === 0,
+  )
+  const stop = schtasks('/end', '/tn', WINDOWS_TASK)
+  return {
+    file,
+    definition: (settings: ServiceSettings) => windowsTask(settings, user),
+    start: (dataDir: string) =>
+      Effect.gen(function* () {
+        yield* stop
+        // The server ends after the task, and the data folder is taken until then.
+        yield* isServerProcessAlive(dataDir).pipe(
+          Effect.repeat({ until: alive => !alive, schedule: Schedule.spaced('1 second'), times: STOP_CHECKS }),
+        )
+        yield* required(
+          'schtasks',
+          ['/create', '/f', '/tn', WINDOWS_TASK, '/xml', file],
+          'Windows did not accept the service.',
+        )
+        yield* required('schtasks', ['/run', '/tn', WINDOWS_TASK], 'Windows did not start the server.')
+      }),
+    stop,
+    forget: Effect.asVoid(schtasks('/delete', '/f', '/tn', WINDOWS_TASK)),
+    isActive,
+    startsAt: Effect.succeed('It starts when you sign in to Windows.'),
+    logs: `schtasks /query /v /fo list /tn ${WINDOWS_TASK}`,
+  }
+})
+
 const serviceManager = Effect.gen(function* () {
   if (process.platform === 'linux') return yield* systemd
   if (process.platform === 'darwin') return yield* launchd
+  if (process.platform === 'win32') return yield* windowsTasks
   return yield* CliFailure.failed(
-    'The service works on Linux and macOS for now. On this system, keep "watchtower serve" running.',
+    'The service works on Linux, macOS and Windows. On this system, keep "watchtower serve" running.',
   )
 })
 
 const launcherFile = Effect.gen(function* () {
   const path = yield* Path.Path
-  return path.join(yield* homeDirectory, '.local', 'bin', 'watchtower')
+  return path.join(
+    yield* homeDirectory,
+    '.local',
+    'bin',
+    process.platform === 'win32' ? 'watchtower.cmd' : 'watchtower',
+  )
 })
 
 /** False when another program holds the name. */
@@ -187,9 +235,9 @@ export const installService = Effect.fn('Service.install')(function* (options: {
     dataDir: options.dataDir,
     path: userPath(yield* Config.String('PATH')),
   }
-  yield* write(launcher, launcherScript(settings), 0o755)
+  yield* write(launcher, (process.platform === 'win32' ? windowsLauncher : launcherScript)(settings), 0o755)
   yield* write(manager.file, manager.definition(settings), 0o600)
-  yield* manager.start
+  yield* manager.start(options.dataDir)
   const answered = yield* isAnswering(options.dataDir).pipe(
     Effect.repeat({ until: answering => answering, schedule: Schedule.spaced('1 second'), times: START_CHECKS }),
   )

@@ -1,0 +1,32 @@
+name: windows-try
+on:
+  push:
+    branches: [feat/windows-machines]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+      - run: node scripts/build.mjs
+        working-directory: apps/cli
+      - name: ssh
+        shell: pwsh
+        run: |
+          Get-WindowsCapability -Online -Name OpenSSH.Server* | Add-WindowsCapability -Online | Out-Null
+          Start-Service sshd
+          mkdir -Force $HOME/.ssh | Out-Null
+          ssh-keygen -q -t ed25519 -N '""' -f $HOME/.ssh/id_ed25519
+          if (!(Test-Path $HOME/.ssh/id_ed25519)) { ssh-keygen -q -t ed25519 -N '' -f $HOME/.ssh/id_ed25519 }
+          Copy-Item $HOME/.ssh/id_ed25519.pub C:/ProgramData/ssh/administrators_authorized_keys
+          icacls C:/ProgramData/ssh/administrators_authorized_keys /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F'
+          "Host workstation`n  HostName 127.0.0.1`n  StrictHostKeyChecking accept-new`n" | Set-Content -Encoding ascii $HOME/.ssh/config
+          ssh -o BatchMode=yes workstation "whoami & cd"
+          query user
+      - name: try
+        shell: pwsh
+        run: ./scripts/windows-try.ps1

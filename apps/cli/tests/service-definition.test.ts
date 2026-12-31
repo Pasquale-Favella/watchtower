@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 
 import { describe, expect, it } from 'vitest'
 
-import { launchdAgent, launcherScript, systemdUnit } from '../src/service-definition.js'
+import { launchdAgent, launcherScript, systemdUnit, windowsLauncher, windowsTask } from '../src/service-definition.js'
 import { userPath } from '../src/user-path.js'
 
 const settings = {
@@ -39,5 +39,18 @@ describe('service definitions', () => {
 
   it('quotes paths in the launcher', () => {
     expect(launcherScript(settings)).toContain(`exec '/opt/my node/bin/node' '/home/o'\\''neil/watchtower.js' "$@"`)
+  })
+
+  it('escapes what Windows would expand or split', () => {
+    const windows = {
+      ...settings,
+      node: 'C:\\Program Files\\node.exe',
+      entry: 'C:\\R&D\\cli.js',
+      dataDir: 'D:\\100%\\',
+    }
+    expect(windowsTask(windows, 'PC\\Zoë')).toContain(
+      String.raw`<Arguments>--headless "C:\Program Files\node.exe" "C:\R&amp;D\cli.js" "serve" "--data-dir" "D:\100%\\"</Arguments>`,
+    )
+    expect(windowsLauncher(windows)).toContain('set "WATCHTOWER_DATA_DIR=D:\\100%%\\"\r\n')
   })
 })

@@ -52,7 +52,7 @@ test('opens a chat of another machine, survives its server stopping and comes ba
   )
   writeScript(
     join(home, '.local', 'bin', 'watchtower'),
-    `exec ${node} ${quote(CLI)} --data-dir ${quote(join(home, 'data'))} "$@"`,
+    `WATCHTOWER_DATA_DIR=${quote(join(home, 'data'))} exec ${node} ${quote(CLI)} "$@"`,
   )
   // Runs the command as ssh would on the other machine, and refuses every other name.
   writeScript(

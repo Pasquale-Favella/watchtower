@@ -16,7 +16,7 @@ import * as Stream from 'effect/Stream'
 import { bridge } from './bridge.js'
 import { displayId, findChat, isActive, listChats, openChat } from './chats.js'
 import { newCommandId } from './command-id.js'
-import { desktopDataDirectory } from './data-directory.js'
+import { desktopDataDirectory, homeDirectory } from './data-directory.js'
 import { CliFailure } from './failure.js'
 import { follow } from './follow.js'
 import { pair } from './pair.js'
@@ -228,7 +228,7 @@ const chatsCommand = Command.make(
 const projectDirectory = Effect.fnUntraced(function* (chosen: Option.Option<string>) {
   if (Option.isSome(chosen)) return chosen.value
   const path = yield* Path.Path
-  const home = yield* Config.option(Config.String('HOME'))
+  const home = yield* Config.option(homeDirectory)
   if (Option.isSome(home) && path.resolve('.') === path.resolve(home.value))
     return yield* CliFailure.failed('Choose the project folder with --dir. A relative one starts from the home folder.')
   return '.'
