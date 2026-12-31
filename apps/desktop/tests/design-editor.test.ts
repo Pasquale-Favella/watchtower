@@ -541,6 +541,12 @@ describe('design editor', () => {
           expect(editor.documentOf(screenId)?.querySelector(`[data-el="${PAY}"]`)?.innerHTML).toBe(
             'Pay<i data-el="icon"></i>',
           )
+          editor.undo()
+          editor.redo()
+          expect(editor.documentOf(screenId)?.querySelector(`[data-el="${PAY}"]`)?.innerHTML).toBe(
+            'Pay<i data-el="icon"></i>',
+          )
+          yield* settle
         }),
       { restored: new Map([[screenId, [{ label: 'Pasted a layer', edits: [insert] }]]]) },
     )

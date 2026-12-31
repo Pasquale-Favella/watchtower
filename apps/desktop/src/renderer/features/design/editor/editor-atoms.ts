@@ -189,6 +189,7 @@ export interface CanvasInput {
   readonly key: (event: KeyboardEvent) => boolean
   readonly copy: (event: ClipboardEvent) => void
   readonly paste: (event: ClipboardEvent) => void
+  readonly focus: () => void
 }
 export const canvasInputAtom = Atom.keepAlive(Atom.make<CanvasInput | null>(null))
 

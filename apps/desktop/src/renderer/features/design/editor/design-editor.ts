@@ -80,7 +80,13 @@ export interface DesignStep {
 }
 
 type Step =
-  | { readonly _tag: 'screen'; readonly screenId: DesignScreenId; readonly change: AppliedChange }
+  | {
+      readonly _tag: 'screen'
+      readonly screenId: DesignScreenId
+      readonly change: AppliedChange
+      /** False when its edits were made over another version than the one they are in. */
+      readonly current: boolean
+    }
   | { readonly _tag: 'design'; readonly step: DesignStep }
 
 /** What a step touched, for the canvas to show. */
@@ -233,7 +239,10 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
   /** The history of a screen that someone else changed no longer fits it, except for what was applied again. */
   const onReopened = (screenId: DesignScreenId, kept: readonly AppliedChange[]) => {
     const others = (step: Step) => !ofScreen(screenId)(step)
-    done = [...done.filter(others), ...kept.map(change => ({ _tag: 'screen', screenId, change }) as const)]
+    done = [
+      ...done.filter(others),
+      ...kept.map(change => ({ _tag: 'screen', screenId, change, current: false }) as const),
+    ]
     undone = undone.filter(others)
     merge = null
     setScreen(screenId, screen => ({ ...screen, revision: screen.revision + 1 }))
@@ -295,12 +304,12 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     previewed = null
   }
 
-  const applyChange = (session: ScreenSession, change: ScreenChange, splits = true): AppliedChange => {
+  const applyChange = (session: ScreenSession, change: ScreenChange, current: boolean): AppliedChange => {
     endPreview()
-    const applied = session.apply(change, splits)
+    const applied = session.apply(change, current)
     if (applied.undo.length === 0) return applied
     const document = live.get(session.screenId)
-    if (document) applyEdits(document, change.edits, splits)
+    if (document) applyEdits(document, change.edits, current)
     setScreen(session.screenId, screen => ({ ...screen, revision: screen.revision + 1 }))
     saveSoon(session)
     return applied
@@ -385,7 +394,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
                   const waiting = early.get(screenId) ?? []
                   early.delete(screenId)
                   for (const { change, recorded, current } of waiting)
-                    if (recorded) applyChange(session, change)
+                    if (recorded) applyChange(session, change, current)
                     else edit(screenId, change, undefined, current)
                   renewCopy(screenId)
                 }),
@@ -464,20 +473,21 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     const { label } = step.change
     const edits = from === 'undo' ? step.change.undo : step.change.edits
     const session = sessions.get(screenId)
-    if (session) applyChange(session, { label, edits })
-    else applyLater(screenId, { label, edits }, true)
+    const current = from === 'undo' || step.current
+    if (session) applyChange(session, { label, edits }, current)
+    else applyLater(screenId, { label, edits }, true, current)
     set({})
     return { screenId, edits }
   }
 
   /** `kind` joins steps that follow each other quickly, such as nudges. */
-  const edit = (screenId: DesignScreenId, change: ScreenChange, kind?: string, splits = true) => {
+  const edit = (screenId: DesignScreenId, change: ScreenChange, kind?: string, current = true) => {
     const session = sessions.get(screenId)
     if (!session) {
       applyLater(screenId, change, false)
       return
     }
-    const applied = applyChange(session, change, splits)
+    const applied = applyChange(session, change, current)
     if (applied.undo.length === 0) return
     const last = done.at(-1)
     const now = clock.currentTimeMillisUnsafe()
@@ -491,6 +501,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     record({
       _tag: 'screen',
       screenId,
+      current: current && (!joins || last.current),
       change: joins
         ? {
             label: change.label,

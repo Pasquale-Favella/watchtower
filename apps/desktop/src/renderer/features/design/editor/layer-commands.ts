@@ -23,7 +23,7 @@ import {
   parentLayer,
 } from './document.js'
 import { type Place, placeOf, type ScreenEdit } from './edits.js'
-import { freeMover, placedAt } from './layout-edits.js'
+import { coveringStyle, freeMover, movedInto, styleOf, wrappingStyle } from './layout-edits.js'
 import { boxOf, isFree, outermostLayers } from './picking.js'
 
 /** What the commands act on. */
@@ -113,13 +113,6 @@ export const orderLayers = (target: Target, by: 1 | -1): void => {
   if (only) orderLayer(target, only, by)
 }
 
-/** Keeps grouped layers in a row or a column as far apart as they were. */
-function flowOf(parent: Element | null): string {
-  const style = parent?.ownerDocument.defaultView?.getComputedStyle(parent)
-  if (!style?.display.endsWith('flex')) return ''
-  return `display:flex;flex-direction:${style.flexDirection};gap:${style.gap};align-items:${style.alignItems}`
-}
-
 const notAllowed = (title = "These layers can't go there"): null => {
   toast.info(title, { id: 'design:nesting', description: 'HTML does not allow it.' })
   return null
@@ -138,54 +131,87 @@ function wrapperOf(elements: readonly LayerElement[]): string | null {
 }
 
 interface Wrapper {
-  readonly label: string
   readonly name: string
   readonly mark?: string
   readonly style?: string
 }
 
-/** Wraps layers of one parent in a box that takes their place. */
-function wrapLayers(target: Target, { label, name, mark = '', style: own = '' }: Wrapper): readonly string[] | null {
-  const elements = elementsOf(target)
-  const [first] = elements
-  if (!first || elements.some(element => element.parentElement !== first.parentElement)) return null
-  const ordered = childLayers(first.parentElement ?? first).filter(element => elements.includes(element))
+/** The edits that wrap layers of one parent in a box that takes their place. Null when HTML does not allow it. */
+function wrapping(ordered: readonly LayerElement[], { name, mark = '', style: own = '' }: Wrapper) {
   const [top] = ordered
-  if (!top) return null
+  const parent = top?.parentElement
+  const bounds = boundsOf(ordered.map(boxOf))
   const tag = wrapperOf(ordered)
-  if (tag === null) return notAllowed("These layers can't share a box")
+  if (!top || !parent || !bounds || tag === null) return null
   const key = newKey()
   const free = ordered.every(isFree)
-  const bounds = boundsOf(ordered.map(boxOf))
-  const parentKey = parentLayer(top) ? keyOf(parentLayer(top) as Element) : null
-  const origin = parentLayer(top) ? boxOf(parentLayer(top) as Element) : { x: 0, y: 0 }
-  const flow =
-    free && bounds
-      ? `${placedAt(top.ownerDocument, { x: bounds.x - origin.x, y: bounds.y - origin.y })};width:${bounds.width}px;height:${bounds.height}px`
-      : flowOf(top.parentElement)
-  const style = [own, flow].filter(Boolean).join(';')
-  target.editor.edit(target.screen.id, {
-    label,
-    edits: [
-      {
-        _tag: 'insert',
-        at: { parentKey, beforeKey: keyOf(top) },
-        html: `<${tag} ${KEY}="${key}" ${NAME}="${name}"${mark}${style && ` style="${style}"`}></${tag}>`,
-      },
-      ...ordered.flatMap((element): readonly ScreenEdit[] => [
-        ...(free && bounds ? [freeMover(element)(origin.x - bounds.x, origin.y - bounds.y)] : []),
-        { _tag: 'move', key: keyOf(element), at: { parentKey: key, beforeKey: null } },
-      ]),
-    ],
-  })
-  return [key]
+  const style = [own, free ? coveringStyle(parent, bounds) : wrappingStyle(parent, ordered)].filter(Boolean).join(';')
+  const edits: readonly ScreenEdit[] = [
+    {
+      _tag: 'insert',
+      at: { parentKey: placeOf(top).parentKey, beforeKey: keyOf(top) },
+      html: `<${tag} ${KEY}="${key}" ${NAME}="${name}"${mark}${style && ` style="${style}"`}></${tag}>`,
+    },
+    ...ordered.flatMap((element): readonly ScreenEdit[] => [
+      ...(free ? [movedInto(element, bounds)] : []),
+      { _tag: 'move', key: keyOf(element), at: { parentKey: key, beforeKey: null } },
+    ]),
+  ]
+  return { key, edits }
 }
 
-export const groupLayers: Command = target => wrapLayers(target, { label: 'Grouped layers', name: 'Group' })
+/** The selected layers in the order of the page, when they have the same parent. */
+function neighbours(target: Target): readonly LayerElement[] {
+  const elements = elementsOf(target)
+  const parent = elements[0]?.parentElement
+  if (!parent || elements.some(element => element.parentElement !== parent)) return []
+  return childLayers(parent).filter(element => elements.includes(element))
+}
 
-/** A frame around layers in a layout, which keep their places. */
-export const frameLayers: Command = target =>
-  wrapLayers(target, { label: 'Drew a frame', name: 'Frame', mark: ` ${FRAME}`, style: 'position:relative' })
+export const groupLayers: Command = target => {
+  const layers = neighbours(target)
+  if (layers.length === 0) return null
+  const wrapped = wrapping(layers, { name: 'Group' })
+  if (!wrapped) return notAllowed("These layers can't share a box")
+  target.editor.edit(target.screen.id, { label: 'Grouped layers', edits: wrapped.edits })
+  return [wrapped.key]
+}
+
+const SIDES = ['x', 'y', 'width', 'height'] as const
+/** What a layer loses when the page styles it as the child of another. */
+const LOOK = ['background-color', 'color', 'font-size', 'font-weight', 'border-top-width', 'border-top-left-radius']
+
+const lookOf = (element: Element): string => {
+  const style = styleOf(element)
+  return LOOK.map(name => style?.getPropertyValue(name)).join()
+}
+
+/** Tries edits on the canvas, to know whether every layer would stay where and as it is. */
+function changesNothing({ editor, screen }: Target, edits: readonly ScreenEdit[]): boolean {
+  const document = editor.liveOf(screen.id)
+  if (!document) return false
+  const layers = () => [...document.body.querySelectorAll(`[${KEY}]`)]
+  editor.preview(screen.id, null)
+  const before = new Map(layers().map(layer => [layer.getAttribute(KEY), { box: boxOf(layer), look: lookOf(layer) }]))
+  editor.preview(screen.id, edits)
+  const now = layers()
+  const same = now.filter(layer => {
+    const was = before.get(layer.getAttribute(KEY))
+    const box = boxOf(layer)
+    return was && was.look === lookOf(layer) && SIDES.every(side => Math.abs(box[side] - was.box[side]) < 1)
+  })
+  editor.preview(screen.id, null)
+  return same.length === before.size
+}
+
+/** Puts a frame around layers in a layout. Null, and nothing done, when that would move something. */
+export const frameLayers: Command = target => {
+  const layers = neighbours(target)
+  const wrapped = wrapping(layers, { name: 'Frame', mark: ` ${FRAME}`, style: 'position:relative' })
+  if (!wrapped || !changesNothing(target, wrapped.edits)) return null
+  target.editor.edit(target.screen.id, { label: 'Drew a frame', edits: wrapped.edits })
+  return [wrapped.key]
+}
 
 /** Taking apart a box that shows something, such as a card, would lose what it shows. */
 export function canUngroup(target: Target): boolean {

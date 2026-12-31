@@ -4,12 +4,12 @@ import { useContext } from 'react'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
-import { type Box, revealCamera } from '../camera.js'
-import { canvasSizeAtom, pageCameraAtom } from '../canvas-atoms.js'
-import { cameraOf, type CanvasPlace, removeSelected, targetOf } from './canvas-commands.js'
+import type { Box } from '../camera.js'
+import { type CanvasPlace, removeSelected, revealBox, targetOf } from './canvas-commands.js'
 import { BODY, onlyRoot } from './document.js'
-import { canvasInputAtom, hoveredAtom, overlayAtom, selectionAtom } from './editor-atoms.js'
+import { canvasInputAtom, hoveredAtom, overlayAtom, pageScreensAtom, selectionAtom } from './editor-atoms.js'
 import type { Place } from './edits.js'
+import { overlaps } from './geometry.js'
 import { pickImageFile, readImage } from './image-file.js'
 import { moveLayers, renameLayer, type Target, toggleHidden, toggleLock, writeHtml } from './layer-commands.js'
 import {
@@ -118,18 +118,37 @@ export function useInspector({ designId, pageId }: CanvasPlace, screen: DesignSc
     distribute: (axis: 'x' | 'y') => run(found => distributeLayers(found, axis)),
     toggleFree: () => run(toggleFree),
     placeScreen,
-    /** Makes the screen as tall as what it holds, and shows the selection there. */
+    /** Makes the screen as tall as what it holds, pushes down the screens it would cover, and shows the selection. */
     fitHeight: () =>
       run(({ editor }) => {
         const document = editor.liveOf(screen.id)
         const height = document ? contentHeight(document) : 0
-        if (height > 0) placeScreen('Resized a screen', { height })
-        const [box] = registry.get(overlayAtom({ designId, pageId })).boxes
-        if (box)
-          registry.set(
-            pageCameraAtom(pageId),
-            revealCamera(box, cameraOf(registry, { designId, pageId }), registry.get(canvasSizeAtom)),
-          )
+        if (height === 0) return
+        const place = { designId, pageId }
+        const bottom = screen.y + screen.height
+        const added = height - screen.height
+        const below = registry.get(pageScreensAtom(place)).filter(({ id, y }) => id !== screen.id && y >= bottom)
+        const covered = below.some(other => overlaps(other, { ...screen, height }))
+        const pushed = covered ? below : []
+        editor.changeDesign({
+          label: 'Resized a screen',
+          operations: [
+            { _tag: 'updateScreen', screenId: screen.id, height },
+            ...pushed.map(({ id, y }) => ({ _tag: 'updateScreen', screenId: id, y: y + added }) as const),
+          ],
+          undo: [screen, ...pushed].map(({ id, x, y, width, height: before }) => ({
+            _tag: 'updateScreen',
+            screenId: id,
+            x,
+            y,
+            width,
+            height: before,
+          })),
+        })
+        const [box] = registry.get(overlayAtom(place)).boxes
+        if (box) revealBox(registry, place, box)
+        // The button that asked for it may be gone now.
+        registry.get(canvasInputAtom)?.focus()
       }),
     setAttribute: (label: string, name: string, value: string) =>
       run(({ editor, keys }) =>

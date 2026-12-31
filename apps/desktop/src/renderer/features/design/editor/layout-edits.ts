@@ -14,7 +14,7 @@ import type { Place, StyleEdit } from './edits.js'
 import type { Point } from './geometry.js'
 import { boxOf, isFree, sizeOf } from './picking.js'
 
-const styleOf = (element: Element): CSSStyleDeclaration | null =>
+export const styleOf = (element: Element): CSSStyleDeclaration | null =>
   element.ownerDocument.defaultView?.getComputedStyle(element) ?? null
 
 const px = (value: number): string => `${Math.round(value * 100) / 100}px`
@@ -78,8 +78,11 @@ export function freeingMover(element: LayerElement): (dx: number, dy: number) =>
 
 /** Where `left: 0; top: 0` is for a free child of the element's parent. */
 function positionedParent(element: Element): Point {
-  if (styleOf(element)?.position === 'fixed') return { x: 0, y: 0 }
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+  return styleOf(element)?.position === 'fixed' ? { x: 0, y: 0 } : freeOriginIn(element.parentElement)
+}
+
+function freeOriginIn(container: Element | null): Point {
+  for (let parent = container; parent; parent = parent.parentElement) {
     const style = styleOf(parent)
     if (style && (style.position !== 'static' || style.transform !== 'none')) return originOf(parent)
   }
@@ -99,6 +102,43 @@ const bodyOrigin = (document: Document): Point =>
 export function placedAt(document: Document, { x, y }: Point, frame: Element | null = null): string {
   const origin = frame ? originOf(frame) : bodyOrigin(document)
   return `position:absolute;left:${px(x - origin.x)};top:${px(y - origin.y)}`
+}
+
+/** The styles of a box that takes the place of free layers. */
+export function coveringStyle(container: Element, { x, y, width, height }: Box): string {
+  const origin = freeOriginIn(container)
+  return `position:absolute;left:${px(x - origin.x)};top:${px(y - origin.y)};width:${px(width)};height:${px(height)}`
+}
+
+const distinct = (values: readonly number[]): number => new Set(values.map(Math.round)).size
+
+/** The styles that let a box stand for neighbours in a layout, and lay them out inside as they were. */
+export function wrappingStyle(container: Element, layers: readonly LayerElement[]): string {
+  const style = styleOf(container)
+  const [first, last] = [layers[0], layers.at(-1)]
+  if (!style || !first || !last) return ''
+  if (style.display.endsWith('grid')) {
+    const boxes = layers.map(boxOf)
+    const [columns, rows] = [distinct(boxes.map(({ x }) => x)), distinct(boxes.map(({ y }) => y))]
+    return `display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;grid-column:span ${columns};grid-row:span ${rows}`
+  }
+  if (!style.display.endsWith('flex')) return ''
+  const row = style.flexDirection.startsWith('row')
+  const items = layers.map(styleOf).filter(item => item !== null)
+  const sum = (values: readonly string[]) => values.reduce((total, value) => total + number(value), 0)
+  const grow = sum(items.map(({ flexGrow }) => flexGrow))
+  const shrink = sum(items.map(({ flexShrink }) => flexShrink))
+  // Layers that share the room from nothing leave only their gaps to count.
+  const fromNothing = items.every(({ flexBasis }) => flexBasis !== 'auto' && number(flexBasis) === 0)
+  const gaps = number(row ? style.columnGap : style.rowGap) * (layers.length - 1)
+  // A margin that takes the free room, to push a layer to the end, has to push the box.
+  const [before, after] = row ? ['margin-left', 'margin-right'] : ['margin-top', 'margin-bottom']
+  return [
+    `display:flex;flex-direction:${style.flexDirection};gap:${style.gap};align-items:${style.alignItems}`,
+    ...(grow > 0 ? [`flex:${grow} ${shrink} ${fromNothing ? px(gaps) : 'auto'}`] : []),
+    ...(before && isAuto(first, before) ? [`${before}:auto`] : []),
+    ...(after && isAuto(last, after) ? [`${after}:auto`] : []),
+  ].join(';')
 }
 
 export function resizer(element: LayerElement): (to: Box) => StyleEdit {
@@ -142,7 +182,9 @@ const EDGE = 12
 const isAcross = (container: Element): boolean => {
   const style = styleOf(container)
   if (style?.display.endsWith('flex')) return style.flexDirection.startsWith('row')
-  return (style?.display.endsWith('grid') ?? false) && (style?.gridTemplateColumns.split(' ').length ?? 0) > 1
+  if (!style?.display.endsWith('grid')) return false
+  const columns = style.gridTemplateColumns.replace(/\[[^\]]*\]/g, ' ').trim()
+  return columns.split(/\s+/).length > 1
 }
 
 const isAlike = (first: Element, second: Element | undefined): boolean =>

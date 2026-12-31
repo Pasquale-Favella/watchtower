@@ -440,3 +440,74 @@ test('copies land where they are dropped, and keys never reach further than the 
     await expect(page.locator('p > span[data-name="Group"] > img')).toHaveCount(2)
   })
 })
+
+const LAYOUTS = `<!doctype html><style>body{margin:0;padding:20px;box-sizing:border-box;height:844px;display:flex;flex-direction:column;gap:16px;font:16px sans-serif}
+.row{display:flex;gap:12px}.card{flex:1}.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}.card,.tile{height:50px;background:#ddd}.owned>div{flex:1;height:50px;background:#ddd}
+#pay{margin-top:auto;height:48px}.free{position:absolute;top:400px;height:30px;background:#bbb}</style>
+<div class="row"><div class="card" id="r1"></div><div class="card" id="r2"></div><div class="card" id="r3"></div></div>
+<div class="row owned"><div id="o1"></div><div id="o2"></div><div id="o3"></div></div>
+<div class="grid"><div class="tile" id="g1"></div><div class="tile" id="g2"></div><div class="tile" id="g3"></div><div class="tile" id="g4"></div><div class="tile" id="g5"></div><div class="tile" id="g6"></div></div>
+<div class="free" id="f1" style="left:40px;width:25%"></div><div class="free" id="f2" style="position:fixed;left:500px;width:90px"></div>
+<div id="pay" style="background:#ccc">Pay</div>`
+
+test('frames and groups leave every layer of a layout where it is', async () => {
+  test.setTimeout(120_000)
+  await withDesign(1, async ({ launched, directory, designName }) => {
+    const { window } = launched
+    const main = window.getByRole('main', { name: 'Design' })
+    await main.getByRole('listitem').filter({ hasText: designName }).getByRole('button').click()
+    const file = join(directory, 'layouts.html')
+    writeFileSync(file, LAYOUTS)
+    await main.locator('input[type=file]').setInputFiles(file)
+    const canvas = main.getByRole('application', { name: 'Canvas' })
+    const page = canvas.frameLocator('iframe[title="layouts"][sandbox="allow-same-origin"]')
+    await expect(page.locator('#pay')).toBeVisible()
+    const places = async () => {
+      const found = await page.locator('[id]').evaluateAll(items =>
+        items.map(item => {
+          const { x, y, width, height } = item.getBoundingClientRect()
+          return [item.id, ...[x, y, width, height].map(Math.round)].join(' ')
+        }),
+      )
+      return found.sort()
+    }
+    const before = await places()
+    for (const [from, to, holds] of [
+      ['#r1', '#r2', 2],
+      ['#r1', '#r3', 3],
+      ['#g1', '#g2', 2],
+      ['#g1', '#g4', 2],
+      ['#g2', '#g6', 4],
+      // Their style comes from being children of the row, so the frame only lies over them.
+      ['#o1', '#o2', 0],
+      ['#pay', '#pay', 1],
+      ['#f1', '#f2', 2],
+    ] as const) {
+      const [start, end] = [await page.locator(from).boundingBox(), await page.locator(to).boundingBox()]
+      if (!start || !end) throw new Error('Not on the canvas')
+      await canvas.focus()
+      await window.keyboard.press('f')
+      await window.mouse.move(start.x - 3, start.y - 3)
+      await window.mouse.down()
+      await window.mouse.move(end.x + end.width + 3, end.y + end.height + 3, { steps: 4 })
+      await window.mouse.up()
+      await expect(page.locator('[data-frame]')).toHaveCount(1)
+      await expect(page.locator('[data-frame] [id]'), `${from} to ${to}`).toHaveCount(holds)
+      expect(await places(), `${from} to ${to}`).toEqual(before)
+      await canvas.press('Control+z')
+      await expect(page.locator('[data-frame]')).toHaveCount(0)
+    }
+    const layers = main.getByRole('tree', { name: 'Layers of layouts' })
+    const free = await page.locator('#f1').boundingBox()
+    const fixed = await page.locator('#f2').boundingBox()
+    if (!free || !fixed) throw new Error('Not on the canvas')
+    await window.mouse.click(free.x + 5, free.y + 5)
+    await window.keyboard.down('Shift')
+    await window.mouse.click(fixed.x + 5, fixed.y + 5)
+    await window.keyboard.up('Shift')
+    await expect(layers.locator('[aria-selected="true"]')).toHaveCount(2)
+    await canvas.press('Control+g')
+    await expect(page.locator('[data-name="Group"] > [id]')).toHaveCount(2)
+    expect(await places()).toEqual(before)
+  })
+})

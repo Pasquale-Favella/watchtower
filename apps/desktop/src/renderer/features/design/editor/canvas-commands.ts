@@ -10,7 +10,7 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import type * as Atom from 'effect/reactivity/Atom'
 import type { AtomRegistry } from 'effect/reactivity/AtomRegistry'
 
-import { boundsOf, type Camera, fitCamera, revealCamera } from '../camera.js'
+import { boundsOf, type Box, type Camera, fitCamera, revealCamera } from '../camera.js'
 import { canvasSizeAtom, pageCameraAtom } from '../canvas-atoms.js'
 import { addScreenOperation, copyName, type NewScreen } from '../new-screen.js'
 import type { DesignEditor } from './design-editor.js'
@@ -67,14 +67,13 @@ export const cameraOf = (registry: AtomRegistry, place: CanvasPlace): Camera =>
   registry.get(pageCameraAtom(place.pageId)) ??
   fitCamera(boundsOf(registry.get(pageScreensAtom(place))), registry.get(canvasSizeAtom))
 
-/** Brings a screen into view, moving as little as it takes. */
+/** Brings a box into view, moving as little as it takes. */
+export const revealBox = (registry: AtomRegistry, place: CanvasPlace, box: Box): void =>
+  registry.set(pageCameraAtom(place.pageId), revealCamera(box, cameraOf(registry, place), registry.get(canvasSizeAtom)))
+
 export function revealScreen(registry: AtomRegistry, place: CanvasPlace, screenId: DesignScreenId): void {
   const screen = registry.get(pageScreensAtom(place)).find(({ id }) => id === screenId)
-  if (!screen) return
-  registry.set(
-    pageCameraAtom(place.pageId),
-    revealCamera(screen, cameraOf(registry, place), registry.get(canvasSizeAtom)),
-  )
+  if (screen) revealBox(registry, place, screen)
 }
 
 export const zoomToScreen = (registry: AtomRegistry, { pageId }: CanvasPlace, screen: DesignScreen): void =>
@@ -89,10 +88,7 @@ export function addScreen(registry: AtomRegistry, place: CanvasPlace, label: str
     undo: [{ _tag: 'removeScreen', screenId: operation.screenId }],
   })
   selectOn(registry, place, { screenIds: [operation.screenId], keys: [] })
-  registry.set(
-    pageCameraAtom(place.pageId),
-    revealCamera(operation, cameraOf(registry, place), registry.get(canvasSizeAtom)),
-  )
+  revealBox(registry, place, operation)
 }
 
 /** Copies the selected screen as it is now, once it can be edited. */

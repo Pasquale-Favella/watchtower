@@ -453,7 +453,7 @@ export function attachCanvasTools(
   const onPaste = (event: ClipboardEvent) => {
     if (event.target === canvas) paste(event)
   }
-  registry.set(canvasInputAtom, { key: handleKey, copy, paste })
+  registry.set(canvasInputAtom, { key: handleKey, copy, paste, focus: focusCanvas })
 
   canvas.addEventListener('pointerdown', onPointerDown, true)
   canvas.addEventListener('click', onClick, true)

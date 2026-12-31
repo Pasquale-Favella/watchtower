@@ -72,7 +72,7 @@ export function insertLayer(
 }
 
 interface Enclosed {
-  /** Free layers move into the frame, and it wraps those in a layout. It only lies over a mix of both. */
+  /** Free layers move into the frame, and it wraps those in a layout where they are. It only lies over the rest. */
   readonly kind: 'free' | 'laid-out' | 'mixed'
   readonly layers: readonly LayerElement[]
 }
@@ -116,12 +116,14 @@ function shapeTool<Id extends string>(
           if (around.kind === 'laid-out') {
             const target = { editor: bench.editor, screen, keys: around.layers.map(keyOf) }
             const keys = frameLayers(target)
-            if (keys) bench.select({ screenIds: [screen.id], keys })
-            bench.leaveTool()
-            return
+            if (keys) {
+              bench.select({ screenIds: [screen.id], keys })
+              bench.leaveTool()
+              return
+            }
           }
           // A fill would hide the layers that stay under the frame.
-          const look = around.kind === 'mixed' ? '' : style
+          const look = around.kind === 'free' ? style : ''
           insertLayer(
             bench,
             screen,
