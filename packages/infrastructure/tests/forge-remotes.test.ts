@@ -128,6 +128,12 @@ describe('pull request URLs without a checkout', () => {
     expect(recognizePullRequestUrl(url, { 'gitlab.attacker.example': 'gitlab' })?.number).toBe(4)
   })
 
+  it('rejects a path that is not valid percent encoding', () => {
+    expect(recognizePullRequestUrl('https://dev.azure.com/org/100%/_git/repo/pullrequest/8')).toBeNull()
+    const azure = { kind: 'azure-devops' as const, webUrl: 'https://dev.azure.com/org/project/_git/repo' }
+    expect(parseForgePullRequestUrl(azure, 'https://dev.azure.com/org/100%/_git/repo/pullrequest/8')).toBeNull()
+  })
+
   it('rejects plain HTTP and URLs that name no pull request', () => {
     expect(recognizePullRequestUrl('http://github.com/owner/repo/pull/7')).toBeNull()
     expect(recognizePullRequestUrl('https://github.com/owner/repo')).toBeNull()

@@ -93,9 +93,9 @@ export const providerSectionSchema = Schema.Struct({
   envFingerprint: writable(Schema.String),
   files: writable(Schema.Record(Schema.String, writable(cachedFileSchema))),
   durable: writable(Schema.optional(Schema.Boolean)),
-  // Absent on caches written before provider-neutral PR detection: the next write scan re-parses
+  // Absent on caches written before PR detection covered every forge: the next write scan re-parses
   // every source once as `modified`, so the ledger replaces instead of duplicating, then sets this.
-  prEvidenceV1: writable(Schema.optional(Schema.Boolean)),
+  prEvidenceV2: writable(Schema.optional(Schema.Boolean)),
 })
 export type ProviderSection = Schema.Schema.Type<typeof providerSectionSchema>
 

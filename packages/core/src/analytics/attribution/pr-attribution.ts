@@ -26,10 +26,21 @@ const GITHUB_PR_RE = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/
 // GitLab keeps a `/-` segment before merge_requests, and may nest groups.
 const GENERIC_PR_RE =
   /^https?:\/\/[^/]+\/(.+?)\/(?:-\/)?(?:pull|pulls|merge_requests|merge-requests|pull-requests)\/(\d+)(?:[/?#].*)?$/
+const AZURE_PR_RE = /\/([^/]+)\/_git\/([^/]+)\/pullrequest\/(\d+)(?:[/?#].*)?$/i
+
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
 
 export function shortenPrUrl(url: string): string {
   const m = GITHUB_PR_RE.exec(url)
   if (m) return `${m[1]}/${m[2]}#${m[3]}`
+  const azure = AZURE_PR_RE.exec(url)
+  if (azure) return `${decodeSegment(azure[1]!)}/${decodeSegment(azure[2]!)}#${azure[3]}`
   const g = GENERIC_PR_RE.exec(url)
   if (g) {
     const segments = g[1]!.split('/').filter(s => s.length > 0)
