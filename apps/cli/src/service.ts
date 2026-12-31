@@ -9,6 +9,7 @@ import * as Schedule from 'effect/Schedule'
 import { sshName } from './command-name.js'
 import { homeDirectory } from './data-directory.js'
 import { CliFailure } from './failure.js'
+import { serve } from './serve.js'
 import {
   LAUNCHD_LABEL,
   launchdAgent,
@@ -19,7 +20,6 @@ import {
   windowsLauncher,
   windowsTask,
 } from './service-definition.js'
-import { serve } from './serve.js'
 import { userPath } from './user-path.js'
 import { isAlive, isServerProcessAlive, WorkspaceClient, WorkspaceClientLive } from './workspace-client.js'
 

@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import * as NodeServices from '@effect/platform-node/NodeServices'
-import { describe, expect, it } from '@watchtower/test-support/effect'
 import { receivedOverSsh } from '@watchtower/shared/rpc/ssh-command'
+import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 
