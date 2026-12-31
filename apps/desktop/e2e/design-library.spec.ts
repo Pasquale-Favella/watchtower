@@ -123,6 +123,14 @@ test('a component made of a layer is inserted, given a variant and updated from 
     await window.getByRole('option', { name: 'default' }).click()
     await expect(copies.nth(1)).toHaveCSS('background-color', before.backgroundColor)
 
+    // The menu goes away with what it did, and the keyboard still reaches the canvas.
+    await component.getByRole('button', { name: 'Component actions' }).click()
+    await window.getByRole('menuitem', { name: 'Detach from the component' }).click()
+    await expect(copies).toHaveCount(1)
+    await expect(component).toHaveCount(0)
+    await window.keyboard.press('ControlOrMeta+z')
+    await expect(copies).toHaveCount(2)
+
     await window.getByRole('button', { name: 'Components and tokens' }).click()
     await expect(main.getByRole('region', { name: 'Components' }).getByText('2 uses')).toBeVisible()
     await shot('components')

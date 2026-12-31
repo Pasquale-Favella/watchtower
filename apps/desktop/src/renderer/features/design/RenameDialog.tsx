@@ -42,7 +42,14 @@ export function RenameDialog({
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
-          <Input name="name" aria-label="Name" defaultValue={name} maxLength={DESIGN_NAME_MAX_CHARS} required />
+          <Input
+            name="name"
+            aria-label="Name"
+            defaultValue={name}
+            onFocus={event => event.currentTarget.select()}
+            maxLength={DESIGN_NAME_MAX_CHARS}
+            required
+          />
           <DialogFooter>
             <Button type="button" variant="outline" size="sm" onClick={onClose}>
               Cancel

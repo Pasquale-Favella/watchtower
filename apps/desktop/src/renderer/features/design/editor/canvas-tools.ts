@@ -359,9 +359,7 @@ export function attachCanvasTools(
     return true
   }
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    onAlt(event)
-    if (event.target !== canvas) return
+  const takeKey = (event: KeyboardEvent) => {
     const typing = registry.get(textEditingAtom)
     if (typing?.type && !event.ctrlKey && !event.metaKey) {
       if (event.key === 'Escape') typing.finish()
@@ -369,6 +367,16 @@ export function attachCanvasTools(
     } else if (!handleKey(event)) return
     event.preventDefault()
     event.stopImmediatePropagation()
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+    onAlt(event)
+    if (event.target === canvas) takeKey(event)
+  }
+  /** A button that goes away with what it did leaves the focus nowhere, and the next key is meant for the canvas. */
+  const onStrayKey = (event: KeyboardEvent) => {
+    if (event.target !== canvas.ownerDocument.body || event.key === 'Tab') return
+    focusCanvas()
+    takeKey(event)
   }
 
   /** Asks for the menu beside a box, or at the nearest place the canvas shows. */
@@ -463,6 +471,7 @@ export function attachCanvasTools(
   canvas.addEventListener('pointerleave', onLeave)
   canvas.addEventListener('keydown', onKeyDown, true)
   canvas.addEventListener('keyup', onAlt)
+  window.addEventListener('keydown', onStrayKey)
   canvas.addEventListener('contextmenu', onContextMenu, true)
   canvas.addEventListener('copy', onCopy)
   canvas.addEventListener('cut', onCopy)
@@ -482,6 +491,7 @@ export function attachCanvasTools(
     canvas.removeEventListener('pointerleave', onLeave)
     canvas.removeEventListener('keydown', onKeyDown, true)
     canvas.removeEventListener('keyup', onAlt)
+    window.removeEventListener('keydown', onStrayKey)
     canvas.removeEventListener('contextmenu', onContextMenu, true)
     canvas.removeEventListener('copy', onCopy)
     canvas.removeEventListener('cut', onCopy)

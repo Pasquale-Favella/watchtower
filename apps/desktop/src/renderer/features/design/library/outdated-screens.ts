@@ -91,17 +91,14 @@ export const updateScreens = Effect.fnUntraced(function* (
   screens: readonly Pick<OutdatedScreen, 'designId' | 'screen'>[],
 ) {
   const rpc = yield* ApplicationClient
-  const updateOne = Effect.fnUntraced(function* ({ designId, screen }: Pick<OutdatedScreen, 'designId' | 'screen'>) {
-    // Someone may have written it since the list was read.
-    const newest = (yield* rpc('design:read', { designId })).screens.find(({ id }) => id === screen.id)
-    if (!newest) return
+  const updateOne = Effect.fnUntraced(function* (designId: DesignId, newest: DesignScreen) {
     const { after } = yield* readUpdated(library, newest)
     yield* rpc('design:apply', {
       designId,
       operations: [
         {
           _tag: 'writeScreen',
-          screenId: screen.id,
+          screenId: newest.id,
           baseVersion: newest.version,
           html: after,
           summary: 'Updated components and tokens',
@@ -110,11 +107,18 @@ export const updateScreens = Effect.fnUntraced(function* (
       ],
     })
   })
+  const updateNewest = Effect.fnUntraced(function* (designId: DesignId, screenId: DesignScreen['id']) {
+    const newest = (yield* rpc('design:read', { designId })).screens.find(({ id }) => id === screenId)
+    if (newest) yield* updateOne(designId, newest)
+  })
   const failed = yield* Effect.forEach(
     screens,
-    screen =>
-      updateOne(screen).pipe(
-        Effect.retry({ times: 3, while: isConflict }),
+    ({ designId, screen }) =>
+      updateOne(designId, screen).pipe(
+        // Someone wrote it since the list was read.
+        Effect.catchIf(isConflict, () =>
+          updateNewest(designId, screen.id).pipe(Effect.retry({ times: 3, while: isConflict })),
+        ),
         Effect.as(0),
         Effect.catchCause(() => Effect.succeed(1)),
       ),

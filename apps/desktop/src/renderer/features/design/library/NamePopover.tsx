@@ -76,6 +76,7 @@ export function NameForm({
         value={text}
         placeholder={placeholder}
         spellCheck={false}
+        onFocus={event => event.currentTarget.select()}
         onChange={event => setText(event.currentTarget.value)}
       />
       <div className="flex min-h-6 items-center justify-between gap-2 text-xs">

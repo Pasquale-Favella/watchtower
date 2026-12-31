@@ -132,7 +132,7 @@ function Choice({
             })
           }
         >
-          {updating ? 'Updating…' : `Update ${screenCountLabel(chosen.length)}`}
+          {updating ? `Updating, ${chosen.length} left…` : `Update ${screenCountLabel(chosen.length)}`}
         </Button>
       </DialogFooter>
     </>

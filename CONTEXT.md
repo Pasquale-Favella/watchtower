@@ -136,6 +136,16 @@ An element of a screen that the user can select on the canvas or in the list. A 
 is drawn or dropped on it.
 _Avoid_: node, object
 
+**Design library**:
+What the designs of a Project share: **tokens**, fonts and **components**. A token is a named value, one per theme.
+Each change makes a new revision, and a screen keeps the revision it took until it is updated.
+_Avoid_: design system, style guide
+
+**Instance**:
+A copy of a component on a screen, marked with the revision it was made from. It becomes plain layers when it is
+**detached**.
+_Avoid_: symbol
+
 **Task**:
 The user's objective and its delivery lifecycle, independent of any one agent
 attempt. Completing an attempt does not complete the Task.

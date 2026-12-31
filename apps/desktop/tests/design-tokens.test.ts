@@ -3,6 +3,7 @@ import {
   designTokenSetSchema,
   libraryUsesOf,
   tokenCss,
+  tokensLookSame,
 } from '@watchtower/shared/schemas/design-library'
 import * as Schema from 'effect/Schema'
 import { Window } from 'happy-dom'
@@ -10,12 +11,14 @@ import { describe, expect, it } from 'vitest'
 
 import { openDocument, serializeDocument } from '../src/renderer/features/design/editor/document.js'
 import { applyEdits } from '../src/renderer/features/design/editor/edits.js'
+import { fontEdits } from '../src/renderer/features/design/editor/fonts.js'
 import {
   referencedToken,
   tokenNamed,
   tokenReference,
   tokensEdit,
 } from '../src/renderer/features/design/editor/tokens.js'
+import { addFonts } from '../src/renderer/features/design/library/token-changes.js'
 
 const window = new Window()
 Object.assign(globalThis, { DOMParser: window.DOMParser, CSS: window.CSS })
@@ -28,6 +31,8 @@ const action = {
 } as const
 const ink = { name: 'ink', kind: 'color', values: { light: '#14161a' } } as const
 const tokens: DesignTokenSet = { themes: ['light', 'dark'], tokens: [action, ink], fonts: [] }
+const file = (letter: string) => `${letter.repeat(64)}.woff2`
+const bold = { file: file('a'), weight: '700', style: 'normal' } as const
 const library = (tokenRevision: number, set = tokens) => ({
   projectId: 'p-1' as never,
   tokenRevision,
@@ -50,6 +55,31 @@ describe('design tokens', () => {
   --token-ink: #14161a;
 }`,
     )
+  })
+
+  it('writes the faces of a font, and takes a new file for one it has', () => {
+    const one = addFonts([{ family: 'Brand Sans', face: bold }])(tokens)
+    expect(tokenCss(one)).toContain(
+      `@font-face { font-family: "Brand Sans"; src: url("../files/${bold.file}"); font-weight: 700;`,
+    )
+    const added = [
+      { family: 'brand sans', face: { ...bold, file: file('b') } },
+      { family: 'Brand Sans', face: { ...bold, weight: '400' } },
+    ]
+    const two = addFonts(added)(one)
+    expect(two.fonts).toEqual([{ family: 'Brand Sans', faces: [{ ...bold, file: file('b') }, added[1]?.face] }])
+    expect(tokensLookSame(tokens, one)).toBe(true)
+    expect(tokensLookSame(one, two)).toBe(false)
+  })
+
+  it('brings the fonts only to a page that starts to use one', () => {
+    const shared = library(1, addFonts([{ family: 'Brand', face: bold }])(tokens))
+    const document = openDocument('<p>Brand</p>')
+    expect(fontEdits(shared, document, '<p>Brand</p>')).toEqual([])
+    const styled = '<p style="color:red;font-family:&quot;Brand&quot;, serif">Hi</p>'
+    expect(fontEdits(shared, document, styled)).toEqual([tokensEdit(shared)])
+    applyEdits(document, [tokensEdit(shared)])
+    expect(fontEdits(shared, document, styled)).toEqual([])
   })
 
   it('refuses a name that another token has or had', () => {

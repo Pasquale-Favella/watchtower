@@ -145,6 +145,21 @@ its name to move it.
 - **Saving** is automatic, and what a closing window could not save returns when the design opens
   again. If an agent changes the screen while you edit it, your changes are applied to its version.
 
+### Components, tokens and fonts
+
+**Components and tokens**, under a project's designs, holds what all of them share.
+
+- **Tokens** are named colors, sizes, fonts and shadows. Pick one with the diamond beside a field, or keep a color of the
+  screen as a token from its color picker. Add a theme, such as `dark`, to give each token another value, then choose the
+  theme of a screen in **Style**.
+- **Font files** can be dropped on the token list, or added with `+`. The app reads the family, weight and style from
+  each file, and the font appears in the **Font** field of every screen.
+- **Components.** Right-click a layer and choose **Make component**, then insert it on other screens from the toolbar.
+  Change a copy as you like, or mark its texts and layers as properties and add variants that every copy offers. The
+  actions beside **Component** bring your changes to the component, take them back or detach the copy.
+- **Updates wait for you.** Screens keep the look they had until you update them. The page says how many are behind and
+  shows each one before and after. Approved screens are left out unless you choose them.
+
 ### Versions and statuses
 
 - **Versions.** Changes to what a screen contains add a version; your own edits within ten minutes share one. Select a
@@ -152,7 +167,7 @@ its name to move it.
 - **Statuses.** A screen is a draft, ready for review, approved or implemented. Only you can approve one, and approval
   holds for the version you saw. If the screen changes later, it reads **Changed since approval**.
 - **What a screen can show.** A screen runs no script and loads nothing from the internet, so remote images and fonts in
-  an imported file do not appear. Images and fonts embedded in the file do.
+  an imported file do not appear. Images and fonts embedded in the file do, and so do those you add in the app.
 
 The first time you open a large design, Watchtower draws a small image of each screen, starting with those in view.
 
