@@ -7,7 +7,11 @@ import { registerAppLifecycleHandlers } from '@/renderer/app/lifecycle-handlers'
 import { coachSkillDetectionSlot } from '@/renderer/features/coach-skills/skill-detection-atoms.js'
 import { mountSettingsCapabilityWorkflow } from '@/renderer/features/settings/capability-atoms'
 import { preferencesAtom } from '@/renderer/platform/atoms/preferences-atoms'
-import { appLifecycleReadinessAtom, appRpcLifecycleAtom } from '@/renderer/platform/atoms/rpc-lifecycle'
+import {
+  type AppLifecycleReadiness,
+  appLifecycleReadinessAtom,
+  appRpcLifecycleAtom,
+} from '@/renderer/platform/atoms/rpc-lifecycle'
 import {
   hydrateScanProvidersAtom,
   refreshScanAtom,
@@ -46,6 +50,18 @@ export const bootstrapInitialScan: <R>(
   if (shouldStartInitialScan(hydration, isScanning())) yield* startScan()
 })
 
+/** Again on every connection: a server that stopped during its first scan does not start another one by itself. */
+export const onEachConnection = <R>(
+  readiness: Stream.Stream<AppLifecycleReadiness>,
+  bootstrap: Effect.Effect<unknown, unknown, R>,
+): Effect.Effect<void, never, R> =>
+  readiness.pipe(
+    Stream.map(({ state }) => state),
+    Stream.changes,
+    Stream.filter(state => state === 'ready'),
+    Stream.runForEach(() => Effect.ignore(bootstrap)),
+  )
+
 export const appBootstrapAtom = runtime(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
 ).atom(get => {
@@ -67,10 +83,9 @@ export const appBootstrapAtom = runtime(get =>
         spread: next.skillsSpread,
       })
   })
-  return Effect.gen(function* () {
-    // Readiness comes from native application events, independently of navigation.
+  const bootstrap = Effect.gen(function* () {
     yield* bootstrapInitialScan(
-      Stream.runHead(get.stream(appLifecycleReadinessAtom).pipe(Stream.filter(state => state.state === 'ready'))),
+      Effect.void,
       Effect.suspend(() => get.setResult(rehydrateScanAtom, undefined)),
       () => get.registry.get(scanStateAtom).scanning,
       () => get.setResult(refreshScanAtom, undefined),
@@ -78,8 +93,9 @@ export const appBootstrapAtom = runtime(get =>
     yield* Effect.all([get.setResult(loadCadenceAtom, undefined), get.setResult(loadCurrencyOptionsAtom, undefined)], {
       concurrency: 'unbounded',
     })
-    return yield* Effect.never
   })
+  // Readiness comes from native application events, independently of navigation.
+  return onEachConnection(get.stream(appLifecycleReadinessAtom), bootstrap)
 })
 
 /** The window root owns bootstrap and event subscriptions across React remounts. */

@@ -23,25 +23,4 @@ Start-Process cmd -ArgumentList "/c `"set `"USERPROFILE=C:\Users\zoe r`"&& set `
 Get-Content C:\Users\Public\out.txt
 schtasks /query /v /fo list /tn Watchtower | Select-String 'Status|Last|Run As|Schedule Type'
 schtasks /delete /f /tn Watchtower
-"--- browser"
-node $cli service install --data-dir "$HOME\web data"
-$pair = node $cli pair --data-dir "$HOME\web data"; $pair
-$link = ($pair | Select-String 'http://\S+').Matches[0].Value
-Set-Content apps/desktop/try.cjs @"
-const { chromium, devices } = require('@playwright/test')
-;(async () => {
-  const b = await chromium.launch({ channel: 'msedge' })
-  const c = await b.newContext({ ...devices['Pixel 7'] })
-  const p = await c.newPage()
-  p.on('pageerror', e => console.log('ERR', e.message))
-  await p.goto('$link')
-  await p.getByRole('button', { name: 'Skip' }).click({ timeout: 15000 }).catch(() => console.log('no onboarding'))
-  await p.waitForTimeout(3000)
-  console.log(p.url(), (await p.locator('body').innerText()).slice(0, 700))
-  await b.close()
-})().catch(e => { console.log('FAIL', e.message); process.exit(1) })
-"@
-Push-Location apps/desktop; node try.cjs; Pop-Location
-node $cli browsers --data-dir "$HOME\web data"
-node $cli service uninstall --data-dir "$HOME\web data"
 exit 0

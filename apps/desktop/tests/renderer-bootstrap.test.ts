@@ -1,9 +1,14 @@
 import * as Effect from 'effect/Effect'
 import * as Atom from 'effect/reactivity/Atom'
 import * as AtomRegistry from 'effect/reactivity/AtomRegistry'
+import * as Stream from 'effect/Stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { bootstrapInitialScan, shouldStartInitialScan } from '../src/renderer/app/use-app-bootstrap.js'
+import {
+  bootstrapInitialScan,
+  onEachConnection,
+  shouldStartInitialScan,
+} from '../src/renderer/app/use-app-bootstrap.js'
 import { createScanAtoms } from '../src/renderer/platform/atoms/scan-atoms.js'
 import { makeScanRpcTestClient } from './scan-rpc-test-helper.js'
 
@@ -73,6 +78,15 @@ describe('renderer bootstrap scan admission', () => {
     expect(registry.get(atoms.scanStateAtom)).toMatchObject({ hydrated: true, scanning: false })
     registry.dispose()
     vi.unstubAllGlobals()
+  })
+
+  it('runs once for every connection, also after a failure', async () => {
+    const ready = { state: 'ready', message: null } as const
+    const lost = { state: 'pending', message: null } as const
+    let runs = 0
+    const bootstrap = Effect.suspend(() => Effect.fail(`failure ${(runs += 1)}`))
+    await Effect.runPromise(onEachConnection(Stream.make(lost, ready, ready, lost, ready), bootstrap))
+    expect(runs).toBe(2)
   })
 
   it('does not start a scan when status is unscanned but scan activity cannot be confirmed', async () => {

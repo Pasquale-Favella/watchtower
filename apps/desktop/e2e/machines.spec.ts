@@ -1,5 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 
@@ -115,9 +115,7 @@ test('opens a chat of another machine, survives its server stopping and comes ba
 
     await stop(server)
     await expect(window.getByRole('button', { name: 'Retry', exact: true })).toBeVisible({ timeout: 30_000 })
-    console.log('stopped', new Date().toISOString())
     server = await serve(home, env)
-    console.log('served', new Date().toISOString())
     await window.getByRole('button', { name: 'Retry', exact: true }).click()
     await expect(window.getByRole('button', { name: 'Retry', exact: true })).toBeHidden({ timeout: 60_000 })
     await expect(window.getByText('Checkout inspection finished.')).toBeVisible()
@@ -131,7 +129,6 @@ test('opens a chat of another machine, survives its server stopping and comes ba
     await expect(window.getByText('Workspace', { exact: true })).toBeVisible()
     expect(launched.pageErrors).toEqual([])
   } finally {
-    console.log(readFileSync(join(home, 'data', 'logs', 'operational.log'), 'utf8').split('\n').slice(-140).map(line => line.replace(/"(traceId|spanId|parentSpanId)":"[^"]*",?/g, '')).join('\n'), new Date().toISOString())
     await launched?.close()
     await stop(server)
     if (isWindows) rmSync(join(launchers, 'watchtower.cmd'), { force: true })

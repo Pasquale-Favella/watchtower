@@ -27,6 +27,7 @@ const WINDOWS_TASK = 'Watchtower'
 const SYSTEMD_UNIT = 'watchtower.service'
 const START_CHECKS = 30
 const STOP_CHECKS = 25
+const TASK_START_CHECKS = 5
 
 const NO_MANAGER_ANSWER = 127
 
@@ -161,6 +162,13 @@ const windowsTasks = Effect.gen(function* () {
           'Windows did not accept the service.',
         )
         yield* required('schtasks', ['/run', '/tn', WINDOWS_TASK], 'Windows did not start the server.')
+        const started = yield* isActive.pipe(
+          Effect.repeat({ until: active => active, schedule: Schedule.spaced('1 second'), times: TASK_START_CHECKS }),
+        )
+        if (!started)
+          return yield* CliFailure.failed(
+            'The service is installed, but Windows starts it only while you are signed in on its screen. Sign in there.',
+          )
       }),
     stop,
     forget: Effect.asVoid(schtasks('/delete', '/f', '/tn', WINDOWS_TASK)),
