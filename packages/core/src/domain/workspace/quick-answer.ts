@@ -1,3 +1,4 @@
+import { requestDescription } from '@watchtower/shared/lib/request-text'
 import type { AgentRequest } from '@watchtower/shared/schemas/execution'
 
 /** What the orb's panel can show whole. */
@@ -39,7 +40,7 @@ function showsWhatItDoes({ tool }: AgentRequest): boolean {
 
 function approvalFits(request: AgentRequest): boolean {
   const { prompt, tool, options = [] } = request
-  const shown = [prompt, tool?.command, tool?.description, tool?.url, tool?.cwd, ...(tool?.paths ?? [])]
+  const shown = [prompt, tool?.command, requestDescription(request), tool?.url, tool?.cwd, ...(tool?.paths ?? [])]
   return (
     showsWhatItDoes(request) &&
     options.length > 0 &&

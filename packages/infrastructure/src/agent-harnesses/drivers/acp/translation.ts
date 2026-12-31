@@ -241,23 +241,36 @@ export function toolMetadata(update: ToolCallUpdate, knownOrchestration = false)
   }
 }
 
-const SHOWN_INPUT = new Set(['command', 'cmd', 'cwd', 'path', 'filePath', 'file_path', 'paths', 'url'])
+function contentText(content: ContentBlock): string | undefined {
+  if (content.type === 'text') return content.text
+  if (content.type === 'resource' && 'text' in content.resource) return content.resource.text
+  if (content.type === 'resource_link') return `${content.title ?? content.name}\n${content.uri}`
+  return undefined
+}
 
-/** Includes the arguments and warnings that the tool metadata leaves out, so nobody approves without them. */
+const MAX_PROMPT_ARGUMENT = 2048
+
+/** Adds the warnings and arguments that the tool metadata leaves out, so nobody approves without them. */
 export function permissionPrompt(toolCall: ToolCallUpdate): string {
-  const { rawInput } = toolCall
+  const { rawInput, content } = toolCall
+  const { command, cwd, url, paths = [] } = toolMetadata(toolCall)
+  const diffs = (content ?? []).flatMap(item => (item.type === 'diff' ? [item.oldText, item.newText] : []))
+  const shown = new Set<unknown>([command, cwd, url, ...paths, ...diffs, null, undefined])
+  const isShown = (value: unknown) =>
+    shown.has(value) || (Array.isArray(value) && (shown.has(value.join(' ')) || value.every(entry => shown.has(entry))))
+  const describe = (value: unknown) => {
+    const text = displayValue(value) ?? ''
+    return text.length > MAX_PROMPT_ARGUMENT ? `${text.slice(0, MAX_PROMPT_ARGUMENT)}… [truncated]` : text
+  }
+  const notes = (content ?? []).flatMap(item =>
+    item.type === 'content' ? [contentText(item.content) ?? `[${item.content.type}]`] : [],
+  )
   const hidden =
     typeof rawInput === 'object' && rawInput !== null && !Array.isArray(rawInput)
-      ? Object.entries(rawInput)
-          .filter(([key, value]) => !SHOWN_INPUT.has(key) && value != null)
-          .map(([key, value]) => `${key}: ${displayValue(value)}`)
-      : [displayValue(rawInput)]
-  const texts = (toolCall.content ?? []).map(entry =>
-    entry.type === 'content' && entry.content.type === 'text' ? entry.content.text : undefined,
-  )
-  return boundedToolText(
-    [toolCall.title ?? 'The agent requests permission to run a tool.', ...hidden, ...texts].filter(Boolean).join('\n'),
-  )
+      ? Object.entries(rawInput).flatMap(([key, value]) => (isShown(value) ? [] : [`${key}: ${describe(value)}`]))
+      : [describe(rawInput)]
+  const title = toolCall.title ?? 'The agent requests permission to run a tool.'
+  return boundedToolText([title, ...notes, ...hidden].filter(Boolean).join('\n'))
 }
 
 function imageEvent(
@@ -287,11 +300,7 @@ function toolContentText(update: ToolCallUpdate): string | undefined {
   let truncated = false
   for (const [index, item] of (update.content ?? []).entries()) {
     if (item.type !== 'content') continue
-    const content = item.content
-    let value: string | undefined
-    if (content.type === 'text') value = content.text
-    else if (content.type === 'resource' && 'text' in content.resource) value = content.resource.text
-    else if (content.type === 'resource_link') value = `${content.title ?? content.name}\n${content.uri}`
+    const value = contentText(item.content)
     if (value === undefined) continue
     if (remaining <= 0 || index >= MAX_TOOL_ITEMS) {
       truncated = true

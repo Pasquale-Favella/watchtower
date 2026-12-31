@@ -6,7 +6,7 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import type * as RpcClient from 'effect/rpc/RpcClient'
 import type * as RpcGroup from 'effect/rpc/RpcGroup'
 
-import { answerStatesAtom, writeDraft } from '@/renderer/orb/chats-atoms.js'
+import { answerStatesAtom } from '@/renderer/orb/chats-atoms.js'
 
 export type OrbAnswer =
   | { readonly _tag: 'Respond'; readonly request: AgentRequest; readonly decision: AgentRequestDecision }
@@ -34,7 +34,7 @@ export const deliverAnswer = Effect.fnUntraced(function* <E>(rpc: PanelClient<E>
 /** The agent can refuse an answer that the app accepted, and then the item stays. */
 const CONFIRMED_WITHIN_MS = 10_000
 
-/** A sent answer stays `sending` until the workspace drops the item, so it cannot be sent twice. */
+/** A sent answer stays `sending`, with its draft, until the workspace drops the item, so it cannot be sent twice. */
 export async function sendAnswer(
   registry: AtomRegistry.AtomRegistry,
   key: string,
@@ -52,6 +52,5 @@ export async function sendAnswer(
     fail()
     return
   }
-  writeDraft(registry, key, null)
   globalThis.setTimeout(fail, CONFIRMED_WITHIN_MS)
 }

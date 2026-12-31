@@ -1,3 +1,4 @@
+import { requestDescription } from '@watchtower/shared/lib/request-text'
 import { DIRECTOR_MESSAGE_MAX_CHARS } from '@watchtower/shared/schemas/director'
 import type { AgentRequest } from '@watchtower/shared/schemas/execution'
 import type { OrbChat } from '@watchtower/shared/schemas/orb-chats'
@@ -145,10 +146,10 @@ function Excerpt({ children }: { readonly children: string | undefined }) {
 function ApprovalBody({ request, answering }: { readonly request: AgentRequest; readonly answering: Answering }) {
   const { approve, decline, more } = approvalActions(request)
   const { sending, send } = answering
-  const { command, description, url, cwd, paths = [] } = request.tool ?? {}
+  const { command, url, cwd, paths = [] } = request.tool ?? {}
   const respond = (decision: Extract<OrbAnswer, { _tag: 'Respond' }>['decision']) =>
     send({ _tag: 'Respond', request, decision })
-  const words = [...new Set([request.prompt, description])].filter(text => text && text !== command)
+  const words = [request.prompt, requestDescription(request)].filter(text => text && text !== command)
   const targets = [...new Set([url, ...paths, cwd && `in ${cwd}`])].filter(Boolean)
   const primaryScope = approve?.option.scope === 'once' ? null : approve?.option.scope
   return (

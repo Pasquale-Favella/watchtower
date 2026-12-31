@@ -56,6 +56,12 @@ describe('approving from the orb', () => {
     expect(canAnswerQuickly(approval({ tool: { ...approval().tool, changes } }))).toBe(false)
   })
 
+  it('counts once a description that the prompt already contains', () => {
+    const description = 'Migrate the staging database. '.repeat(6).trim()
+    const tool = { ...approval().tool, description }
+    expect(canAnswerQuickly(approval({ prompt: `${description}\ntimeout: 1000`, tool }))).toBe(true)
+  })
+
   it('refuses characters that hide or reorder text', () => {
     for (const hidden of ['\u202e', '\u2028', '\u200b', '\r', '\u001b'])
       expect(canAnswerQuickly(command(`ls ${hidden}rm`))).toBe(false)

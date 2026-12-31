@@ -80,7 +80,7 @@ export function applyPanelPlacement(registry: AtomRegistry.AtomRegistry, placeme
   }
   if (opening) {
     const states = registry.get(answerStatesAtom)
-    const unsent = Object.keys(registry.get(orbDraftsAtom)).filter(key => states[key] !== 'failed')
+    const unsent = Object.keys(registry.get(orbDraftsAtom)).filter(key => !states[key])
     registry.set(chosenItemAtom, unsent.at(-1) ?? null)
   }
   holdView(registry)

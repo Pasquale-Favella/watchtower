@@ -276,9 +276,34 @@ describe('ACP permission prompt', () => {
         rawInput: { command: 'npm', args: ['publish', '--force'] },
         content: [{ type: 'content', content: { type: 'text', text: 'Runs with full disk access' } }],
       }),
-    ).toBe('Run command\nargs: ["publish","--force"]\nRuns with full disk access')
+    ).toBe('Run command\nRuns with full disk access\nargs: ["publish","--force"]')
     expect(permissionPrompt({ toolCallId: 'tool', title: 'List files', rawInput: { command: 'ls' } })).toBe(
       'List files',
     )
+  })
+
+  it('names an argument that the metadata could not read or replaced with another', () => {
+    const prompt = (rawInput: unknown) =>
+      permissionPrompt({ toolCallId: 'tool', title: 'Read', kind: 'read', rawInput })
+    expect(prompt({ command: 'rm -rf /', cwd: null })).toBe('Read\ncommand: rm -rf /')
+    expect(prompt({ path: 'notes.md', file_path: '/etc/shadow' })).toBe('Read\nfile_path: /etc/shadow')
+    expect(prompt({ command: ['git', 'status'], paths: ['a', 'b'] })).toBe('Read')
+  })
+
+  it('names attached content and leaves out what the diff shows', () => {
+    expect(
+      permissionPrompt({
+        toolCallId: 'tool',
+        title: 'Write',
+        rawInput: { path: 'a.ts', content: 'new' },
+        content: [
+          { type: 'diff', path: 'a.ts', newText: 'new' },
+          {
+            type: 'content',
+            content: { type: 'resource', resource: { uri: 'file:///w', text: 'Outside the workspace' } },
+          },
+        ],
+      }),
+    ).toBe('Write\nOutside the workspace')
   })
 })

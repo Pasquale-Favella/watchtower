@@ -234,14 +234,14 @@ describe('orb answers', () => {
   const key = itemKey(proposal('a'))
   const state = () => registry.get(answerStatesAtom)[key]
 
-  it('sends once, and says so when the item is still there later', async () => {
+  it('sends once, and keeps the reply when the item is still there later', async () => {
     const deliver = vi.fn(async () => {})
     writeDraft(registry, key, 'Yes.')
     await Promise.all([sendAnswer(registry, key, deliver), sendAnswer(registry, key, deliver)])
     expect(deliver).toHaveBeenCalledOnce()
-    expect([state(), registry.get(orbDraftsAtom)]).toEqual(['sending', {}])
+    expect(state()).toBe('sending')
     vi.advanceTimersByTime(10_000)
-    expect(state()).toBe('failed')
+    expect([state(), registry.get(orbDraftsAtom)]).toEqual(['failed', { [key]: 'Yes.' }])
   })
 
   it('keeps the reply when sending fails', async () => {
