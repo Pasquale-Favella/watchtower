@@ -118,9 +118,8 @@ function AddProjectPalette({
   const back = () => go({ kind: 'sources' })
   const browseDirectory = isBrowsePath(browseQuery) ? browseDirectoryOf(browseQuery) : INITIAL_BROWSE_QUERY
 
-  const run = async (operation: () => Promise<WorkspaceProjectRegistration>) => {
+  const run = async (operation: () => Promise<WorkspaceProjectRegistration>, popup = popupRef.current) => {
     setError(null)
-    const popup = popupRef.current
     try {
       const receipt = await operation()
       selectProject(receipt.project.id)
@@ -138,9 +137,10 @@ function AddProjectPalette({
 
   const openFromFileManager = async () => {
     setError(null)
+    const popup = popupRef.current
     try {
       const selected = await picker.execute()
-      if (selected) await run(() => register.execute({ path: selected, name: projectNameOf(selected) }))
+      if (selected) await run(() => register.execute({ path: selected, name: projectNameOf(selected) }), popup)
     } catch (cause) {
       setError(errorText(cause))
     }
