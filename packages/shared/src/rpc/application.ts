@@ -17,6 +17,7 @@ import { LedgerRpcGroup } from './ledger.js'
 import { LifecycleRpcGroup } from './lifecycle.js'
 import { MachinesRpcGroup, WindowMachineRpcGroup } from './machines.js'
 import { NativeRpcGroup, StartScan } from './native.js'
+import { PairedBrowsersRpcGroup } from './paired-browsers.js'
 import { DESKTOP_APPLICATION_TAGS, DESKTOP_ORB_TAGS } from './routing.js'
 import { OrbShellRpcGroup, ShellRpcGroup } from './shell.js'
 import { SourceControlRpcGroup } from './source-control.js'
@@ -48,6 +49,7 @@ export const ApplicationRpcGroup = named('analytics', AnalyticsRpcGroup)
   .merge(named('shell', ShellRpcGroup))
   .merge(named('native', NativeRpcGroup))
   .merge(named('machines', MachinesRpcGroup.merge(WindowMachineRpcGroup)))
+  .merge(named('paired-browsers', PairedBrowsersRpcGroup))
   .merge(named('harness-settings', HarnessSettingsRpcGroup))
   .merge(named('harness-maintenance', HarnessMaintenanceRpcGroup))
   .merge(named('acp-registry', AcpRegistryRpcGroup))

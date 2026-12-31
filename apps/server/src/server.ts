@@ -19,6 +19,7 @@ import {
 } from '@watchtower/infrastructure/runtime/quit-coordinator'
 import { nativePromptPathSearch } from '@watchtower/infrastructure/workspace/prompt-native-search'
 import {
+  DesktopApplicationRpcGroup,
   ServerApplicationRpcGroup,
   ServerBeaconRpcGroup,
   ServerPanelRpcGroup,
@@ -59,6 +60,7 @@ import { makeServerRuntime } from './server-runtime.js'
 import { ShutdownGate } from './shutdown-gate.js'
 import { serveEndpoint } from './transport/endpoint.js'
 import type { ServerConnectionRole } from './transport/tokens.js'
+import { browserHandlers, pairedBrowsersHandlers } from './web/browser-handlers.js'
 import { DbWorkerLive } from './workers/db-worker.js'
 
 /**
@@ -69,8 +71,12 @@ export interface ServerOptions {
   readonly bootstrap: ServerBootstrap
   /** 0 picks a free port. */
   readonly port: number
+  /** Takes a free port when `port` is in use. */
+  readonly portIsPreference: boolean
   /** A desktop shell will attach, so capability calls wait for it. */
   readonly expectHost: boolean
+  /** The renderer's build; browsers are served only when it is given. */
+  readonly webRoot: string | undefined
   readonly onListening: (port: number) => void
   /** The server shuts down after reporting this. */
   readonly onFatal: (code: ServerFatalCode) => void
@@ -159,25 +165,49 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const provideHandlers = Effect.provide(
           Layer.mergeAll(handlers, serverProtocolLayer(port), RpcInstrumentationLive),
         )
-        const program = (() => {
+        const program = Effect.gen(function* () {
           switch (role) {
             case 'app':
-              return Effect.flatMap(appRpc.context, shared =>
+              return yield* Effect.flatMap(appRpc.context, shared =>
                 RpcServer.make(ServerApplicationRpcGroup, rpcOptions).pipe(Effect.provide(shared)),
-              ).pipe(provideHandlers)
+              ).pipe(Effect.provide(pairedBrowsersHandlers), provideHandlers)
             case 'panel':
-              return RpcServer.make(ServerPanelRpcGroup, rpcOptions).pipe(provideHandlers)
+              return yield* RpcServer.make(ServerPanelRpcGroup, rpcOptions).pipe(provideHandlers)
             case 'beacon':
-              return RpcServer.make(ServerBeaconRpcGroup, rpcOptions).pipe(provideHandlers)
+              return yield* RpcServer.make(ServerBeaconRpcGroup, rpcOptions).pipe(provideHandlers)
             case 'host':
-              return RpcServer.make(ServerHostRpcGroup, rpcOptions).pipe(
+              return yield* RpcServer.make(ServerHostRpcGroup, rpcOptions).pipe(
                 Effect.provide(hostHandlers({ shutdown: requestShutdown })),
                 provideHandlers,
               )
           }
-        })()
+        })
         yield* Effect.raceFirst(program, Deferred.await(closed))
         safeLogOperationalEvent('info', 'server.connection.closed', { label: role })
+      }),
+    )
+
+  const serveBrowser = (port: RpcMessagePort, machine: string | null) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const closed = yield* Deferred.make<undefined>()
+        yield* Effect.acquireRelease(
+          port.subscribeClose(() => Deferred.doneUnsafe(closed, Exit.succeed(undefined))),
+          unsubscribe => Effect.sync(unsubscribe),
+        )
+        const program = RpcServer.make(DesktopApplicationRpcGroup, {
+          disableTracing: true,
+          disableFatalDefects: true,
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              browserHandlers({ appVersion: bootstrap.appVersion, machine }),
+              serverProtocolLayer(port),
+              RpcInstrumentationLive,
+            ),
+          ),
+        )
+        yield* Effect.raceFirst(program, Deferred.await(closed))
       }),
     )
 
@@ -214,14 +244,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   /** Closing it closes every connection, the shell's capability connection included. */
   const endpointScope = Effect.runSync(Scope.make())
-  const port = await runtime.runPromise(
+  const listen = (requested: number, webRoot: string | undefined) =>
     serveEndpoint({
       tokens: bootstrap.tokens,
-      port: options.port,
+      port: requested,
       serve: serveConnection,
       attachHost,
       serveMachine,
-    }).pipe(Scope.provide(endpointScope)),
+      serveBrowser,
+      webRoot,
+    })
+  const port = await runtime.runPromise(
+    listen(options.port, options.webRoot).pipe(
+      // Phones are sent to the preferred port, and another program answers there: no browser may pair here meanwhile.
+      Effect.catchTag('ServeError', error => (options.portIsPreference ? listen(0, undefined) : Effect.fail(error))),
+      Scope.provide(endpointScope),
+    ),
   )
   safeLogOperationalEvent('info', 'server.listening', {})
   options.onListening(port)

@@ -329,6 +329,10 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.browser, ...globals.es2023 } },
   },
   {
+    files: ['apps/desktop/src/renderer/public/*.js'],
+    languageOptions: { globals: globals.serviceworker },
+  },
+  {
     files: ['packages/shared/src/**/*.ts'],
     languageOptions: { globals: { ...globals.node, ...globals.browser, ...globals.es2023 } },
   },

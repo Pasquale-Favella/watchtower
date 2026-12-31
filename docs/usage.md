@@ -143,6 +143,34 @@ machine's name to start a new one. The whole window moves to that machine: its
 projects, files, terminals and analytics. **Back to this computer** returns to
 where you were. If a machine does not answer, Settings says why and what to do.
 
+### On your phone or in a browser
+
+The standalone server also serves the Watchtower interface. Build it once with
+`pnpm build`, start `pnpm cli serve` or restart the service, then run:
+
+```bash
+pnpm cli pair                     # a code that works once, a link and a QR code
+pnpm cli browsers                 # what is paired
+pnpm cli browsers remove <id>     # also closes what it has open
+```
+
+On the same computer, open the link. A phone needs HTTPS and a way to reach the
+computer: install Tailscale on both, run the `tailscale serve` command that
+`pair` prints, then scan the QR code. On an iPhone or iPad choose Share > Add to
+Home Screen first, and enter the code in the installed app.
+
+Turn on **Settings > General > Notifications** to know when an agent waits for you
+or finishes, also when Watchtower is closed. It needs the HTTPS address, and on an
+iPhone or iPad the installed app. The message names the chat, its project and its
+machine, and is encrypted so that only your device can read it.
+
+A paired browser can run commands in the terminal, so pair only your own devices,
+and do not pair any with a computer that other people can sign in to.
+If you lose one, remove it, restart the server and check that `pnpm cli browsers`
+no longer lists it. Opening files in an editor, downloads, exports, the browser
+preview and app updates stay on the computer. On a touch keyboard Enter adds a line,
+and holding a chat in the sidebar opens its menu.
+
 ## Updates
 
 The sidebar footer has two icon buttons. **Settings** opens Settings (`Mod+,`).

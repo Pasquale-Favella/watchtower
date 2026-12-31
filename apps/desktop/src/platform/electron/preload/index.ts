@@ -1,7 +1,7 @@
+import { createServerRoutedBridge } from '@watchtower/shared/rpc/server-route'
 import { contextBridge, ipcRenderer } from 'electron'
 
 import { createRpcBridge } from '@/platform/electron/preload/rpc.js'
-import { createServerRoutedBridge } from '@/platform/electron/preload/server-route.js'
 
 const rpcOwner = createRpcBridge(ipcRenderer)
 // Each request goes to the shell or the Watchtower server, whichever serves it (ADR 0060).
@@ -15,7 +15,7 @@ preloadWindow.addEventListener('unload', rpcOwner.dispose, { once: true })
 const api = {
   rpcV1: rpcBridge,
   versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node },
-  platform: process.platform,
+  platform: process.platform as NodeJS.Platform | 'web',
 }
 contextBridge.exposeInMainWorld('api', api)
 export type Api = typeof api

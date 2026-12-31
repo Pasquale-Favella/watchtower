@@ -4,6 +4,7 @@ import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
 import { memo } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
+import { isMachineAtHand } from '@/renderer/platform/lib/browser-api.js'
 
 import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navigation.js'
 import { useCodeTheme } from '../review/use-code-theme.js'
@@ -167,30 +168,34 @@ function DiffFileMenu(props: MenuProps): React.JSX.Element {
       >
         Add to chat
       </button>
-      <button
-        type="button"
-        role="menuitem"
-        className={menuClass}
-        onClick={() =>
-          action(() => {
-            void navigation.open()
-          })
-        }
-      >
-        Open in editor
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className={menuClass}
-        onClick={() =>
-          action(() => {
-            void navigation.reveal()
-          })
-        }
-      >
-        Reveal in file manager
-      </button>
+      {isMachineAtHand() && (
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            className={menuClass}
+            onClick={() =>
+              action(() => {
+                void navigation.open()
+              })
+            }
+          >
+            Open in editor
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={menuClass}
+            onClick={() =>
+              action(() => {
+                void navigation.reveal()
+              })
+            }
+          >
+            Reveal in file manager
+          </button>
+        </>
+      )}
     </div>
   )
 }

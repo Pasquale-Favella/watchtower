@@ -6,6 +6,7 @@ import { RefreshFailedNotice } from '@/renderer/components/blocks/RemoteBoundary
 import { LoadingRegion, SkeletonCode, SkeletonLines } from '@/renderer/components/blocks/skeletons'
 import { Button } from '@/renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
+import { isMachineAtHand } from '@/renderer/platform/lib/browser-api.js'
 import { remoteData } from '@/renderer/platform/lib/remote.js'
 
 import { useCheckoutNavigation } from '../checkout-navigation/use-checkout-navigation.js'
@@ -154,19 +155,21 @@ export function FileViewer(props: ViewerProps): React.JSX.Element {
               }
               className={`mx-1 size-1.5 shrink-0 rounded-full ${edit.dirty ? 'bg-warning' : 'bg-transparent'}`}
             />
-            <OpenInEditorButton
-              picker={navigation.editors}
-              pending={navigation.pending}
-              onOpen={editor => {
-                void navigation.open(editor, openPosition)
-              }}
-              onReveal={() => {
-                void navigation.reveal()
-              }}
-              onCopyPath={() => {
-                void navigator.clipboard.writeText(path)
-              }}
-            />
+            {isMachineAtHand() && (
+              <OpenInEditorButton
+                picker={navigation.editors}
+                pending={navigation.pending}
+                onOpen={editor => {
+                  void navigation.open(editor, openPosition)
+                }}
+                onReveal={() => {
+                  void navigation.reveal()
+                }}
+                onCopyPath={() => {
+                  void navigator.clipboard.writeText(path)
+                }}
+              />
+            )}
             {renderedKind && (
               <FileAction
                 label={showRendered ? 'Show source' : 'Show rendered preview'}

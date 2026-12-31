@@ -9,6 +9,7 @@ import { HarnessMaintenanceRpcGroup } from '@watchtower/shared/rpc/harness-maint
 import { HarnessSettingsRpcGroup } from '@watchtower/shared/rpc/harness-settings'
 import { LedgerRpcGroup } from '@watchtower/shared/rpc/ledger'
 import { MachinesRpcGroup, WindowMachineRpcGroup } from '@watchtower/shared/rpc/machines'
+import { PairedBrowsersRpcGroup } from '@watchtower/shared/rpc/paired-browsers'
 import { ShellRpcGroup } from '@watchtower/shared/rpc/shell'
 import { SourceControlRpcGroup } from '@watchtower/shared/rpc/source-control'
 import { TerminalRpcGroup } from '@watchtower/shared/rpc/terminal'
@@ -44,14 +45,19 @@ export const unexpectedCheckoutInspectionHandlers = CheckoutInspectionRpcGroup.t
   'checkout:writeFile': unexpected,
 })
 
-export const unexpectedMachinesHandlers = MachinesRpcGroup.merge(WindowMachineRpcGroup).toLayer({
-  'machines:watch': () => Stream.die(new Error('Unexpected machines subscription in a data-query test')),
-  'machines:add': unexpected,
-  'machines:remove': unexpected,
-  'machines:retry': unexpected,
-  'window:machine': unexpected,
-  'window:use-machine': unexpected,
-})
+export const unexpectedMachinesHandlers = MachinesRpcGroup.merge(WindowMachineRpcGroup)
+  .merge(PairedBrowsersRpcGroup)
+  .toLayer({
+    'browsers:list': unexpected,
+    'browsers:pair': unexpected,
+    'browsers:remove': unexpected,
+    'machines:watch': () => Stream.die(new Error('Unexpected machines subscription in a data-query test')),
+    'machines:add': unexpected,
+    'machines:remove': unexpected,
+    'machines:retry': unexpected,
+    'window:machine': unexpected,
+    'window:use-machine': unexpected,
+  })
 
 export const unexpectedLedgerHandlers = LedgerRpcGroup.toLayer({
   'ledger:status': () => Stream.concat(Stream.make({ _tag: 'ready' } as const), Stream.never),

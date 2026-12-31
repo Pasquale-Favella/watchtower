@@ -7,7 +7,7 @@ import * as Layer from 'effect/Layer'
 import * as Stream from 'effect/Stream'
 
 import { HostUpdateStatus } from '../host/host-updates.js'
-import { Machines } from '../machines/machines.js'
+import { machinesHandlers } from '../web/browser-handlers.js'
 import { WorkspaceHost } from '../workspace/host.js'
 
 /** An unreadable store is logged and reads as an absent Task. */
@@ -28,8 +28,13 @@ export function hostHandlers(options: HostHandlerOptions) {
       const updates = yield* HostUpdateStatus
       const workspace = yield* WorkspaceHost
       const settings = yield* HarnessSettingsStore
-      const machines = yield* Machines
-      return ServerHostRpcGroup.omit('scan:start').toLayer({
+      return ServerHostRpcGroup.omit(
+        'scan:start',
+        'machines:watch',
+        'machines:add',
+        'machines:remove',
+        'machines:retry',
+      ).toLayer({
         'host:task:exists': ({ taskId }) =>
           taskLookup
             .effect(Effect.as(workspace.store.readTaskDetail(taskId, { limit: 1 }), true))
@@ -41,11 +46,7 @@ export function hostHandlers(options: HostHandlerOptions) {
           ),
         'host:updates:publish': ({ status }) => updates.publish(status),
         'host:shutdown': () => options.shutdown,
-        'machines:watch': () => machines.changes,
-        'machines:add': ({ host }) => machines.add(host),
-        'machines:remove': ({ host }) => machines.remove(host),
-        'machines:retry': ({ host }) => machines.retry(host),
       })
     }),
-  )
+  ).pipe(Layer.merge(machinesHandlers))
 }

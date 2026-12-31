@@ -334,3 +334,17 @@
 @media (prefers-reduced-motion: reduce) {
   .section-fade, .switch-line.on { animation: none; }
 }
+
+/* A phone, or a tablet without a mouse. */
+@media (hover: none) and (pointer: coarse) {
+  /* Below 16px iOS zooms the page when a field takes focus. */
+  input, textarea, [contenteditable='true'] { font-size: 16px !important; }
+  .titlebar-row [data-slot='button'], .titlebar-row button { min-width: 2.5rem; min-height: 2.5rem; }
+  [data-slot='sidebar-task-row'] > *, [data-slot='sidebar-machine'] li > button { min-height: 2.75rem; }
+  /* Nothing hovers here, so the row would never show. */
+  [data-slot='message-actions'] { opacity: 1; }
+  [data-slot='context-menu-item'], [data-slot='dropdown-menu-item'] { min-height: 2.75rem; }
+}
+/* The strip an installed app shares with the system's own gesture bar. */
+#root { box-sizing: border-box; height: 100dvh; }
+#root, [data-slot='sidebar'][data-mobile='true'] { padding-bottom: env(safe-area-inset-bottom, 0px); }

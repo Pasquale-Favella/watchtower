@@ -2,7 +2,7 @@ import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { useContext, useEffect } from 'react'
 
 import { pinWindowAtom } from '@/renderer/platform/hooks/use-remote-query.js'
-import { storeWindowMachine } from '@/renderer/platform/lib/window-machine.js'
+import { openChatAfterReload, storeWindowMachine } from '@/renderer/platform/lib/window-machine.js'
 
 import {
   addMachineCommand,
@@ -28,12 +28,15 @@ export function useMachines() {
     add: (host: string) => addMachineCommand.run(registry, host),
     remove: (host: string) => removeMachineCommand.run(registry, host),
     retry: (host: string) => retryMachineCommand.run(registry, host),
-    /** `beforeReload` is the last chance to store what the reloaded window opens. */
-    moveTo: async (host: string | null, beforeReload?: () => void): Promise<MachineCommandResult> => {
+    /** `selectChat` stores the chat that the reloaded window opens. */
+    moveTo: async (host: string | null, selectChat?: () => void): Promise<MachineCommandResult> => {
       const result = await moveWindowCommand.run(registry, host)
       if (result.ok) {
         storeWindowMachine(host)
-        beforeReload?.()
+        if (selectChat) {
+          selectChat()
+          openChatAfterReload()
+        }
         window.location.reload()
       }
       return result

@@ -306,7 +306,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
           {!editing && (
             <div
               className={cn(
-                'pointer-events-none absolute right-1 flex h-7 items-center gap-0.5 opacity-0 transition-opacity group-hover/task:pointer-events-auto group-hover/task:opacity-100 group-has-[:focus-visible]/task:pointer-events-auto group-has-[:focus-visible]/task:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100',
+                'pointer-events-none absolute right-1 flex h-7 items-center gap-0.5 opacity-0 transition-opacity group-hover/task:pointer-events-auto group-hover/task:opacity-100 group-has-[:focus-visible]/task:pointer-events-auto group-has-[:focus-visible]/task:opacity-100 pointer-coarse:hidden',
                 slim ? 'top-1/2 -translate-y-1/2' : 'top-1',
               )}
             >

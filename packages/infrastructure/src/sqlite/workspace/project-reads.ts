@@ -79,7 +79,14 @@ const taskPageRow = Schema.Struct({
   id: Schema.String,
   activityAt: Schema.String,
   runtimeRunStatus: Schema.NullOr(Schema.String),
-  runtimePendingRequestKind: Schema.NullOr(Schema.Union([Schema.String, Schema.Number])),
+  runtimePendingRequest: Schema.NullOr(
+    Schema.fromJsonString(
+      Schema.Struct({
+        kind: Schema.NullOr(Schema.Union([Schema.String, Schema.Number])),
+        id: Schema.String,
+      }),
+    ),
+  ),
   latestRunMetadata: Schema.NullOr(Schema.String),
 })
 const taskRow = Schema.Struct({
@@ -342,7 +349,10 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
           LIMIT 1
         ) AS "runtimeRunStatus",
         (
-          SELECT json_extract(CASE WHEN json_valid(e.payload) THEN e.payload ELSE '{}' END, '$.event.request.kind')
+          SELECT json_object(
+            'kind', json_extract(CASE WHEN json_valid(e.payload) THEN e.payload ELSE '{}' END, '$.event.request.kind'),
+            'id', s.run_id || ':' || s.request_id
+          )
           FROM workspace_driver_request_state s
           JOIN workspace_execution_event e
             ON e.run_id = s.run_id
@@ -362,10 +372,11 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
             ELSE 1
           END, r.submitted_at DESC, r.id DESC, e.sequence DESC
           LIMIT 1
-        ) AS "runtimePendingRequestKind",
+        ) AS "runtimePendingRequest",
         (
           SELECT json_object(
             'runId', r.id,
+            'status', r.status,
             'driverId', COALESCE(i.driver_id, s.driver_id),
             'connectionId', COALESCE(i.connection_id, s.connection_id),
             'modelId', i.model_id,
@@ -722,6 +733,7 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
               const decodedTask = summarize(taskRow.payload, 'task', row.id)
               const delegatedFrom = Option.getOrNull(yield* findDelegatedFrom(row.id))
               const children = yield* countDelegatedChildren(row.id)
+              const requestKind = row.runtimePendingRequest?.kind
               const delegatedChildren = children.total === 0 ? null : children
               const task = {
                 ...decodedTask,
@@ -730,10 +742,8 @@ export function makeProjectReads(ctx: WorkspaceStoreContext, deps: Pick<FollowUp
                   delegatedFrom,
                   delegatedChildren,
                   runStatus: row.runtimeRunStatus,
-                  pendingRequestKind:
-                    row.runtimePendingRequestKind === 'approval' || row.runtimePendingRequestKind === 'question'
-                      ? row.runtimePendingRequestKind
-                      : null,
+                  pendingRequestKind: requestKind === 'approval' || requestKind === 'question' ? requestKind : null,
+                  pendingRequestId: row.runtimePendingRequest?.id ?? null,
                   latestRun:
                     row.latestRunMetadata == null
                       ? null

@@ -1,10 +1,14 @@
 import {
-  type RpcBridge,
   type RpcConnectionRequest,
   RpcConnectionResponseSchema,
   type RpcConnectionResult,
 } from '@watchtower/shared/rpc/bridge'
 import type { RpcWindowRole } from '@watchtower/shared/rpc/routing'
+import type {
+  DesktopConnectionResult,
+  DesktopRpcBridge,
+  DesktopServerEndpoint,
+} from '@watchtower/shared/rpc/server-route'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -42,22 +46,6 @@ interface ActiveConnection {
   readonly role: RpcWindowRole | undefined
   readonly server: DesktopServerEndpoint | undefined
   readonly scope: Scope.Closeable
-}
-/** Stays in the preload world: it holds the server token. */
-export interface DesktopServerEndpoint {
-  readonly url: string
-  readonly token: string
-}
-/** With a role, `server` is set once it listens. A shell that names no role serves every request itself. */
-export type DesktopConnectionResult =
-  | (Extract<RpcConnectionResult, { _tag: 'Connected' }> & {
-      readonly role?: RpcWindowRole
-      readonly server?: DesktopServerEndpoint
-    })
-  | Extract<RpcConnectionResult, { _tag: 'Failed' }>
-/** `connect` also yields the window's server endpoint. */
-export interface DesktopRpcBridge extends Omit<RpcBridge, 'connect'> {
-  readonly connect: () => Promise<DesktopConnectionResult>
 }
 const closed: RpcConnectionResult = { _tag: 'Failed', code: 'closed' }
 const unavailable: RpcConnectionResult = { _tag: 'Failed', code: 'unavailable' }

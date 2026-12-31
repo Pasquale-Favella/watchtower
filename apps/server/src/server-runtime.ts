@@ -70,6 +70,8 @@ import { MachinesLive } from './machines/machines.js'
 import { capturePromiseRunner, type MainServices, makeMainRuntime } from './main-runtime.js'
 import { acquireLedgerMcp, ledgerMcpWithStdio } from './mcp/ledger-endpoint.js'
 import { createLedgerMcpQueries } from './mcp/query-api.js'
+import { ChatNotificationsLive } from './notifications/chat-notifications.js'
+import { PushNotificationsLive } from './notifications/push-notifications.js'
 import { acpRegistryHandlers } from './rpc/acp-registry-handlers.js'
 import { checkoutActionsHandlers } from './rpc/checkout-actions-handlers.js'
 import { checkoutInspectionHandlers } from './rpc/checkout-inspection-handlers.js'
@@ -93,6 +95,7 @@ import {
   sourceControlSettingsFilePersistence,
   sourceControlSettingsStoreLayer,
 } from './source-control-settings-store.js'
+import { PairedBrowsersLive } from './web/paired-browsers.js'
 import { checkoutInspectionWorkerLayer } from './workers/checkout/client.js'
 import { DbWorkerClient } from './workers/client.js'
 import { type DbWorkerRpc } from './workers/db-worker.js'
@@ -505,6 +508,10 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
     },
     {},
     appRpcHandlersLayer.pipe(
+      Layer.merge(ChatNotificationsLive),
+      Layer.provideMerge(
+        PushNotificationsLive(join(dataDir, 'notifications.json')).pipe(Layer.provide(FetchHttpClient.layer)),
+      ),
       Layer.provideMerge(
         Layer.mergeAll(
           workspaceLayer,
@@ -514,6 +521,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
           // The launch prewarms the ledger MCP endpoint; this prewarms it again after a rebuild.
           LedgerMcpPrewarmLive,
           hostCapabilitiesLayer,
+          PairedBrowsersLive(join(dataDir, 'browsers.json')),
           MachinesLive({ file: join(dataDir, 'machines.json'), appVersion: bootstrap.appVersion }),
         ),
       ),

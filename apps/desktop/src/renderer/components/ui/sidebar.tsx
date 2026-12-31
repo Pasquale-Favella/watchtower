@@ -50,6 +50,7 @@ function SidebarProvider({
   open: openProp,
   onOpenChange: setOpenProp,
   resize = null,
+  defaultOpenMobile = false,
   className,
   style,
   children,
@@ -59,9 +60,10 @@ function SidebarProvider({
   open?: boolean
   onOpenChange?: (open: boolean) => void
   resize?: SidebarResize | null
+  defaultOpenMobile?: boolean
 }) {
   const isMobile = useIsMobile()
-  const [openMobile, setOpenMobile] = React.useState(false)
+  const [openMobile, setOpenMobile] = React.useState(defaultOpenMobile)
 
   const [_open, _setOpen] = React.useState(defaultOpen)
   const open = openProp ?? _open

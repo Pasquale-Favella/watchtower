@@ -1,9 +1,11 @@
+import { NodeServices } from '@effect/platform-node'
 import { SERVER_RPC_PROTOCOL } from '@watchtower/shared/rpc/host'
 import { serverProtocolLayer } from '@watchtower/shared/rpc/port-protocol'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as Layer from 'effect/Layer'
 import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
@@ -11,10 +13,18 @@ import * as RpcServer from 'effect/rpc/RpcServer'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 
+import { PushNotificationsLive } from '../src/notifications/push-notifications.js'
 import { serveEndpoint } from '../src/transport/endpoint.js'
 import type { ServerConnectionRole } from '../src/transport/tokens.js'
+import { PairedBrowsersLive } from '../src/web/paired-browsers.js'
 
 const tokens = { app: 'app-token', panel: 'panel-token', beacon: 'beacon-token', host: 'host-token' }
+
+/** Nothing here pairs a browser, so the file is never written. */
+const dependencies = PushNotificationsLive('notifications-unused.json').pipe(
+  Layer.provideMerge(PairedBrowsersLive('browsers-unused.json')),
+  Layer.provideMerge(Layer.merge(NodeServices.layer, FetchHttpClient.layer)),
+)
 
 const attempt = (port: number, path: string, protocols: readonly string[]) =>
   Effect.callback<boolean>(resume => {
@@ -38,6 +48,8 @@ describe('the server endpoint (ADR 0060)', () => {
         serve: (_port, role) => Effect.sync(() => roles.push(role)),
         attachHost: () => Deferred.succeed(hosts, true).pipe(Effect.asVoid),
         serveMachine: () => Effect.void,
+        serveBrowser: () => Effect.void,
+        webRoot: undefined,
       })
       expect(yield* attempt(port, '/rpc', [SERVER_RPC_PROTOCOL, tokens.app])).toBe(true)
       expect(yield* attempt(port, '/rpc', [SERVER_RPC_PROTOCOL, tokens.panel])).toBe(true)
@@ -50,7 +62,7 @@ describe('the server endpoint (ADR 0060)', () => {
       expect(yield* attempt(port, '/capabilities', [SERVER_RPC_PROTOCOL, tokens.app])).toBe(false)
       expect(yield* attempt(port, '/elsewhere', [SERVER_RPC_PROTOCOL, tokens.app])).toBe(false)
       expect(roles.sort()).toEqual(['app', 'panel'])
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, Effect.provide(dependencies)),
   )
 
   it.live('listens on loopback and answers its health check', () =>
@@ -61,10 +73,12 @@ describe('the server endpoint (ADR 0060)', () => {
         serve: () => Effect.void,
         attachHost: () => Effect.void,
         serveMachine: () => Effect.void,
+        serveBrowser: () => Effect.void,
+        webRoot: undefined,
       })
       const response = yield* Effect.promise(() => fetch(`http://127.0.0.1:${port}/health`))
       expect(yield* Effect.promise(() => response.text())).toBe('ok')
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, Effect.provide(dependencies)),
   )
 
   it.live('keeps a connection whose client replaces many queries in one burst', () =>
@@ -80,6 +94,8 @@ describe('the server endpoint (ADR 0060)', () => {
           ),
         attachHost: () => Effect.void,
         serveMachine: () => Effect.void,
+        serveBrowser: () => Effect.void,
+        webRoot: undefined,
       })
       const outcome = yield* Effect.callback<string>(resume => {
         const socket = new WebSocket(`ws://127.0.0.1:${port}/rpc`, [SERVER_RPC_PROTOCOL, tokens.app])
@@ -102,7 +118,7 @@ describe('the server endpoint (ADR 0060)', () => {
         return Effect.sync(() => socket.close())
       })
       expect(outcome).toBe('answered')
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, Effect.provide(dependencies)),
   )
 
   it.live('interrupts open connections when the endpoint closes', () =>
@@ -114,6 +130,8 @@ describe('the server endpoint (ADR 0060)', () => {
         serve: () => Effect.never,
         attachHost: () => Effect.never,
         serveMachine: () => Effect.void,
+        serveBrowser: () => Effect.void,
+        webRoot: undefined,
       }).pipe(Scope.provide(scope))
       const closed = yield* Deferred.make<number>()
       const socket = new WebSocket(`ws://127.0.0.1:${port}/rpc`, [SERVER_RPC_PROTOCOL, tokens.app])
@@ -125,6 +143,6 @@ describe('the server endpoint (ADR 0060)', () => {
       // Closing returns only because the connections were interrupted: they never end by
       // themselves.
       expect(yield* Deferred.await(closed)).toBe(1001)
-    }),
+    }).pipe(Effect.provide(dependencies)),
   )
 })

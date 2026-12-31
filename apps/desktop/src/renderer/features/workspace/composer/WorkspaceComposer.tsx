@@ -7,6 +7,7 @@ import { Button } from '@/renderer/components/ui/button'
 import type { WorkspaceRequest } from '@/renderer/features/workspace/lib.js'
 import { reportOperation, useErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
+import { isTouchOnly } from '@/renderer/platform/lib/touch.js'
 
 import {
   useSelectedConnectionInspection,
@@ -458,7 +459,15 @@ function WorkspaceComposerContent({
       dispatchPrompt(true)
       return
     }
-    if (!shouldSubmitComposerKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.isComposing })) return
+    if (
+      !shouldSubmitComposerKey({
+        key: event.key,
+        shiftKey: event.shiftKey,
+        isComposing: event.isComposing,
+        touchOnly: isTouchOnly(),
+      })
+    )
+      return
     event.preventDefault()
     submit()
   }

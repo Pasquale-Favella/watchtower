@@ -20,8 +20,10 @@ export function shouldSubmitComposerKey(input: {
   readonly key: string
   readonly shiftKey: boolean
   readonly isComposing: boolean
+  /** An on-screen keyboard has no Shift+Enter, so there Enter is a new line and the button sends. */
+  readonly touchOnly?: boolean
 }): boolean {
-  return input.key === 'Enter' && !input.shiftKey && !input.isComposing
+  return input.key === 'Enter' && !input.shiftKey && !input.isComposing && !input.touchOnly
 }
 
 export type ComposerDispatch = 'send' | 'queue' | 'steer'
