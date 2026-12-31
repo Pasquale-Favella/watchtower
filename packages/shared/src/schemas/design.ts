@@ -10,10 +10,10 @@ export const designHtmlFits = (value: string): boolean => encodedBytes(value) <=
 export const DESIGN_OPERATIONS_MAX = 100
 export const DESIGN_SCREENS_MAX = 1000
 export const DESIGN_PAGES_MAX = 50
-const DESIGN_SCREEN_SIZE_MAX = 10_000
+export const DESIGN_SCREEN_SIZE_MAX = 10_000
 /** The longer side of a screen's small image, in pixels. */
 export const DESIGN_THUMBNAIL_SIDE = 480
-const DESIGN_COORDINATE_MAX = 1_000_000
+export const DESIGN_COORDINATE_MAX = 1_000_000
 
 const text = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1))
 /** These ids travel in URLs. */
@@ -158,6 +158,11 @@ export const designOperationSchema = Schema.Union([
     baseVersion,
     html,
     summary,
+    /**
+     * Takes the place of the base version in the history, so a stretch of small edits leaves one version. Ignored when
+     * someone else wrote that version or it is approved.
+     */
+    replacesBase: Schema.optional(Schema.Boolean),
   }),
   /** Writes an earlier version again as the newest. */
   Schema.TaggedStruct('restoreVersion', {

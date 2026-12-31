@@ -37,11 +37,14 @@ export function useCanvasCamera({
   pageId,
   screens,
   onMissingImages,
+  attachTools,
 }: {
   readonly pageId: DesignPageId
   readonly screens: readonly DesignScreen[]
   /** Called when the camera rests over screens without an image, nearest first. Keep it stable. */
   readonly onMissingImages: (screenIds: readonly DesignScreenId[]) => void
+  /** Listens before the camera does, so a tool can take an event. Returns its cleanup. Keep it stable. */
+  readonly attachTools: (canvas: HTMLElement) => () => void
 }) {
   const registry = useContext(RegistryContext)
   const cameraAtom = pageCameraAtom(pageId)
@@ -60,6 +63,7 @@ export function useCanvasCamera({
     (canvas: HTMLElement | null) => {
       element.current = canvas
       if (!canvas) return
+      const detachTools = attachTools(canvas)
 
       const observer = new ResizeObserver(([entry]) => {
         if (!entry) return
@@ -118,8 +122,9 @@ export function useCanvasCamera({
         // The browser shows the ring for a click too when a key was used before it.
         canvas.toggleAttribute('data-pointer', true)
         const onScreen = event.target instanceof Element && event.target.closest('[data-screen]') !== null
-        backgroundPress = event.button === 0 && !onScreen && !spaceHeld
-        if (event.button !== 1 && !spaceHeld && !backgroundPress) return
+        const panning = spaceHeld || canvas.hasAttribute('data-hand')
+        backgroundPress = event.button === 0 && !onScreen && !panning
+        if (event.button !== 1 && !panning && !backgroundPress) return
         event.preventDefault()
         canvas.setPointerCapture(event.pointerId)
         const start = { x: event.clientX, y: event.clientY }
@@ -150,6 +155,7 @@ export function useCanvasCamera({
       canvas.addEventListener('blur', onBlur)
       return () => {
         element.current = null
+        detachTools()
         observer.disconnect()
         canvas.removeEventListener('wheel', onWheel)
         canvas.removeEventListener('pointerdown', onPointerDown)
@@ -159,7 +165,7 @@ export function useCanvasCamera({
         canvas.removeEventListener('blur', onBlur)
       }
     },
-    [registry, cameraAtom],
+    [registry, cameraAtom, attachTools],
   )
 
   const attachWorld = useCallback(

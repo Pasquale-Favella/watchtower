@@ -1,13 +1,23 @@
-import type { DesignPageId, DesignScreen, DesignScreenId } from '@watchtower/shared/schemas/design'
-import { Maximize, Minus, Plus } from 'lucide-react'
+import type { Hotkey } from '@tanstack/react-hotkeys'
+import type { DesignId, DesignPageId, DesignScreen, DesignScreenId } from '@watchtower/shared/schemas/design'
+import { Maximize, Minus, Plus, Ruler } from 'lucide-react'
 import { memo, type Ref, useDeferredValue, useImperativeHandle, useMemo } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
+import { ContextMenu, ContextMenuTrigger } from '@/renderer/components/ui/context-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/platform/lib/utils'
+import { displayShortcut } from '@/renderer/platform/shortcuts'
 
 import { type Box, type Camera, type Direction, gapAbove, LABEL_HEIGHT, screenToward } from './camera.js'
 import { screenStatus } from './design-text'
+import { CanvasMenu } from './editor/CanvasMenu'
+import { CanvasOverlay } from './editor/CanvasOverlay'
+import { EditableScreen } from './editor/EditableScreen'
+import { Rulers } from './editor/Rulers'
+import { Toolbar } from './editor/Toolbar'
+import { useCanvasTools, useScreenCopy } from './editor/use-editor'
+import { useRulersShown } from './editor/use-rulers'
 import { ScreenFrame, ScreenImage } from './ScreenFrame'
 import { StatusBadge } from './StatusBadge'
 import { useCanvasCamera, useZoomPercent, ZOOM_STEP } from './use-canvas-camera'
@@ -36,30 +46,42 @@ const elementId = (screenId: DesignScreenId) => `design-screen-${screenId}`
 
 export function DesignCanvas({
   ref,
+  designId,
   pageId,
   screens,
   screensUrl,
-  selectedId,
+  selectedIds,
   preview,
   onSelect,
+  onDeleteScreens,
   onMissingImages,
 }: {
   readonly ref?: Ref<CanvasHandle>
+  readonly designId: DesignId
   readonly pageId: DesignPageId
   readonly screens: readonly DesignScreen[]
   readonly screensUrl: string
-  readonly selectedId: DesignScreenId | null
+  readonly selectedIds: readonly DesignScreenId[]
   readonly preview: VersionPreview | null
   readonly onSelect: (screenId: DesignScreenId | null) => void
+  /** Keep it stable. */
+  readonly onDeleteScreens: (screenIds: readonly DesignScreenId[]) => void
   readonly onMissingImages: (screenIds: readonly DesignScreenId[]) => void
 }) {
-  const canvas = useCanvasCamera({ pageId, screens, onMissingImages })
+  const canvas = useCanvasCamera({
+    pageId,
+    screens,
+    onMissingImages,
+    attachTools: useCanvasTools(designId, pageId, onDeleteScreens),
+  })
   const { attachCanvas, attachWorld, bounds, liveIds, zoomBy, frame, focus } = canvas
   // Zooming out can bring hundreds of screens in at once, and the camera must not wait for them.
   const nearIds = useDeferredValue(canvas.nearIds)
   useImperativeHandle(ref, () => ({ pageId, focus, frame }), [pageId, focus, frame])
   const gaps = useMemo(() => new Map(screens.map(screen => [screen.id, gapAbove(screen, screens)])), [screens])
-  const selected = screens.find(screen => screen.id === selectedId)
+  const selected = selectedIds.length === 1 ? screens.find(({ id }) => id === selectedIds[0]) : undefined
+  const rulers = useRulersShown()
+  const place = { designId, pageId }
   const zoomIn = () => zoomBy(ZOOM_STEP)
   const zoomOut = () => zoomBy(1 / ZOOM_STEP)
 
@@ -82,63 +104,75 @@ export function DesignCanvas({
     else if (event.key === '-' || event.key === '_') zoomOut()
     else if (event.key === '0' && command) canvas.zoomToActual()
     else if (event.code === 'Digit1' && event.shiftKey) canvas.fit()
+    else if (event.code === 'KeyR' && event.shiftKey && !command) rulers.toggle()
     else if (event.key === 'Enter' && selected) frame(selected)
-    else if (event.key === 'Escape' && selected) onSelect(null)
+    else if (event.key === 'Escape' && selectedIds.length > 0) onSelect(null)
     else return
     event.preventDefault()
   }
 
   return (
-    <div className="relative min-h-0 min-w-0 flex-1">
-      {/* Clipped, not hidden: focus could scroll a hidden overflow behind the camera's back. */}
-      <div
-        ref={attachCanvas}
-        role="application"
-        aria-label="Canvas"
-        aria-activedescendant={selected && nearIds.has(selected.id) ? elementId(selected.id) : undefined}
-        tabIndex={0}
-        className="bg-muted/30 focus-visible:ring-ring absolute inset-0 touch-none overflow-clip bg-[radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] outline-none focus-visible:ring-2 focus-visible:ring-inset data-grab:cursor-grab data-grab:**:cursor-grab data-pointer:ring-0!"
-        onKeyDown={onKeyDown}
-        onClick={event => {
-          if (event.target === event.currentTarget) onSelect(null)
-        }}
-      >
-        <div ref={attachWorld} className="pointer-events-none absolute top-0 left-0 origin-top-left">
-          {bounds && <Paper bounds={bounds} />}
-          {screens
-            .filter(screen => nearIds.has(screen.id))
-            .map(screen => (
-              <CanvasScreen
-                key={screen.id}
-                screen={screen}
-                screensUrl={screensUrl}
-                gap={gaps.get(screen.id) ?? Infinity}
-                previewVersion={preview?.screenId === screen.id ? preview.version : null}
-                live={liveIds.has(screen.id)}
-                selected={screen.id === selectedId}
-                onSelect={onSelect}
-                onOpen={frame}
-              />
-            ))}
+    <div className="@container/canvas relative min-h-0 min-w-0 flex-1">
+      <ContextMenu>
+        {/* Clipped, not hidden: focus could scroll a hidden overflow behind the camera's back. */}
+        <ContextMenuTrigger
+          ref={attachCanvas}
+          role="application"
+          aria-label="Canvas"
+          aria-activedescendant={selected && nearIds.has(selected.id) ? elementId(selected.id) : undefined}
+          tabIndex={0}
+          className="bg-muted/30 focus-visible:ring-ring absolute inset-0 touch-none overflow-clip bg-[radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] outline-none focus-visible:ring-2 focus-visible:ring-inset data-grab:cursor-grab data-grab:**:cursor-grab data-pointer:ring-0!"
+          onKeyDown={onKeyDown}
+          onClick={event => {
+            if (event.target === event.currentTarget) onSelect(null)
+          }}
+        >
+          <div ref={attachWorld} className="pointer-events-none absolute top-0 left-0 origin-top-left">
+            {bounds && <Paper bounds={bounds} />}
+            {screens
+              .filter(screen => nearIds.has(screen.id))
+              .map(screen => (
+                <CanvasScreen
+                  key={screen.id}
+                  designId={designId}
+                  screen={screen}
+                  screensUrl={screensUrl}
+                  gap={gaps.get(screen.id) ?? Infinity}
+                  previewVersion={preview?.screenId === screen.id ? preview.version : null}
+                  live={liveIds.has(screen.id)}
+                  selected={selectedIds.includes(screen.id)}
+                  onSelect={onSelect}
+                />
+              ))}
+            {preview === null && <CanvasOverlay designId={designId} pageId={pageId} />}
+          </div>
+        </ContextMenuTrigger>
+        <CanvasMenu place={place} onDeleteScreens={onDeleteScreens} />
+      </ContextMenu>
+      {rulers.shown && <Rulers pageId={pageId} />}
+      <div className="pointer-events-none absolute inset-x-4 bottom-4 flex flex-wrap-reverse items-center justify-center gap-2 @min-[52rem]/canvas:grid @min-[52rem]/canvas:grid-cols-[1fr_auto_1fr]">
+        <div
+          // A mouse click gives the keyboard back to the canvas, so its keys and Space keep working.
+          onClick={event => {
+            if (event.detail > 0) focus()
+          }}
+          className="bg-popover pointer-events-auto flex items-center justify-self-start rounded-lg border p-0.5 shadow-sm"
+        >
+          <CanvasButton label="Zoom out" shortcut="-" onClick={zoomOut}>
+            <Minus />
+          </CanvasButton>
+          <ZoomLabel pageId={pageId} fitted={canvas.fitted} onClick={canvas.zoomToActual} />
+          <CanvasButton label="Zoom in" shortcut="=" onClick={zoomIn}>
+            <Plus />
+          </CanvasButton>
+          <CanvasButton label="Fit all screens" shortcut="Shift+1" onClick={canvas.fit}>
+            <Maximize />
+          </CanvasButton>
+          <CanvasButton label={rulers.shown ? 'Hide rulers' : 'Show rulers'} shortcut="Shift+R" onClick={rulers.toggle}>
+            <Ruler />
+          </CanvasButton>
         </div>
-      </div>
-      <div
-        // A mouse click gives the keyboard back to the canvas, so its keys and Space keep working.
-        onClick={event => {
-          if (event.detail > 0) focus()
-        }}
-        className="bg-popover absolute bottom-4 left-4 flex items-center rounded-lg border p-0.5 shadow-sm"
-      >
-        <CanvasButton label="Zoom out" shortcut="-" onClick={zoomOut}>
-          <Minus />
-        </CanvasButton>
-        <ZoomLabel pageId={pageId} fitted={canvas.fitted} onClick={canvas.zoomToActual} />
-        <CanvasButton label="Zoom in" shortcut="+" onClick={zoomIn}>
-          <Plus />
-        </CanvasButton>
-        <CanvasButton label="Fit all screens" shortcut="Shift 1" onClick={canvas.fit}>
-          <Maximize />
-        </CanvasButton>
+        <Toolbar onChosen={focus} />
       </div>
     </div>
   )
@@ -196,7 +230,7 @@ function CanvasButton({
   children,
 }: {
   readonly label: string
-  readonly shortcut: string
+  readonly shortcut: Hotkey
   readonly onClick: () => void
   readonly children: React.ReactNode
 }) {
@@ -210,13 +244,14 @@ function CanvasButton({
         }
       />
       <TooltipContent>
-        {label} <span className="opacity-60">{shortcut}</span>
+        {label} <span className="opacity-60">{displayShortcut(shortcut)}</span>
       </TooltipContent>
     </Tooltip>
   )
 }
 
 const CanvasScreen = memo(function CanvasScreen({
+  designId,
   screen,
   screensUrl,
   gap,
@@ -224,8 +259,8 @@ const CanvasScreen = memo(function CanvasScreen({
   live,
   selected,
   onSelect,
-  onOpen,
 }: {
+  readonly designId: DesignId
   readonly screen: DesignScreen
   readonly screensUrl: string
   /** Free space above the screen, in page units. */
@@ -234,8 +269,9 @@ const CanvasScreen = memo(function CanvasScreen({
   readonly live: boolean
   readonly selected: boolean
   readonly onSelect: (screenId: DesignScreenId) => void
-  readonly onOpen: (screen: DesignScreen) => void
 }) {
+  const { copy, live: editable, typing, attach, mount } = useScreenCopy(designId, screen.id)
+  const edited = previewVersion === null ? copy : null
   return (
     <div
       data-screen={screen.id}
@@ -254,31 +290,37 @@ const CanvasScreen = memo(function CanvasScreen({
         }}
       >
         <div className="hidden min-w-0 items-center gap-2 pb-1 [@container(min-width:3rem)_and_(min-height:19.5px)]:flex">
-          <button
-            type="button"
-            // The button over the screen does the same and carries the name for assistive technology.
+          <span
+            // The button over the screen carries the name for assistive technology.
             aria-hidden
-            tabIndex={-1}
-            onMouseDown={event => event.preventDefault()}
+            data-screen-name
             className={cn(
-              'pointer-events-auto min-w-0 cursor-default truncate text-xs outline-none',
+              'pointer-events-auto min-w-0 cursor-move truncate text-xs outline-none',
               selected ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
             )}
-            onClick={() => onSelect(screen.id)}
-            onDoubleClick={() => onOpen(screen)}
           >
             {screen.name}
-          </button>
+          </span>
           <StatusBadge status={screenStatus(screen)} className="hidden shrink-0 @min-[9rem]:inline-flex" />
         </div>
       </div>
       <div className="relative size-full bg-white shadow-[0_0_0_1px_color-mix(in_srgb,var(--foreground)_12%,transparent)]">
         {/* Stays under the page, which is transparent until it has loaded. */}
         <ScreenImage screensUrl={screensUrl} screen={screen} />
-        {(live || previewVersion !== null) && (
+        {(live || previewVersion !== null) && !(edited && editable) && (
           <div className="absolute inset-0">
             <ScreenFrame screensUrl={screensUrl} screen={screen} version={previewVersion ?? screen.version} />
           </div>
+        )}
+        {edited && (
+          <EditableScreen
+            screen={screen}
+            copy={edited}
+            live={editable}
+            typing={typing}
+            onAttach={attach}
+            onMount={mount}
+          />
         )}
       </div>
       <button
@@ -289,10 +331,9 @@ const CanvasScreen = memo(function CanvasScreen({
         onMouseDown={event => event.preventDefault()}
         aria-label={`Select ${screen.name}`}
         aria-pressed={selected}
-        className="pointer-events-auto absolute inset-0 cursor-default outline-none"
-        style={{ boxShadow: selected ? '0 0 0 calc(2px * var(--canvas-unit)) var(--primary)' : undefined }}
+        className={cn('absolute inset-0 outline-none', !typing && 'pointer-events-auto')}
+        style={{ cursor: 'inherit' }}
         onClick={() => onSelect(screen.id)}
-        onDoubleClick={() => onOpen(screen)}
       />
     </div>
   )

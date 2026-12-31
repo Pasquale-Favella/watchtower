@@ -109,6 +109,7 @@
     "electron-builder": "catalog:",
     "electron-vite": "catalog:",
     "esbuild": "catalog:",
+    "happy-dom": "catalog:",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",

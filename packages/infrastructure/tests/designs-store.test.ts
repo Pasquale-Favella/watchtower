@@ -112,6 +112,27 @@ describe('designs store', () => {
     ),
   )
 
+  it.effect('lets a stretch of edits take one place in the history', () =>
+    withDesign(store =>
+      Effect.gen(function* () {
+        const edit = (baseVersion: number): DesignOperation => ({
+          ...(write(baseVersion, `<p>${baseVersion}</p>`) as Extract<DesignOperation, { _tag: 'writeScreen' }>),
+          replacesBase: true,
+        })
+        const numbers = Effect.map(store.listDesignScreenVersions(screenId), versions =>
+          versions.map(({ number }) => number),
+        )
+        yield* apply(store, [screen('s-1'), write(1, '<p>two</p>'), edit(2), edit(3)])
+        expect(yield* numbers).toEqual([4, 1])
+
+        yield* apply(store, [status('approved', 4), edit(4)])
+        yield* apply(store, [write(5, '<p>agent</p>')], agent)
+        yield* apply(store, [edit(6)])
+        expect(yield* numbers).toEqual([7, 6, 5, 4, 1])
+      }),
+    ),
+  )
+
   it.effect('applies all operations or none', () =>
     withDesign(store =>
       Effect.gen(function* () {

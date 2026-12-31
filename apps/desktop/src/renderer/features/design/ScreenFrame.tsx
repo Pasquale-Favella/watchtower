@@ -23,6 +23,8 @@ export function ScreenFrame({
       src={url}
       title={screen.name}
       sandbox=""
+      // A scrollbar would take room that a phone gives to the content.
+      scrolling="no"
       referrerPolicy="no-referrer"
       inert
       tabIndex={-1}

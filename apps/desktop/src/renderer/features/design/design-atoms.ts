@@ -14,7 +14,7 @@ import { runtime } from '@/renderer/platform/renderer-runtime.js'
 
 import { type DesignNavigation, designNavigationAtom } from './design-navigation-atoms.js'
 
-const designRuntime = ApplicationClient.runtime.factory(get =>
+export const designRuntime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
 )
 

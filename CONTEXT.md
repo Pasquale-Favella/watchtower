@@ -131,6 +131,11 @@ One HTML document of a design, with a size, a place on its page and a status: dr
 Every write adds a **version**, and approval belongs to one version.
 _Avoid_: frame, artboard
 
+**Layer**:
+An element of a screen that the user can select on the canvas or in the list. A **frame** is a layer that takes in what
+is drawn or dropped on it.
+_Avoid_: node, object
+
 **Task**:
 The user's objective and its delivery lifecycle, independent of any one agent
 attempt. Completing an attempt does not complete the Task.
