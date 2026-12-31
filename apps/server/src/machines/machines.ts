@@ -43,8 +43,9 @@ const CHATS_PAUSE = '1 second'
 /** What one machine may add to the list, in JSON characters. The whole list must fit in one frame. */
 const MACHINE_SHARE = MAX_FRAME_CHARS / (2 * MAX_MACHINES)
 
-/** The newest that fit. */
-function withinShare(chats: readonly ChatSummary[]): readonly ChatSummary[] {
+/** The chats that wait for the user, then the newest others, as far as they fit. */
+function withinShare(all: readonly ChatSummary[]): readonly ChatSummary[] {
+  const chats = [...all.filter(chat => chat.needsYou), ...all.filter(chat => !chat.needsYou)]
   let size = 0
   const end = chats.findIndex(chat => (size += JSON.stringify(chat).length) > MACHINE_SHARE)
   return end < 0 ? chats : chats.slice(0, end)
