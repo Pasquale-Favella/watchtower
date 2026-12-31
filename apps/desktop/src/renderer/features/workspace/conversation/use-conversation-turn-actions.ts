@@ -49,7 +49,7 @@ function errorMessage(cause: unknown): string | null {
     : null
 }
 
-const COMPOSER_INPUT = '[data-slot="composer-input"] [contenteditable="true"]'
+export const COMPOSER_INPUT = '[data-slot="composer-input"] [contenteditable="true"]'
 
 /**
  * The nearest composer, with the caret after the reply chip. The editor renders the new draft on its next frame, so the

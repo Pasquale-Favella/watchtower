@@ -529,6 +529,7 @@ describe('agent workspace domain schemas', () => {
         'workspace-worker:getProject',
         'workspace-worker:listTasks',
         'workspace-worker:searchPromptConversations',
+        'workspace-worker:searchChats',
         'workspace-worker:readTaskDetail',
         'workspace-worker:readConversationPage',
         'workspace-worker:listNativeAgentSessions',

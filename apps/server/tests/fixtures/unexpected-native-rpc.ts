@@ -214,6 +214,7 @@ export const unexpectedWorkspaceHandlers = WorkspaceRpcGroup.toLayer({
   'workspace:listProjects': unexpected,
   'workspace:getProject': unexpected,
   'workspace:listTasks': unexpected,
+  'workspace:searchChats': unexpected,
   'workspace:readTaskDetail': unexpected,
   'workspace:readTaskSnapshot': unexpected,
   'workspace:listNativeAgentSessions': unexpected,

@@ -60,6 +60,12 @@ export interface WorkspaceStoreContext {
   readonly guard: WorkspaceStoreGuard
 }
 
+/** The latest of a Task's own update and its newest execution event. `task` is the table or alias in the query. */
+export const taskActivityAt = (sql: SqlClient.SqlClient, task: string) => sql`MAX(
+    COALESCE(json_extract(CASE WHEN json_valid(${sql(`${task}.payload`)}) THEN ${sql(`${task}.payload`)} ELSE '{}' END, '$.updatedAt'), ''),
+    COALESCE((SELECT MAX(e.occurred_at) FROM workspace_execution_event e WHERE e.task_id = ${sql(`${task}.id`)}), '')
+  )`
+
 export const makeGuard =
   (sql: SqlClient.SqlClient): WorkspaceStoreGuard =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, WorkspaceStoreError> =>

@@ -10,16 +10,15 @@ import { Input } from '@/renderer/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { HarnessIcon } from '@/renderer/features/harnesses/public.js'
 import { openContextMenuFromKeyboard } from '@/renderer/platform/lib/context-menu-keyboard.js'
-import { dismissErrorToast, showErrorToast, showSuccessToast } from '@/renderer/platform/lib/error-toast.js'
+import { dismissErrorToast, showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import { sidebarTaskPresentation } from '../delegation/sidebar-delegation.js'
-import { useRenameTask, useSetTaskArchived } from '../hooks.js'
+import { useRenameTask } from '../hooks.js'
 import { modelDisplayName } from '../model-picker/catalog.js'
 import { taskActivityAt } from '../projects/project-ui.js'
 import { ProjectAvatar } from '../projects/ProjectAvatar.js'
 import {
-  SIDEBAR_TASK_COPY_NOTICE,
   sidebarTaskArchiveBlock,
   sidebarTaskArchiveBlockMessage,
   type SidebarTaskCopyAction,
@@ -31,6 +30,7 @@ import type { SidebarTask } from './sidebar-task-pages.js'
 import { READY_SECTION_ID } from './sidebar-task-sections.js'
 import { SidebarTaskMenuContent } from './SidebarTaskMenuContent.js'
 import { SidebarTaskRowContent } from './SidebarTaskRowContent.js'
+import { copyChatText, useToggleChatArchived } from './use-chat-commands.js'
 import type { useSidebarModels } from './use-sidebar-models.js'
 
 function taskLifecycleLabel(status: SidebarTask['status']): string {
@@ -89,7 +89,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
   readonly onSelectTask: (taskId: TaskId, projectId: ProjectId) => void
 }) {
   const renameTask = useRenameTask()
-  const setTaskArchived = useSetTaskArchived()
+  const { toggleArchived: toggleChatArchived, pending: archivePending } = useToggleChatArchived()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(task.title)
   const [error, setError] = useState<string | null>(null)
@@ -164,33 +164,13 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
     }
   }
   const toggleArchived = async () => {
-    if (cannotArchive || setTaskArchived.pending) return
-    try {
-      await setTaskArchived.execute({ taskId: task.id, archived: task.status !== 'archived' })
-      setError(null)
-      dismissErrorToast(`workspace:archive:${task.id}`)
-    } catch (cause) {
-      showErrorToast(
-        `workspace:archive:${task.id}`,
-        task.status === 'archived' ? "Couldn't unarchive chat" : "Couldn't archive chat",
-        cause instanceof Error ? cause.message : 'Could not update chat archive status.',
-      )
-    }
+    if (cannotArchive || archivePending) return
+    if (await toggleChatArchived(task)) setError(null)
   }
 
-  const copy = async (action: SidebarTaskCopyAction) => {
+  const copy = (action: SidebarTaskCopyAction) => {
     const text = sidebarTaskCopyText(action, task)
-    if (text === null) return
-    try {
-      await navigator.clipboard.writeText(text)
-      showSuccessToast(`workspace:copy-chat:${task.id}`, SIDEBAR_TASK_COPY_NOTICE[action])
-    } catch (cause) {
-      showErrorToast(
-        `workspace:copy-chat:${task.id}`,
-        "Couldn't copy to the clipboard",
-        cause instanceof Error ? cause.message : 'The clipboard is unavailable.',
-      )
-    }
+    if (text !== null) void copyChatText(task.id, action, text)
   }
   const runMenuAction = (action: SidebarTaskMenuAction) => {
     switch (action) {
@@ -201,7 +181,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
       case 'copyLink':
       case 'copyId':
       case 'copyBranch':
-        void copy(action)
+        copy(action)
         return
       case 'archive':
       case 'unarchive':
@@ -347,7 +327,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
                       size="icon-xs"
                       variant="ghost"
                       aria-label={`${task.status === 'archived' ? 'Unarchive' : 'Archive'} chat ${task.title}`}
-                      aria-disabled={cannotArchive || setTaskArchived.pending}
+                      aria-disabled={cannotArchive || archivePending}
                       onClick={() => void toggleArchived()}
                       className="size-7"
                     />
@@ -370,7 +350,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
         </ContextMenuTrigger>
         <SidebarTaskMenuContent
           label={`Chat actions for ${task.title}`}
-          groups={sidebarTaskMenu(task, { archivePending: setTaskArchived.pending })}
+          groups={sidebarTaskMenu(task, { archivePending })}
           onAction={runMenuAction}
           finalFocus={() => restoreFocusOnClose.current}
         />

@@ -45,7 +45,7 @@ Coding agents live in a dozen separate CLIs. Each has its own login, its own his
 
 Already have months of agent sessions? Switch to **Analytics** in the sidebar. Watchtower imports the history it finds and keeps it current.
 
-> `Mod` is `⌘` on macOS and `Ctrl` on Windows and Linux. In Analytics, `Mod+K` opens the command palette.
+> `Mod` is `⌘` on macOS and `Ctrl` on Windows and Linux. `Mod+K` opens the command palette.
 
 ## Features
 
@@ -95,7 +95,7 @@ When a pull request's link appears in an agent session, Watchtower links that se
 </picture>
 </p>
 
-That is one of eight Analytics sections. They share the same period and provider filters, except the coach, which can read your whole history. The shortcuts work while Analytics is open.
+That is one of eight Analytics sections. They share the same period and provider filters, except the coach, which can read your whole history. These shortcuts work while Analytics is open.
 
 | Section | Shortcut | What it answers |
 |---|---|---|

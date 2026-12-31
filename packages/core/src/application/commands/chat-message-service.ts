@@ -18,6 +18,7 @@ import type { DelegationRecord } from '@watchtower/shared/schemas/delegation'
 import type { AgentAccessMode, AgentRunStatus } from '@watchtower/shared/schemas/execution'
 import { agentDriverEventSchema, DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
 import type { AgentRunId, ConversationId, ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace'
 import type {
   WorkspaceExecutionEvent,
   WorkspaceSnapshot,
@@ -35,7 +36,6 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
 import {
-  NO_PROJECT_NAME,
   type OpenTargetConnection,
   type OpenTargetProject,
   resolveOpenTargetProject,
@@ -1101,7 +1101,7 @@ export class ChatMessageService extends Context.Service<
             },
             projects: projects.map(project => ({
               id: project.id,
-              name: project.isScratch ? NO_PROJECT_NAME : project.name,
+              name: project.isScratch ? NO_PROJECT_LABEL : project.name,
               current: project.id === caller.projectId,
             })),
             connections,
@@ -1268,7 +1268,7 @@ export class ChatMessageService extends Context.Service<
             chat: taskId,
             conversation: conversationId,
             title,
-            project: project.isScratch ? NO_PROJECT_NAME : project.name,
+            project: project.isScratch ? NO_PROJECT_LABEL : project.name,
             link,
             activity: chatActivity(after, conversationId),
             delivery: receipt.replayed ? 'existing' : 'started',

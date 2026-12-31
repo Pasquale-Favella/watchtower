@@ -7,6 +7,7 @@ import { useWorkspaceDamage } from './hooks.js'
 import { useWorkspaceHotkeys } from './navigation/use-workspace-hotkeys.js'
 import { useSelectedWorkspaceProject, useWorkspaceNavigation } from './navigation/use-workspace-navigation.js'
 import { WorkspaceNewChat } from './new-chat/WorkspaceNewChat.js'
+import { WorkspacePaletteCommands } from './palette/WorkspacePaletteCommands.js'
 import { WorkspaceProjectDialog } from './projects/WorkspaceProjectDialog.js'
 
 export function WorkspaceView() {
@@ -17,6 +18,7 @@ export function WorkspaceView() {
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label="Agent workspace">
       <WorkspaceProjectDialog />
+      <WorkspacePaletteCommands />
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label="Selected task">
         {damaged ? (
           <DamagedDatabasePanel damaged={damaged} className="m-4" />

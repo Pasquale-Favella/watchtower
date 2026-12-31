@@ -1,4 +1,5 @@
 import type { ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceProjectReadPage } from '@watchtower/shared/schemas/workspace-store'
 import { FolderPlus, MessageCircle, Search, SquarePen, X } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
@@ -45,7 +46,6 @@ import { hasNoUserProjects } from './project-list-state.js'
 import { appendUniquePage } from './project-ui.js'
 import { useWorkspaceProjectDialog } from './use-project-dialog.js'
 
-const NO_PROJECT_LABEL = 'No project'
 const FIRST_PROJECT_PAGE: WorkspaceRequest<'workspace:listProjects'> = { options: { limit: SIDEBAR_TASK_PAGE_SIZE } }
 const FIRST_TASK_CURSORS: ReadonlyArray<string | null> = [null]
 

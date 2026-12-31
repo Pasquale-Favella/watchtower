@@ -1,9 +1,10 @@
 import type { ProjectRemoteSource, WorkspaceProjectRegistration } from '@watchtower/shared/schemas/workspace-projects'
-import { useState } from 'react'
+import { type RefObject, useRef, useState } from 'react'
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
 import { remoteData } from '@/renderer/platform/lib/remote.js'
 
+import { COMPOSER_INPUT } from '../conversation/use-conversation-turn-actions.js'
 import { useCloneProject, useCreateProject, useRegisterProject } from '../hooks.js'
 import { useWorkspaceNavigation } from '../navigation/use-workspace-navigation.js'
 import { fileManagerName } from '../platform-labels.js'
@@ -51,6 +52,14 @@ function errorText(error: unknown): string {
 
 export function WorkspaceProjectDialog(): React.JSX.Element {
   const dialog = useWorkspaceProjectDialog()
+  const popupRef = useRef<HTMLDivElement>(null)
+  const addedRef = useRef(false)
+  /** An added Project continues in its composer; a cancel returns to where the dialog was opened. */
+  const finalFocus = () => {
+    const added = addedRef.current
+    addedRef.current = false
+    return added ? document.querySelector<HTMLElement>(COMPOSER_INPUT) : true
+  }
   return (
     <Dialog
       open={dialog.isOpen}
@@ -60,21 +69,34 @@ export function WorkspaceProjectDialog(): React.JSX.Element {
       }}
     >
       <DialogContent
+        ref={popupRef}
         showCloseButton={false}
+        finalFocus={finalFocus}
         className="top-1/3 translate-y-0 gap-0 overflow-hidden rounded-xl! p-0 sm:max-w-lg"
       >
         <DialogHeader className="sr-only">
           <DialogTitle>Add project</DialogTitle>
           <DialogDescription>Add a project from a folder, a new repository or a remote.</DialogDescription>
         </DialogHeader>
-        <AddProjectPalette />
+        <AddProjectPalette
+          popupRef={popupRef}
+          onAdded={() => {
+            addedRef.current = true
+          }}
+        />
       </DialogContent>
     </Dialog>
   )
 }
 
 /** Mounted per open, so each open starts from the source list with fresh readiness and listings. */
-function AddProjectPalette() {
+function AddProjectPalette({
+  popupRef,
+  onAdded,
+}: {
+  readonly popupRef: RefObject<HTMLDivElement | null>
+  readonly onAdded: () => void
+}) {
   const dialog = useWorkspaceProjectDialog()
   const { selectProject } = useWorkspaceNavigation()
   const register = useRegisterProject()
@@ -96,7 +118,7 @@ function AddProjectPalette() {
   const back = () => go({ kind: 'sources' })
   const browseDirectory = isBrowsePath(browseQuery) ? browseDirectoryOf(browseQuery) : INITIAL_BROWSE_QUERY
 
-  const run = async (operation: () => Promise<WorkspaceProjectRegistration>) => {
+  const run = async (operation: () => Promise<WorkspaceProjectRegistration>, popup = popupRef.current) => {
     setError(null)
     try {
       const receipt = await operation()
@@ -104,6 +126,9 @@ function AddProjectPalette() {
       dialog.confirmAdded(
         receipt.reused ? `Using the existing Project "${receipt.project.name}".` : `Added "${receipt.project.name}".`,
       )
+      // Dismissed meanwhile: the focus, and a dialog opened since, belong to the user.
+      if (popupRef.current !== popup) return
+      onAdded()
       dialog.close()
     } catch (cause) {
       setError(errorText(cause))
@@ -112,9 +137,10 @@ function AddProjectPalette() {
 
   const openFromFileManager = async () => {
     setError(null)
+    const popup = popupRef.current
     try {
       const selected = await picker.execute()
-      if (selected) await run(() => register.execute({ path: selected, name: projectNameOf(selected) }))
+      if (selected) await run(() => register.execute({ path: selected, name: projectNameOf(selected) }), popup)
     } catch (cause) {
       setError(errorText(cause))
     }

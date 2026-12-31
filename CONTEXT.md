@@ -54,13 +54,14 @@ Analytics groups Sections.
 _Avoid_: workspace section
 
 **Command palette**:
-The single keyboard-driven launcher (`Mod+K`) listing Sections and Actions.
-Global search is a future row source, not a synonym for the palette.
+The single keyboard-driven launcher (`Mod+K`) of every application vertical. The mounted parts of the app
+contribute its Commands, so it lists what applies where the user is, plus the app-wide ones.
 _Avoid_: global search, quick switcher, command menu
 
 **Command**:
-One row in the command palette — either a Section or a registry Action.
-_Avoid_: shortcut, action
+One row in the command palette: it either runs something, such as opening a Section or a chat, or opens a
+page of further Commands.
+_Avoid_: shortcut
 
 **Coach & Skills**:
 The unified chat section (ADR 0017): one ephemeral chat with a single harness agent that serves two
