@@ -1,12 +1,13 @@
 import type { DesignScreen } from '@watchtower/shared/schemas/design'
 import { Circle, Frame, type LucideIcon, Square } from 'lucide-react'
+import { toast } from 'sonner'
 
 import type { Box } from '../../camera.js'
 import { FRAME, KEY, keyOf, type LayerElement, NAME, newKey } from '../document.js'
 import type { ScreenEdit } from '../edits.js'
 import { boxBetween, type Point, roundBox, shift } from '../geometry.js'
 import { frameLayers } from '../layer-commands.js'
-import { frameAt, layersInside, movedInto, placedAt } from '../layout-edits.js'
+import { coversLayers, frameAt, layersInside, movedInto, placedAt } from '../layout-edits.js'
 import { isFree } from '../picking.js'
 import { type At, type Gesture, type Tool, type Workbench } from './tool.js'
 
@@ -75,8 +76,10 @@ interface Enclosed {
   /** Free layers move into the frame, and it wraps those in a layout where they are. It only lies over the rest. */
   readonly kind: 'free' | 'laid-out' | 'mixed'
   readonly layers: readonly LayerElement[]
+  /** It lies over something that stays under it, which a fill would hide. */
+  readonly covers: boolean
 }
-const NOTHING_INSIDE: Enclosed = { kind: 'free', layers: [] }
+const NOTHING_INSIDE: Enclosed = { kind: 'free', layers: [], covers: false }
 
 /** What a new frame was drawn around, in units of the screen. */
 function enclosed(bench: Workbench, screen: DesignScreen, box: Box): Enclosed {
@@ -85,10 +88,10 @@ function enclosed(bench: Workbench, screen: DesignScreen, box: Box): Enclosed {
   const holder = frameAt(document, box) ?? document.body
   const layers = layersInside(holder, box)
   const parent = layers[0]?.parentElement
-  if (!parent) return NOTHING_INSIDE
-  if (!layers.every(layer => layer.parentElement === parent)) return { kind: 'mixed', layers }
-  if (parent === holder && layers.every(isFree)) return { kind: 'free', layers }
-  return { kind: layers.some(isFree) ? 'mixed' : 'laid-out', layers }
+  if (parent && layers.some(layer => layer.parentElement !== parent)) return { kind: 'mixed', layers, covers: true }
+  if (!parent || (parent === holder && layers.every(isFree)))
+    return { kind: 'free', layers, covers: coversLayers(holder, box, layers) }
+  return { kind: layers.some(isFree) ? 'mixed' : 'laid-out', layers, covers: true }
 }
 
 function shapeTool<Id extends string>(
@@ -122,14 +125,17 @@ function shapeTool<Id extends string>(
               return
             }
           }
-          // A fill would hide the layers that stay under the frame.
-          const look = around.kind === 'free' ? style : ''
+          if (around.kind !== 'free')
+            toast.info('The frame lies over these layers', {
+              id: 'design:nesting',
+              description: 'Holding them would move them or change how they look.',
+            })
           insertLayer(
             bench,
             screen,
             `Drew a ${label.toLowerCase()}`,
             (place, key) =>
-              `<div ${KEY}="${key}" ${NAME}="${label}"${mark} style="${place};width:${box.width}px;height:${box.height}px;box-sizing:border-box;${look}"></div>`,
+              `<div ${KEY}="${key}" ${NAME}="${label}"${mark} style="${place};width:${box.width}px;height:${box.height}px;box-sizing:border-box;${around.covers ? '' : style}"></div>`,
             at,
             around.kind === 'free' ? around.layers : [],
           )

@@ -6,6 +6,7 @@ import * as Layer from 'effect/Layer'
 import { TestClock } from 'effect/testing'
 import { Window } from 'happy-dom'
 
+import { heightStep } from '../src/renderer/features/design/editor/canvas-commands.js'
 import {
   type DesignEditor,
   type EditorState,
@@ -227,6 +228,33 @@ const withEditor = <E>(
     yield* use({ editor, files, state: () => state, operations, reports })
   }).pipe(Effect.scoped, Effect.provide(files.layer))
 }
+
+describe('screen height', () => {
+  const at = (id: string, x: number, y: number) => ({ id, x, y, width: 100, height: 200 }) as unknown as DesignScreen
+  const [screen, beside, below, corner] = [at('a', 0, 0), at('b', 150, 0), at('c', 0, 250), at('d', 150, 250)]
+  const all = [screen, beside, below, corner]
+
+  it('leaves the others alone while there is room', () => {
+    expect(heightStep(all, screen, 240).operations).toEqual([{ _tag: 'updateScreen', screenId: 'a', height: 240 }])
+  })
+
+  it('moves all that is below down together, and back', () => {
+    const { operations, undo } = heightStep(all, screen, 300)
+    expect(operations.slice(1)).toEqual([
+      { _tag: 'updateScreen', screenId: 'c', y: 350 },
+      { _tag: 'updateScreen', screenId: 'd', y: 350 },
+    ])
+    expect(undo).toEqual([
+      { _tag: 'updateScreen', screenId: 'a', height: 200 },
+      { _tag: 'updateScreen', screenId: 'c', y: 250 },
+      { _tag: 'updateScreen', screenId: 'd', y: 250 },
+    ])
+  })
+
+  it('moves them no further than the screen can grow', () => {
+    expect(heightStep(all, screen, 99_999).operations[1]).toMatchObject({ y: 10_050 })
+  })
+})
 
 describe('design editor', () => {
   it.effect('saves a stretch of edits as one version and undoes them one by one', () =>

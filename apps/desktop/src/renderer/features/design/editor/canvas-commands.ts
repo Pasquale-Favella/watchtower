@@ -1,5 +1,6 @@
 import {
   DESIGN_NAME_MAX_CHARS,
+  DESIGN_SCREEN_SIZE_MAX,
   type DesignId,
   type DesignPageId,
   type DesignScreen,
@@ -13,22 +14,23 @@ import type { AtomRegistry } from 'effect/reactivity/AtomRegistry'
 import { boundsOf, type Box, type Camera, fitCamera, revealCamera } from '../camera.js'
 import { canvasSizeAtom, pageCameraAtom } from '../canvas-atoms.js'
 import { addScreenOperation, copyName, type NewScreen } from '../new-screen.js'
-import type { DesignEditor } from './design-editor.js'
+import type { DesignEditor, DesignStep } from './design-editor.js'
 import { BODY, KEY, keyOf, layerOf, serializeDocument } from './document.js'
 import {
   designEditorAtom,
   emptiedAtom,
   finishTyping,
   hoveredAtom,
+  overlayAtom,
   pageScreensAtom,
   previewAtom,
   type Selection,
   selectionAtom,
 } from './editor-atoms.js'
 import type { ScreenEdit } from './edits.js'
-import type { Point } from './geometry.js'
+import { overlaps, type Point } from './geometry.js'
 import { removeLayers, type Target } from './layer-commands.js'
-import { outermostLayers } from './picking.js'
+import { contentHeight, outermostLayers } from './picking.js'
 
 export interface CanvasPlace {
   readonly designId: DesignId
@@ -78,6 +80,35 @@ export function revealScreen(registry: AtomRegistry, place: CanvasPlace, screenI
 
 export const zoomToScreen = (registry: AtomRegistry, { pageId }: CanvasPlace, screen: DesignScreen): void =>
   registry.set(pageCameraAtom(pageId), fitCamera(screen, registry.get(canvasSizeAtom)))
+
+/** The step that gives a screen another height. When it would cover another, all that is below it moves down. */
+export function heightStep(screens: readonly DesignScreen[], screen: DesignScreen, to: number): DesignStep {
+  const height = Math.min(to, DESIGN_SCREEN_SIZE_MAX)
+  const below = screens.filter(({ id, y }) => id !== screen.id && y >= screen.y + screen.height)
+  const pushed = below.some(other => overlaps(other, { ...screen, height })) ? below : []
+  return {
+    label: 'Resized a screen',
+    operations: [
+      { _tag: 'updateScreen', screenId: screen.id, height },
+      ...pushed.map(({ id, y }) => ({ _tag: 'updateScreen', screenId: id, y: y + height - screen.height }) as const),
+    ],
+    undo: [
+      { _tag: 'updateScreen', screenId: screen.id, height: screen.height },
+      ...pushed.map(({ id, y }) => ({ _tag: 'updateScreen', screenId: id, y }) as const),
+    ],
+  }
+}
+
+/** Makes the selected screen as tall as what it holds, and shows the selection. */
+export function fitHeight(registry: AtomRegistry, place: CanvasPlace): void {
+  const target = targetOf(registry, place)
+  const document = target?.editor.liveOf(target.screen.id)
+  const height = document ? contentHeight(document) : 0
+  if (!target || height === 0) return
+  target.editor.changeDesign(heightStep(registry.get(pageScreensAtom(place)), target.screen, height))
+  const [box] = registry.get(overlayAtom(place)).boxes
+  if (box) revealBox(registry, place, box)
+}
 
 /** Adds a screen in a step the user can undo, and selects it. */
 export function addScreen(registry: AtomRegistry, place: CanvasPlace, label: string, screen: NewScreen, at?: Point) {

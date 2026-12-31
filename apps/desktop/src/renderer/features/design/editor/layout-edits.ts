@@ -1,4 +1,4 @@
-import type { Box } from '../camera.js'
+import { boundsOf, type Box } from '../camera.js'
 import {
   childLayers,
   FRAME,
@@ -11,7 +11,7 @@ import {
   parentLayer,
 } from './document.js'
 import type { Place, StyleEdit } from './edits.js'
-import type { Point } from './geometry.js'
+import { overlaps, type Point } from './geometry.js'
 import { boxOf, isFree, sizeOf } from './picking.js'
 
 export const styleOf = (element: Element): CSSStyleDeclaration | null =>
@@ -110,35 +110,71 @@ export function coveringStyle(container: Element, { x, y, width, height }: Box):
   return `position:absolute;left:${px(x - origin.x)};top:${px(y - origin.y)};width:${px(width)};height:${px(height)}`
 }
 
-const distinct = (values: readonly number[]): number => new Set(values.map(Math.round)).size
+/** The sizes of the columns or rows of a grid, from its computed style. */
+const tracksOf = (template: string): readonly string[] =>
+  template
+    .replace(/\[[^\]]*\]/g, ' ')
+    .trim()
+    .split(/\s+/)
 
-/** The styles that let a box stand for neighbours in a layout, and lay them out inside as they were. */
-export function wrappingStyle(container: Element, layers: readonly LayerElement[]): string {
+/** How many tracks a stretch of a grid covers. */
+function spanOf(template: string, gap: number, origin: number, start: number, end: number): number {
+  const sizes = tracksOf(template).map(number)
+  const covered = sizes.filter((size, index) => {
+    const from = sizes.slice(0, index).reduce((total, before) => total + before + gap, origin)
+    return from < end - 1 && from + size > start + 1
+  })
+  return Math.max(1, covered.length)
+}
+
+/**
+ * The styles that let a box stand for neighbours in a layout, and lay them out inside as they were. The first follows
+ * the layout, and the second also keeps the size they have now.
+ */
+export function wrappingStyles(container: Element, layers: readonly LayerElement[]): readonly string[] {
   const style = styleOf(container)
+  const bounds = boundsOf(layers.map(boxOf))
   const [first, last] = [layers[0], layers.at(-1)]
-  if (!style || !first || !last) return ''
+  if (!style || !bounds || !first || !last) return ['']
   if (style.display.endsWith('grid')) {
-    const boxes = layers.map(boxOf)
-    const [columns, rows] = [distinct(boxes.map(({ x }) => x)), distinct(boxes.map(({ y }) => y))]
-    return `display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;grid-column:span ${columns};grid-row:span ${rows}`
+    const { x, y } = originOf(container)
+    const [left, top] = [x + number(style.paddingLeft), y + number(style.paddingTop)]
+    const { gridTemplateColumns, gridTemplateRows, columnGap, rowGap } = style
+    const columns = spanOf(gridTemplateColumns, number(columnGap), left, bounds.x, bounds.x + bounds.width)
+    const rows = spanOf(gridTemplateRows, number(rowGap), top, bounds.y, bounds.y + bounds.height)
+    return [
+      `display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;grid-column:span ${columns};grid-row:span ${rows}`,
+    ]
   }
-  if (!style.display.endsWith('flex')) return ''
+  if (!style.display.endsWith('flex')) return ['']
   const row = style.flexDirection.startsWith('row')
   const items = layers.map(styleOf).filter(item => item !== null)
   const sum = (values: readonly string[]) => values.reduce((total, value) => total + number(value), 0)
   const grow = sum(items.map(({ flexGrow }) => flexGrow))
   const shrink = sum(items.map(({ flexShrink }) => flexShrink))
-  // Layers that share the room from nothing leave only their gaps to count.
+  // Layers that share the room from nothing leave only what is around their content to count.
   const fromNothing = items.every(({ flexBasis }) => flexBasis !== 'auto' && number(flexBasis) === 0)
-  const gaps = number(row ? style.columnGap : style.rowGap) * (layers.length - 1)
+  const around =
+    number(row ? style.columnGap : style.rowGap) * (layers.length - 1) +
+    sum(
+      items.flatMap(item =>
+        row
+          ? [item.paddingLeft, item.paddingRight, item.borderLeftWidth, item.borderRightWidth]
+          : [item.paddingTop, item.paddingBottom, item.borderTopWidth, item.borderBottomWidth],
+      ),
+    )
   // A margin that takes the free room, to push a layer to the end, has to push the box.
   const [before, after] = row ? ['margin-left', 'margin-right'] : ['margin-top', 'margin-bottom']
-  return [
-    `display:flex;flex-direction:${style.flexDirection};gap:${style.gap};align-items:${style.alignItems}`,
-    ...(grow > 0 ? [`flex:${grow} ${shrink} ${fromNothing ? px(gaps) : 'auto'}`] : []),
+  const layout = [
+    `display:flex;flex-direction:${style.flexDirection};gap:${style.gap}`,
+    `align-items:${style.alignItems};justify-content:${style.justifyContent}`,
     ...(before && isAuto(first, before) ? [`${before}:auto`] : []),
     ...(after && isAuto(last, after) ? [`${after}:auto`] : []),
   ].join(';')
+  return [
+    grow > 0 ? `${layout};flex:${grow} ${shrink} ${fromNothing ? px(around) : 'auto'}` : layout,
+    `${layout};flex:none;${row ? `width:${px(bounds.width)}` : `height:${px(bounds.height)}`}`,
+  ]
 }
 
 export function resizer(element: LayerElement): (to: Box) => StyleEdit {
@@ -183,8 +219,7 @@ const isAcross = (container: Element): boolean => {
   const style = styleOf(container)
   if (style?.display.endsWith('flex')) return style.flexDirection.startsWith('row')
   if (!style?.display.endsWith('grid')) return false
-  const columns = style.gridTemplateColumns.replace(/\[[^\]]*\]/g, ' ').trim()
-  return columns.split(/\s+/).length > 1
+  return tracksOf(style.gridTemplateColumns).length > 1
 }
 
 const isAlike = (first: Element, second: Element | undefined): boolean =>
@@ -271,6 +306,14 @@ export const layersInside = (parent: Element, box: Box): readonly LayerElement[]
     const inside = x >= box.x && y >= box.y && x + width <= box.x + box.width && y + height <= box.y + box.height
     if (inside) return width > 0 && height > 0 ? [element] : []
     return isText(element) ? [] : layersInside(element, box)
+  })
+
+/** Whether a box lies over something that shows, other than the given layers. */
+export const coversLayers = (parent: Element, box: Box, except: readonly LayerElement[]): boolean =>
+  childLayers(parent).some(element => {
+    if (except.includes(element)) return false
+    const holds = !isText(element) && childLayers(element).length > 0
+    return holds ? coversLayers(element, box, except) : overlaps(boxOf(element), box)
   })
 
 const isRelative = (element: Element, side: 'width' | 'height'): boolean =>

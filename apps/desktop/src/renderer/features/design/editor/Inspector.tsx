@@ -86,7 +86,7 @@ export function Inspector({ place, screen }: { readonly place: CanvasPlace; read
       {!isPage && first.top >= screen.height && (
         <div className="text-muted-foreground flex items-center justify-between gap-2 border-b px-3 py-2 text-xs">
           This is below the end of the screen.
-          <Button type="button" variant="outline" size="xs" onClick={actions.fitHeight}>
+          <Button type="button" variant="outline" size="xs" onClick={actions.makeTaller}>
             Make it taller
           </Button>
         </div>
