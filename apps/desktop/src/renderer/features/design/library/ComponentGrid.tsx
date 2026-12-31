@@ -1,6 +1,6 @@
 import { componentMark, type DesignComponent, type DesignLibrary } from '@watchtower/shared/schemas/design-library'
 import { Component, Ellipsis } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
@@ -21,9 +21,14 @@ import { useLibraryWrite } from './use-library'
 const usesLabel = ({ useCount }: DesignComponent): string =>
   useCount === 0 ? 'Not used yet' : `${useCount} ${useCount === 1 ? 'use' : 'uses'}`
 
-export function ComponentGrid({ library }: { readonly library: DesignLibrary }) {
+export function ComponentGrid({
+  library,
+  onDeleted,
+}: {
+  readonly library: DesignLibrary
+  readonly onDeleted: () => void
+}) {
   const [search, setSearch] = useState('')
-  const grid = useRef<HTMLElement>(null)
   if (library.components.length === 0)
     return (
       <Empty className="flex-1">
@@ -41,12 +46,7 @@ export function ComponentGrid({ library }: { readonly library: DesignLibrary }) 
   const wanted = search.trim().toLocaleLowerCase()
   const shown = library.components.filter(({ name }) => name.toLocaleLowerCase().includes(wanted))
   return (
-    <section
-      ref={grid}
-      tabIndex={-1}
-      aria-label="Components"
-      className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-6 py-6 outline-none"
-    >
+    <section aria-label="Components" className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-6 py-6">
       <div className="flex items-center justify-between gap-4">
         <h2 className="text-sm font-medium">
           Components <span className="text-muted-foreground font-normal tabular-nums">{library.components.length}</span>
@@ -65,12 +65,7 @@ export function ComponentGrid({ library }: { readonly library: DesignLibrary }) 
       ) : (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
           {shown.map(component => (
-            <ComponentCard
-              key={component.id}
-              library={library}
-              component={component}
-              onDeleted={() => grid.current?.focus()}
-            />
+            <ComponentCard key={component.id} library={library} component={component} onDeleted={onDeleted} />
           ))}
         </ul>
       )}

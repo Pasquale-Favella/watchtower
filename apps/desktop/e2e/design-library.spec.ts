@@ -43,6 +43,12 @@ test('tokens are shared by the designs of a project, and a screen keeps those it
     await expect(gap).toHaveValue('2rem')
     await window.keyboard.press('ControlOrMeta+z')
     await expect(gap).toHaveValue('16px')
+    for (const value of ['20', '30', '40']) {
+      await gap.fill(value)
+      await window.keyboard.press('Enter')
+    }
+    for (let count = 0; count < 3; count += 1) await window.keyboard.press('ControlOrMeta+z')
+    await expect(gap).toHaveValue('16px')
 
     await main.page().getByRole('navigation', { name: 'Designs' }).getByRole('button', { name: designName }).click()
     const canvas = main.getByRole('application', { name: 'Canvas' })
@@ -145,7 +151,12 @@ test('a component made of a layer is inserted, given a variant and updated from 
       await component.getByRole('button', { name: /^Actions for/ }).click()
       await window.getByRole('menuitem', { name: item, exact: true }).click()
     }
-    await onProperty('Rename')
+    await onProperty('Rename “tone”')
+    await type('Mood of it')
+    await expect(component.getByRole('combobox', { name: 'Mood of it' })).toBeVisible()
+    await window.getByRole('button', { name: 'Undo', exact: true }).last().click()
+    await expect(component.getByRole('combobox', { name: 'tone' })).toBeVisible()
+    await onProperty('Rename “tone”')
     await type('mood')
     await expect(component.getByRole('combobox', { name: 'mood' })).toBeVisible()
     await expect(component.getByText('The component has changed')).toHaveCount(0)
@@ -156,6 +167,12 @@ test('a component made of a layer is inserted, given a variant and updated from 
     await window.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(copies.nth(1)).toHaveCSS('background-color', before.backgroundColor)
     await expect(component.getByText('Changed here only')).toHaveCount(0)
+    await window.getByRole('button', { name: 'Undo', exact: true }).last().click()
+    await expect(copies.nth(1)).toHaveCSS('background-color', 'rgb(17, 34, 51)')
+    await expect(component.getByRole('combobox', { name: 'mood' })).toContainText('quiet')
+    await component.getByRole('combobox', { name: 'mood' }).click()
+    await window.getByRole('option', { name: 'default' }).click()
+    await expect(copies.nth(1)).toHaveCSS('background-color', before.backgroundColor)
 
     // The menu goes away with what it did, and the keyboard still reaches the canvas.
     await component.getByRole('button', { name: 'Component actions' }).click()

@@ -52,7 +52,7 @@ function isClosedCss(text: string): boolean {
 }
 
 /** Written into a screen's CSS, so it may not end a declaration, a rule or the style element. */
-const tokenValue = Schema.String.check(
+const tokenText = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isMinLength(1),
   Schema.isMaxLength(300),
@@ -64,7 +64,7 @@ export const designTokenSchema = Schema.Struct({
   name: slug,
   kind: designTokenKindSchema,
   /** By theme. A theme without a value takes that of the first one. */
-  values: Schema.Record(slug, tokenValue),
+  values: Schema.Record(slug, tokenText),
   /** Names it had before, which screens may still use. */
   formerNames: Schema.optionalKey(Schema.Array(slug).check(Schema.isMaxLength(20))),
 })
@@ -120,6 +120,10 @@ export type DesignTokenSet = Schema.Schema.Type<typeof designTokenSetSchema>
 
 export const NO_TOKENS: DesignTokenSet = { themes: ['light'], tokens: [], fonts: [] }
 
+/** What a token is in a theme, which is what it is in the first one when it has no value of its own. */
+export const tokenValue = ({ values }: DesignToken, themes: readonly string[], theme: string): string =>
+  values[theme] ?? values[themes[0] ?? ''] ?? 'initial'
+
 const tokenValues = ({ themes: [first = ''], tokens }: DesignTokenSet) => {
   const known = new Map(
     tokens.flatMap(({ name: own, formerNames = [], values }) =>
@@ -157,11 +161,13 @@ const fontFaceCss = (family: string, { file, weight, style }: DesignFontFace): s
 
 /** The CSS that gives a screen its tokens and fonts. */
 export function tokenCss({ themes, tokens, fonts }: DesignTokenSet): string {
-  const [first = ''] = themes
+  const [first] = themes
   const faces = fonts.flatMap(({ family, faces: files }) => files.map(face => fontFaceCss(family, face)))
   const values = themes.map(theme => {
-    const lines = tokens.flatMap(({ name: own, formerNames = [], values }) =>
-      [own, ...formerNames].map(item => `  ${tokenVariable(item)}: ${values[theme] ?? values[first] ?? 'initial'};`),
+    const lines = tokens.flatMap(token =>
+      [token.name, ...(token.formerNames ?? [])].map(
+        item => `  ${tokenVariable(item)}: ${tokenValue(token, themes, theme)};`,
+      ),
     )
     const selector = `[${THEME_ATTRIBUTE}="${theme}"]`
     return `${theme === first ? `:root, ${selector}` : selector} {\n${lines.join('\n')}\n}`
@@ -208,8 +214,9 @@ export const designComponentContentSchema = Schema.Struct({
 )
 export type DesignComponentContent = Schema.Schema.Type<typeof designComponentContentSchema>
 
-/** What the user calls a property, or one option of a variant, when that is no longer the name in the HTML. */
-export const designPropertyLabelsSchema = Schema.Record(Schema.String, slug)
+/** What the user calls a property, or one option of a variant, when that is not the name in the HTML. */
+const label = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(60))
+export const designPropertyLabelsSchema = Schema.Record(Schema.String, label)
 const labelKey = (property: string, option: string | null): string =>
   option === null ? property : `${property}=${option}`
 
@@ -277,7 +284,7 @@ export const designLibraryOperationSchema = Schema.Union([
     property: slug,
     /** Null for the property itself. */
     option: Schema.NullOr(slug),
-    label: slug,
+    label,
   }),
   /** Its instances keep their look, and components that hold one still work. */
   Schema.TaggedStruct('removeComponent', { componentId: designComponentIdSchema }),

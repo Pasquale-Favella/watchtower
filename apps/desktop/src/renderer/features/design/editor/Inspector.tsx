@@ -1,6 +1,6 @@
 import type { Hotkey } from '@tanstack/react-hotkeys'
 import type { DesignScreen } from '@watchtower/shared/schemas/design'
-import type { DesignToken } from '@watchtower/shared/schemas/design-library'
+import { type DesignToken, tokenValue } from '@watchtower/shared/schemas/design-library'
 import {
   AlignCenter,
   AlignCenterHorizontal,
@@ -116,7 +116,7 @@ export function Inspector({ place, screen }: { readonly place: CanvasPlace; read
       place={place}
       screen={screen}
       actions={actions}
-      theme={themeOf(items, actions)}
+      valueOf={valuesFor(items, actions)}
       token={token}
       onPick={onPick}
     />
@@ -213,21 +213,23 @@ interface TokenPick {
 }
 type PaletteFor = (onPick: (hex: string) => void, token: TokenPick) => React.ReactNode
 
-/** Whose values the tokens have for the selected layers. */
-const themeOf = ([first]: readonly Inspected[], { tokens: { themes } }: InspectorActions): string =>
-  themes.find(theme => theme === first?.shownTheme) ?? themes[0] ?? ''
+/** Reads tokens in the theme that the selected layers show. */
+const valuesFor =
+  ([first]: readonly Inspected[], { tokens: { themes } }: InspectorActions) =>
+  (token: DesignToken): string =>
+    tokenValue(token, themes, first?.shownTheme ?? '')
 
 function Palette({
   place,
   screen,
   actions,
-  theme,
+  valueOf,
   token,
   onPick,
 }: {
   readonly place: CanvasPlace
   readonly screen: DesignScreen
-  readonly theme: string
+  readonly valueOf: (token: DesignToken) => string
   readonly actions: InspectorActions
   readonly token: TokenPick
   readonly onPick: (hex: string) => void
@@ -237,7 +239,7 @@ function Palette({
   const { value } = token
   return (
     <>
-      <TokenSwatches tokens={tokensOf(tokens, 'color')} theme={theme} {...token} />
+      <TokenSwatches tokens={tokensOf(tokens, 'color')} valueOf={valueOf} {...token} />
       <Swatches colors={colors} onPick={onPick} />
       {value !== null && token.used === null && roomForTokens(tokens) && (
         <NameForm
@@ -286,7 +288,7 @@ function StyleNumber({
         <TokenMenu
           name={field.name}
           tokens={tokensOf(actions.tokens, 'size')}
-          theme={themeOf(items, actions)}
+          valueOf={valuesFor(items, actions)}
           value={tokenIn(items, actions, token.use)}
           onPick={picked => actions.setToken(change, picked, token.styles)}
         />
@@ -782,7 +784,7 @@ function ShadowPart({ items, actions, palette }: PartProps & { readonly palette:
           <TokenMenu
             name="Shadow"
             tokens={tokensOf(actions.tokens, 'shadow')}
-            theme={themeOf(items, actions)}
+            valueOf={valuesFor(items, actions)}
             value={tokenIn(items, actions, 'shadow')}
             onPick={token => actions.setToken('Changed the shadow', token, value => ({ 'box-shadow': value }))}
           />
@@ -888,7 +890,7 @@ function Words({ items, actions, palette }: PartProps & { readonly palette: Pale
         <TokenMenu
           name="Font"
           tokens={tokensOf(actions.tokens, 'font')}
-          theme={themeOf(items, actions)}
+          valueOf={valuesFor(items, actions)}
           value={tokenIn(items, actions, 'family')}
           onPick={token => actions.setToken('Changed the font', token, value => ({ 'font-family': value }))}
         />

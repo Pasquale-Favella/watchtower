@@ -4,14 +4,28 @@ import {
   type DesignComponentProperty,
 } from '@watchtower/shared/schemas/design-library'
 
-import { namesIn, parseOne, PART, templateOf } from './component.js'
+import { namesIn, ownElements, parseOne, PART, SLOT, templateOf } from './component.js'
 import { HIDDEN, inlineStyle, NAME } from './document.js'
 import { authoredStyles, matches, matchesFrom, readableSheets, scopeRootOf } from './style-rules.js'
 
 /** Names the element whose words, or whose presence, a property sets. */
 export const TEXT_PROPERTY = 'data-component-text'
 export const TOGGLE_PROPERTY = 'data-component-toggle'
-export const variantAttribute = (property: string): string => `data-component-variant-${property}`
+const VARIANT = 'data-component-variant-'
+const FORMER_VARIANT = 'data-component-was-'
+export const variantAttribute = (property: string): string => `${VARIANT}${property}`
+
+/** Without the variants and options that a revision does not have. */
+export function dropUnknownVariants(instance: Element, properties: readonly DesignComponentProperty[]): void {
+  for (const { name, value } of [...instance.attributes]) {
+    if (!name.startsWith(VARIANT)) continue
+    const isKnown = properties.some(
+      property =>
+        property._tag === 'variant' && variantAttribute(property.name) === name && property.options.includes(value),
+    )
+    if (!isKnown) instance.removeAttribute(name)
+  }
+}
 
 /** Where an instance stands is its own affair, not the component's. */
 const PLACEMENT = new Set([
@@ -253,6 +267,20 @@ const pairs = (own: Element, copy: Element): readonly (readonly [Element, Elemen
   }),
 ]
 
+/** Whether the layer decides how the element looks, which is not so for the parts of a component inside it. */
+function isShapedBy(root: Element, element: Element): boolean {
+  for (let at = element; at !== root;) {
+    const around = at.parentElement?.closest(`[${SLOT}], [${COMPONENT_ATTRIBUTE}]`)
+    if (!around || around === root || !root.contains(around)) return true
+    if (!around.hasAttribute(SLOT)) return false
+    // What a slot holds stands where the instance with the slot stands.
+    const holder = around.closest(`[${COMPONENT_ATTRIBUTE}]`)
+    if (!holder || holder === root || !root.contains(holder)) return true
+    at = holder
+  }
+  return true
+}
+
 /** The page's rules for a layer and what it holds, as far as `takes` allows. The template must have the same shape. */
 export function captureRules(
   root: Element,
@@ -270,7 +298,7 @@ export function captureRules(
   )
   const copied = pairs(root, template)
     .filter(([own]) => takes(own))
-    .filter(([own]) => own === root || own.parentElement?.closest(`[${COMPONENT_ATTRIBUTE}]`) === outer(root))
+    .filter(([own]) => isShapedBy(root, own))
     .map(([own, copy]): Copied => ({
       own,
       part: own === root ? '' : copy.getAttribute(PART),
@@ -283,6 +311,9 @@ export function captureRules(
 export function captureComponent(root: Element, name: string): DesignComponentContent | null {
   const template = parseOne(document, templateOf(root))
   if (!template) return null
+  // A layer that was part of a component may carry the names of properties this one does not have.
+  for (const element of ownElements(template))
+    for (const attribute of [TEXT_PROPERTY, TOGGLE_PROPERTY, SLOT]) element.removeAttribute(attribute)
   template.setAttribute(NAME, name)
   const rules = captureRules(root, template, () => true)
   const position = root.ownerDocument.defaultView?.getComputedStyle(root).position
@@ -299,12 +330,19 @@ export function captureComponent(root: Element, name: string): DesignComponentCo
     ...(base.length === 0 ? [] : [`:where(:scope) { ${base.join(' ')} }`]),
     body,
   ].join('\n')
-  return { html: template.outerHTML, css, properties: [] }
+  const content = { html: template.outerHTML, css, properties: [] }
+  // The look of a variant it showed stays, without taking part in a variant that gets the same name.
+  return [...template.attributes]
+    .filter(({ name: attribute }) => attribute.startsWith(VARIANT))
+    .reduce(({ html, css: rules }, { name: attribute }) => {
+      const former = `${FORMER_VARIANT}${crypto.randomUUID().slice(0, 8)}`
+      return {
+        html: html.replace(`${attribute}=`, `${former}=`),
+        css: rules.replaceAll(`[${attribute}=`, `[${former}=`),
+        properties: [],
+      }
+    }, content)
 }
-
-/** The instance around a layer that is not one itself. */
-const outer = (root: Element): Element | null =>
-  root.hasAttribute(COMPONENT_ATTRIBUTE) ? root : (root.parentElement?.closest(`[${COMPONENT_ATTRIBUTE}]`) ?? null)
 
 /** The rules of a component's CSS, read as they stand in its scope. */
 function rulesOf(css: string): CSSRuleList | null {
@@ -327,15 +365,18 @@ export function mergeRule(css: string, selector: string, look: string): string {
 
 /** Without the look of a variant, or of one of its options. */
 export function withoutVariant(css: string, name: string, option: string | null): string {
+  const rules = rulesOf(css)
+  if (!rules) return css
   const mark = option === null ? `[${variantAttribute(name)}=` : `[${variantAttribute(name)}="${option}"]`
-  return [...(rulesOf(css) ?? [])]
+  return [...rules]
     .filter(rule => !('selectorText' in rule && String(rule.selectorText).includes(mark)))
     .map(rule => rule.cssText)
     .join('\n')
 }
 
-const partOf = (root: Element, attribute: string, name: string): Element | null =>
-  root.getAttribute(attribute) === name ? root : root.querySelector(`[${attribute}="${CSS.escape(name)}"]`)
+/** The element of the component that one of its properties sets. */
+export const partOf = (root: Element, attribute: string, name: string): Element | null =>
+  ownElements(root).find(element => element.getAttribute(attribute) === name) ?? null
 
 /** The value each property has in an instance or a template. Drops those whose element is gone. */
 export const propertiesIn = (

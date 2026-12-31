@@ -26,6 +26,17 @@ export function componentRefOf(element: Element): DesignComponentRef | null {
 /** The instance an element is in, or is. */
 export const instanceOf = (element: Element): Element | null => element.closest(`[${COMPONENT_ATTRIBUTE}]`)
 
+/** What belongs to the component itself: not what its slots hold, nor the components inside it. The root is first. */
+export function ownElements(root: Element): readonly Element[] {
+  if (root.hasAttribute(SLOT)) return [root]
+  const visit = (parent: Element): readonly Element[] =>
+    [...parent.children].flatMap(child => {
+      if (child.hasAttribute(COMPONENT_ATTRIBUTE)) return []
+      return child.hasAttribute(SLOT) ? [child] : [child, ...visit(child)]
+    })
+  return [root, ...visit(root)]
+}
+
 /** What an instance and its component have in common, without the parts of the components they hold. */
 function partsOf(root: Element): ReadonlyMap<string, Element> {
   const parts = new Map([['', root]])
@@ -60,6 +71,9 @@ export function templateOf(element: Element): string {
       child.setAttribute(PART, own)
       child.removeAttribute(DETACHED)
       if (!isClosed(child)) visit(child)
+      // The page may give a look to what the slots of a component inside hold.
+      else if (child.hasAttribute(COMPONENT_ATTRIBUTE))
+        for (const slot of ownElements(child).filter(item => item.hasAttribute(SLOT))) visit(slot)
     }
   }
   if (!template.hasAttribute(SLOT)) visit(template)
@@ -170,7 +184,8 @@ function merge(instance: Element, before: Element, next: Element, lift: Lift): E
       continue
     }
     carryAttributes(mine, theirs, target)
-    const whole = !holdsParts(part, mine) && !holdsParts(part, theirs)
+    // What the new revision has no parts for can only be taken as a whole.
+    const whole = !holdsParts(part, target) || (!holdsParts(part, mine) && !holdsParts(part, theirs))
     const reworded = whole ? bare(mine) !== bare(theirs) : ownText(mine) !== ownText(theirs)
     if (!reworded) continue
     target.innerHTML = mine.innerHTML

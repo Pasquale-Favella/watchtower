@@ -152,7 +152,7 @@ its name to move it.
 - **Tokens** are named colors, sizes, fonts and shadows. Pick one with the diamond beside a field, or keep a color of the
   screen as a token from its color picker. Add a theme, such as `dark`, to give each token another value, then choose the
   theme of a screen in **Style**.
-- **Font files** can be dropped on the token list, or added with `+`. The app reads the family, weight and style from
+- **Font files** can be dropped anywhere on the tokens, or added with `+`. The app reads the family, weight and style from
   each file, and the font appears in the **Font** field of every screen.
 - **Components.** Right-click a layer and choose **Make component**, then insert it on other screens from the toolbar.
   Change a copy as you like, or select a layer in it and choose **Make a property**, so that every copy can set its

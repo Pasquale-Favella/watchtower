@@ -1,6 +1,6 @@
 import type { DesignLibrary } from '@watchtower/shared/schemas/design-library'
 import type { ProjectId } from '@watchtower/shared/schemas/workspace'
-import { useState } from 'react'
+import { type RefObject, useRef, useState } from 'react'
 
 import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
 import { Button } from '@/renderer/components/ui/button'
@@ -16,12 +16,20 @@ import { cn } from '@/renderer/platform/lib/utils'
 
 import { screenCountLabel } from '../design-text'
 import type { OutdatedScreen } from './outdated-screens'
-import { useOutdatedCount, useOutdatedScreens, useUpdatedScreen, useUpdateScreens } from './use-library'
+import { useOutdatedCount, useOutdatedScreens, useReviewing, useUpdatedScreen, useUpdateScreens } from './use-library'
 
 /** Says that screens still show the library as it was, and lets the user look before they change. */
-export function UpdateScreens({ library }: { readonly library: DesignLibrary }) {
+export function UpdateScreens({
+  library,
+  page,
+}: {
+  readonly library: DesignLibrary
+  /** Takes the focus when the notice went away. */
+  readonly page: RefObject<HTMLElement | null>
+}) {
   const count = useOutdatedCount(library.projectId)
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useReviewing()
+  const button = useRef<HTMLButtonElement>(null)
   if (count.screens === 0 && !open) return null
   const where = count.designs === 1 ? '1 design' : `${count.designs} designs`
   return (
@@ -30,15 +38,30 @@ export function UpdateScreens({ library }: { readonly library: DesignLibrary }) 
         {screenCountLabel(count.screens)} in {where} {count.screens === 1 ? 'shows' : 'show'} older components or
         tokens.
       </p>
-      <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+      <Button ref={button} type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
         See the difference
       </Button>
-      {open && <UpdateDialog library={library} onClose={() => setOpen(false)} />}
+      {open && (
+        <UpdateDialog
+          library={library}
+          nextFocus={isUpdated => (isUpdated ? page.current : button.current)}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </div>
   )
 }
 
-function UpdateDialog({ library, onClose }: { readonly library: DesignLibrary; readonly onClose: () => void }) {
+function UpdateDialog({
+  library,
+  nextFocus,
+  onClose,
+}: {
+  readonly library: DesignLibrary
+  readonly nextFocus: (isUpdated: boolean) => HTMLElement | null
+  readonly onClose: () => void
+}) {
+  const isUpdated = useRef(false)
   const screens = useOutdatedScreens(library.projectId)
   return (
     <Dialog
@@ -47,7 +70,7 @@ function UpdateDialog({ library, onClose }: { readonly library: DesignLibrary; r
         if (!open) onClose()
       }}
     >
-      <DialogContent className="sm:max-w-4xl">
+      <DialogContent className="sm:max-w-4xl" finalFocus={() => nextFocus(isUpdated.current)}>
         <DialogHeader>
           <DialogTitle>Update screens</DialogTitle>
           <DialogDescription>
@@ -55,7 +78,17 @@ function UpdateDialog({ library, onClose }: { readonly library: DesignLibrary; r
           </DialogDescription>
         </DialogHeader>
         <RemoteBoundary remote={screens} loadingLabel="Loading screens…">
-          {items => <Choice library={library} items={items} onClose={onClose} />}
+          {items => (
+            <Choice
+              library={library}
+              items={items}
+              onUpdated={() => {
+                isUpdated.current = true
+                onClose()
+              }}
+              onClose={onClose}
+            />
+          )}
         </RemoteBoundary>
       </DialogContent>
     </Dialog>
@@ -65,10 +98,12 @@ function UpdateDialog({ library, onClose }: { readonly library: DesignLibrary; r
 function Choice({
   library,
   items,
+  onUpdated,
   onClose,
 }: {
   readonly library: DesignLibrary
   readonly items: readonly OutdatedScreen[]
+  readonly onUpdated: () => void
   readonly onClose: () => void
 }) {
   const { update, left } = useUpdateScreens()
@@ -128,7 +163,7 @@ function Choice({
           disabled={left !== null || chosen.length === 0}
           onClick={() =>
             void update(library, chosen).then(done => {
-              if (done) onClose()
+              if (done) onUpdated()
             })
           }
         >

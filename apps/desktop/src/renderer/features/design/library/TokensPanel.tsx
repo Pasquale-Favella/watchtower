@@ -1,5 +1,10 @@
 import type { DesignLibraryView } from '@watchtower/shared/rpc/design'
-import type { DesignToken, DesignTokenKind, DesignTokenSet } from '@watchtower/shared/schemas/design-library'
+import {
+  type DesignToken,
+  type DesignTokenKind,
+  type DesignTokenSet,
+  tokenValue,
+} from '@watchtower/shared/schemas/design-library'
 import { ChevronDown, Ellipsis, Plus, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -12,6 +17,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
+import { cn } from '@/renderer/platform/lib/utils'
 
 import { DeleteDialog } from '../DeleteDialog'
 import { ColorField, IconButton, NumberField, Section, TextField, TokenSample } from '../editor/fields'
@@ -31,6 +37,7 @@ import {
   setTokenValue,
   tokenValueFrom,
 } from './token-changes'
+import { useFonts } from './use-fonts'
 import { useTokenChange } from './use-library'
 
 const KINDS: readonly {
@@ -79,6 +86,10 @@ export function TokensPanel({ library }: { readonly library: DesignLibraryView }
   const { projectId, tokens: set } = library
   const { change, remove } = useTokenChange(projectId)
   const panel = useRef<HTMLElement>(null)
+  /** For what went away with the control that had the focus. */
+  const focus = () => panel.current?.focus()
+  const fonts = useFonts(library)
+  const [dropping, setDropping] = useState(false)
   const [picked, setPicked] = useState<string | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
   const [first = ''] = set.themes
@@ -89,7 +100,24 @@ export function TokensPanel({ library }: { readonly library: DesignLibraryView }
       ref={panel}
       tabIndex={-1}
       aria-label="Tokens"
-      className="w-80 shrink-0 overflow-y-auto border-l outline-none"
+      className={cn(
+        'w-80 shrink-0 overflow-y-auto border-l outline-none',
+        dropping && 'ring-ring bg-muted/50 ring-2 ring-inset',
+      )}
+      onDragOver={event => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        setDropping(true)
+      }}
+      onDragLeave={event => {
+        if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
+          setDropping(false)
+      }}
+      onDrop={event => {
+        event.preventDefault()
+        setDropping(false)
+        void fonts.add([...event.dataTransfer.files])
+      }}
     >
       <div className="flex min-h-11 items-center gap-1 border-b px-3 py-2">
         <h2 className="flex-1 text-sm font-medium">Tokens</h2>
@@ -164,20 +192,20 @@ export function TokensPanel({ library }: { readonly library: DesignLibraryView }
               onValue={next => void change("Couldn't change the token", setTokenValue(token.name, theme, next))}
               onRename={to => void change("Couldn't rename the token", renameToken(token.name, to))}
               onRemove={() =>
-                void remove(token.name, removeToken(token.name), 'Layers that use it keep its value.').then(() =>
-                  panel.current?.focus(),
-                )
+                void remove(token.name, removeToken(token.name), 'Layers that use it keep its value.').then(focus)
               }
             />
           ))}
         </Section>
       ))}
-      <FontsSection library={library} />
+      <FontsSection tokens={set} fonts={fonts} onDeleted={focus} />
       {removing !== null && (
         <DeleteDialog
           title={`Delete the ${removing} theme?`}
           description="Its values are deleted too. Screens that show it go back to the first theme when you update them."
-          onDelete={() => void remove(`the ${removing} theme`, removeTheme(removing), 'Its values went with it.')}
+          onDelete={() =>
+            void remove(`the ${removing} theme`, removeTheme(removing), 'Its values went with it.').then(focus)
+          }
           onClose={() => setRemoving(null)}
         />
       )}
@@ -206,7 +234,7 @@ function TokenRow({
 }) {
   const [renaming, setRenaming] = useState(false)
   const own = token.values[theme]
-  const value = own ?? token.values[first] ?? ''
+  const value = tokenValue(token, set.themes, theme)
   return (
     <div className="flex min-h-7 items-center gap-1 text-xs">
       <span className="min-w-0 flex-1 truncate" title={token.name}>
@@ -275,6 +303,7 @@ function TokenValue({
         name={name}
         value={parseColor(value)}
         palette={null}
+        onText={setText}
         onPreview={() => undefined}
         onChange={color => onValue(colorText(color))}
       />

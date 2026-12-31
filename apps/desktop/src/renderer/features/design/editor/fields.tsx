@@ -214,6 +214,7 @@ export function ColorField({
   mixed = false,
   token = null,
   palette,
+  onText,
   onPreview,
   onChange,
   onRemove,
@@ -224,6 +225,8 @@ export function ColorField({
   /** The token the color comes from. Any other choice lets go of it. */
   readonly token?: string | null
   readonly palette: React.ReactNode
+  /** Takes what was typed when it is no hexadecimal color. */
+  readonly onText?: (text: string) => void
   readonly onPreview: (color: Color | null) => void
   readonly onChange: (color: Color) => void
   readonly onRemove?: () => void
@@ -233,6 +236,7 @@ export function ColorField({
     if (draft === null) return
     setDraft(null)
     const hex = readHex(draft)
+    if (!hex) onText?.(draft)
     if (hex && (hex !== value.hex || mixed || token !== null)) onChange({ hex, alpha: value.alpha })
   }
   return (
@@ -338,12 +342,12 @@ export function Swatches({
 
 export function TokenSwatches({
   tokens,
-  theme,
+  valueOf,
   used,
   onPick,
 }: {
   readonly tokens: readonly DesignToken[]
-  readonly theme: string
+  readonly valueOf: (token: DesignToken) => string
   readonly used: string | null
   readonly onPick: (token: DesignToken) => void
 }) {
@@ -360,7 +364,7 @@ export function TokenSwatches({
               className="hover:bg-muted aria-pressed:bg-muted focus-visible:ring-ring flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset"
               onClick={() => onPick(token)}
             >
-              <span className="size-4 shrink-0 rounded-[4px] border" style={{ background: token.values[theme] }} />
+              <span className="size-4 shrink-0 rounded-[4px] border" style={{ background: valueOf(token) }} />
               <span className="truncate">{token.name}</span>
             </button>
           </li>
@@ -383,15 +387,15 @@ export function TokenMenu({
   name,
   tokens,
   value,
-  theme,
+  valueOf,
   onPick,
 }: {
   /** What the token is for. */
   readonly name: string
   readonly tokens: readonly DesignToken[]
   readonly value: string | null
-  /** Whose values to show. */
-  readonly theme: string
+  /** In the theme that the layers show. */
+  readonly valueOf: (token: DesignToken) => string
   readonly onPick: (token: DesignToken) => void
 }) {
   if (tokens.length === 0) return null
@@ -418,7 +422,7 @@ export function TokenMenu({
           {tokens.map(token => (
             <DropdownMenuRadioItem key={token.name} value={token.name} closeOnClick>
               <span className="truncate">{token.name}</span>
-              <TokenSample kind={token.kind} value={token.values[theme] ?? Object.values(token.values)[0] ?? ''} />
+              <TokenSample kind={token.kind} value={valueOf(token)} />
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>

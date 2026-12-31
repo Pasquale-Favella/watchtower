@@ -10,7 +10,7 @@ import * as Atom from 'effect/reactivity/Atom'
 
 import { componentContentAtom, libraryOfDesignAtom } from '../design-atoms.js'
 import { type CanvasPlace, readTarget } from './canvas-commands.js'
-import { componentRefOf, instanceOf, PART, SLOT } from './component.js'
+import { componentRefOf, instanceOf, ownElements, parseOne, PART, SLOT } from './component.js'
 import { propertiesIn, TEXT_PROPERTY, TOGGLE_PROPERTY } from './component-capture.js'
 import { canMakeComponent } from './component-commands.js'
 import { isChanged } from './component-revision.js'
@@ -34,6 +34,8 @@ export interface SelectedInstance {
   readonly inner: {
     readonly key: string
     readonly text: boolean
+    /** The slot that holds it, whose content is the instance's own. */
+    readonly slot: string | null
     /** The property that it is already. */
     readonly bound: string | null
   } | null
@@ -42,8 +44,10 @@ export interface SelectedInstance {
 const boundTo = (layer: Element): string | null =>
   [TEXT_PROPERTY, TOGGLE_PROPERTY, SLOT].map(name => layer.getAttribute(name)).find(name => name !== null) ?? null
 
-const slotNames = (html: string): readonly string[] =>
-  [...html.matchAll(new RegExp(`${SLOT}="([^"]*)"`, 'g'))].map(([, name = '']) => name)
+const slotNames = (html: string): readonly string[] => {
+  const template = parseOne(document, html)
+  return template ? ownElements(template).flatMap(element => element.getAttribute(SLOT) ?? []) : []
+}
 
 export const selectedInstanceAtom = Atom.family(({ designId, pageId }: CanvasPlace) =>
   Atom.make((get): SelectedInstance | null => {
@@ -67,10 +71,11 @@ export const selectedInstanceAtom = Atom.family(({ designId, pageId }: CanvasPla
       slots: content ? slotNames(content.html) : [],
       changed: content !== null && isChanged(instance, content),
       inner:
-        layer === instance || layer.closest(`[${SLOT}]`) !== null
+        layer === instance
           ? null
           : {
               key: keyOf(layer),
+              slot: layer.parentElement?.closest(`[${SLOT}]`)?.getAttribute(SLOT) ?? null,
               // Setting its words would drop the styles of those inside.
               text: isText(layer) && layer.childElementCount === 0,
               bound: layer.hasAttribute(PART) ? boundTo(layer) : null,

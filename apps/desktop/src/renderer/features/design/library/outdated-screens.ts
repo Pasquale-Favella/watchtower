@@ -6,7 +6,7 @@ import * as Effect from 'effect/Effect'
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
 
 import { latestIn, refsIn, updateEdits } from '../editor/component-revision.js'
-import { openDocument, serializeDocument } from '../editor/document.js'
+import { KEY, openDocument, serializeDocument } from '../editor/document.js'
 import { addedBy, applyEdits } from '../editor/edits.js'
 import { libraryEdits } from '../editor/library-edits.js'
 import { sheetOf, TOKENS_SHEET } from '../editor/sheets.js'
@@ -47,8 +47,8 @@ export const readUpdated = Effect.fnUntraced(function* (
   read?: ReadContents,
 ) {
   const rpc = yield* ApplicationClient
-  const before = yield* rpc('design:html', { screenId: id, version })
-  const document = openDocument(before)
+  const document = openDocument(yield* rpc('design:html', { screenId: id, version }))
+  const before = serializeDocument(document)
   const contents = yield* readContents(refsIn(document), { library, read })
   const edits = updateEdits(document, latestIn(library, contents), contents)
   applyEdits(document, edits)
@@ -58,8 +58,16 @@ export const readUpdated = Effect.fnUntraced(function* (
       ? [tokensEdit(library)]
       : libraryEdits(library, document, edits.map(addedBy).join('\n')),
   )
-  return { before, after: serializeDocument(document) }
+  const changed = edits.flatMap(edit => (edit._tag === 'replace' ? [edit.key] : []))
+  return { before, after: serializeDocument(document), changed }
 })
+
+/** Shows where the layers that an update replaces are, for a page that is only looked at. */
+export const outlined = (html: string, keys: readonly string[]): string => {
+  if (keys.length === 0) return html
+  const layers = keys.map(key => `[${KEY}="${CSS.escape(key)}"]`).join()
+  return `${html}<style>${layers}{outline:3px solid #0a84a8!important;outline-offset:3px!important}</style>`
+}
 
 const isConflict = (cause: unknown): boolean => cause instanceof DesignRpcError && cause.code === 'conflict'
 

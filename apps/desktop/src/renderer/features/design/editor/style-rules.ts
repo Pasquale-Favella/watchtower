@@ -36,7 +36,11 @@ const isScopeRule = (rule: CSSRule): rule is CSSScopeRule => 'start' in rule && 
 /** The element around `element` that the rule's scope starts from. Undefined for a rule without a scope. */
 export function scopeRootOf(rule: CSSRule, element: Element): Element | null | undefined {
   for (let at = rule.parentRule; at; at = at.parentRule)
-    if (isScopeRule(at)) return at.start ? element.closest(at.start) : null
+    if (isScopeRule(at)) {
+      const root = at.start ? element.closest(at.start) : null
+      const limit = at.end ? element.closest(at.end) : null
+      return limit !== null && limit !== root && root?.contains(limit) ? null : root
+    }
 }
 
 /** As `matches`, for a selector whose `:scope` is `root`. */

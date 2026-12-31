@@ -160,7 +160,9 @@ export function makeDesignLibrary({ sql, guard }: WorkspaceStoreContext) {
           WHERE id = ${componentId}
         `
       case 'renameProperty': {
-        const labels = withPropertyLabel(component.labels, operation.property, operation.option, operation.label)
+        const { content } = yield* storedData(findContent({ componentId, revision: component.revision }))
+        const named = withPropertyLabel(component.labels, operation.property, operation.option, operation.label)
+        const labels = knownLabels(named, content)
         return yield* sql`
           UPDATE workspace_design_component SET labels = ${encode(labels)}, updated_at = ${appliedAt}
           WHERE id = ${componentId}

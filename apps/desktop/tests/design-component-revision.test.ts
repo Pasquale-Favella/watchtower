@@ -2,12 +2,31 @@ import type { DesignComponentContent } from '@watchtower/shared/schemas/design-l
 import { Window } from 'happy-dom'
 import { describe, expect, it } from 'vitest'
 
-import { type Latest, updateEdits } from '../src/renderer/features/design/editor/component-revision.js'
+import { carryInstance } from '../src/renderer/features/design/editor/component.js'
+import {
+  mergeRule,
+  propertiesIn,
+  splitSelectors,
+  withoutVariant,
+} from '../src/renderer/features/design/editor/component-capture.js'
+import {
+  isChanged,
+  type Latest,
+  resetInstance,
+  settleInstance,
+  updateEdits,
+  withoutPart,
+} from '../src/renderer/features/design/editor/component-revision.js'
 import { openDocument, serializeDocument } from '../src/renderer/features/design/editor/document.js'
 import { applyEdits } from '../src/renderer/features/design/editor/edits.js'
 
 const window = new Window()
-Object.assign(globalThis, { DOMParser: window.DOMParser, CSS: window.CSS })
+Object.assign(globalThis, {
+  DOMParser: window.DOMParser,
+  CSS: window.CSS,
+  CSSStyleSheet: window.CSSStyleSheet,
+  document: window.document,
+})
 
 const content = (html: string, css: string): DesignComponentContent => ({ html, css, properties: [] })
 const contents = new Map([
@@ -109,5 +128,95 @@ describe('updating components inside components', () => {
     nested.set('loop:1', content('<div></div>', ''))
     nested.set('loop:2', content('<div><div data-component="loop:1" data-component-part="self"></div></div>', ''))
     expect(updated('<div data-component="loop:1"></div>', 'loop:2').html).toContain('loop:2')
+  })
+})
+
+const withoutKeys = (element: Element | null | undefined) => element?.outerHTML.replaceAll(/ data-el="[^"]*"/g, '')
+const layer = (html: string) => {
+  const root = openDocument(html).body.firstElementChild
+  if (!root) throw new Error('No layer')
+  return root
+}
+
+describe('slots and properties of components inside components', () => {
+  const card = content(
+    '<div><b data-component-part="t">T</b><div data-component-part="s" data-component-slot="content">Empty</div></div>',
+    '',
+  )
+  const inner =
+    '<div data-component="card:1"><b data-component-part="t">In</b><div data-component-part="s" data-component-slot="content">inner</div></div>'
+  const held = `<p>outer</p>${inner}`
+  const copy = () => layer(inner.replace('>inner<', `>${held}<`))
+
+  it('keeps all that a slot holds, also a copy of the same component', () => {
+    expect(withoutKeys(resetInstance(copy(), card))).toContain(held)
+    expect(withoutKeys(settleInstance(copy(), card, { componentId: 'card' as never, revision: 2 }))).toContain(held)
+  })
+
+  it.each([
+    ['a slot', ' data-component-slot="content"', '<i data-component-part="i">Text</i>'],
+    ['plain text', '', 'Text'],
+  ])('keeps the words of a box that becomes %s', (_, attribute, inside) => {
+    const from = '<div><div data-component-part="box"><i data-component-part="i">Text</i></div></div>'
+    const to = `<div><div data-component-part="box"${attribute}>${inside}</div></div>`
+    const next = carryInstance(
+      layer(from.replace('Text', 'Mine')),
+      { from, to },
+      { componentId: 'a' as never, revision: 2 },
+    )
+    expect(next?.textContent).toBe('Mine')
+  })
+
+  it('tells its own properties from those of the components it holds', () => {
+    const html =
+      '<div><button data-component="b:1" data-component-part="b"><i data-component-text="label">Go</i></button><p data-component-part="p" data-component-text="label">Hi</p></div>'
+    const label = { _tag: 'text', name: 'label', value: '' } as const
+    expect(propertiesIn(layer(html), [label])).toEqual([{ ...label, value: 'Hi' }])
+    const next = withoutPart({ html, css: '', properties: [label] }, { name: 'label', option: null })
+    expect(next?.properties).toEqual([])
+    expect(next?.html).toContain('<i data-component-text="label">Go</i>')
+    expect(next?.html).toContain('<p data-component-part="p">Hi</p>')
+  })
+
+  it('takes a deleted option away from the copies that show it', () => {
+    const tone = { _tag: 'variant', name: 'tone', options: ['default', 'quiet'], value: 'default' } as const
+    const before = { html: '<b>x</b>', css: '', properties: [tone] }
+    const after = withoutPart(before, { name: 'tone', option: 'quiet' })
+    if (!after) throw new Error('No revision')
+    const document = openDocument('<b data-component="b:1" data-component-variant-tone="quiet">x</b>')
+    const latest = new Map([['b' as never, { revision: 2, content: after }]])
+    applyEdits(
+      document,
+      updateEdits(
+        document,
+        latest,
+        new Map([
+          ['b:1', before],
+          ['b:2', after],
+        ]),
+      ),
+    )
+    const updated = document.body.firstElementChild
+    expect(withoutKeys(updated)).toBe('<b data-component="b:2">x</b>')
+    expect(updated && isChanged(updated, after)).toBe(false)
+  })
+})
+
+describe('the CSS of a component', () => {
+  const css = ':scope { color: red; }\n:scope[data-component-variant-tone="quiet"] { color: blue; }'
+
+  it('takes a look into the rule that has it, or into a new one', () => {
+    expect(mergeRule(css, ':scope', 'color: green; margin: 0px;')).toMatch(/^:scope \{ color: green; margin: 0px;? \}/)
+    expect(mergeRule(css, ':scope b', 'color: green;')).toBe(`${css}\n:scope b { color: green; }`)
+  })
+
+  it('loses the rules of an option or of its whole variant', () => {
+    expect(withoutVariant(css, 'tone', 'loud')).toContain('blue')
+    expect(withoutVariant(css, 'tone', 'quiet')).not.toContain('blue')
+    expect(withoutVariant(css, 'tone', null)).toContain('red')
+  })
+
+  it('splits a list of selectors only where it ends one', () => {
+    expect(splitSelectors('a, b:is(c, d) , e[x="1,2"]')).toEqual(['a', 'b:is(c, d)', 'e[x="1,2"]'])
   })
 })

@@ -4,7 +4,7 @@ import {
   propertyLabel,
 } from '@watchtower/shared/schemas/design-library'
 import { Component, Ellipsis, Plus } from 'lucide-react'
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import {
@@ -41,8 +41,7 @@ export function ComponentSection({ place }: { readonly place: CanvasPlace }) {
       </Section>
     )
   const { labels } = component
-  const names = [...(properties?.map(({ name }) => name) ?? []), ...slots]
-  const taken = [...names, ...names.map(name => propertyLabel(labels, name))]
+  const taken = instance.names.map(name => propertyLabel(labels, name))
   const editing = instance.outdated ? null : { instance, labels, taken }
   return (
     <div ref={section} tabIndex={-1} className="outline-none">
@@ -56,7 +55,13 @@ export function ComponentSection({ place }: { readonly place: CanvasPlace }) {
               focus()
             }}
           >
-            <Name text={`Part of ${component.name}`} />
+            <Name
+              text={
+                inner.slot === null
+                  ? `Part of ${component.name}`
+                  : `${propertyLabel(labels, inner.slot)} of ${component.name}`
+              }
+            />
           </button>
         ) : (
           <p className="flex min-w-0 items-center gap-2 text-xs">
@@ -108,7 +113,7 @@ export function ComponentSection({ place }: { readonly place: CanvasPlace }) {
           </Row>
         )}
         {properties && !instance.outdated && (
-          <AddProperty key={inner?.key ?? instance.key} instance={instance} taken={taken} onAdded={focus} />
+          <AddProperty key={inner?.key ?? instance.key} instance={instance} taken={taken} section={section} />
         )}
       </Section>
     </div>
@@ -209,9 +214,11 @@ function PropertyMenu({
               <DropdownMenuSeparator />
             </>
           )}
-          <DropdownMenuItem onClick={() => setChosen({ action: 'rename', option: null })}>Rename</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setChosen({ action: 'rename', option: null })}>
+            Rename{variant && ` “${label}”`}
+          </DropdownMenuItem>
           <DropdownMenuItem variant="destructive" onClick={() => setChosen({ action: 'delete', option: null })}>
-            Delete
+            Delete{variant && ` “${label}”`}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -222,9 +229,10 @@ function PropertyMenu({
           taken={
             chosen.option === null || !variant
               ? taken
-              : [...variant.options, ...variant.options.map(option => propertyLabel(labels, name, option))]
+              : variant.options.map(option => propertyLabel(labels, name, option))
           }
-          onName={next => instance.renameProperty(name, chosen.option, next)}
+          free
+          onName={next => void instance.renameProperty(name, chosen.option, next)}
           onClose={() => {
             setChosen(null)
             trigger.current?.focus()
@@ -338,8 +346,9 @@ function Property({
           title={`New option of ${label}`}
           placeholder="quiet"
           action="Add"
-          taken={[...property.options, ...property.options.map(option => propertyLabel(labels, property.name, option))]}
-          onName={option => instance.addVariant(property.name, option)}
+          taken={property.options.map(option => propertyLabel(labels, property.name, option))}
+          free
+          onName={option => instance.addOption(property, option)}
         />
       )}
     </>
@@ -359,17 +368,19 @@ const CHOICES: Readonly<Record<Choice, { readonly label: string; readonly placeh
 function AddProperty({
   instance,
   taken,
-  onAdded,
+  section,
 }: {
   readonly instance: InstanceActions
   readonly taken: readonly string[]
-  readonly onAdded: () => void
+  readonly section: RefObject<HTMLElement | null>
 }) {
   const [open, setOpen] = useState(false)
+  /** The button may be gone once something was added. */
+  const isDone = useRef(false)
   const [kind, setKind] = useState<Choice | null>(null)
   const [variant, setVariant] = useState<string | null>(null)
   const { inner } = instance
-  if (inner && inner.bound !== null) return null
+  if (inner && (inner.bound !== null || inner.slot !== null)) return null
   const choices: readonly Choice[] = !inner ? ['variant'] : inner.text ? ['text', 'toggle'] : ['slot', 'toggle']
   const [only] = choices
   const chosen = kind ?? (choices.length === 1 ? only : null) ?? null
@@ -379,7 +390,14 @@ function AddProperty({
     setVariant(null)
   }
   return (
-    <Popover open={open} onOpenChange={next => (next ? setOpen(true) : close())}>
+    <Popover
+      open={open}
+      onOpenChange={next => {
+        if (!next) return close()
+        isDone.current = false
+        setOpen(true)
+      }}
+    >
       <PopoverTrigger
         render={
           <Button type="button" variant="ghost" size="xs" className="text-muted-foreground -ml-2 w-fit">
@@ -388,7 +406,7 @@ function AddProperty({
           </Button>
         }
       />
-      <PopoverContent align="start" className="w-60">
+      <PopoverContent align="start" className="w-60" finalFocus={() => (isDone.current ? section.current : true)}>
         {chosen === null && (
           <p className="text-muted-foreground text-xs">Each copy of the component can then set it on its own.</p>
         )}
@@ -417,12 +435,13 @@ function AddProperty({
               placeholder={CHOICES[chosen].placeholder}
               action={chosen === 'variant' ? 'Next' : 'Add'}
               taken={taken}
+              free
               onName={name => {
                 if (chosen === 'variant') setVariant(name)
                 else {
+                  isDone.current = true
                   instance.addProperty(chosen, name)
                   close()
-                  onAdded()
                 }
               }}
             />
@@ -439,10 +458,11 @@ function AddProperty({
               placeholder="quiet"
               action="Add"
               taken={[FIRST_OPTION]}
+              free
               onName={option => {
+                isDone.current = true
                 instance.addVariant(variant, option)
                 close()
-                onAdded()
               }}
             />
           </>

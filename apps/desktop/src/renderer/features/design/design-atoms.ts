@@ -32,6 +32,7 @@ import { componentPage } from './library/component-page.js'
 import {
   isOutdated,
   type OutdatedScreen,
+  outlined,
   readOutdated,
   readUpdated,
   updateScreens,
@@ -175,8 +176,11 @@ export const changeTokensAtom = () =>
   }>()(({ projectId, change }) =>
     Effect.gen(function* () {
       const rpc = yield* ApplicationClient
-      const { tokenRevision, tokens } = yield* rpc('design:library', { projectId })
-      const operation = { _tag: 'writeTokens', baseRevision: tokenRevision, tokens: change(tokens) } as const
+      const current = yield* rpc('design:library', { projectId })
+      const { tokens } = current
+      const next = change(tokens)
+      if (next === tokens) return { before: tokens, library: current }
+      const operation = { _tag: 'writeTokens', baseRevision: current.tokenRevision, tokens: next } as const
       return { before: tokens, library: yield* rpc('design:applyLibrary', { projectId, operations: [operation] }) }
     }).pipe(
       // The client refuses a request that breaks a rule of the schema with a defect.
@@ -258,6 +262,8 @@ export const outdatedCountAtom = Atom.family((projectId: ProjectId) =>
 /** How many screens an update still has to write. Null while none runs. */
 export const screensLeftAtom = Atom.make<number | null>(null)
 
+export const reviewingAtom = Atom.make(false)
+
 /** Stays as it is during an update, which would have it read again for every screen. */
 const listedUsesAtom = Atom.family((projectId: ProjectId) =>
   Atom.make((get): readonly DesignLibraryUse[] => {
@@ -271,17 +277,24 @@ export const outdatedScreensAtom = Atom.family((projectId: ProjectId) =>
   designRuntime.atom(get => readOutdated(get(listedUsesAtom(projectId)))),
 )
 
+/** Stays as it is during an update, for the difference that shows meanwhile. */
+const comparedLibraryAtom = Atom.family((projectId: ProjectId) =>
+  Atom.make(get => {
+    const library = designLibraryAtom(projectId)
+    const shown = get(screensLeftAtom) === null ? null : Option.getOrNull(get.self<Atom.Type<typeof library>>())
+    return shown ?? get(library)
+  }),
+)
+
 /** Before and after an update, as pages. */
 export const updatedScreenAtom = Atom.family(
   (key: { readonly projectId: ProjectId; readonly screenId: DesignScreenId; readonly version: number }) =>
     designRuntime.atom(get =>
       Effect.gen(function* () {
-        const library = yield* get.result(designLibraryAtom(key.projectId))
-        const { before, after } = yield* readUpdated(library, { id: key.screenId, version: key.version })
-        return {
-          before: guardedHtml(before, library.screensUrl),
-          after: guardedHtml(after, library.screensUrl),
-        }
+        const library = yield* get.result(comparedLibraryAtom(key.projectId))
+        const { before, after, changed } = yield* readUpdated(library, { id: key.screenId, version: key.version })
+        const shown = (html: string) => guardedHtml(outlined(html, changed), library.screensUrl)
+        return { before: shown(before), after: shown(after) }
       }),
     ),
 )

@@ -57,6 +57,6 @@ export function useFonts({ projectId, screensUrl, tokens }: DesignLibraryView) {
     add,
     addPicked: async () => add(await pickFontFiles()),
     remove: (family: string) =>
-      void remove(family, removeFont(family), 'Screens that use it keep it until you update them.'),
+      remove(family, removeFont(family), 'Screens that use it keep it until you update them.'),
   }
 }

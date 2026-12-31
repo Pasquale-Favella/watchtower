@@ -1,16 +1,20 @@
 import { RegistryContext, useAtom, useAtomValue } from '@effect/atom-react'
-import type {
-  DesignComponentId,
-  DesignComponentProperty,
-  DesignLibrary,
+import {
+  type DesignComponent,
+  type DesignComponentId,
+  type DesignComponentProperty,
+  type DesignLibrary,
+  propertyLabel,
 } from '@watchtower/shared/schemas/design-library'
 import { useContext } from 'react'
+import { toast } from 'sonner'
 
 import { libraryOfDesignAtom } from '../design-atoms.js'
 import { applyLibrary } from '../library/use-library.js'
 import { type CanvasPlace, revealBox, targetOf } from './canvas-commands.js'
 import { canMakeComponentAtom, makingAtom, selectedInstanceAtom } from './component-atoms.js'
 import {
+  addOption,
   addProperty,
   addVariant,
   type ComponentPlace,
@@ -82,31 +86,49 @@ export function useInstance(place: CanvasPlace) {
     const instance = document && layerOf(document, selected.key)
     if (library && target && instance) void command({ registry, library }, target, instance, document)
   }
+  const names = [...(selected.properties?.map(({ name }) => name) ?? []), ...selected.slots]
+  const rename = (component: DesignComponent, property: string, option: string | null, label: string) => {
+    const library = registry.get(libraryOfDesignAtom(place.designId))
+    const operation = { _tag: 'renameProperty', componentId: component.id, property, option, label } as const
+    return library && applyLibrary(registry, library.projectId, "Couldn't rename the property", [operation])
+  }
   return {
     ...selected,
+    names,
     select: () => registry.update(selectionAtom(place.designId), selection => ({ ...selection, keys: [selected.key] })),
     push: () => run((components, target, instance) => pushInstance(components, target, instance)),
     update: () => run((components, target) => updateInstances(components, target, selected.ref.componentId)),
     reset: () => run(restoreInstance),
     detach: () => run((_, target, instance) => detachInstance(target, instance)),
     set: (property: DesignComponentProperty) => run((_, target, instance) => setProperty(target, instance, property)),
-    addProperty: (kind: PropertyKind, name: string) =>
+    addProperty: (kind: PropertyKind, typed: string) =>
       run((components, target, instance, document) => {
         const layer = selected.inner && layerOf(document, selected.inner.key)
-        if (layer) return addProperty(components, target, instance, layer, kind, name)
+        if (layer) return addProperty(components, target, { instance, layer, kind, taken: names, typed })
       }),
     /** Null for the property itself. */
     removeProperty: (name: string, option: string | null) =>
-      run((components, target, instance) => removeFrom(components, target, instance, { name, option })),
-    renameProperty: (property: string, option: string | null, label: string) =>
-      run(({ library }) =>
-        applyLibrary(registry, library.projectId, "Couldn't rename the property", [
-          { _tag: 'renameProperty', componentId: selected.ref.componentId, property, option, label },
-        ]),
-      ),
+      run((components, target, instance) => {
+        const { component } = selected
+        if (component) return removeFrom(components, target, { instance, component, removal: { name, option } })
+      }),
+    renameProperty: async (property: string, option: string | null, label: string) => {
+      const { component } = selected
+      if (!component || !(await rename(component, property, option, label))) return
+      const former = propertyLabel(component.labels, property, option)
+      toast(`Renamed ${former} to ${label}`, {
+        id: 'design:component',
+        description: undefined,
+        action: { label: 'Undo', onClick: () => void rename(component, property, option, former) },
+      })
+    },
     /** Keeps how the instance looks now as one more choice of a variant. */
-    addVariant: (name: string, option: string) =>
-      run((components, target, instance) => addVariant(components, target, instance, name, option)),
+    addOption: (variant: Extract<DesignComponentProperty, { _tag: 'variant' }>, typed: string) =>
+      run((components, target, instance) => addOption(components, target, { instance, variant, typed })),
+    addVariant: (typed: string, typedOption: string) =>
+      run((components, target, instance) =>
+        addVariant(components, target, { instance, taken: names, typed, typedOption }),
+      ),
   }
 }
 export type InstanceActions = NonNullable<ReturnType<typeof useInstance>>

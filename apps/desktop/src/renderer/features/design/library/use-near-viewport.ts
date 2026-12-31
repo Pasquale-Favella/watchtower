@@ -6,7 +6,8 @@ export function useNearViewport() {
   const ref = useCallback((element: Element | null) => {
     if (!element) return
     const observer = new IntersectionObserver(entries => setNear(entries.at(-1)?.isIntersecting ?? false), {
-      rootMargin: '400px',
+      // The view is a list that scrolls, which a margin on the window would not reach past.
+      scrollMargin: '400px',
     })
     observer.observe(element)
     return () => observer.disconnect()

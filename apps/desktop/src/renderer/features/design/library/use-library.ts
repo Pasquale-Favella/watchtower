@@ -1,4 +1,4 @@
-import { RegistryContext, useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import type { DesignLibraryView } from '@watchtower/shared/rpc/design'
 import type { DesignScreen } from '@watchtower/shared/schemas/design'
 import type {
@@ -26,6 +26,7 @@ import {
   outdatedCountAtom,
   outdatedScreensAtom,
   readComponentsAtom,
+  reviewingAtom,
   screensLeftAtom,
   tokenHistoryAtom,
   updatedScreenAtom,
@@ -51,13 +52,24 @@ async function writeTokens(registry: AtomRegistry, projectId: ProjectId, title: 
   return written as { readonly before: DesignTokenSet; readonly library: DesignLibrary } | null
 }
 
+const turns = new Map<ProjectId, Promise<unknown>>()
+
+/** Runs after what was asked before, because each step starts from what the last one left. */
+function inTurn<Value>(projectId: ProjectId, task: () => Promise<Value>): Promise<Value> {
+  const turn = (turns.get(projectId) ?? Promise.resolve()).then(task, task)
+  turns.set(projectId, turn)
+  return turn
+}
+
 /** Null after it showed why it failed. */
-export async function changeTokens(
+export const changeTokens = (
   registry: AtomRegistry,
   projectId: ProjectId,
   title: string,
   change: TokenChange,
-): Promise<DesignLibrary | null> {
+): Promise<DesignLibrary | null> => inTurn(projectId, () => changeNow(registry, projectId, title, change))
+
+async function changeNow(registry: AtomRegistry, projectId: ProjectId, title: string, change: TokenChange) {
   const written = await writeTokens(registry, projectId, title, change)
   if (!written) return null
   const step = { before: written.before, after: written.library.tokens }
@@ -69,7 +81,10 @@ const isSameSet = (first: DesignTokenSet, second: DesignTokenSet): boolean =>
   JSON.stringify(first) === JSON.stringify(second)
 
 /** Takes back the last change to the tokens, or makes it again. Leaves alone what someone else changed meanwhile. */
-export async function travelTokens(registry: AtomRegistry, projectId: ProjectId, direction: 'undo' | 'redo') {
+export const travelTokens = (registry: AtomRegistry, projectId: ProjectId, direction: 'undo' | 'redo'): Promise<void> =>
+  inTurn(projectId, () => travelNow(registry, projectId, direction))
+
+async function travelNow(registry: AtomRegistry, projectId: ProjectId, direction: 'undo' | 'redo') {
   const history = tokenHistoryAtom(projectId)
   const step = registry.get(history)[direction].at(-1)
   if (!step) return
@@ -82,7 +97,11 @@ export async function travelTokens(registry: AtomRegistry, projectId: ProjectId,
   if (!written) return
   if (isStale) {
     registry.set(history, { undo: [], redo: [] })
-    toast.info('The tokens changed meanwhile', { id: 'design:token-step', description: 'They stay as they are.' })
+    toast.info('The tokens changed meanwhile', {
+      id: 'design:token-step',
+      description: 'They stay as they are.',
+      action: undefined,
+    })
     return
   }
   registry.update(history, ({ undo, redo }) =>
@@ -158,7 +177,8 @@ export function useTokenHistoryKeys(projectId: ProjectId): void {
   const registry = useContext(RegistryContext)
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return
+      // A dialog keeps the focus, and its own fields have a history of their own.
+      if (event.defaultPrevented || (event.target as Element).closest('[role="dialog"], [role="alertdialog"]')) return
       const isHandled = onHistoryKey(event, {
         undo: () => void travelTokens(registry, projectId, 'undo'),
         redo: () => void travelTokens(registry, projectId, 'redo'),
@@ -180,6 +200,9 @@ export function useLibraryWrite(projectId: ProjectId) {
   const registry = useContext(RegistryContext)
   return (title: string, operation: DesignLibraryOperation) => applyLibrary(registry, projectId, title, [operation])
 }
+
+/** Whether the difference that an update would make shows. */
+export const useReviewing = () => useAtom(reviewingAtom)
 
 export const useOutdatedCount = (projectId: ProjectId) => useAtomValue(outdatedCountAtom(projectId))
 

@@ -145,7 +145,7 @@ describe('design library store', () => {
           ...content('<b>One</b>'),
           properties: [{ _tag: 'variant' as const, name: 'tone', options: ['default', 'quiet'], value: 'default' }],
         }
-        yield* apply({ ...add, content: withTone }, rename(null, 'mood'), rename('quiet', 'calm'))
+        yield* apply({ ...add, content: withTone }, rename(null, 'mood'), rename('quiet', 'calm'), rename('gone', 'x'))
         const { components } = yield* apply(rename('default', 'plain'))
         expect(components).toMatchObject([
           { revision: 1, labels: { tone: 'mood', 'tone=quiet': 'calm', 'tone=default': 'plain' } },

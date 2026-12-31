@@ -234,7 +234,7 @@ function OpenDesign({
           )}
         </div>
       </div>
-      <MakeComponentDialog place={place} />
+      <MakeComponentDialog place={place} onMade={() => canvas.current?.focus()} />
       {dialog === 'rename' && (
         <RenameDialog
           title="Rename design"
@@ -267,7 +267,7 @@ function OpenDesign({
   )
 }
 
-function MakeComponentDialog({ place }: { readonly place: CanvasPlace }) {
+function MakeComponentDialog({ place, onMade }: { readonly place: CanvasPlace; readonly onMade: () => void }) {
   const [name, setName] = useMakingComponent()
   const { make } = useComponentCommands(place)
   if (name === null) return null
@@ -277,7 +277,10 @@ function MakeComponentDialog({ place }: { readonly place: CanvasPlace }) {
       name={name}
       action="Make component"
       always
-      onRename={next => void make(next)}
+      onRename={next => {
+        // The button that asked for it goes away.
+        void Promise.resolve(make(next)).then(onMade)
+      }}
       onClose={() => setName(null)}
     />
   )

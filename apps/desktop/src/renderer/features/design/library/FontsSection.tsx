@@ -1,6 +1,5 @@
-import type { DesignLibraryView } from '@watchtower/shared/rpc/design'
 import type { DesignFontFace } from '@watchtower/shared/schemas/design-file'
-import type { DesignFont } from '@watchtower/shared/schemas/design-library'
+import type { DesignFont, DesignTokenSet } from '@watchtower/shared/schemas/design-library'
 import { Plus, X } from 'lucide-react'
 import { useState } from 'react'
 
@@ -8,7 +7,7 @@ import { Button } from '@/renderer/components/ui/button'
 
 import { DeleteDialog } from '../DeleteDialog'
 import { IconButton, Section } from '../editor/fields'
-import { useFonts } from './use-fonts'
+import type { useFonts } from './use-fonts'
 
 const facesLabel = (faces: readonly DesignFontFace[]): string => {
   const range = faces.find(({ weight }) => weight.includes(' '))
@@ -17,21 +16,19 @@ const facesLabel = (faces: readonly DesignFontFace[]): string => {
 }
 
 /** The font files the designs of a Project bring along. */
-export function FontsSection({ library }: { readonly library: DesignLibraryView }) {
-  const { css, sampleOf, adding, add, addPicked, remove } = useFonts(library)
+export function FontsSection({
+  tokens,
+  fonts: { css, sampleOf, adding, addPicked, remove },
+  onDeleted,
+}: {
+  readonly tokens: DesignTokenSet
+  readonly fonts: ReturnType<typeof useFonts>
+  readonly onDeleted: () => void
+}) {
   const [removing, setRemoving] = useState<string | null>(null)
-  const { fonts } = library.tokens
+  const { fonts } = tokens
   return (
-    // Files can be dropped anywhere on it.
-    <div
-      onDragOver={event => {
-        if (event.dataTransfer.types.includes('Files')) event.preventDefault()
-      }}
-      onDrop={event => {
-        event.preventDefault()
-        void add([...event.dataTransfer.files])
-      }}
-    >
+    <>
       <style>{css}</style>
       <Section
         title="Font files"
@@ -64,11 +61,11 @@ export function FontsSection({ library }: { readonly library: DesignLibraryView 
         <DeleteDialog
           title={`Delete ${removing}?`}
           description="Screens that use it keep it until you update them. Then they show the next font in their list."
-          onDelete={() => remove(removing)}
+          onDelete={() => void remove(removing).then(onDeleted)}
           onClose={() => setRemoving(null)}
         />
       )}
-    </div>
+    </>
   )
 }
 

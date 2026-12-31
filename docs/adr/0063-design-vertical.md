@@ -31,7 +31,7 @@ and a design can hold hundreds of screens that must all stay visible at once.
    image, and the store keeps the result. It takes the frames a window paints, because Chromium's screenshot command
    ends the whole app when the page's process dies meanwhile. The canvas opens a screen's page only when it shows at
    240 pixels or more, or has no image yet, for at most 40 at a time. An older version being looked at always opens its
-   page, and a design's cover in the library opens the pages of its screens that have no image yet.
+   page, and a design's cover in the list of designs opens the pages of its screens that have no image yet.
 7. **An edited screen has the app's origin, and no script.** The user edits elements where they are, so the app must read
    and change them, which a frame of another origin forbids. The frame that shows an edited screen gets
    `allow-same-origin` and never `allow-scripts`: together they would let a screen into the app. A content policy in the
@@ -59,7 +59,8 @@ and a design can hold hundreds of screens that must all stay visible at once.
 
 ## Consequences
 
-- Files are never removed, because an older version may still show them.
+- Files are never removed, because an older version may still show them. The revisions of a deleted component stay too,
+  because other components may hold it.
 - A screen that relies on script or on remote images and fonts looks different here than in a browser.
 - The first time a large design opens, distant screens stay blank until their image is drawn, except the 40 nearest to
   the middle.

@@ -1,21 +1,33 @@
 import {
   COMPONENT_ATTRIBUTE,
   componentMark,
+  type DesignComponent,
   type DesignComponentContent,
   type DesignComponentId,
   designComponentIdSchema,
   type DesignComponentProperty,
   type DesignComponentRef,
   type DesignLibrary,
+  type DesignLibraryOperation,
+  propertyLabel,
 } from '@watchtower/shared/schemas/design-library'
 import type { AtomRegistry } from 'effect/reactivity/AtomRegistry'
 import { toast } from 'sonner'
 
+import { reviewingAtom } from '../design-atoms.js'
 import { designNavigationAtom } from '../design-navigation-atoms.js'
 import { refsOfHtml } from '../library/component-contents.js'
+import { nameFrom } from '../library/token-changes.js'
 import { applyLibrary, readComponents } from '../library/use-library.js'
 import { carryInstance, componentRefOf, instantiate, SLOT } from './component.js'
-import { captureComponent, TEXT_PROPERTY, TOGGLE_PROPERTY, variantAttribute } from './component-capture.js'
+import {
+  captureComponent,
+  dropUnknownVariants,
+  partOf,
+  TEXT_PROPERTY,
+  TOGGLE_PROPERTY,
+  variantAttribute,
+} from './component-capture.js'
 import {
   type Addition,
   FIRST_OPTION,
@@ -111,21 +123,55 @@ const outdatedIn = (page: Document, { componentId, revision }: DesignComponentRe
     return own?.componentId === componentId && own.revision < revision
   }).length
 
+interface PushToast {
+  readonly title: string
+  readonly undo: () => void
+}
+
 /** Says how many copies stay behind, because nothing on this screen shows it. */
-function reportPush({ registry }: ComponentPlace, { projectId, components }: DesignLibrary, id: string, here: number) {
+function reportPush(
+  { registry }: ComponentPlace,
+  { projectId, components }: DesignLibrary,
+  { id, here, toast: own }: { readonly id: string; readonly here: number; readonly toast?: PushToast | undefined },
+) {
   const component = components.find(item => item.id === id)
   if (!component) return
   const behind = component.outdatedCount - here
-  toast.success(`Updated ${component.name}`, {
+  const review = () => {
+    registry.set(designNavigationAtom, { projectId, designId: null, pageId: null, shared: true })
+    registry.set(reviewingAtom, true)
+  }
+  toast.success(own?.title ?? `Updated ${component.name}`, {
     id: 'design:component',
-    ...(behind > 0 && {
-      description: `${behind} ${behind === 1 ? 'copy on another screen shows' : 'copies on other screens show'} the old one.`,
-      action: {
-        label: 'Review',
-        onClick: () => registry.set(designNavigationAtom, { projectId, designId: null, pageId: null, shared: true }),
-      },
-    }),
+    description:
+      behind > 0
+        ? `${behind} ${behind === 1 ? 'copy on another screen shows' : 'copies on other screens show'} the old one.`
+        : undefined,
+    action: own ? { label: 'Undo', onClick: own.undo } : behind > 0 ? { label: 'Review', onClick: review } : undefined,
   })
+}
+
+type Rename = Omit<Extract<DesignLibraryOperation, { _tag: 'renameProperty' }>, '_tag' | 'componentId'>
+
+interface Push {
+  readonly revised: (instance: Element, content: DesignComponentContent) => DesignComponentContent | null
+  /** The instance as it belongs to the revision `to`. */
+  readonly settle: (
+    copy: Element,
+    from: DesignComponentContent,
+    to: DesignComponentContent,
+    ref: DesignComponentRef,
+  ) => Element | null
+  /** What the user calls the properties that the revision brings. */
+  readonly labels?: readonly Rename[]
+  readonly toast?: (done: Pushed) => PushToast
+}
+
+/** A copy before and after a push, and the content its component had. */
+interface Pushed {
+  readonly before: Element
+  readonly settled: Element
+  readonly content: DesignComponentContent
 }
 
 /** Writes the next revision of the instance's component, and brings the copies on this screen along. */
@@ -133,14 +179,7 @@ async function push(
   place: ComponentPlace,
   target: Target,
   selected: Element,
-  revised: (instance: Element, content: DesignComponentContent) => DesignComponentContent | null,
-  /** The instance as it belongs to the revision `to`. */
-  settle: (
-    copy: Element,
-    from: DesignComponentContent,
-    to: DesignComponentContent,
-    ref: DesignComponentRef,
-  ) => Element | null,
+  { revised, settle, labels = [], toast: toastFor }: Push,
 ) {
   const { registry, library } = place
   const ref = componentRefOf(selected)
@@ -157,9 +196,12 @@ async function push(
   const before = instance.cloneNode(true) as Element
   const settled = settle(instance.cloneNode(true) as Element, content, next, { ...ref, revision: ref.revision + 1 })
   if (!settled) return
-  if (await holdsItself(place, next, ref)) return refuse('It would hold a copy of itself.')
+  const isLoop = await holdsItself(place, next, ref)
+  if (isLoop === null) return
+  if (isLoop) return refuse('It would hold a copy of itself.')
   const saved = await applyLibrary(registry, library.projectId, "Couldn't update the component", [
     { _tag: 'writeComponent', componentId: ref.componentId, baseRevision: ref.revision, content: next },
+    ...labels.map(label => ({ _tag: 'renameProperty', componentId: ref.componentId, ...label }) as const),
   ])
   if (!saved) return
   const pushed = { componentId: ref.componentId, revision: ref.revision + 1, content: next }
@@ -170,47 +212,92 @@ async function push(
     { _tag: 'replace', key: keyOf(before), html: settled.outerHTML },
     ...pushEdits(now, settled, pushed, read),
   ])
-  if (isDone) reportPush(place, saved, ref.componentId, here)
+  if (isDone) reportPush(place, saved, { id: ref.componentId, here, toast: toastFor?.({ before, settled, content }) })
 }
 
-/** Its own copies would never be up to date. */
+/** Its own copies would never be up to date. Null when that could not be read. */
 async function holdsItself(
   { registry }: ComponentPlace,
   { html }: DesignComponentContent,
   { componentId }: DesignComponentRef,
-): Promise<boolean> {
+): Promise<boolean | null> {
   const inside = refsOfHtml(html)
   const contents = await readComponents(registry, inside)
-  const all = [...inside, ...[...(contents?.values() ?? [])].flatMap(content => refsOfHtml(content.html))]
+  if (!contents) return null
+  const all = [...inside, ...[...contents.values()].flatMap(content => refsOfHtml(content.html))]
   return all.some(ref => ref.componentId === componentId)
 }
 
 /** Writes what was changed in an instance back to its component. */
-export const pushInstance = (place: ComponentPlace, target: Target, instance: Element, addition: Addition = {}) =>
-  push(
-    place,
-    target,
-    instance,
-    (live, content) => revise(live, content, addition),
-    (copy, _, to, ref) => {
+export const pushInstance = (
+  place: ComponentPlace,
+  target: Target,
+  instance: Element,
+  addition: Addition = {},
+  labels: readonly Rename[] = [],
+) =>
+  push(place, target, instance, {
+    revised: (live, content) => revise(live, content, addition),
+    settle: (copy, _, to, ref) => {
       if (addition.variant) copy.setAttribute(variantAttribute(addition.variant.name), addition.variant.option)
       return settleInstance(copy, to, ref)
     },
-  )
+    labels,
+  })
+
+/** What the user calls a property and its options, to give the names back with it. */
+const labelsOf = ({ labels }: DesignComponent, { properties }: DesignComponentContent, name: string) => {
+  const known = properties.find(property => property.name === name)
+  const options = known?._tag === 'variant' ? known.options : []
+  return [null, ...options].flatMap((option): readonly Rename[] => {
+    const label = propertyLabel(labels, name, option)
+    return label === (option ?? name) ? [] : [{ property: name, option, label }]
+  })
+}
 
 /** Takes a property away, or an option of a variant. What an instance changed stays its own. */
-export const removeFrom = (place: ComponentPlace, target: Target, instance: Element, removal: Removal) =>
-  push(
-    place,
-    target,
+export function removeFrom(
+  place: ComponentPlace,
+  target: Target,
+  {
     instance,
-    (_, content) => withoutPart(content, removal),
-    (copy, from, to, ref) => {
-      const attribute = variantAttribute(removal.name)
-      if (removal.option === null || copy.getAttribute(attribute) === removal.option) copy.removeAttribute(attribute)
-      return carryInstance(copy, { from: from.html, to: to.html }, ref)
+    component,
+    removal,
+  }: { readonly instance: Element; readonly component: DesignComponent; readonly removal: Removal },
+) {
+  const { name, option } = removal
+  return push(place, target, instance, {
+    revised: (_, content) => withoutPart(content, removal),
+    settle: (copy, from, to, ref) => {
+      const next = carryInstance(copy, { from: from.html, to: to.html }, ref)
+      if (next) dropUnknownVariants(next, to.properties)
+      return next
     },
-  )
+    toast: done => ({
+      title: `Deleted ${propertyLabel(component.labels, name, option)}`,
+      undo: () => void bringBack(place, target, done, labelsOf(component, done.content, name)),
+    }),
+  })
+}
+
+/** Makes the content a component had its next revision, and the copy what it was. */
+function bringBack(place: ComponentPlace, target: Target, done: Pushed, labels: readonly Rename[]) {
+  const { before, settled, content } = done
+  const document = target.editor.liveOf(target.screen.id)
+  const instance = document && layerOf(document, keyOf(before))
+  if (instance?.getAttribute(COMPONENT_ATTRIBUTE) !== settled.getAttribute(COMPONENT_ATTRIBUTE))
+    return refuse('The component or its screen changed meanwhile.')
+  return push(place, target, instance, {
+    revised: () => content,
+    settle: (copy, from, to, ref) => {
+      if (copy.outerHTML !== settled.outerHTML) return carryInstance(copy, { from: from.html, to: to.html }, ref)
+      const same = before.cloneNode(true) as Element
+      same.setAttribute(COMPONENT_ATTRIBUTE, componentMark(ref))
+      return same
+    },
+    labels,
+  })
+}
 
 /** Brings every instance on the screen up to date, or only those of one component. */
 export async function updateInstances({ registry, library }: ComponentPlace, target: Target, only?: DesignComponentId) {
@@ -292,8 +379,7 @@ export function setProperty({ editor, screen }: Target, instance: Element, prope
     return
   }
   const attribute = property._tag === 'text' ? TEXT_PROPERTY : TOGGLE_PROPERTY
-  const selector = `[${attribute}="${CSS.escape(property.name)}"]`
-  const element = instance.matches(selector) ? instance : instance.querySelector(selector)
+  const element = partOf(instance, attribute, property.name)
   if (!element) return
   const key = keyOf(element)
   const edits: readonly ScreenEdit[] =
@@ -306,32 +392,108 @@ export function setProperty({ editor, screen }: Target, instance: Element, prope
 export const PROPERTY_KINDS = { text: TEXT_PROPERTY, toggle: TOGGLE_PROPERTY, slot: SLOT } as const
 export type PropertyKind = keyof typeof PROPERTY_KINDS
 
-/** Adds an option to a variant, or a variant with its first two options, and gives it the look of the instance. */
-export function addVariant(place: ComponentPlace, target: Target, instance: Element, name: string, option: string) {
-  return pushInstance(place, target, instance, {
-    variant: { name, option },
-    properties: own => {
-      const known = own.find(property => property.name === name)
-      return known?._tag === 'variant'
-        ? own.map(property => (property === known ? { ...known, options: [...known.options, option] } : property))
-        : [...own, { _tag: 'variant', name, options: [FIRST_OPTION, option], value: FIRST_OPTION }]
+/** The name in the HTML for what the user typed, and the label when that says more. */
+function namedAs(typed: string, taken: readonly string[]) {
+  const base = nameFrom(typed) || 'property'
+  let name = base
+  for (let count = 2; taken.includes(name); count += 1) name = `${base}-${count}`
+  return { name, isPlain: name === typed }
+}
+
+/** Adds an option to a variant, and gives it the look of the instance. */
+export function addOption(
+  place: ComponentPlace,
+  target: Target,
+  {
+    instance,
+    variant,
+    typed,
+  }: {
+    readonly instance: Element
+    readonly variant: Extract<DesignComponentProperty, { _tag: 'variant' }>
+    readonly typed: string
+  },
+) {
+  const option = namedAs(typed, variant.options)
+  return pushInstance(
+    place,
+    target,
+    instance,
+    {
+      variant: { name: variant.name, option: option.name },
+      properties: own =>
+        own.map(property =>
+          property._tag === 'variant' && property.name === variant.name
+            ? { ...property, options: [...property.options, option.name] }
+            : property,
+        ),
     },
-  })
+    option.isPlain ? [] : [{ property: variant.name, option: option.name, label: typed }],
+  )
+}
+
+/** Adds a variant whose second option has the look of the instance. */
+export function addVariant(
+  place: ComponentPlace,
+  target: Target,
+  {
+    instance,
+    taken,
+    typed,
+    typedOption,
+  }: {
+    readonly instance: Element
+    readonly taken: readonly string[]
+    readonly typed: string
+    readonly typedOption: string
+  },
+) {
+  const { name, isPlain } = namedAs(typed, taken)
+  const option = namedAs(typedOption, [FIRST_OPTION])
+  return pushInstance(
+    place,
+    target,
+    instance,
+    {
+      variant: { name, option: option.name },
+      properties: own => [...own, { _tag: 'variant', name, options: [FIRST_OPTION, option.name], value: FIRST_OPTION }],
+    },
+    [
+      ...(isPlain ? [] : [{ property: name, option: null, label: typed }]),
+      ...(option.isPlain ? [] : [{ property: name, option: option.name, label: typedOption }]),
+    ],
+  )
 }
 
 /** Lets each instance choose the words, the presence or the content of a layer. */
 export function addProperty(
   place: ComponentPlace,
   target: Target,
-  instance: Element,
-  layer: Element,
-  kind: PropertyKind,
-  name: string,
+  {
+    instance,
+    layer,
+    kind,
+    taken,
+    typed,
+  }: {
+    readonly instance: Element
+    readonly layer: Element
+    readonly kind: PropertyKind
+    readonly taken: readonly string[]
+    readonly typed: string
+  },
 ) {
+  const { name, isPlain } = namedAs(typed, taken)
   const added: readonly DesignComponentProperty[] =
     kind === 'slot' ? [] : [kind === 'text' ? { _tag: kind, name, value: '' } : { _tag: kind, name, value: true }]
-  return pushInstance(place, target, instance, {
-    mark: { key: keyOf(layer), attribute: PROPERTY_KINDS[kind], name },
-    properties: own => [...own, ...added],
-  })
+  return pushInstance(
+    place,
+    target,
+    instance,
+    {
+      mark: { key: keyOf(layer), attribute: PROPERTY_KINDS[kind], name },
+      properties: own => [...own, ...added],
+    },
+    isPlain ? [] : [{ property: name, option: null, label: typed }],
+  )
 }

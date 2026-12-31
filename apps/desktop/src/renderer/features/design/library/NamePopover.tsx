@@ -5,15 +5,16 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/renderer/com
 import { Input } from '@/renderer/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
 
-import { nameFrom, nameProblem } from './token-changes'
+import { NAME_MAX_CHARS, nameFrom, nameProblem } from './token-changes'
 
-/** Asks for a name that CSS can hold, and shows the one it makes of what the user types. */
+/** Asks for a name that CSS can hold, and shows the one it makes of what the user types. Any name will do when `free`. */
 export function NamePopover({
   trigger,
   title,
   placeholder,
   action,
   taken,
+  free,
   onName,
 }: {
   readonly trigger: ReactElement
@@ -21,6 +22,7 @@ export function NamePopover({
   readonly placeholder: string
   readonly action: string
   readonly taken: readonly string[]
+  readonly free?: boolean
   readonly onName: (name: string) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -33,6 +35,7 @@ export function NamePopover({
           placeholder={placeholder}
           action={action}
           taken={taken}
+          {...(free && { free })}
           onName={name => {
             setOpen(false)
             onName(name)
@@ -48,12 +51,14 @@ export function NameDialog({
   title,
   name,
   taken,
+  free,
   onName,
   onClose,
 }: {
   readonly title: string
   readonly name: string
   readonly taken: readonly string[]
+  readonly free?: boolean
   readonly onName: (name: string) => void
   readonly onClose: () => void
 }) {
@@ -74,6 +79,7 @@ export function NameDialog({
           action="Rename"
           initial={name}
           taken={taken.filter(other => other !== name)}
+          {...(free && { free })}
           onName={next => {
             onClose()
             if (next !== name) onName(next)
@@ -91,6 +97,7 @@ export function NameForm({
   taken,
   initial = '',
   autoFocus = true,
+  free = false,
   onName,
 }: {
   readonly title: string
@@ -99,10 +106,11 @@ export function NameForm({
   readonly taken: readonly string[]
   readonly initial?: string
   readonly autoFocus?: boolean
+  readonly free?: boolean
   readonly onName: (name: string) => void
 }) {
   const [text, setText] = useState(initial)
-  const name = nameFrom(text)
+  const name = free ? text.trim() : nameFrom(text)
   const problem = text.trim() === '' ? null : nameProblem(name, taken)
   return (
     <form
@@ -118,12 +126,13 @@ export function NameForm({
         value={text}
         placeholder={placeholder}
         spellCheck={false}
+        maxLength={NAME_MAX_CHARS}
         onFocus={event => event.currentTarget.select()}
         onChange={event => setText(event.currentTarget.value)}
       />
       <div className="flex min-h-6 items-center justify-between gap-2 text-xs">
         <span role="status" className={problem ? 'text-destructive' : 'text-muted-foreground truncate'}>
-          {problem ?? (name !== text && name !== '' ? `Saved as ${name}` : '')}
+          {problem ?? (!free && name !== text && name !== '' ? `Saved as ${name}` : '')}
         </span>
         <Button type="submit" size="xs" disabled={name === '' || problem !== null}>
           {action}

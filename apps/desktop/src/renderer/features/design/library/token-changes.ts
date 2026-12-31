@@ -15,7 +15,7 @@ export interface AddedFont {
 
 export type TokenChange = (set: DesignTokenSet) => DesignTokenSet
 
-const NAME_MAX_CHARS = 60
+export const NAME_MAX_CHARS = 60
 
 /** What the user typed, as a name that CSS can hold. Empty when nothing of it can stay. */
 export const nameFrom = (text: string): string =>

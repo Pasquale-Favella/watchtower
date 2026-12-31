@@ -14,6 +14,7 @@ import {
   instantiate,
   isClosed,
   type Lift,
+  ownElements,
   parseOne,
   PART,
   SLOT,
@@ -21,8 +22,10 @@ import {
 } from './component.js'
 import {
   captureRules,
+  dropUnknownVariants,
   mergeRule,
   ownSelector,
+  partOf,
   propertiesIn,
   splitStyles,
   takeStyles,
@@ -48,8 +51,7 @@ const setPlace = (instance: Element, place: string): void => {
   instance.setAttribute('style', [look, place].filter(text => text !== '').join(' '))
 }
 
-const slotsIn = (root: Element): readonly Element[] =>
-  [root, ...root.querySelectorAll(`[${SLOT}]`)].filter(element => element.hasAttribute(SLOT))
+const slotsIn = (root: Element): readonly Element[] => ownElements(root).filter(element => element.hasAttribute(SLOT))
 
 /** Fills the slots of `to` with what those of `from` hold. */
 function fillSlots(from: Element, to: Element): void {
@@ -147,14 +149,13 @@ export function withoutPart(content: DesignComponentContent, removal: Removal): 
   const template = parseOne(document, content.html)
   if (!template) return null
   const { name, option } = removal
-  if (option === null)
-    for (const attribute of NAMING)
-      for (const element of [template, ...template.querySelectorAll(`[${attribute}="${name}"]`)])
-        if (element.getAttribute(attribute) === name) element.removeAttribute(attribute)
+  if (option === null) for (const attribute of NAMING) partOf(template, attribute, name)?.removeAttribute(attribute)
   return {
     // What was in a slot has no names yet.
     html: templateOf(template),
-    css: withoutVariant(content.css, name, option),
+    css: content.properties.some(property => property._tag === 'variant' && property.name === name)
+      ? withoutVariant(content.css, name, option)
+      : content.css,
     properties: withoutProperty(content.properties, removal),
   }
 }
@@ -271,7 +272,9 @@ const liftFrom = (contents: Contents): Lift => {
     const own = componentRefOf(instance)
     if (own?.revision === ref.revision) return instance
     const [from, to] = [own && contents.get(componentMark(own)), contents.get(componentMark(ref))]
-    return from && to ? carryInstance(instance, { from: from.html, to: to.html }, ref, lift) : null
+    const next = from && to ? carryInstance(instance, { from: from.html, to: to.html }, ref, lift) : null
+    if (next && to) dropUnknownVariants(next, to.properties)
+    return next
   }
   return lift
 }
