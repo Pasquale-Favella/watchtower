@@ -5,6 +5,7 @@ import {
 } from '@watchtower/core/application/commands/scratch-checkouts'
 import { CheckoutResolver } from '@watchtower/core/ports/checkout-resolver'
 import type { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace'
 import { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -40,7 +41,7 @@ export const ensureScratchProject = Effect.fn('ensureScratchProject')(function* 
   }
   const at = DateTime.formatIso(yield* DateTime.now)
   return yield* store.registerProject({
-    project: { id: projectId, name: 'No project', isScratch: true, createdAt: at, updatedAt: at },
+    project: { id: projectId, name: NO_PROJECT_LABEL, isScratch: true, createdAt: at, updatedAt: at },
     mainCheckout: { id: SCRATCH_ROOT_CHECKOUT_ID, kind: 'directory', path: root, createdAt: at },
   })
 })

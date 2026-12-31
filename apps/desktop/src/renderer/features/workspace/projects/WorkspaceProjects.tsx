@@ -1,5 +1,5 @@
 import type { ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
-import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace-chat-search'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceProjectReadPage } from '@watchtower/shared/schemas/workspace-store'
 import { FolderPlus, MessageCircle, Search, SquarePen, X } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'

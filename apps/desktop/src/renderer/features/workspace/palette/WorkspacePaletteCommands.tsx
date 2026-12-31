@@ -1,4 +1,4 @@
-import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace-chat-search'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace'
 import { FolderPlus, MessageCircle, SquarePen } from 'lucide-react'
 
 import { usePaletteCommands } from '@/renderer/platform/hooks/use-palette-commands'

@@ -1,4 +1,5 @@
 import { effortLevelsOf } from '@watchtower/shared/agent-efforts'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace'
 
 /**
  * Resolves where a chat opened by an agent runs. A refusal lists the valid values so the agent can
@@ -68,8 +69,6 @@ export type RunTargetResolution =
     }
   | OpenTargetRefusal
 
-export const NO_PROJECT_NAME = 'No project'
-
 const fold = (value: string) => value.trim().toLowerCase()
 
 export function listValues(values: ReadonlyArray<string>): string {
@@ -85,7 +84,7 @@ const refuse = (code: OpenTargetRefusalCode, message: string): OpenTargetRefusal
   message,
 })
 
-const projectName = (project: OpenTargetProject) => (project.isScratch ? NO_PROJECT_NAME : project.name)
+const projectName = (project: OpenTargetProject) => (project.isScratch ? NO_PROJECT_LABEL : project.name)
 
 /**
  * By id or case-insensitive name, or the opener's when unnamed. The Coach project is never a

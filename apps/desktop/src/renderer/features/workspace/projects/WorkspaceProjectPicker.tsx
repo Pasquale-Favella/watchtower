@@ -1,5 +1,5 @@
 import type { ProjectId } from '@watchtower/shared/schemas/workspace'
-import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace-chat-search'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceProjectReadPage } from '@watchtower/shared/schemas/workspace-store'
 import { Command as CommandPrimitive, defaultFilter } from 'cmdk'
 import { Folder, FolderPlus, MessageSquare, SearchIcon } from 'lucide-react'

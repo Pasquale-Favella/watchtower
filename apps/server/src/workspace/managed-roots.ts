@@ -6,6 +6,7 @@ import { CheckoutResolverError } from '@watchtower/core/ports/checkout-resolver'
 import { WorkspaceCheckouts } from '@watchtower/core/ports/workspace-checkouts'
 import type { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import type { ProjectId } from '@watchtower/shared/schemas/workspace'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceProjectDetail } from '@watchtower/shared/schemas/workspace-store'
 import * as Effect from 'effect/Effect'
 
@@ -16,7 +17,7 @@ const MANAGED_ROOTS = [
   {
     projectId: SCRATCH_PROJECT_ID,
     managed: (detail: WorkspaceProjectDetail) => detail.project.isScratch,
-    name: 'No project',
+    name: NO_PROJECT_LABEL,
   },
   {
     projectId: COACH_PROJECT_ID,

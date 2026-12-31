@@ -26,6 +26,9 @@ export type AgentSessionId = Schema.Schema.Type<typeof agentSessionIdSchema>
 export const agentRunIdSchema = id.pipe(Schema.brand('AgentRunId'))
 export type AgentRunId = Schema.Schema.Type<typeof agentRunIdSchema>
 
+/** Shown wherever a chat has no Project, and found by a search. */
+export const NO_PROJECT_LABEL = 'No project'
+
 export const projectSchema = Schema.Struct({
   id: projectIdSchema,
   name: nonBlank,

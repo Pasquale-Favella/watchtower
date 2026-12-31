@@ -6,6 +6,7 @@ import { useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
 import { remoteData, remoteErrorMessage } from '@/renderer/platform/lib/remote.js'
 
 import type { WorkspaceRequest } from '../lib.js'
+import { isUserProject } from '../projects/project-list-state.js'
 import { paletteChatSearchSlot, paletteProjectsSlot, paletteRecentChatsSlot } from './palette-search-atoms.js'
 import { type PaletteChats, paletteChats } from './palette-state.js'
 
@@ -37,7 +38,7 @@ export function usePaletteProjects(): {
   const page = remoteData(remote)
   const more = page?.nextAfterId ? `Only the first ${page.items.length} projects are listed.` : undefined
   return {
-    projects: (page?.items ?? []).filter(project => !project.isScratch && !project.isCoach && !project.archivedAt),
+    projects: (page?.items ?? []).filter(isUserProject),
     status: remoteErrorMessage(remote) ?? (page ? more : 'Loading projects…'),
   }
 }

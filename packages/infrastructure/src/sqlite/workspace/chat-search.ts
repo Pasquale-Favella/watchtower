@@ -1,6 +1,5 @@
-import { projectIdSchema, taskIdSchema } from '@watchtower/shared/schemas/workspace'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace'
 import {
-  NO_PROJECT_LABEL,
   WORKSPACE_CHAT_SEARCH_LIMIT,
   type WorkspaceChatMatch,
   workspaceChatMatchSchema,
@@ -13,16 +12,6 @@ import * as SqlSchema from 'effect/sql/SqlSchema'
 
 import { taskActivityAt, type WorkspaceStoreContext } from './store-support.js'
 
-const decodeChatMatches = Schema.decodeEffect(Schema.Array(workspaceChatMatchSchema))
-
-const rowSchema = Schema.Struct({
-  taskId: taskIdSchema,
-  projectId: projectIdSchema,
-  projectName: Schema.NullOr(Schema.String),
-  title: Schema.String,
-  activityAt: Schema.String,
-})
-
 export function makeChatSearch(ctx: WorkspaceStoreContext) {
   const { sql } = ctx
 
@@ -32,7 +21,7 @@ export function makeChatSearch(ctx: WorkspaceStoreContext) {
   /** Newest activity first. A damaged row is left out, so it cannot fail the search for every Project. */
   const findChats = SqlSchema.findAll({
     Request: Schema.Void,
-    Result: rowSchema,
+    Result: workspaceChatMatchSchema,
     execute: () => sql`
       SELECT t.id AS "taskId", t.project_id AS "projectId",
         CASE WHEN COALESCE(json_extract(${project}, '$.isScratch'), 0) = 1 THEN NULL
@@ -63,7 +52,7 @@ export function makeChatSearch(ctx: WorkspaceStoreContext) {
     }
     // The sort is stable, so equal matches stay in activity order.
     ranked.sort((left, right) => left.score - right.score)
-    return yield* decodeChatMatches(ranked.slice(0, WORKSPACE_CHAT_SEARCH_LIMIT).map(({ row }) => row))
+    return ranked.slice(0, WORKSPACE_CHAT_SEARCH_LIMIT).map(({ row }) => row)
   })
 
   return { searchChats }

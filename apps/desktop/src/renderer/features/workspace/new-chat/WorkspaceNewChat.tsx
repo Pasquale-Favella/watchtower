@@ -1,6 +1,6 @@
 import { taskTitleFromPrompt } from '@watchtower/shared/lib/task-title'
 import type { ConversationId, ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
-import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace-chat-search'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace'
 import { type ComponentType, useMemo, useRef } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
