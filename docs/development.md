@@ -15,8 +15,8 @@ pnpm install
 pnpm dev        # launches the Electron app with hot reload
 ```
 
-The README's [Quick start](../README.md#quick-start) covers first-launch
-behavior and the macOS Full Disk Access requirement.
+The README covers first-launch behavior in [Quick start](../README.md#quick-start)
+and the macOS Full Disk Access requirement in [Install](../README.md#install).
 
 ## Effect conventions
 
