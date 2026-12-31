@@ -443,12 +443,13 @@ test('copies land where they are dropped, and keys never reach further than the 
 
 const LAYOUTS = `<!doctype html><style>body{margin:0;padding:20px;box-sizing:border-box;height:844px;display:flex;flex-direction:column;gap:16px;font:16px sans-serif}
 .row{display:flex;gap:12px}.card{flex:1}.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}.card,.tile{height:50px;background:#ddd}.owned>.card::before{content:"*"}
-.turns>div{transition:background-color .2s!important}.tile{animation:in .1s both}@keyframes in{from{opacity:0;transform:translateY(20px)}}.turns>:nth-child(odd){background:#f99}.padded{padding:0 9px;border:1px solid}.tabs{justify-content:space-between}
-#pay{margin-top:auto;height:48px}.free{position:absolute;top:560px;height:30px;background:#bbb}</style>
+.turns>div{transition:background-color .2s!important}.tile{animation:in .1s both}@keyframes in{from{opacity:0;transform:translateY(20px)}}.turns>:nth-child(odd){background:#f99}.padded{padding:0 9px;border:1px solid}.middle{display:grid;grid-template-columns:repeat(3,90px);justify-content:center;gap:10px}.dot{height:20px;background:#ccc}.tabs{justify-content:space-between}
+#pay{margin-top:auto;height:48px}.free{position:absolute;top:600px;height:30px;background:#bbb}</style>
 <div class="row"><div class="card" id="r1"></div><div class="card" id="r2"></div><div class="card" id="r3"></div></div>
 <div class="row owned"><div class="card" id="o1"></div><div class="card" id="o2"></div><div class="card" id="o3"></div></div>
 <div class="row turns"><div class="card" id="t1"></div><div class="card" id="t2"></div><div class="card" id="t3"></div></div>
 <div class="grid"><div class="tile" style="grid-column:span 2" id="g1"></div><div class="tile" id="g2"></div><div class="tile" id="g3"></div><div class="tile" id="g4"></div><div class="tile" id="g5"></div></div>
+<div class="middle"><b class="dot" id="m1"></b><b class="dot" id="m2"></b><b class="dot" id="m3"></b></div>
 <div class="row tabs"><p id="p1">Home</p><p id="p2">Find</p><p id="p3">Me</p></div>
 <div class="row"><div class="card padded" id="d1"></div><div class="card padded" id="d2"></div><div class="card padded" id="d3"></div></div>
 <div class="free" id="f1" style="left:40px;width:25%"></div><div class="free" id="f2" style="position:fixed;left:500px;width:90px"></div>
@@ -475,6 +476,9 @@ test('frames and groups leave every layer of a layout where it is', async () => 
       )
       return found.sort()
     }
+    await page
+      .locator('body')
+      .evaluate(body => Promise.all(body.getAnimations({ subtree: true }).map(({ finished }) => finished)))
     const before = await places()
     for (const [from, to, holds] of [
       ['#r1', '#r2', 2],
@@ -483,6 +487,7 @@ test('frames and groups leave every layer of a layout where it is', async () => 
       ['#g3', '#g5', 3],
       ['#p1', '#p2', 2],
       ['#d1', '#d2', 2],
+      ['#m2', '#m3', 2],
       // Their style comes from their row or their place in it, so the frame only lies over them.
       ['#o1', '#o2', 0],
       ['#t1', '#t2', 0],
@@ -526,6 +531,7 @@ test('frames and groups leave every layer of a layout where it is', async () => 
       [['#p1', '#p2'], true],
       [['#p1', '#p2', '#p3'], true],
       [['#d1', '#d2'], true],
+      [['#m2', '#m3'], true],
       [['#o1', '#o2'], false],
     ] as const) {
       await group(...ids)

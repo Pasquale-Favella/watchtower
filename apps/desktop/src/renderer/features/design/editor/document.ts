@@ -6,7 +6,7 @@ export const LOCKED = 'data-locked'
 export const FRAME = 'data-frame'
 
 /** Shows, only while editing, where a frame without a fill is. */
-export const FRAME_OUTLINES = `[${FRAME}]:not([style*="background"]){outline:1px dashed rgb(113 113 122/60%);outline-offset:-1px}`
+export const FRAME_OUTLINES = `:where([${FRAME}]:not([style*="background"])){outline:1px dashed rgb(113 113 122/60%);outline-offset:-1px}`
 
 /** Adds styles to a page on the canvas without touching its elements. Returns how to take them away. */
 export function adoptStyles(document: Document, css: string): () => void {

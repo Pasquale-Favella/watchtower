@@ -91,9 +91,10 @@ function enclosed(bench: Workbench, screen: DesignScreen, box: Box): Enclosed {
   if (parent && layers.some(layer => layer.parentElement !== parent)) return { kind: 'mixed', layers, covers: true }
   if (!parent || (parent === holder && layers.every(isFree)))
     return { kind: 'free', layers, covers: coversLayers(holder, box, layers) }
-  // Around less than half of its room, it was not drawn to hold those layers.
+  // Much wider or taller than those layers, it was not drawn to hold them.
   const held = boundsOf(layers.map(boxOf))
-  if (held && held.width * held.height < (box.width * box.height) / 2) return { kind: 'free', layers: [], covers: true }
+  if (held && (held.width < box.width / 2 || held.height < box.height / 2))
+    return { kind: 'free', layers: [], covers: true }
   return { kind: layers.some(isFree) ? 'mixed' : 'laid-out', layers, covers: true }
 }
 

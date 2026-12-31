@@ -119,6 +119,16 @@ const meet = (a: Stretch, b: Stretch): boolean => a.from < b.to - 1 && b.from < 
 const alongOf = ({ x, y, width, height }: Box, across: boolean): Stretch =>
   across ? { from: x, to: x + width } : { from: y, to: y + height }
 
+/** What `justify-content` and `align-content` put before the first of some tracks, and between them. */
+function spread(alignment: string, room: number, count: number): { readonly before: number; readonly between: number } {
+  if (alignment.includes('center')) return { before: room / 2, between: 0 }
+  if (alignment.includes('end') || alignment === 'right') return { before: room, between: 0 }
+  if (alignment === 'space-between') return { before: 0, between: count > 1 ? room / (count - 1) : 0 }
+  if (alignment === 'space-around') return { before: room / count / 2, between: room / count }
+  if (alignment === 'space-evenly') return { before: room / (count + 1), between: room / (count + 1) }
+  return { before: 0, between: 0 }
+}
+
 /** Where the columns or the rows of a grid are. */
 function tracksOf(grid: Element, across: boolean): readonly Stretch[] {
   const style = styleOf(grid)
@@ -128,13 +138,20 @@ function tracksOf(grid: Element, across: boolean): readonly Stretch[] {
     const own = alongOf(boxOf(grid), across)
     return grid.parentElement ? tracksOf(grid.parentElement, across).filter(track => meet(track, own)) : []
   }
-  const { x, y } = originOf(grid)
-  const start = across ? x + number(style.paddingLeft) : y + number(style.paddingTop)
   const gap = number(across ? style.columnGap : style.rowGap)
   const names = /\[[^\]]*\]/g
   const sizes = template.replace(names, ' ').trim().split(/\s+/).map(number)
+  const { x, y } = originOf(grid)
+  const [origin, padding, inner] = across
+    ? [x, number(style.paddingLeft), grid.clientWidth - number(style.paddingRight)]
+    : [y, number(style.paddingTop), grid.clientHeight - number(style.paddingBottom)]
+  const used = sizes.reduce((total, size) => total + size + gap, -gap)
+  const alignment = across ? style.justifyContent : style.alignContent
+  const { before, between } = spread(alignment, inner - padding - used, sizes.length)
   return sizes.map((size, index) => {
-    const from = sizes.slice(0, index).reduce((total, before) => total + before + gap, start)
+    const from = sizes
+      .slice(0, index)
+      .reduce((total, other) => total + other + gap + between, origin + padding + before)
     return { from, to: from + size }
   })
 }
