@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { shouldTogglePalette } from '../src/renderer/features/shell/use-palette-hotkey.js'
 import {
   findPalettePage,
+  groupsLedBy,
   highlightedCommandId,
+  leadingActionId,
   orderedPaletteGroups,
   PALETTE_GROUP_LIMIT,
   type PaletteAction,
@@ -91,6 +93,24 @@ describe('command palette groups', () => {
     expect(highlightedCommandId(rows, 'Gone')).toBe('First')
     expect(highlightedCommandId([group('late', [action('Newer')]), ...rows], null)).toBe('Newer')
     expect(highlightedCommandId([], null)).toBe('')
+  })
+
+  it('keeps the leading action first when results arrive for the same query', () => {
+    const before = visiblePaletteGroups(groups, 'theme')
+    const lead = leadingActionId(before, 'theme')
+    const late = group('sessions', [action('Theme flickers')], { kind: 'results', matched: true })
+    const after = visiblePaletteGroups([...groups, late], 'theme')
+    expect(after[0]?.id).toBe('sessions')
+    expect(groupsLedBy(after, lead).map(item => item.id)).toEqual(['app', 'sessions', 'theme'])
+    expect(leadingActionId(after, 'theme')).toBeNull()
+    expect(leadingActionId(groups, '')).toBeNull()
+  })
+
+  it('ranks a group hidden until typing behind an everyday command, unless it matches exactly', () => {
+    const panes = group('panes', [action('Skills detection'), action('Export')], { searchOnly: true })
+    const sections = group('sections', [action('Coach & Skills'), action('Export data')])
+    expect(visiblePaletteGroups([panes, sections], 'skills')[0]?.id).toBe('sections')
+    expect(visiblePaletteGroups([panes, sections], 'export')[0]?.id).toBe('panes')
   })
 
   it('bounds each group while searching', () => {

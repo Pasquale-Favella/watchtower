@@ -54,6 +54,8 @@ export interface PaletteContribution {
 
 export const PALETTE_ACTIONS_PREFIX = '>'
 export const PALETTE_GROUP_LIMIT = 8
+/** Puts a group hidden until the user types behind an equally good match among the everyday commands. */
+const SEARCH_ONLY_PENALTY = 20
 
 export function isPalettePage(command: PaletteCommand): command is PalettePage {
   return 'groups' in command
@@ -110,12 +112,28 @@ export function visiblePaletteGroups(groups: readonly PaletteGroup[], input: str
           ...group,
           commands: ranked.slice(0, group.matched ? undefined : PALETTE_GROUP_LIMIT).map(({ command }) => command),
         },
-        best: ranked.find(({ command }) => !command.disabled)?.score ?? Number.MAX_SAFE_INTEGER,
+        best:
+          (ranked.find(({ command }) => !command.disabled)?.score ?? Number.MAX_SAFE_INTEGER) +
+          (group.searchOnly ? SEARCH_ONLY_PENALTY : 0),
       }
     })
     .filter(({ group }) => group.commands.length > 0 || group.status !== undefined)
     .sort((left, right) => left.best - right.best)
     .map(({ group }) => group)
+}
+
+/** The action a query leads with, or null when it leads with a result. */
+export function leadingActionId(groups: readonly PaletteGroup[], input: string): string | null {
+  if (!parsePaletteQuery(input).text) return null
+  const lead = groups.find(({ commands }) => commands.some(command => !command.disabled))
+  if (!lead || lead.kind === 'results') return null
+  return lead.commands.find(command => !command.disabled)?.id ?? null
+}
+
+/** Keeps the group of the leading action first, so results that arrive later cannot take Enter from it. */
+export function groupsLedBy(groups: readonly PaletteGroup[], leadId: string | null): readonly PaletteGroup[] {
+  const lead = groups.find(({ commands }) => commands.some(command => command.id === leadId))
+  return lead ? [lead, ...groups.filter(group => group !== lead)] : groups
 }
 
 /** The first row stays highlighted while results arrive above it, until the user picks another one. */

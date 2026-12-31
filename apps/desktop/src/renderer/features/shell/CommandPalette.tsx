@@ -17,8 +17,10 @@ import { usePaletteContributions } from '@/renderer/platform/hooks/use-palette-c
 import { usePaletteStore } from '@/renderer/platform/hooks/use-palette-store'
 import {
   findPalettePage,
+  groupsLedBy,
   highlightedCommandId,
   isPalettePage,
+  leadingActionId,
   orderedPaletteGroups,
   PALETTE_ACTIONS_PREFIX,
   type PaletteCommand,
@@ -57,12 +59,16 @@ function PaletteContent({ onClose }: { readonly onClose: () => void }): ReactEle
   const [pageId, setPageId] = useState<string | null>(null)
   const [pageChanged, setPageChanged] = useState(false)
   const [pageQuery, setPageQuery] = useState('')
+  const [lead, setLead] = useState<{ readonly query: string; readonly id: string } | null>(null)
   const [picked, setPicked] = useState<{ readonly query: string; readonly id: string } | null>(null)
 
   const rootGroups = orderedPaletteGroups(contributions.values())
   const page = findPalettePage(rootGroups, pageId)
   const query = page ? pageQuery : searchText
-  const groups = visiblePaletteGroups(page ? page.groups : rootGroups, query)
+  const leadId = lead?.query === query ? lead.id : null
+  const groups = groupsLedBy(visiblePaletteGroups(page ? page.groups : rootGroups, query), leadId)
+  const nextLeadId = leadingActionId(groups, query)
+  if (nextLeadId !== null && nextLeadId !== leadId) setLead({ query, id: nextLeadId })
   const highlighted = highlightedCommandId(groups, picked?.query === query ? picked.id : null)
 
   function showPage(id: string | null): void {
