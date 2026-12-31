@@ -42,8 +42,10 @@ export function FontsSection({ library }: { readonly library: DesignLibraryView 
             size="icon-xs"
             aria-label="Add font files"
             title="Add font files"
-            disabled={adding}
-            onClick={() => void addPicked()}
+            aria-disabled={adding}
+            onClick={() => {
+              if (!adding) void addPicked()
+            }}
           >
             <Plus />
           </Button>

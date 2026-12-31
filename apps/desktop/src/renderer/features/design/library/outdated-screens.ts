@@ -1,16 +1,17 @@
 import { DesignRpcError } from '@watchtower/shared/rpc/design'
 import type { DesignId, DesignScreen } from '@watchtower/shared/schemas/design'
-import { componentMark, type DesignLibrary, type DesignLibraryUse } from '@watchtower/shared/schemas/design-library'
+import type { DesignLibrary, DesignLibraryUse } from '@watchtower/shared/schemas/design-library'
 import * as Effect from 'effect/Effect'
 
 import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
 
-import { refsIn, updateEdits } from '../editor/component-revision.js'
+import { latestIn, refsIn, updateEdits } from '../editor/component-revision.js'
 import { openDocument, serializeDocument } from '../editor/document.js'
 import { addedBy, applyEdits } from '../editor/edits.js'
-import { fontEdits } from '../editor/fonts.js'
+import { libraryEdits } from '../editor/library-edits.js'
 import { sheetOf, TOKENS_SHEET } from '../editor/sheets.js'
 import { tokensEdit } from '../editor/tokens.js'
+import { type ReadContents, readContents } from './component-contents.js'
 
 export interface OutdatedScreen {
   readonly designId: DesignId
@@ -43,42 +44,19 @@ export const readOutdated = Effect.fnUntraced(function* (uses: readonly DesignLi
 export const readUpdated = Effect.fnUntraced(function* (
   library: DesignLibrary,
   { id, version }: Pick<DesignScreen, 'id' | 'version'>,
+  read?: ReadContents,
 ) {
   const rpc = yield* ApplicationClient
   const before = yield* rpc('design:html', { screenId: id, version })
   const document = openDocument(before)
-  const refs = refsIn(document)
-  const newest = library.components
-    .filter(component => refs.some(({ componentId }) => componentId === component.id))
-    .map(component => ({ componentId: component.id, revision: component.revision }))
-  const contents = new Map(
-    (yield* Effect.forEach(
-      [...new Map([...refs, ...newest].map(ref => [componentMark(ref), ref])).values()],
-      ref =>
-        rpc('design:component', ref).pipe(
-          Effect.map(content => [[componentMark(ref), content] as const]),
-          // A deleted component leaves its instances as they are.
-          Effect.catchIf(
-            cause => cause instanceof DesignRpcError && cause.code === 'not-found',
-            () => Effect.succeed([]),
-          ),
-        ),
-      { concurrency: 8 },
-    )).flat(),
-  )
-  const latest = new Map(
-    newest.flatMap(ref => {
-      const content = contents.get(componentMark(ref))
-      return content ? [[ref.componentId, { revision: ref.revision, content }] as const] : []
-    }),
-  )
-  const edits = updateEdits(document, latest, contents)
+  const contents = yield* readContents(refsIn(document), { library, read })
+  const edits = updateEdits(document, latestIn(library, contents), contents)
   applyEdits(document, edits)
   applyEdits(
     document,
     sheetOf(document, TOKENS_SHEET)
       ? [tokensEdit(library)]
-      : fontEdits(library, document, edits.map(addedBy).join('\n')),
+      : libraryEdits(library, document, edits.map(addedBy).join('\n')),
   )
   return { before, after: serializeDocument(document) }
 })
@@ -89,10 +67,12 @@ const isConflict = (cause: unknown): boolean => cause instanceof DesignRpcError 
 export const updateScreens = Effect.fnUntraced(function* (
   library: DesignLibrary,
   screens: readonly Pick<OutdatedScreen, 'designId' | 'screen'>[],
+  onDone: () => void = () => undefined,
 ) {
   const rpc = yield* ApplicationClient
+  const read: ReadContents = new Map()
   const updateOne = Effect.fnUntraced(function* (designId: DesignId, newest: DesignScreen) {
-    const { after } = yield* readUpdated(library, newest)
+    const { after } = yield* readUpdated(library, newest, read)
     yield* rpc('design:apply', {
       designId,
       operations: [
@@ -121,6 +101,7 @@ export const updateScreens = Effect.fnUntraced(function* (
         ),
         Effect.as(0),
         Effect.catchCause(() => Effect.succeed(1)),
+        Effect.tap(() => Effect.sync(onDone)),
       ),
     { concurrency: 3 },
   )

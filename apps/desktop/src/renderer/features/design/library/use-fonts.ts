@@ -1,14 +1,14 @@
-import { RegistryContext } from '@effect/atom-react'
+import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { designFileUrl, type DesignLibraryView } from '@watchtower/shared/rpc/design'
 import type { DesignFont } from '@watchtower/shared/schemas/design-library'
 import type { AtomRegistry } from 'effect/reactivity/AtomRegistry'
-import { useContext, useState } from 'react'
+import { useContext } from 'react'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
-import { addFile, fileProblem, pickFontFiles } from '../design-files.js'
+import { addFile, addingFilesAtom, fileProblem, pickFontFiles } from '../design-files.js'
 import { type AddedFont, addFonts, removeFont } from './token-changes.js'
-import { changeTokens } from './use-library.js'
+import { changeTokens, useTokenChange } from './use-library.js'
 
 /** Its own name, because the app itself may use a font of the same family. */
 const sampleOf = ({ faces: [face] }: DesignFont): string => `design-${face?.file.slice(0, 16)}`
@@ -34,15 +34,14 @@ async function readFonts(registry: AtomRegistry, files: readonly File[]): Promis
 
 export function useFonts({ projectId, screensUrl, tokens }: DesignLibraryView) {
   const registry = useContext(RegistryContext)
-  const [adding, setAdding] = useState(false)
+  const { remove } = useTokenChange(projectId)
+  const adding = useAtomValue(addingFilesAtom) > 0
 
   const add = async (files: readonly File[]) => {
     if (files.length === 0) return
-    setAdding(true)
     const added = await readFonts(registry, files)
     const fonts = added.flatMap(item => ('font' in item ? [item.font] : []))
     if (fonts.length > 0) await changeTokens(registry, projectId, "Couldn't add the fonts", addFonts(fonts))
-    setAdding(false)
     const [failed, ...others] = added.flatMap(item => ('problem' in item ? [item] : []))
     if (failed)
       showErrorToast(
@@ -57,6 +56,7 @@ export function useFonts({ projectId, screensUrl, tokens }: DesignLibraryView) {
     adding,
     add,
     addPicked: async () => add(await pickFontFiles()),
-    remove: (family: string) => void changeTokens(registry, projectId, "Couldn't delete the font", removeFont(family)),
+    remove: (family: string) =>
+      void remove(family, removeFont(family), 'Screens that use it keep it until you update them.'),
   }
 }

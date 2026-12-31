@@ -16,8 +16,10 @@ export const migration: SqliteMigration = {
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL REFERENCES workspace_project(id) ON DELETE CASCADE,
       name TEXT NOT NULL,
+      labels TEXT NOT NULL,
       revision INTEGER NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      removed_at TEXT
     );
     CREATE INDEX IF NOT EXISTS index_design_component_by_project ON workspace_design_component (project_id);
     CREATE TABLE IF NOT EXISTS workspace_design_component_revision (

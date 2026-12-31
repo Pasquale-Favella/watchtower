@@ -112,7 +112,14 @@ export function Inspector({ place, screen }: { readonly place: CanvasPlace; read
   const boxes = kinds.size === 1 && kinds.has('box')
   const part = { items, actions }
   const palette: PaletteFor = (onPick, token) => (
-    <Palette place={place} screen={screen} actions={actions} token={token} onPick={onPick} />
+    <Palette
+      place={place}
+      screen={screen}
+      actions={actions}
+      theme={themeOf(items, actions)}
+      token={token}
+      onPick={onPick}
+    />
   )
   return (
     <div className="flex flex-col">
@@ -126,10 +133,10 @@ export function Inspector({ place, screen }: { readonly place: CanvasPlace; read
           </IconButton>
         )}
       </div>
-      {!isPage && <ComponentSection key={first.key} place={place} />}
-      {!isPage && first.top >= screen.height && (
+      {!isPage && <ComponentSection place={place} />}
+      {!isPage && first.top + first.box.height > screen.height + 1 && (
         <div className="text-muted-foreground flex items-center justify-between gap-2 border-b px-3 py-2 text-xs">
-          This is below the end of the screen.
+          {first.top >= screen.height ? 'This is below the end of the screen.' : 'The end of the screen cuts this off.'}
           <Button type="button" variant="outline" size="xs" onClick={actions.makeTaller}>
             Make it taller
           </Button>
@@ -206,15 +213,21 @@ interface TokenPick {
 }
 type PaletteFor = (onPick: (hex: string) => void, token: TokenPick) => React.ReactNode
 
+/** Whose values the tokens have for the selected layers. */
+const themeOf = ([first]: readonly Inspected[], { tokens: { themes } }: InspectorActions): string =>
+  themes.find(theme => theme === first?.shownTheme) ?? themes[0] ?? ''
+
 function Palette({
   place,
   screen,
   actions,
+  theme,
   token,
   onPick,
 }: {
   readonly place: CanvasPlace
   readonly screen: DesignScreen
+  readonly theme: string
   readonly actions: InspectorActions
   readonly token: TokenPick
   readonly onPick: (hex: string) => void
@@ -224,7 +237,7 @@ function Palette({
   const { value } = token
   return (
     <>
-      <TokenSwatches tokens={tokensOf(tokens, 'color')} theme={tokens.themes[0] ?? ''} {...token} />
+      <TokenSwatches tokens={tokensOf(tokens, 'color')} theme={theme} {...token} />
       <Swatches colors={colors} onPick={onPick} />
       {value !== null && token.used === null && roomForTokens(tokens) && (
         <NameForm
@@ -273,7 +286,7 @@ function StyleNumber({
         <TokenMenu
           name={field.name}
           tokens={tokensOf(actions.tokens, 'size')}
-          theme={actions.tokens.themes[0] ?? ''}
+          theme={themeOf(items, actions)}
           value={tokenIn(items, actions, token.use)}
           onPick={picked => actions.setToken(change, picked, token.styles)}
         />
@@ -769,7 +782,7 @@ function ShadowPart({ items, actions, palette }: PartProps & { readonly palette:
           <TokenMenu
             name="Shadow"
             tokens={tokensOf(actions.tokens, 'shadow')}
-            theme={actions.tokens.themes[0] ?? ''}
+            theme={themeOf(items, actions)}
             value={tokenIn(items, actions, 'shadow')}
             onPick={token => actions.setToken('Changed the shadow', token, value => ({ 'box-shadow': value }))}
           />
@@ -875,7 +888,7 @@ function Words({ items, actions, palette }: PartProps & { readonly palette: Pale
         <TokenMenu
           name="Font"
           tokens={tokensOf(actions.tokens, 'font')}
-          theme={actions.tokens.themes[0] ?? ''}
+          theme={themeOf(items, actions)}
           value={tokenIn(items, actions, 'family')}
           onPick={token => actions.setToken('Changed the font', token, value => ({ 'font-family': value }))}
         />

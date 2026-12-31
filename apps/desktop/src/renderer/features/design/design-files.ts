@@ -12,6 +12,8 @@ import type { Size } from './camera.js'
 import { addFileAtom } from './design-atoms.js'
 
 const addFileCommand = isolatedCommand(addFileAtom)
+/** How many files are on their way. */
+export const addingFilesAtom = addFileCommand.inFlightAtom
 
 /** Shown as it is to the user. */
 class FileProblem extends Error {}

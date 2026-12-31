@@ -79,7 +79,6 @@ export function InsertComponent({
                       <ComponentPreview
                         projectId={library.projectId}
                         mark={componentMark({ componentId: id, revision })}
-                        width={142}
                         height={84}
                       />
                     )}

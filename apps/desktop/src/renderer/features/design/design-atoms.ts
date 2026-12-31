@@ -12,7 +12,6 @@ import {
   type DesignLibrary,
   type DesignLibraryUse,
   type DesignTokenSet,
-  libraryUsesOf,
 } from '@watchtower/shared/schemas/design-library'
 import { isHiddenProject, type Project, type ProjectId } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
@@ -28,6 +27,7 @@ import { runtime } from '@/renderer/platform/renderer-runtime.js'
 
 import { type DesignNavigation, designNavigationAtom } from './design-navigation-atoms.js'
 import { guardedHtml } from './editor/document.js'
+import { readContents, refsOfHtml } from './library/component-contents.js'
 import { componentPage } from './library/component-page.js'
 import {
   isOutdated,
@@ -96,6 +96,19 @@ export const designLibraryAtom = Atom.family((projectId: ProjectId) =>
   ),
 )
 
+export interface TokenStep {
+  readonly before: DesignTokenSet
+  readonly after: DesignTokenSet
+}
+
+/** What the user did to the tokens since the app opened, the last step at the end. */
+export const tokenHistoryAtom = Atom.family((projectId: ProjectId) =>
+  Atom.make<{ readonly undo: readonly TokenStep[]; readonly redo: readonly TokenStep[] }>({ undo: [], redo: [] }).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`design-token-history:${projectId}`),
+  ),
+)
+
 /** Null until both the design and its Project's library were read. */
 export const libraryOfDesignAtom = Atom.family((designId: DesignId) =>
   Atom.make((get): DesignLibrary | null => {
@@ -154,7 +167,7 @@ export const deleteDesignAtom = () =>
     Effect.flatMap(ApplicationClient, rpc => rpc('design:delete', request)),
   )
 
-/** Changes the tokens as they are when it runs, so changes that follow each other quickly all count. */
+/** Changes the tokens as they are when it runs, so changes that follow each other quickly all count. Tells what they were. */
 export const changeTokensAtom = () =>
   designRuntime.fn<{
     readonly projectId: ProjectId
@@ -164,7 +177,7 @@ export const changeTokensAtom = () =>
       const rpc = yield* ApplicationClient
       const { tokenRevision, tokens } = yield* rpc('design:library', { projectId })
       const operation = { _tag: 'writeTokens', baseRevision: tokenRevision, tokens: change(tokens) } as const
-      return yield* rpc('design:applyLibrary', { projectId, operations: [operation] })
+      return { before: tokens, library: yield* rpc('design:applyLibrary', { projectId, operations: [operation] }) }
     }).pipe(
       // The client refuses a request that breaks a rule of the schema with a defect.
       Effect.catchDefect(() => Effect.fail(DesignRpcError.of('invalid-request'))),
@@ -196,32 +209,16 @@ export const componentPageAtom = Atom.family(
         const content = Option.getOrNull(AsyncResult.value(get(componentContentAtom(next))))
         if (!content) return null
         contents.set(next, content)
-        for (const { componentId, revision } of libraryUsesOf(content.html))
-          if (componentId !== null) waiting.push(componentMark({ componentId, revision }))
+        waiting.push(...refsOfHtml(content.html).map(componentMark))
       }
       return library && guardedHtml(componentPage(mark, contents, library.tokens), library.screensUrl)
     }),
 )
 
-/** By their marks. A revision that is gone is left out. */
+/** With all that they hold; and the newest revisions too when `library` is given. */
 export const readComponentsAtom = () =>
-  designRuntime.fn<{ readonly refs: readonly DesignComponentRef[] }>()(({ refs }) =>
-    Effect.gen(function* () {
-      const rpc = yield* ApplicationClient
-      const read = yield* Effect.forEach(
-        refs,
-        ref =>
-          rpc('design:component', ref).pipe(
-            Effect.map(content => [[componentMark(ref), content] as const]),
-            Effect.catchIf(
-              cause => cause instanceof DesignRpcError && cause.code === 'not-found',
-              () => Effect.succeed([]),
-            ),
-          ),
-        { concurrency: 8 },
-      )
-      return new Map(read.flat())
-    }),
+  designRuntime.fn<{ readonly refs: readonly DesignComponentRef[]; readonly library?: DesignLibrary }>()(
+    ({ refs, library }) => readContents(refs, library ? { library } : {}),
   )
 
 export const applyLibraryAtom = () =>
@@ -258,8 +255,20 @@ export const outdatedCountAtom = Atom.family((projectId: ProjectId) =>
   }),
 )
 
+/** How many screens an update still has to write. Null while none runs. */
+export const screensLeftAtom = Atom.make<number | null>(null)
+
+/** Stays as it is during an update, which would have it read again for every screen. */
+const listedUsesAtom = Atom.family((projectId: ProjectId) =>
+  Atom.make((get): readonly DesignLibraryUse[] => {
+    const isUpdating = get(screensLeftAtom) !== null
+    const shown = isUpdating ? Option.getOrNull(get.self<readonly DesignLibraryUse[]>()) : null
+    return shown ?? get(outdatedUsesAtom(projectId))
+  }),
+)
+
 export const outdatedScreensAtom = Atom.family((projectId: ProjectId) =>
-  designRuntime.atom(get => readOutdated(get(outdatedUsesAtom(projectId)))),
+  designRuntime.atom(get => readOutdated(get(listedUsesAtom(projectId)))),
 )
 
 /** Before and after an update, as pages. */
@@ -279,6 +288,8 @@ export const updatedScreenAtom = Atom.family(
 
 /** Succeeds with the number of screens that could not be updated. */
 export const updateScreensAtom = () =>
-  designRuntime.fn<{ readonly library: DesignLibrary; readonly screens: readonly OutdatedScreen[] }>()(
-    ({ library, screens }) => updateScreens(library, screens),
-  )
+  designRuntime.fn<{
+    readonly library: DesignLibrary
+    readonly screens: readonly OutdatedScreen[]
+    readonly onDone: () => void
+  }>()(({ library, screens, onDone }) => updateScreens(library, screens, onDone))

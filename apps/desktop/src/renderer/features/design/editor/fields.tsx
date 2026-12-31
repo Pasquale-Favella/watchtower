@@ -1,5 +1,5 @@
 import type { Hotkey } from '@tanstack/react-hotkeys'
-import type { DesignToken } from '@watchtower/shared/schemas/design-library'
+import type { DesignToken, DesignTokenKind } from '@watchtower/shared/schemas/design-library'
 import { Diamond, Plus, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 
@@ -98,6 +98,7 @@ export function NumberField({
   disabled = false,
   className,
   children,
+  onText,
   onPreview,
   onChange,
 }: {
@@ -115,6 +116,8 @@ export function NumberField({
   readonly className?: string
   /** After the number, such as a menu. */
   readonly children?: React.ReactNode
+  /** Takes what was typed before it is read as a number. True when that is all. */
+  readonly onText?: (text: string) => boolean
   /** While the label is dragged; null ends it without a change. */
   readonly onPreview: (value: number | null) => void
   readonly onChange: (value: number) => void
@@ -127,6 +130,7 @@ export function NumberField({
   const commit = () => {
     if (draft === null) return
     setDraft(null)
+    if (onText?.(draft)) return
     const next = readNumber(draft, value ?? 0)
     if (next !== null && clamp(next) !== value) onChange(clamp(next))
   }
@@ -412,17 +416,32 @@ export function TokenMenu({
           }}
         >
           {tokens.map(token => (
-            <DropdownMenuRadioItem key={token.name} value={token.name}>
+            <DropdownMenuRadioItem key={token.name} value={token.name} closeOnClick>
               <span className="truncate">{token.name}</span>
-              <span className="text-muted-foreground ml-auto truncate pl-3 text-xs tabular-nums">
-                {token.values[theme]}
-              </span>
+              <TokenSample kind={token.kind} value={token.values[theme] ?? Object.values(token.values)[0] ?? ''} />
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   )
+}
+
+/** What a token looks like, for the kinds that say little in words. */
+export function TokenSample({ kind, value }: { readonly kind: DesignTokenKind; readonly value: string }) {
+  if (kind === 'shadow')
+    return (
+      <span aria-hidden className="ml-auto grid h-6 w-9 shrink-0 place-items-center rounded-sm bg-[#f4f4f2]">
+        <span className="block h-3 w-5 rounded-[3px] bg-white" style={{ boxShadow: value }} />
+      </span>
+    )
+  if (kind === 'font')
+    return (
+      <span aria-hidden className="ml-auto shrink-0 pl-3 text-sm" style={{ fontFamily: value }}>
+        Ag
+      </span>
+    )
+  return <span className="text-muted-foreground ml-auto truncate pl-3 text-xs tabular-nums">{value}</span>
 }
 
 /** Commits when the field is left, so each word typed is not a step to undo. */
@@ -437,19 +456,28 @@ export function TextField({
   readonly placeholder?: string
   readonly onChange: (value: string) => void
 }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const commit = () => {
+    if (draft === null) return
+    setDraft(null)
+    if (draft !== value) onChange(draft)
+  }
   return (
     <Input
-      key={value}
       size="sm"
       aria-label={name}
-      defaultValue={value}
+      data-entered={draft === null}
+      value={draft ?? value}
       placeholder={placeholder}
       className="rounded-md px-2 text-xs md:text-xs"
-      onBlur={event => {
-        if (event.currentTarget.value !== value) onChange(event.currentTarget.value)
-      }}
+      onChange={event => setDraft(event.currentTarget.value)}
+      onBlur={commit}
       onKeyDown={event => {
-        if (event.key === 'Enter') event.currentTarget.blur()
+        if (event.key === 'Enter') commit()
+        else if (event.key === 'Escape' && draft !== null) {
+          event.stopPropagation()
+          setDraft(null)
+        }
       }}
     />
   )

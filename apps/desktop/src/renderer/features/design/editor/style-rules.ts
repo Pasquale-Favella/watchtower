@@ -31,6 +31,30 @@ export const matches = (element: Element, selector: string): boolean => {
   }
 }
 
+const isScopeRule = (rule: CSSRule): rule is CSSScopeRule => 'start' in rule && 'end' in rule
+
+/** The element around `element` that the rule's scope starts from. Undefined for a rule without a scope. */
+export function scopeRootOf(rule: CSSRule, element: Element): Element | null | undefined {
+  for (let at = rule.parentRule; at; at = at.parentRule)
+    if (isScopeRule(at)) return at.start ? element.closest(at.start) : null
+}
+
+/** As `matches`, for a selector whose `:scope` is `root`. */
+export function matchesFrom(root: Element, element: Element, selector: string): boolean {
+  if (root === element) return matches(element, selector)
+  try {
+    return [...root.querySelectorAll(selector)].includes(element)
+  } catch {
+    return false
+  }
+}
+
+const reaches = (rule: CSSStyleRule, element: Element): boolean => {
+  const root = scopeRootOf(rule, element)
+  if (root === undefined) return matches(element, rule.selectorText)
+  return root !== null && matchesFrom(root, element, rule.selectorText)
+}
+
 /**
  * Reads what the page's author wrote for a property, before the browser works it out. Between rules the last one
  * counts, whatever its weight, so the answer needs a check against the computed style.
@@ -41,7 +65,7 @@ export function authoredStyles(element: Element): (property: string) => string {
   return property => {
     const value = inline.getPropertyValue(property)
     if (value !== '') return value
-    own ??= styleRules(element.ownerDocument).filter(rule => matches(element, rule.selectorText))
+    own ??= styleRules(element.ownerDocument).filter(rule => reaches(rule, element))
     return own.findLast(rule => rule.style.getPropertyValue(property) !== '')?.style.getPropertyValue(property) ?? ''
   }
 }

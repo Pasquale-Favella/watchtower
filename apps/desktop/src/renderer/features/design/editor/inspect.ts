@@ -143,6 +143,8 @@ export interface Inspected {
   readonly text: InspectedText | null
   /** The theme it asks for, or null when it takes the one around it. */
   readonly theme: string | null
+  /** The one it shows, from itself or from around it. Null for the first theme. */
+  readonly shownTheme: string | null
   /** The tokens its styles refer to. */
   readonly tokens: Readonly<Partial<Record<TokenUse, string>>>
   readonly image: { readonly alt: string; readonly fit: string } | null
@@ -196,6 +198,7 @@ export function inspect(element: LayerElement): Inspected | null {
     kind,
     free,
     theme: element.getAttribute(THEME_ATTRIBUTE),
+    shownTheme: element.closest(`[${THEME_ATTRIBUTE}]`)?.getAttribute(THEME_ATTRIBUTE) ?? null,
     box: {
       x: free ? number(style.left) : number(`${x}`),
       y: free ? number(style.top) : number(`${y}`),

@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 
 import { openDocument, serializeDocument } from '../src/renderer/features/design/editor/document.js'
 import { applyEdits } from '../src/renderer/features/design/editor/edits.js'
-import { fontEdits } from '../src/renderer/features/design/editor/fonts.js'
+import { libraryEdits } from '../src/renderer/features/design/editor/library-edits.js'
 import {
   referencedToken,
   tokenNamed,
@@ -75,11 +75,11 @@ describe('design tokens', () => {
   it('brings the fonts only to a page that starts to use one', () => {
     const shared = library(1, addFonts([{ family: 'Brand', face: bold }])(tokens))
     const document = openDocument('<p>Brand</p>')
-    expect(fontEdits(shared, document, '<p>Brand</p>')).toEqual([])
+    expect(libraryEdits(shared, document, '<p>Brand</p>')).toEqual([])
     const styled = '<p style="color:red;font-family:&quot;Brand&quot;, serif">Hi</p>'
-    expect(fontEdits(shared, document, styled)).toEqual([tokensEdit(shared)])
+    expect(libraryEdits(shared, document, styled)).toEqual([tokensEdit(shared)])
     applyEdits(document, [tokensEdit(shared)])
-    expect(fontEdits(shared, document, styled)).toEqual([])
+    expect(libraryEdits(shared, document, styled)).toEqual([])
   })
 
   it('refuses a name that another token has or had', () => {

@@ -1,6 +1,6 @@
 import { componentMark, type DesignComponent, type DesignLibrary } from '@watchtower/shared/schemas/design-library'
 import { Component, Ellipsis } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { Badge } from '@/renderer/components/ui/badge'
 import { Button } from '@/renderer/components/ui/button'
@@ -23,9 +23,10 @@ const usesLabel = ({ useCount }: DesignComponent): string =>
 
 export function ComponentGrid({ library }: { readonly library: DesignLibrary }) {
   const [search, setSearch] = useState('')
+  const grid = useRef<HTMLElement>(null)
   if (library.components.length === 0)
     return (
-      <Empty className="h-full">
+      <Empty className="flex-1">
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <Component />
@@ -40,7 +41,12 @@ export function ComponentGrid({ library }: { readonly library: DesignLibrary }) 
   const wanted = search.trim().toLocaleLowerCase()
   const shown = library.components.filter(({ name }) => name.toLocaleLowerCase().includes(wanted))
   return (
-    <section aria-label="Components" className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-6 py-6">
+    <section
+      ref={grid}
+      tabIndex={-1}
+      aria-label="Components"
+      className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-6 py-6 outline-none"
+    >
       <div className="flex items-center justify-between gap-4">
         <h2 className="text-sm font-medium">
           Components <span className="text-muted-foreground font-normal tabular-nums">{library.components.length}</span>
@@ -59,7 +65,12 @@ export function ComponentGrid({ library }: { readonly library: DesignLibrary }) 
       ) : (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
           {shown.map(component => (
-            <ComponentCard key={component.id} library={library} component={component} />
+            <ComponentCard
+              key={component.id}
+              library={library}
+              component={component}
+              onDeleted={() => grid.current?.focus()}
+            />
           ))}
         </ul>
       )}
@@ -70,22 +81,18 @@ export function ComponentGrid({ library }: { readonly library: DesignLibrary }) 
 function ComponentCard({
   library: { projectId },
   component,
+  onDeleted,
 }: {
   readonly library: DesignLibrary
   readonly component: DesignComponent
+  readonly onDeleted: () => void
 }) {
   const write = useLibraryWrite(projectId)
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
   const { id, name, revision } = component
   return (
     <li className="overflow-hidden rounded-xl border [contain-intrinsic-size:240px_210px] [content-visibility:auto]">
-      <ComponentPreview
-        projectId={projectId}
-        mark={componentMark({ componentId: id, revision })}
-        width={300}
-        height={150}
-        className="mx-auto max-w-full"
-      />
+      <ComponentPreview projectId={projectId} mark={componentMark({ componentId: id, revision })} height={150} />
       <div className="flex items-center gap-2 border-t p-3 pr-2">
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-[13px] font-medium">{name}</h3>
@@ -111,7 +118,7 @@ function ComponentCard({
           title="Rename component"
           name={name}
           onRename={next =>
-            write("Couldn't rename the component", { _tag: 'renameComponent', componentId: id, name: next })
+            void write("Couldn't rename the component", { _tag: 'renameComponent', componentId: id, name: next })
           }
           onClose={() => setDialog(null)}
         />
@@ -120,7 +127,9 @@ function ComponentCard({
         <DeleteDialog
           title={`Delete ${name}?`}
           description="Screens that use it keep their layers as they are. This can't be undone."
-          onDelete={() => write("Couldn't delete the component", { _tag: 'removeComponent', componentId: id })}
+          onDelete={() =>
+            void write("Couldn't delete the component", { _tag: 'removeComponent', componentId: id }).then(onDeleted)
+          }
           onClose={() => setDialog(null)}
         />
       )}

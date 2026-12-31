@@ -26,15 +26,24 @@ export interface SelectedInstance {
   readonly outdated: boolean
   /** Null until its component was read. */
   readonly properties: readonly DesignComponentProperty[] | null
+  /** The layers whose content is each instance's own. */
+  readonly slots: readonly string[]
   /** Something was changed that the component does not offer as a property. */
   readonly changed: boolean
   /** The layer inside it that could become a property. */
   readonly inner: {
     readonly key: string
     readonly text: boolean
-    readonly bound: boolean
+    /** The property that it is already. */
+    readonly bound: string | null
   } | null
 }
+
+const boundTo = (layer: Element): string | null =>
+  [TEXT_PROPERTY, TOGGLE_PROPERTY, SLOT].map(name => layer.getAttribute(name)).find(name => name !== null) ?? null
+
+const slotNames = (html: string): readonly string[] =>
+  [...html.matchAll(new RegExp(`${SLOT}="([^"]*)"`, 'g'))].map(([, name = '']) => name)
 
 export const selectedInstanceAtom = Atom.family(({ designId, pageId }: CanvasPlace) =>
   Atom.make((get): SelectedInstance | null => {
@@ -55,16 +64,16 @@ export const selectedInstanceAtom = Atom.family(({ designId, pageId }: CanvasPla
       component,
       outdated: component !== null && component.revision > ref.revision,
       properties: content && propertiesIn(instance, content.properties),
+      slots: content ? slotNames(content.html) : [],
       changed: content !== null && isChanged(instance, content),
       inner:
         layer === instance || layer.closest(`[${SLOT}]`) !== null
           ? null
           : {
               key: keyOf(layer),
-              text: isText(layer),
-              bound:
-                [TEXT_PROPERTY, TOGGLE_PROPERTY, SLOT].some(name => layer.hasAttribute(name)) &&
-                layer.hasAttribute(PART),
+              // Setting its words would drop the styles of those inside.
+              text: isText(layer) && layer.childElementCount === 0,
+              bound: layer.hasAttribute(PART) ? boundTo(layer) : null,
             },
     }
   }),

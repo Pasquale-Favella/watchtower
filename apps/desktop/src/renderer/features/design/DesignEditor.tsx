@@ -45,14 +45,14 @@ const DEVICE_ICON = { phone: Smartphone, tablet: Tablet, desktop: Monitor } as c
 const IMPORT_SIZE = DEVICES[2]
 
 export function DesignEditor({ project, designId }: { readonly project: Project; readonly designId: DesignId }) {
-  const { openLibrary } = useDesignNavigation()
+  const { openDesigns } = useDesignNavigation()
   const design = useDesign(designId)
   const retry = useRetryDesign(designId)
   const back = (
     <button
       type="button"
       className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex min-w-0 items-center gap-2 rounded-sm outline-none focus-visible:ring-2"
-      onClick={() => openLibrary(project.id)}
+      onClick={() => openDesigns(project.id)}
     >
       <ProjectAvatar projectId={project.id} name={project.name} />
       <span className="truncate">{project.name}</span>

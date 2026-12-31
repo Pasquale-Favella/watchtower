@@ -25,8 +25,8 @@ import {
   parentLayer,
 } from './document.js'
 import { type Place, placeOf, type ScreenEdit } from './edits.js'
-import { fontEdits } from './fonts.js'
 import { coveringStyle, freeMover, movedInto, styleOf, wrappingStyles } from './layout-edits.js'
+import { libraryEdits } from './library-edits.js'
 import { boxOf, isFree, outermostLayers } from './picking.js'
 import { SHEET, sheetEditOf, sheetOf, sheetsIn, usesSheet } from './sheets.js'
 
@@ -319,17 +319,25 @@ export function toggleLock({ editor, screen }: Target, key: string): void {
   })
 }
 
+/** Remembers how the layer is laid out, for when it shows again. */
+export function hiddenEdits(element: Element, isHidden: boolean): readonly ScreenEdit[] {
+  const hidden = element.getAttribute(HIDDEN)
+  if ((hidden !== null) === isHidden) return []
+  const key = keyOf(element)
+  return [
+    { _tag: 'setAttribute', key, name: HIDDEN, value: isHidden ? inlineStyle(element).display : null },
+    { _tag: 'setStyle', key, styles: { display: isHidden ? 'none' : hidden || null } },
+  ]
+}
+
 export function toggleHidden({ editor, screen }: Target, key: string): void {
   const document = editor.documentOf(screen.id)
   const element = document && layerOf(document, key)
   if (!element) return
-  const hidden = element.getAttribute(HIDDEN)
+  const isHidden = element.hasAttribute(HIDDEN)
   editor.edit(screen.id, {
-    label: hidden === null ? 'Hid a layer' : 'Showed a layer',
-    edits: [
-      { _tag: 'setAttribute', key, name: HIDDEN, value: hidden === null ? inlineStyle(element).display : null },
-      { _tag: 'setStyle', key, styles: { display: hidden === null ? 'none' : hidden || null } },
-    ],
+    label: isHidden ? 'Showed a layer' : 'Hid a layer',
+    edits: hiddenEdits(element, !isHidden),
   })
 }
 
@@ -392,7 +400,7 @@ export function pasteLayers(
       ...sheetsIn(template.content)
         .filter(sheet => !sheetOf(page, sheet.getAttribute(SHEET) ?? ''))
         .map(sheetEditOf),
-      ...(library ? fontEdits(library, page, html) : []),
+      ...(library ? libraryEdits(library, page, html) : []),
       ...copies.map(copy => ({ _tag: 'insert', at, html: copy.html }) as const),
     ],
   })

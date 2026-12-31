@@ -5,9 +5,20 @@ import {
   type DesignComponentId,
   type DesignComponentProperty,
   type DesignComponentRef,
+  type DesignLibrary,
 } from '@watchtower/shared/schemas/design-library'
 
-import { carryInstance, componentRefOf, instantiate, isClosed, parseOne, PART, SLOT, templateOf } from './component.js'
+import {
+  carryInstance,
+  componentRefOf,
+  instantiate,
+  isClosed,
+  type Lift,
+  parseOne,
+  PART,
+  SLOT,
+  templateOf,
+} from './component.js'
 import {
   captureRules,
   mergeRule,
@@ -18,9 +29,10 @@ import {
   TEXT_PROPERTY,
   TOGGLE_PROPERTY,
   variantAttribute,
+  withoutVariant,
 } from './component-capture.js'
-import { ensureKeys, HIDDEN, inlineStyle, KEY, keyOf } from './document.js'
-import type { ScreenEdit } from './edits.js'
+import { ensureKeys, HIDDEN, inlineStyle, KEY, keyOf, layerOf } from './document.js'
+import type { ScreenEdit, SheetEdit } from './edits.js'
 import { componentSheet, SHEET, sheetsIn, unusedSheets } from './sheets.js'
 
 /** The revision an instance should come from. */
@@ -54,9 +66,10 @@ const variantsOf = (properties: readonly DesignComponentProperty[]) =>
 /** The rules that hold an instance's look: those of its variants when it shows any. */
 const variantOf = (instance: Element, properties: readonly DesignComponentProperty[]): string =>
   variantsOf(properties)
-    .map(({ name, value }) => ({ attribute: variantAttribute(name), value }))
-    .filter(({ attribute, value }) => (instance.getAttribute(attribute) ?? value) !== value)
-    .map(({ attribute }) => `[${attribute}="${instance.getAttribute(attribute)}"]`)
+    .map(({ name, options, value }) => {
+      const own = instance.getAttribute(variantAttribute(name)) ?? value
+      return own !== value && options.includes(own) ? `[${variantAttribute(name)}="${own}"]` : ''
+    })
     .join('')
 
 /** Everything of an element that its component decides, in one text. */
@@ -86,8 +99,20 @@ function essence(element: Element, properties: readonly DesignComponentProperty[
 /** Whether the user changed more than what the component offers to change. */
 export function isChanged(instance: Element, { html, properties }: DesignComponentContent): boolean {
   const template = parseOne(instance.ownerDocument, html)
-  return template !== null && essence(instance, properties) !== essence(template, properties)
+  if (!template) return false
+  const own = instance.cloneNode(true) as Element
+  for (const inner of own.querySelectorAll(`[${COMPONENT_ATTRIBUTE}][${PART}]`)) {
+    // One that came along with a later revision of its own component is not a change to this one.
+    const twin = template.querySelector(`[${PART}="${CSS.escape(inner.getAttribute(PART) ?? '')}"]`)
+    const [ref, other] = [componentRefOf(inner), twin && componentRefOf(twin)]
+    if (twin && ref && ref.componentId === other?.componentId && ref.revision !== other.revision)
+      inner.replaceWith(twin.cloneNode(true))
+  }
+  return essence(own, properties) !== essence(template, properties)
 }
+
+/** What an instance shows of a variant that nobody chose. */
+export const FIRST_OPTION = 'default'
 
 /** What a push may add to the component on the way. */
 export interface Addition {
@@ -95,6 +120,43 @@ export interface Addition {
   readonly properties?: (own: readonly DesignComponentProperty[]) => readonly DesignComponentProperty[]
   /** The option of a variant that the instance's look is for. */
   readonly variant?: { readonly name: string; readonly option: string }
+}
+
+/** What a push takes away: a property, or one option of a variant. */
+export interface Removal {
+  readonly name: string
+  readonly option: string | null
+}
+
+const NAMING = [SLOT, TEXT_PROPERTY, TOGGLE_PROPERTY]
+
+const withoutProperty = (
+  properties: readonly DesignComponentProperty[],
+  { name, option }: Removal,
+): readonly DesignComponentProperty[] =>
+  option === null
+    ? properties.filter(property => property.name !== name)
+    : properties.map(property =>
+        property._tag === 'variant' && property.name === name
+          ? { ...property, options: property.options.filter(item => item !== option) }
+          : property,
+      )
+
+/** The next revision of a component without one of its properties, whatever the copies on the page look like. */
+export function withoutPart(content: DesignComponentContent, removal: Removal): DesignComponentContent | null {
+  const template = parseOne(document, content.html)
+  if (!template) return null
+  const { name, option } = removal
+  if (option === null)
+    for (const attribute of NAMING)
+      for (const element of [template, ...template.querySelectorAll(`[${attribute}="${name}"]`)])
+        if (element.getAttribute(attribute) === name) element.removeAttribute(attribute)
+  return {
+    // What was in a slot has no names yet.
+    html: templateOf(template),
+    css: withoutVariant(content.css, name, option),
+    properties: withoutProperty(content.properties, removal),
+  }
 }
 
 /**
@@ -178,64 +240,105 @@ export function resetInstance(instance: Element, content: DesignComponentContent
   return next
 }
 
-/** Every revision that a page's instances come from, or that one of them would need. */
+/** Every revision that the instances in it come from. */
 export const refsIn = (root: ParentNode): readonly DesignComponentRef[] => {
   const refs = [...root.querySelectorAll(`[${COMPONENT_ATTRIBUTE}]`)].map(componentRefOf).filter(ref => ref !== null)
   return [...new Map(refs.map(ref => [componentMark(ref), ref])).values()]
 }
 
-export type Contents = ReadonlyMap<string, DesignComponentContent>
-
-const isNested = (element: Element, roots: ReadonlySet<Element>): boolean => {
-  for (let at = element.parentElement; at; at = at.parentElement) if (roots.has(at)) return true
-  return false
+const refsOf = (element: Element): readonly DesignComponentRef[] => {
+  const own = componentRefOf(element)
+  return own ? [own, ...refsIn(element)] : refsIn(element)
 }
 
-/** Brings the outdated instances of a page up to date. `contents` holds the revisions they were made from. */
+/** Revisions by their marks. */
+export type Contents = ReadonlyMap<string, DesignComponentContent>
+
+/** The revisions that the library has now, as far as `contents` holds them. */
+export const latestIn = (
+  { components }: Pick<DesignLibrary, 'components'>,
+  contents: Contents,
+): ReadonlyMap<DesignComponentId, Latest> =>
+  new Map(
+    components.flatMap(({ id, revision }) => {
+      const content = contents.get(componentMark({ componentId: id, revision }))
+      return content ? [[id, { revision, content }] as const] : []
+    }),
+  )
+
+const liftFrom = (contents: Contents): Lift => {
+  const lift: Lift = (instance, ref) => {
+    const own = componentRefOf(instance)
+    if (own?.revision === ref.revision) return instance
+    const [from, to] = [own && contents.get(componentMark(own)), contents.get(componentMark(ref))]
+    return from && to ? carryInstance(instance, { from: from.html, to: to.html }, ref, lift) : null
+  }
+  return lift
+}
+
+/** Ends an update of components that hold each other. */
+const DEPTH_MAX = 20
+
+/** Brings the outdated instances of a page up to date. Refuses one whose new look is not in `contents`. */
 export function updateEdits(
   document: Document,
   latest: ReadonlyMap<DesignComponentId, Latest>,
   contents: Contents,
 ): readonly ScreenEdit[] {
   const page = document.cloneNode(true) as Document
-  const changed = new Set<Element>()
-  // The inner ones first, so that an outer one takes them along.
-  for (const instance of [...page.body.querySelectorAll(`[${COMPONENT_ATTRIBUTE}]`)].reverse()) {
-    const ref = componentRefOf(instance)
-    const to = ref && latest.get(ref.componentId)
-    const from = ref && contents.get(componentMark(ref))
-    if (!ref || !to || !from || to.revision <= ref.revision) continue
-    const next = carryInstance(
-      instance,
-      { from: from.html, to: to.content.html },
-      { componentId: ref.componentId, revision: to.revision },
-    )
-    if (!next) continue
-    instance.replaceWith(next)
-    changed.delete(instance)
-    changed.add(next)
+  const lift = liftFrom(contents)
+  const hasSheets = (root: Element) => {
+    const known = new Set(sheetsIn(page).map(sheet => sheet.getAttribute(SHEET)))
+    return refsOf(root).every(ref => known.has(componentMark(ref)) || contents.has(componentMark(ref)))
   }
-  const roots = new Set([...changed].filter(element => page.contains(element) && !isNested(element, changed)))
-  if (roots.size === 0) return []
+  const updated = (instance: Element, ref: DesignComponentRef): Element | null => {
+    const to = latest.get(ref.componentId)
+    if (!to || to.revision <= ref.revision || !contents.has(componentMark(ref))) return null
+    const next = lift(instance, { ...ref, revision: to.revision })
+    return next && hasSheets(next) ? next : null
+  }
+  const changed: Element[] = []
+  // From the outside in, because an outer one may bring along another revision of those inside.
+  const visit = (parent: Element, isInside: boolean, depth: number) => {
+    for (const child of [...parent.children]) {
+      const ref = componentRefOf(child)
+      const next = ref && depth < DEPTH_MAX ? updated(child, ref) : null
+      if (next) {
+        child.replaceWith(next)
+        if (!isInside) changed.push(next)
+      }
+      visit(next ?? child, isInside || next !== null, ref ? depth + 1 : depth)
+    }
+  }
+  visit(page.body, false, 0)
+  if (changed.length === 0) return []
   return [
-    ...[...roots].map(element => ({ _tag: 'replace', key: keyOf(element), html: element.outerHTML }) as const),
-    ...missingSheets(page, latest, contents),
+    ...changed.map(element => ({ _tag: 'replace', key: keyOf(element), html: element.outerHTML }) as const),
+    ...missingSheets(page, contents),
     ...unusedSheets(page),
   ]
 }
 
 /** The sheets that the instances of a page need and it does not have. */
-export function missingSheets(
-  page: Document | DocumentFragment,
-  latest: ReadonlyMap<DesignComponentId, Latest>,
-  contents: Contents,
-): readonly ScreenEdit[] {
+export function missingSheets(page: Document | DocumentFragment, contents: Contents): readonly SheetEdit[] {
   const known = new Set(sheetsIn(page).map(sheet => sheet.getAttribute(SHEET)))
   return refsIn(page).flatMap(ref => {
-    const mark = componentMark(ref)
-    if (known.has(mark)) return []
-    const newest = latest.get(ref.componentId)
-    const content = newest?.revision === ref.revision ? newest.content : contents.get(mark)
+    const content = known.has(componentMark(ref)) ? undefined : contents.get(componentMark(ref))
     return content ? [componentSheet(ref, content.css)] : []
   })
+}
+
+/** What a page needs after one of its instances was pushed: its sheet, and the same revision in the other instances. */
+export function pushEdits(
+  document: Document,
+  settled: Element,
+  { componentId, ...latest }: Latest & { readonly componentId: DesignComponentId },
+  contents: Contents,
+): readonly ScreenEdit[] {
+  const page = document.cloneNode(true) as Document
+  layerOf(page, keyOf(settled))?.replaceWith(page.importNode(settled, true))
+  const ref = { componentId, revision: latest.revision }
+  const known = new Map([...contents, [componentMark(ref), latest.content]])
+  const edits = updateEdits(page, new Map([[componentId, latest]]), known)
+  return [componentSheet(ref, latest.content.css), ...(edits.length > 0 ? edits : unusedSheets(page))]
 }

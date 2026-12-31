@@ -11,7 +11,7 @@ import type { SheetEdit } from './edits.js'
 export const SHEET = 'data-sheet'
 export const TOKENS_SHEET = 'tokens'
 /** On a former instance, whose look still comes from the component it was made from. */
-export const DETACHED = 'data-detached'
+export const DETACHED = 'data-component-detached'
 
 export const sheetsIn = (root: ParentNode): readonly Element[] => [...root.querySelectorAll(`style[${SHEET}]`)]
 

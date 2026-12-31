@@ -1,6 +1,7 @@
 import { type ReactElement, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/renderer/components/ui/dialog'
 import { Input } from '@/renderer/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
 
@@ -39,6 +40,47 @@ export function NamePopover({
         />
       </PopoverContent>
     </Popover>
+  )
+}
+
+/** Asks for another name. Mount it only while open. */
+export function NameDialog({
+  title,
+  name,
+  taken,
+  onName,
+  onClose,
+}: {
+  readonly title: string
+  readonly name: string
+  readonly taken: readonly string[]
+  readonly onName: (name: string) => void
+  readonly onClose: () => void
+}) {
+  return (
+    <Dialog
+      open
+      onOpenChange={open => {
+        if (!open) onClose()
+      }}
+    >
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
+        <NameForm
+          title="Name"
+          placeholder={name}
+          action="Rename"
+          initial={name}
+          taken={taken.filter(other => other !== name)}
+          onName={next => {
+            onClose()
+            if (next !== name) onName(next)
+          }}
+        />
+      </DialogContent>
+    </Dialog>
   )
 }
 

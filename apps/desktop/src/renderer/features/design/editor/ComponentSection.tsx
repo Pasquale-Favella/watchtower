@@ -1,58 +1,252 @@
-import type { DesignComponentProperty } from '@watchtower/shared/schemas/design-library'
+import {
+  type DesignComponent,
+  type DesignComponentProperty,
+  propertyLabel,
+} from '@watchtower/shared/schemas/design-library'
 import { Component, Ellipsis, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/renderer/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 import { Switch } from '@/renderer/components/ui/switch'
 
-import { NameForm, NamePopover } from '../library/NamePopover'
+import { DeleteDialog } from '../DeleteDialog'
+import { NameDialog, NameForm, NamePopover } from '../library/NamePopover'
 import type { CanvasPlace } from './canvas-commands'
 import type { PropertyKind } from './component-commands'
+import { FIRST_OPTION } from './component-revision'
 import { Section, TextField } from './fields'
 import { type InstanceActions, useInstance } from './use-components'
 
 /** What the selected instance takes from its component, and how to change either. */
 export function ComponentSection({ place }: { readonly place: CanvasPlace }) {
   const instance = useInstance(place)
+  const section = useRef<HTMLDivElement>(null)
   if (!instance) return null
-  const { component, properties, inner } = instance
+  const { component, properties, slots, inner } = instance
+  /** For controls that go away once they are used. */
+  const focus = () => section.current?.focus()
   if (!component)
     return (
       <Section title="Component" action={<Menu instance={instance} />}>
         <p className="text-muted-foreground text-xs">This component was deleted. The layer keeps its look.</p>
       </Section>
     )
+  const { labels } = component
+  const names = [...(properties?.map(({ name }) => name) ?? []), ...slots]
+  const taken = [...names, ...names.map(name => propertyLabel(labels, name))]
+  const editing = instance.outdated ? null : { instance, labels, taken }
   return (
-    <Section title="Component" action={<Menu instance={instance} />}>
-      <button
-        type="button"
-        className="focus-visible:ring-ring flex min-w-0 items-center gap-2 rounded-sm text-left text-xs outline-none focus-visible:ring-2"
-        disabled={!inner}
-        onClick={instance.select}
-      >
-        <Component aria-hidden className="text-primary size-3.5 shrink-0" />
-        <span className="truncate">{inner ? `Part of ${component.name}` : component.name}</span>
-      </button>
-      {instance.outdated && <Notice text="The component has changed." action="Update" onClick={instance.update} />}
-      {!instance.outdated && instance.changed && (
-        <Notice text="Changed here only." action="Update component" onClick={instance.push} />
+    <div ref={section} tabIndex={-1} className="outline-none">
+      <Section title="Component" action={<Menu instance={instance} />}>
+        {inner ? (
+          <button
+            type="button"
+            className="focus-visible:ring-ring flex min-w-0 items-center gap-2 rounded-sm text-left text-xs outline-none focus-visible:ring-2"
+            onClick={() => {
+              instance.select()
+              focus()
+            }}
+          >
+            <Name text={`Part of ${component.name}`} />
+          </button>
+        ) : (
+          <p className="flex min-w-0 items-center gap-2 text-xs">
+            <Name text={component.name} />
+          </p>
+        )}
+        {instance.outdated && (
+          <Notice
+            text="The component has changed."
+            action="Update"
+            onClick={() => {
+              instance.update()
+              focus()
+            }}
+          />
+        )}
+        {!instance.outdated && instance.changed && (
+          <Notice
+            text="Changed here only."
+            action="Update component"
+            onClick={() => {
+              instance.push()
+              focus()
+            }}
+          />
+        )}
+        {!inner &&
+          properties?.map(property => (
+            <Row
+              key={property.name}
+              name={property.name}
+              labels={labels}
+              editing={editing}
+              onGone={focus}
+              property={property}
+            >
+              <Property property={property} label={propertyLabel(labels, property.name)} instance={instance} />
+            </Row>
+          ))}
+        {!inner &&
+          slots.map(name => (
+            <Row key={name} name={name} labels={labels} editing={editing} onGone={focus}>
+              <span className="text-muted-foreground truncate">Free content</span>
+            </Row>
+          ))}
+        {inner?.bound != null && (
+          <Row name={inner.bound} labels={labels} editing={editing} onGone={focus}>
+            <span className="text-muted-foreground truncate">Set by each copy</span>
+          </Row>
+        )}
+        {properties && !instance.outdated && (
+          <AddProperty key={inner?.key ?? instance.key} instance={instance} taken={taken} onAdded={focus} />
+        )}
+      </Section>
+    </div>
+  )
+}
+
+function Name({ text }: { readonly text: string }) {
+  return (
+    <>
+      <Component aria-hidden className="text-primary size-3.5 shrink-0" />
+      <span className="truncate">{text}</span>
+    </>
+  )
+}
+
+type Labels = DesignComponent['labels']
+
+/** Null while the copy is outdated, because a change would start from an old revision. */
+type Editing = {
+  readonly instance: InstanceActions
+  readonly labels: Labels
+  readonly taken: readonly string[]
+} | null
+
+function Row({
+  name,
+  labels,
+  editing,
+  property,
+  onGone,
+  children,
+}: {
+  readonly name: string
+  readonly labels: Labels
+  readonly editing: Editing
+  readonly property?: DesignComponentProperty
+  readonly onGone: () => void
+  readonly children: ReactNode
+}) {
+  const label = propertyLabel(labels, name)
+  return (
+    <div className="flex min-h-7 items-center gap-2 text-xs">
+      <span className="text-muted-foreground w-20 shrink-0 truncate" title={label}>
+        {label}
+      </span>
+      <div className="flex min-w-0 flex-1 items-center gap-1">{children}</div>
+      {editing && <PropertyMenu name={name} property={property} onGone={onGone} {...editing} />}
+    </div>
+  )
+}
+
+interface Chosen {
+  readonly action: 'rename' | 'delete'
+  readonly option: string | null
+}
+
+function PropertyMenu({
+  name,
+  property,
+  instance,
+  labels,
+  taken,
+  onGone,
+}: NonNullable<Editing> & {
+  readonly name: string
+  readonly property: DesignComponentProperty | undefined
+  readonly onGone: () => void
+}) {
+  const [chosen, setChosen] = useState<Chosen | null>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const label = propertyLabel(labels, name)
+  const variant = property?._tag === 'variant' ? property : null
+  const shown = variant && propertyLabel(labels, name, variant.value)
+  const what = chosen?.option != null ? (shown ?? '') : label
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          ref={trigger}
+          render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${label}`} />}
+        >
+          <Ellipsis />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-44">
+          {variant && (
+            <>
+              <DropdownMenuItem onClick={() => setChosen({ action: 'rename', option: variant.value })}>
+                Rename “{shown}”
+              </DropdownMenuItem>
+              {variant.value !== variant.options[0] && (
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => setChosen({ action: 'delete', option: variant.value })}
+                >
+                  Delete “{shown}”
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+            </>
+          )}
+          <DropdownMenuItem onClick={() => setChosen({ action: 'rename', option: null })}>Rename</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" onClick={() => setChosen({ action: 'delete', option: null })}>
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {chosen?.action === 'rename' && (
+        <NameDialog
+          title={`Rename ${what}`}
+          name={what}
+          taken={
+            chosen.option === null || !variant
+              ? taken
+              : [...variant.options, ...variant.options.map(option => propertyLabel(labels, name, option))]
+          }
+          onName={next => instance.renameProperty(name, chosen.option, next)}
+          onClose={() => {
+            setChosen(null)
+            trigger.current?.focus()
+          }}
+        />
       )}
-      {!inner &&
-        properties?.map(property => (
-          <Property key={property.name} property={property} instance={instance} disabled={instance.outdated} />
-        ))}
-      {!instance.outdated && properties && (
-        <AddProperty instance={instance} taken={properties.map(({ name }) => name)} />
+      {chosen?.action === 'delete' && (
+        <DeleteDialog
+          title={`Delete ${what}?`}
+          description={
+            variant
+              ? 'Copies that show it go back to the first look when you update them.'
+              : 'Copies keep what they show now. They can no longer set it on their own.'
+          }
+          onDelete={() => {
+            instance.removeProperty(name, chosen.option)
+            onGone()
+          }}
+          onClose={() => setChosen(null)}
+        />
       )}
-    </Section>
+    </>
   )
 }
 
@@ -83,10 +277,12 @@ function Menu({ instance }: { readonly instance: InstanceActions }) {
       >
         <Ellipsis />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-44">
-        <DropdownMenuItem disabled={!instance.changed} onClick={instance.reset}>
-          Reset to the component
-        </DropdownMenuItem>
+      <DropdownMenuContent align="end" className="min-w-56">
+        {instance.component && (
+          <DropdownMenuItem disabled={!instance.changed} onClick={instance.reset}>
+            Reset to the component
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onClick={instance.detach}>Detach from the component</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -95,90 +291,86 @@ function Menu({ instance }: { readonly instance: InstanceActions }) {
 
 function Property({
   property,
+  label,
   instance,
-  disabled,
 }: {
   readonly property: DesignComponentProperty
+  readonly label: string
   readonly instance: InstanceActions
-  readonly disabled: boolean
 }) {
+  const labels = instance.component?.labels ?? {}
+  if (property._tag === 'text')
+    return <TextField name={label} value={property.value} onChange={value => instance.set({ ...property, value })} />
+  if (property._tag === 'toggle')
+    return (
+      <Switch
+        aria-label={label}
+        checked={property.value}
+        onCheckedChange={value => instance.set({ ...property, value })}
+      />
+    )
   return (
-    <div className="flex min-h-7 items-center gap-2 text-xs">
-      <span className="text-muted-foreground w-20 shrink-0 truncate" title={property.name}>
-        {property.name}
-      </span>
-      <div className="flex min-w-0 flex-1 items-center gap-1">
-        {property._tag === 'text' && (
-          <TextField
-            name={property.name}
-            value={property.value}
-            onChange={value => instance.set({ ...property, value })}
-          />
-        )}
-        {property._tag === 'toggle' && (
-          <Switch
-            aria-label={property.name}
-            checked={property.value}
-            onCheckedChange={value => instance.set({ ...property, value })}
-          />
-        )}
-        {property._tag === 'variant' && (
-          <>
-            <Select
-              value={property.value}
-              onValueChange={value => {
-                if (value !== null) instance.set({ ...property, value })
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={property.name} className="w-full min-w-0 rounded-md px-2 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {property.options.map(option => (
-                  <SelectItem key={option} value={option}>
-                    {option}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {!disabled && (
-              <NamePopover
-                trigger={
-                  <Button type="button" variant="ghost" size="icon-xs" aria-label={`Add an option to ${property.name}`}>
-                    <Plus />
-                  </Button>
-                }
-                title={`New option of ${property.name}`}
-                placeholder="quiet"
-                action="Add"
-                taken={property.options}
-                onName={option => instance.addVariant(property.name, option)}
-              />
-            )}
-          </>
-        )}
-      </div>
-    </div>
+    <>
+      <Select
+        value={property.value}
+        onValueChange={value => {
+          if (value !== null) instance.set({ ...property, value })
+        }}
+      >
+        <SelectTrigger size="sm" aria-label={label} className="w-full min-w-0 rounded-md px-2 text-xs">
+          <SelectValue>{(value: string) => propertyLabel(labels, property.name, value)}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {property.options.map(option => (
+            <SelectItem key={option} value={option}>
+              {propertyLabel(labels, property.name, option)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {!instance.outdated && (
+        <NamePopover
+          trigger={
+            <Button type="button" variant="ghost" size="icon-xs" aria-label={`Add an option to ${label}`}>
+              <Plus />
+            </Button>
+          }
+          title={`New option of ${label}`}
+          placeholder="quiet"
+          action="Add"
+          taken={[...property.options, ...property.options.map(option => propertyLabel(labels, property.name, option))]}
+          onName={option => instance.addVariant(property.name, option)}
+        />
+      )}
+    </>
   )
 }
 
 type Choice = PropertyKind | 'variant'
 
 const CHOICES: Readonly<Record<Choice, { readonly label: string; readonly placeholder: string }>> = {
-  text: { label: 'Its words', placeholder: 'label' },
-  toggle: { label: 'Whether it shows', placeholder: 'icon' },
-  slot: { label: 'What it holds', placeholder: 'content' },
+  text: { label: 'Text', placeholder: 'label' },
+  toggle: { label: 'Show or hide', placeholder: 'icon' },
+  slot: { label: 'Content', placeholder: 'content' },
   variant: { label: 'Variant', placeholder: 'tone' },
 }
 
 /** For the whole component a variant, for a layer in it what each instance may choose about that layer. */
-function AddProperty({ instance, taken }: { readonly instance: InstanceActions; readonly taken: readonly string[] }) {
+function AddProperty({
+  instance,
+  taken,
+  onAdded,
+}: {
+  readonly instance: InstanceActions
+  readonly taken: readonly string[]
+  readonly onAdded: () => void
+}) {
   const [open, setOpen] = useState(false)
   const [kind, setKind] = useState<Choice | null>(null)
   const [variant, setVariant] = useState<string | null>(null)
   const { inner } = instance
-  if (inner?.bound) return null
-  const choices: readonly Choice[] = !inner ? ['variant'] : inner.text ? ['text', 'toggle'] : ['toggle', 'slot']
+  if (inner && inner.bound !== null) return null
+  const choices: readonly Choice[] = !inner ? ['variant'] : inner.text ? ['text', 'toggle'] : ['slot', 'toggle']
   const [only] = choices
   const chosen = kind ?? (choices.length === 1 ? only : null) ?? null
   const close = () => {
@@ -192,11 +384,14 @@ function AddProperty({ instance, taken }: { readonly instance: InstanceActions; 
         render={
           <Button type="button" variant="ghost" size="xs" className="text-muted-foreground -ml-2 w-fit">
             <Plus data-icon="inline-start" />
-            {inner ? 'Let each copy choose' : 'Add a variant'}
+            {inner ? 'Make a property' : 'Add a variant'}
           </Button>
         }
       />
       <PopoverContent align="start" className="w-60">
+        {chosen === null && (
+          <p className="text-muted-foreground text-xs">Each copy of the component can then set it on its own.</p>
+        )}
         {chosen === null &&
           choices.map(choice => (
             <Button
@@ -227,6 +422,7 @@ function AddProperty({ instance, taken }: { readonly instance: InstanceActions; 
                 else {
                   instance.addProperty(chosen, name)
                   close()
+                  onAdded()
                 }
               }}
             />
@@ -242,10 +438,11 @@ function AddProperty({ instance, taken }: { readonly instance: InstanceActions; 
               title={`Second option of ${variant}`}
               placeholder="quiet"
               action="Add"
-              taken={['default']}
+              taken={[FIRST_OPTION]}
               onName={option => {
                 instance.addVariant(variant, option)
                 close()
+                onAdded()
               }}
             />
           </>

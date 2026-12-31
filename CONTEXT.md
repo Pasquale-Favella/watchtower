@@ -137,9 +137,18 @@ is drawn or dropped on it.
 _Avoid_: node, object
 
 **Design library**:
-What the designs of a Project share: **tokens**, fonts and **components**. A token is a named value, one per theme.
-Each change makes a new revision, and a screen keeps the revision it took until it is updated.
+What the designs of a Project share: **tokens**, fonts and **components**. Each change makes a new revision, and a screen
+keeps the revision it took until it is updated.
 _Avoid_: design system, style guide
+
+**Design token**:
+A named color, size, font or shadow, with one value per **theme**. The first theme is what a screen shows when it names none.
+_Avoid_: variable, style
+
+**Component**:
+A layer that the Project keeps for use on many screens. It offers **properties**: a text, a layer to show or hide, a
+**slot** whose content belongs to each instance, or a **variant**, whose options are looks of the whole component.
+_Avoid_: symbol, master
 
 **Instance**:
 A copy of a component on a screen, marked with the revision it was made from. It becomes plain layers when it is

@@ -34,12 +34,30 @@ const unique = <Value>(read: (value: Value) => string) =>
 export const designTokenKindSchema = Schema.Literals(['color', 'size', 'font', 'shadow'])
 export type DesignTokenKind = Schema.Schema.Type<typeof designTokenKindSchema>
 
+const CLOSING: Readonly<Record<string, string>> = { '(': ')', '[': ']' }
+
+/** Whether nothing in the text stays open, which would take in the CSS after it. */
+function isClosedCss(text: string): boolean {
+  if (text.includes('/*')) return false
+  const open: string[] = []
+  let quote = ''
+  for (const char of text) {
+    if (quote !== '') {
+      if (char === quote) quote = ''
+    } else if (char === '"' || char === "'") quote = char
+    else if (CLOSING[char]) open.push(CLOSING[char])
+    else if ((char === ')' || char === ']') && open.pop() !== char) return false
+  }
+  return quote === '' && open.length === 0
+}
+
 /** Written into a screen's CSS, so it may not end a declaration, a rule or the style element. */
 const tokenValue = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isMinLength(1),
   Schema.isMaxLength(300),
   Schema.isPattern(/^[^;{}<>\\\n]*$/),
+  Schema.makeFilter(isClosedCss, { expected: 'brackets and quotes that are closed, and no comments' }),
 )
 
 export const designTokenSchema = Schema.Struct({
@@ -190,9 +208,15 @@ export const designComponentContentSchema = Schema.Struct({
 )
 export type DesignComponentContent = Schema.Schema.Type<typeof designComponentContentSchema>
 
+/** What the user calls a property, or one option of a variant, when that is no longer the name in the HTML. */
+export const designPropertyLabelsSchema = Schema.Record(Schema.String, slug)
+const labelKey = (property: string, option: string | null): string =>
+  option === null ? property : `${property}=${option}`
+
 export const designComponentSchema = Schema.Struct({
   id: designComponentIdSchema,
   name,
+  labels: designPropertyLabelsSchema,
   revision: writtenRevision,
   updatedAt: timestamp,
   /** Its instances on every screen of the Project, and those made from an older revision. */
@@ -200,6 +224,28 @@ export const designComponentSchema = Schema.Struct({
   outdatedCount: count,
 })
 export type DesignComponent = Schema.Schema.Type<typeof designComponentSchema>
+type Labels = DesignComponent['labels']
+
+export const propertyLabel = (labels: Labels, property: string, option: string | null = null): string =>
+  labels[labelKey(property, option)] ?? option ?? property
+
+export const withPropertyLabel = (labels: Labels, property: string, option: string | null, label: string): Labels => ({
+  ...labels,
+  [labelKey(property, option)]: label,
+})
+
+/** Only those that something in the component still answers to. Slots are named in the HTML alone. */
+export function knownLabels(labels: Labels, { html, properties }: DesignComponentContent): Labels {
+  const known = new Set(
+    properties.flatMap(property => [
+      property.name,
+      ...(property._tag === 'variant' ? property.options.map(option => labelKey(property.name, option)) : []),
+    ]),
+  )
+  return Object.fromEntries(
+    Object.entries(labels).filter(([key]) => known.has(key) || html.includes(`${SLOT_ATTRIBUTE}="${key}"`)),
+  )
+}
 
 /** What the designs of a Project share. */
 export const designLibrarySchema = Schema.Struct({
@@ -225,7 +271,15 @@ export const designLibraryOperationSchema = Schema.Union([
     baseRevision: writtenRevision,
     content: designComponentContentSchema,
   }),
-  /** Its instances stay on their screens as plain layers. */
+  /** Changes what the user reads, and leaves every screen as it is. */
+  Schema.TaggedStruct('renameProperty', {
+    componentId: designComponentIdSchema,
+    property: slug,
+    /** Null for the property itself. */
+    option: Schema.NullOr(slug),
+    label: slug,
+  }),
+  /** Its instances keep their look, and components that hold one still work. */
   Schema.TaggedStruct('removeComponent', { componentId: designComponentIdSchema }),
 ])
 export type DesignLibraryOperation = Schema.Schema.Type<typeof designLibraryOperationSchema>
@@ -258,6 +312,8 @@ export type DesignLibraryUse = Schema.Schema.Type<typeof designLibraryUseSchema>
 
 /** On an instance's root: the component and the revision it was made from. */
 export const COMPONENT_ATTRIBUTE = 'data-component'
+/** Marks the element whose content belongs to the instance, with a name. */
+export const SLOT_ATTRIBUTE = 'data-component-slot'
 /** On the style element that holds the tokens of a screen: their revision. */
 export const TOKENS_ATTRIBUTE = 'data-design-tokens'
 export const componentMark = ({ componentId, revision: from }: DesignComponentRef): string => `${componentId}:${from}`

@@ -4,14 +4,14 @@ import {
   type DesignComponentProperty,
 } from '@watchtower/shared/schemas/design-library'
 
-import { parseOne, PART, templateOf } from './component.js'
+import { namesIn, parseOne, PART, templateOf } from './component.js'
 import { HIDDEN, inlineStyle, NAME } from './document.js'
-import { authoredStyles, matches, readableSheets } from './style-rules.js'
+import { authoredStyles, matches, matchesFrom, readableSheets, scopeRootOf } from './style-rules.js'
 
 /** Names the element whose words, or whose presence, a property sets. */
-export const TEXT_PROPERTY = 'data-text'
-export const TOGGLE_PROPERTY = 'data-toggle'
-export const variantAttribute = (property: string): string => `data-variant-${property}`
+export const TEXT_PROPERTY = 'data-component-text'
+export const TOGGLE_PROPERTY = 'data-component-toggle'
+export const variantAttribute = (property: string): string => `data-component-variant-${property}`
 
 /** Where an instance stands is its own affair, not the component's. */
 const PLACEMENT = new Set([
@@ -20,9 +20,6 @@ const PLACEMENT = new Set([
   ...['align-self', 'justify-self', 'flex-grow', 'flex-shrink', 'flex-basis'],
   ...['grid-row-start', 'grid-row-end', 'grid-column-start', 'grid-column-end'],
 ])
-
-const namesIn = (style: CSSStyleDeclaration): readonly string[] =>
-  Array.from({ length: style.length }, (_, index) => style.item(index))
 
 /** A style declaration on its own, to work out what another one should hold. */
 const styleFrom = (text: string): CSSStyleDeclaration => {
@@ -65,9 +62,12 @@ const settled = (selector: string): string => {
   return bare.trim() === '' || /[\s>+~]$/.test(bare) ? `${bare}*` : bare
 }
 
+const hasState = (selector: string): boolean => selector.search(DYNAMIC) >= 0
+const splitCompounds = (selector: string): readonly string[] => selector.split(/[\s>+~]+(?![^()]*\))/)
+
 /** The states of the element itself, and of the root when the selector names it. Null when another element has one. */
 function statesOf(selector: string, root: Element): { readonly own: string; readonly root: string } | null {
-  const compounds = selector.split(/[\s>+~]+(?![^()]*\))/)
+  const compounds = [...splitCompounds(selector)]
   const own = (compounds.pop()?.match(DYNAMIC) ?? []).join('')
   let ofRoot = ''
   for (const compound of compounds) {
@@ -109,16 +109,32 @@ interface Copied {
 
 /** Rules that reach the copied elements, written so that they need nothing outside the component. */
 function rulesFor(root: Element, copied: readonly Copied[]): readonly string[] {
-  const portable = (rule: CSSStyleRule): readonly string[] => {
+  /** `rule` is where the declarations stand, which for nested ones is inside the rule that `list` comes from. */
+  const portable = (rule: CSSRule, list: string, declarations: CSSStyleDeclaration): readonly string[] => {
+    if (declarations.length === 0) return []
     const others: string[] = []
     const ofRoot: string[] = []
-    for (const selector of splitSelectors(rule.selectorText)) {
+    for (const selector of splitSelectors(list)) {
       const tried = settled(selector)
-      const hits = copied.filter(({ own }) => matches(own, tried))
-      const bound = hits.filter(({ alone }) => !alone || !matches(alone, tried))
       const weight = weightOf(selector)
+      const hits = copied.flatMap(copy => {
+        const scope = scopeRootOf(rule, copy.own)
+        // An instance's own rules are in its component already.
+        if (scope === null || (scope === root && root.hasAttribute(COMPONENT_ATTRIBUTE))) return []
+        const isHit = scope ? matchesFrom(scope, copy.own, tried) : matches(copy.own, tried)
+        return isHit ? [{ ...copy, scope }] : []
+      })
+      const bound = hits.filter(({ alone, scope }) => (scope ? scope !== root : !alone || !matches(alone, tried)))
       if (bound.length < hits.length) others.push(selector)
-      for (const { part, own } of bound) {
+      for (const { part, own, scope } of bound) {
+        // What the scope's root is in at times, this component can't know.
+        if (
+          scope &&
+          splitCompounds(selector)
+            .slice(0, -1)
+            .some(item => item.includes(':scope') && hasState(item))
+        )
+          continue
         const states = statesOf(selector, root)
         if (part === null || !states) continue
         const tag = weight === 0 && part !== '' ? own.localName : ''
@@ -127,23 +143,28 @@ function rulesFor(root: Element, copied: readonly Copied[]): readonly string[] {
         )
       }
     }
-    const { look } = splitStyles(rule.style.cssText)
+    const { look } = splitStyles(declarations.cssText)
     return [
-      ...(ofRoot.length > 0 && look !== '' ? [`${ofRoot.join(', ')} { ${look} }`] : []),
-      ...(others.length > 0 ? [`${others.join(', ')} ${rule.cssText.slice(rule.cssText.indexOf('{'))}`] : []),
+      ...(ofRoot.length > 0 && look !== '' ? [`${[...new Set(ofRoot)].join(', ')} { ${look} }`] : []),
+      ...(others.length > 0 ? [`${[...new Set(others)].join(', ')} { ${declarations.cssText} }`] : []),
     ]
   }
-  const visit = (list: CSSRuleList): readonly string[] =>
-    [...list].flatMap((rule): readonly string[] => {
-      if ('selectorText' in rule) return portable(rule as CSSStyleRule)
+  const visit = (rules: CSSRuleList, parent: string | null): readonly string[] =>
+    [...rules].flatMap((rule): readonly string[] => {
+      if ('selectorText' in rule) {
+        const { selectorText, style, cssRules } = rule as CSSStyleRule
+        const list = parent === null ? selectorText : selectorText.replaceAll('&', `:is(${parent})`)
+        return [...portable(rule, list, style), ...visit(cssRules, list)]
+      }
+      // Declarations that follow a nested rule, or stand in a condition inside one.
+      if (parent !== null && 'style' in rule) return portable(rule, parent, rule.style as CSSStyleDeclaration)
       if (!('cssRules' in rule)) return []
+      const inside = visit((rule as CSSGroupingRule).cssRules, parent)
       const prelude = rule.cssText.slice(0, rule.cssText.indexOf('{')).trim()
-      // What other components bring has a sheet of its own.
-      if (prelude.startsWith('@scope') || prelude.startsWith('@keyframes')) return []
-      const inside = visit((rule as CSSGroupingRule).cssRules)
-      return inside.length === 0 ? [] : [`${prelude} {\n${inside.join('\n')}\n}`]
+      if (inside.length === 0 || prelude.startsWith('@keyframes')) return []
+      return prelude.startsWith('@scope') ? inside : [`${prelude} {\n${inside.join('\n')}\n}`]
     })
-  return readableSheets(root.ownerDocument).flatMap(sheet => visit(sheet.cssRules))
+  return readableSheets(root.ownerDocument).flatMap(sheet => visit(sheet.cssRules, null))
 }
 
 /** The animations that the rules start. */
@@ -285,20 +306,32 @@ export function captureComponent(root: Element, name: string): DesignComponentCo
 const outer = (root: Element): Element | null =>
   root.hasAttribute(COMPONENT_ATTRIBUTE) ? root : (root.parentElement?.closest(`[${COMPONENT_ATTRIBUTE}]`) ?? null)
 
-/** Puts styles in the rule of a selector, after all others when there is none yet. */
-export function mergeRule(css: string, selector: string, look: string): string {
+/** The rules of a component's CSS, read as they stand in its scope. */
+function rulesOf(css: string): CSSRuleList | null {
   const sheet = new CSSStyleSheet()
   sheet.replaceSync(`@scope (x) {\n${css}\n}`)
   const [scope] = sheet.cssRules
-  if (!scope || !('cssRules' in scope)) return css
-  const rules = scope as CSSGroupingRule
-  const index = [...rules.cssRules].findIndex(rule => 'selectorText' in rule && rule.selectorText === selector)
-  const found = rules.cssRules[index] as CSSStyleRule | undefined
-  if (!found) return `${css}\n${selector} { ${look} }`
+  return scope && 'cssRules' in scope ? (scope as CSSGroupingRule).cssRules : null
+}
+
+/** Puts styles in the rule of a selector, after all others when there is none yet. */
+export function mergeRule(css: string, selector: string, look: string): string {
+  const rules = rulesOf(css)
+  const found = [...(rules ?? [])].find(rule => 'selectorText' in rule && rule.selectorText === selector)
+  if (!rules || !found) return `${css}\n${selector} { ${look} }`
+  const { style } = found as CSSStyleRule
   const next = styleFrom(look)
-  for (const name of namesIn(next))
-    found.style.setProperty(name, next.getPropertyValue(name), next.getPropertyPriority(name))
-  return [...rules.cssRules].map(rule => rule.cssText).join('\n')
+  for (const name of namesIn(next)) style.setProperty(name, next.getPropertyValue(name), next.getPropertyPriority(name))
+  return [...rules].map(rule => rule.cssText).join('\n')
+}
+
+/** Without the look of a variant, or of one of its options. */
+export function withoutVariant(css: string, name: string, option: string | null): string {
+  const mark = option === null ? `[${variantAttribute(name)}=` : `[${variantAttribute(name)}="${option}"]`
+  return [...(rulesOf(css) ?? [])]
+    .filter(rule => !('selectorText' in rule && String(rule.selectorText).includes(mark)))
+    .map(rule => rule.cssText)
+    .join('\n')
 }
 
 const partOf = (root: Element, attribute: string, name: string): Element | null =>
@@ -320,4 +353,3 @@ export const propertiesIn = (
       ? [{ ...property, value: element.textContent ?? '' }]
       : [{ ...property, value: !element.hasAttribute(HIDDEN) }]
   })
-export { partOf as propertyElement }

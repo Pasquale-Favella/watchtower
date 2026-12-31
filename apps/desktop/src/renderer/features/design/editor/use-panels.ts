@@ -19,8 +19,8 @@ import { type CanvasPlace, fitHeight, removeSelected, targetOf } from './canvas-
 import { BODY, onlyRoot } from './document.js'
 import { canvasInputAtom, hoveredAtom, selectionAtom } from './editor-atoms.js'
 import type { Place } from './edits.js'
-import { fontEdits } from './fonts.js'
 import { moveLayers, renameLayer, type Target, toggleHidden, toggleLock, writeHtml } from './layer-commands.js'
+import { libraryEdits } from './library-edits.js'
 import {
   hoveredKeyAtom,
   htmlAtom,
@@ -137,7 +137,7 @@ export function useInspector({ designId, pageId }: CanvasPlace, screen: DesignSc
     setFont: (value: string) =>
       run(found => {
         const page = found.editor.documentOf(screen.id)
-        const fonts = library && page ? fontEdits(library, page, `font-family:${value}`) : []
+        const fonts = library && page ? libraryEdits(library, page, `font-family:${value}`) : []
         setStyles(found, 'Changed the font', { 'font-family': value }, fonts)
       }),
     /** Links the styles to a token, which brings the screen up to date with all of them. */

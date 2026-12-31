@@ -114,6 +114,9 @@ describe('design library store', () => {
           { light: '</style>' },
           { dark: '#000' },
           { light: 'red', blue: 'red' },
+          { light: '0 1px 2px rgb(0 0 0' },
+          { light: '0 1px 2px red /* soft' },
+          { light: '"Inter' },
         ]
         for (const values of refused) expect((yield* Effect.flip(apply(tokens(0, values)))).code).toBe('invalid-data')
       }),
@@ -129,6 +132,27 @@ describe('design library store', () => {
         expect(yield* same(tokens(1, { light: '#fff', dark: '#fff' }))).toBe(0)
         expect(yield* same(tokens(2, { light: '#fff', dark: '#000' }))).toBe(3)
         expect(yield* same({ _tag: 'writeTokens', baseRevision: 3, tokens: NO_TOKENS })).toBe(4)
+      }),
+    ),
+  )
+
+  it.effect('keeps what properties are called apart from the revisions, until one is gone', () =>
+    withLibrary((_, apply) =>
+      Effect.gen(function* () {
+        const rename = (option: string | null, label: string) =>
+          ({ _tag: 'renameProperty', componentId, property: 'tone', option, label }) as const
+        const withTone = {
+          ...content('<b>One</b>'),
+          properties: [{ _tag: 'variant' as const, name: 'tone', options: ['default', 'quiet'], value: 'default' }],
+        }
+        yield* apply({ ...add, content: withTone }, rename(null, 'mood'), rename('quiet', 'calm'))
+        const { components } = yield* apply(rename('default', 'plain'))
+        expect(components).toMatchObject([
+          { revision: 1, labels: { tone: 'mood', 'tone=quiet': 'calm', 'tone=default': 'plain' } },
+        ])
+        const next = { ...withTone, properties: [{ ...withTone.properties[0], options: ['default'] }] }
+        const after = yield* apply({ _tag: 'writeComponent', componentId, baseRevision: 1, content: next as never })
+        expect(after.components[0]?.labels).toEqual({ tone: 'mood', 'tone=default': 'plain' })
       }),
     ),
   )
@@ -164,7 +188,12 @@ describe('design library store', () => {
           { useCount: 2, outdatedCount: 2 },
         ])
 
+        const button = { componentId, revision: 2 }
         yield* apply({ _tag: 'removeComponent', componentId })
+        expect((yield* store.readDesignLibrary(projectId)).components).toEqual([])
+        // Other components may hold it.
+        expect((yield* store.readDesignComponent(button)).html).toBe('<b>Two</b>')
+        expect((yield* Effect.flip(apply(change(2)))).code).toBe('not-found')
         expect(yield* store.listDesignLibraryUses(projectId)).toMatchObject([{ componentId: null }])
         expect(yield* store.readDesignScreenHtml({ screenId, version: 3 })).toContain('Pay')
       }),

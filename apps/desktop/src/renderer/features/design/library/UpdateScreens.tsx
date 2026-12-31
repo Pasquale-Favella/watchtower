@@ -71,7 +71,7 @@ function Choice({
   readonly items: readonly OutdatedScreen[]
   readonly onClose: () => void
 }) {
-  const { update, updating } = useUpdateScreens()
+  const { update, left } = useUpdateScreens()
   /** Only what the user turned around; an approved screen starts unchosen. */
   const [turned, setTurned] = useState<ReadonlySet<string>>(new Set())
   const [shownId, setShownId] = useState<string | null>(null)
@@ -125,14 +125,14 @@ function Choice({
         <Button
           type="button"
           size="sm"
-          disabled={updating || chosen.length === 0}
+          disabled={left !== null || chosen.length === 0}
           onClick={() =>
             void update(library, chosen).then(done => {
               if (done) onClose()
             })
           }
         >
-          {updating ? `Updating, ${chosen.length} left…` : `Update ${screenCountLabel(chosen.length)}`}
+          {left !== null ? `Updating, ${left} left…` : `Update ${screenCountLabel(chosen.length)}`}
         </Button>
       </DialogFooter>
     </>

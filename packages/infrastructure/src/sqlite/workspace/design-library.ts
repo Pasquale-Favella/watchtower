@@ -9,10 +9,13 @@ import {
   type DesignLibrary,
   type DesignLibraryOperation,
   designLibraryUseSchema,
+  designPropertyLabelsSchema,
   designTokenSetSchema,
+  knownLabels,
   libraryUsesOf,
   NO_TOKENS,
   tokensLookSame,
+  withPropertyLabel,
 } from '@watchtower/shared/schemas/design-library'
 import { projectIdSchema } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
@@ -30,6 +33,10 @@ const tokensRow = Schema.Struct({
   revision: Schema.Number,
   sameSince: Schema.Number,
   tokens: Schema.fromJsonString(designTokenSetSchema),
+})
+const componentRow = Schema.Struct({
+  ...designComponentSchema.fields,
+  labels: Schema.fromJsonString(designPropertyLabelsSchema),
 })
 const contentRow = Schema.Struct({ content: Schema.fromJsonString(designComponentContentSchema) })
 
@@ -58,14 +65,17 @@ export function makeDesignLibrary({ sql, guard }: WorkspaceStoreContext) {
 
   const findComponents = SqlSchema.findAll({
     Request: Schema.String,
-    Result: designComponentSchema,
+    Result: componentRow,
     execute: projectId => sql`
-      SELECT c.id, c.name, c.revision, c.updated_at AS "updatedAt",
+      SELECT c.id, c.name, c.labels, c.revision, c.updated_at AS "updatedAt",
         COALESCE(SUM(u.count), 0) AS "useCount",
         COALESCE(SUM(CASE WHEN u.revision < c.revision THEN u.count END), 0) AS "outdatedCount"
       FROM workspace_design_component c
-      LEFT JOIN workspace_design_screen_use u ON u.component_id = c.id
-      WHERE c.project_id = ${projectId}
+      LEFT JOIN workspace_design_screen_use u ON u.component_id = c.id AND u.screen_id IN (
+        SELECT s.id FROM workspace_design_screen s JOIN workspace_design d ON d.id = s.design_id
+        WHERE d.project_id = ${projectId}
+      )
+      WHERE c.project_id = ${projectId} AND c.removed_at IS NULL
       GROUP BY c.id ORDER BY c.name COLLATE NOCASE, c.id
     `,
   })
@@ -80,6 +90,7 @@ export function makeDesignLibrary({ sql, guard }: WorkspaceStoreContext) {
       JOIN workspace_design_screen s ON s.id = u.screen_id
       JOIN workspace_design d ON d.id = s.design_id
       LEFT JOIN workspace_design_component c ON c.id = u.component_id AND c.project_id = d.project_id
+        AND c.removed_at IS NULL
       WHERE d.project_id = ${projectId} AND (u.component_id = '' OR c.id IS NOT NULL)
       ORDER BY s.design_id, s.position, u.component_id, u.revision
     `,
@@ -135,8 +146,8 @@ export function makeDesignLibrary({ sql, guard }: WorkspaceStoreContext) {
       if (current.components.length >= DESIGN_COMPONENTS_MAX)
         return yield* safeError('admission-conflict', 'The Project has the most components allowed')
       yield* sql`
-        INSERT INTO workspace_design_component (id, project_id, name, revision, updated_at)
-        VALUES (${componentId}, ${projectId}, ${operation.name}, 1, ${appliedAt})
+        INSERT INTO workspace_design_component (id, project_id, name, labels, revision, updated_at)
+        VALUES (${componentId}, ${projectId}, ${operation.name}, '{}', 1, ${appliedAt})
       `
       return yield* insertRevision(componentId, 1, operation.content)
     }
@@ -148,16 +159,27 @@ export function makeDesignLibrary({ sql, guard }: WorkspaceStoreContext) {
           UPDATE workspace_design_component SET name = ${operation.name}, updated_at = ${appliedAt}
           WHERE id = ${componentId}
         `
+      case 'renameProperty': {
+        const labels = withPropertyLabel(component.labels, operation.property, operation.option, operation.label)
+        return yield* sql`
+          UPDATE workspace_design_component SET labels = ${encode(labels)}, updated_at = ${appliedAt}
+          WHERE id = ${componentId}
+        `
+      }
       case 'writeComponent': {
         yield* refuseStale(operation.baseRevision, component.revision)
         const next = component.revision + 1
         yield* insertRevision(componentId, next, operation.content)
         return yield* sql`
-          UPDATE workspace_design_component SET revision = ${next}, updated_at = ${appliedAt} WHERE id = ${componentId}
+          UPDATE workspace_design_component
+          SET revision = ${next}, labels = ${encode(knownLabels(component.labels, operation.content))},
+            updated_at = ${appliedAt}
+          WHERE id = ${componentId}
         `
       }
       case 'removeComponent':
-        return yield* sql`DELETE FROM workspace_design_component WHERE id = ${componentId}`
+        // Other components and older screens may still hold it, so its revisions stay.
+        return yield* sql`UPDATE workspace_design_component SET removed_at = ${appliedAt} WHERE id = ${componentId}`
     }
   })
 

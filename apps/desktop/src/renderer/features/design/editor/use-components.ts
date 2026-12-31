@@ -7,7 +7,8 @@ import type {
 import { useContext } from 'react'
 
 import { libraryOfDesignAtom } from '../design-atoms.js'
-import { type CanvasPlace, targetOf } from './canvas-commands.js'
+import { applyLibrary } from '../library/use-library.js'
+import { type CanvasPlace, revealBox, targetOf } from './canvas-commands.js'
 import { canMakeComponentAtom, makingAtom, selectedInstanceAtom } from './component-atoms.js'
 import {
   addProperty,
@@ -18,12 +19,13 @@ import {
   makeComponent,
   type PropertyKind,
   pushInstance,
+  removeFrom,
   restoreInstance,
   setProperty,
   updateInstances,
 } from './component-commands.js'
 import { layerName, layerOf } from './document.js'
-import { selectionAtom } from './editor-atoms.js'
+import { overlayAtom, selectionAtom } from './editor-atoms.js'
 import type { Target } from './layer-commands.js'
 
 export const useDesignLibrary = (place: CanvasPlace): DesignLibrary | null =>
@@ -42,8 +44,10 @@ export function useComponentCommands(place: CanvasPlace) {
     insert: (componentId: DesignComponentId) =>
       run(async (components, target) => {
         const keys = await insertComponent(components, target, componentId)
-        if (keys && targetOf(registry, place)?.screen.id === target.screen.id)
-          registry.set(selectionAtom(place.designId), { screenIds: [target.screen.id], keys })
+        if (!keys || targetOf(registry, place)?.screen.id !== target.screen.id) return
+        registry.set(selectionAtom(place.designId), { screenIds: [target.screen.id], keys })
+        const [box] = registry.get(overlayAtom(place)).boxes
+        if (box) revealBox(registry, place, box)
       }),
   }
 }
@@ -91,6 +95,15 @@ export function useInstance(place: CanvasPlace) {
         const layer = selected.inner && layerOf(document, selected.inner.key)
         if (layer) return addProperty(components, target, instance, layer, kind, name)
       }),
+    /** Null for the property itself. */
+    removeProperty: (name: string, option: string | null) =>
+      run((components, target, instance) => removeFrom(components, target, instance, { name, option })),
+    renameProperty: (property: string, option: string | null, label: string) =>
+      run(({ library }) =>
+        applyLibrary(registry, library.projectId, "Couldn't rename the property", [
+          { _tag: 'renameProperty', componentId: selected.ref.componentId, property, option, label },
+        ]),
+      ),
     /** Keeps how the instance looks now as one more choice of a variant. */
     addVariant: (name: string, option: string) =>
       run((components, target, instance) => addVariant(components, target, instance, name, option)),

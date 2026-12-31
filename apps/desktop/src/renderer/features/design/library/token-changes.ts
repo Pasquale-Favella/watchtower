@@ -34,6 +34,20 @@ export const nameProblem = (name: string, taken: readonly string[]): string | nu
 export const roomForTokens = ({ tokens }: DesignTokenSet): boolean => tokens.length < DESIGN_TOKENS_MAX
 export const roomForThemes = ({ themes }: DesignTokenSet): boolean => themes.length < DESIGN_THEMES_MAX
 
+const TOKEN_PROPERTY: Readonly<Record<DesignTokenKind, string>> = {
+  color: 'color',
+  size: 'width',
+  font: 'font-family',
+  shadow: 'box-shadow',
+}
+
+/** What the user typed as CSS for this kind, where a bare number means pixels. Null when it is none. */
+export function tokenValueFrom(kind: DesignTokenKind, text: string): string | null {
+  const typed = text.trim()
+  const value = kind === 'size' && /^-?\d*\.?\d+$/.test(typed) ? `${typed}px` : typed
+  return value !== '' && CSS.supports(TOKEN_PROPERTY[kind], value) ? value : null
+}
+
 /** A name that is used again no longer stands for the token that had it before. */
 const freeName = (tokens: readonly DesignToken[], name: string): readonly DesignToken[] =>
   tokens.map(token =>

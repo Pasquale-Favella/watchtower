@@ -159,10 +159,12 @@ export function travel(registry: AtomRegistry, place: CanvasPlace, direction: 'u
   const touched = travelled?.edits.map(keyIn).filter(key => key !== null) ?? []
   const present = document ? outermostLayers(document, touched) : []
   const kept = document && screenIds[0] === screenId ? keys.filter(key => layerOf(document, key)) : []
+  // What changed inside the selection leaves it as it is.
+  const isInside = present.length > 0 && present.every(layer => kept.some(key => layer.closest(`[${KEY}="${key}"]`)))
   if (travelled || kept.length !== keys.length)
     selectOn(registry, place, {
       screenIds: travelled ? [screenId] : screenIds,
-      keys: present.length > 0 ? [...new Set(present.map(keyOf))].filter(key => key !== BODY) : kept,
+      keys: present.length > 0 && !isInside ? [...new Set(present.map(keyOf))].filter(key => key !== BODY) : kept,
     })
   if (travelled) revealScreen(registry, place, screenId)
 }

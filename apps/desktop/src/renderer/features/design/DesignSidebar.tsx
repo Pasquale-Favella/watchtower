@@ -88,7 +88,7 @@ function ProjectDesigns({
   readonly search: string
   readonly onNavigate: () => void
 }) {
-  const { navigation, openDesign, openLibrary, openShared } = useDesignNavigation()
+  const { navigation, openDesign, openDesigns, openShared } = useDesignNavigation()
   const { create, creating } = useDesignCommands()
   const list = useDesignList(project.id)
   const retry = useRetryDesignList(project.id)
@@ -102,7 +102,7 @@ function ProjectDesigns({
           aria-current={isHere && !navigation.shared ? 'page' : undefined}
           className="text-muted-foreground hover:text-foreground aria-[current=page]:text-foreground focus-visible:ring-ring flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-xs focus-visible:ring-2"
           onClick={() => {
-            openLibrary(project.id)
+            openDesigns(project.id)
             onNavigate()
           }}
         >

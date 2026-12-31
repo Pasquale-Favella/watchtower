@@ -155,10 +155,14 @@ its name to move it.
 - **Font files** can be dropped on the token list, or added with `+`. The app reads the family, weight and style from
   each file, and the font appears in the **Font** field of every screen.
 - **Components.** Right-click a layer and choose **Make component**, then insert it on other screens from the toolbar.
-  Change a copy as you like, or mark its texts and layers as properties and add variants that every copy offers. The
-  actions beside **Component** bring your changes to the component, take them back or detach the copy.
+  Change a copy as you like, or select a layer in it and choose **Make a property**, so that every copy can set its
+  text, whether it shows or what it holds. Variants give the component other looks. The menu beside each property renames
+  or deletes it, and **Update component** brings the changes of one copy to the component.
 - **Updates wait for you.** Screens keep the look they had until you update them. The page says how many are behind and
-  shows each one before and after. Approved screens are left out unless you choose them.
+  shows each one before and after. Approved screens are left out unless you choose them. Using a token, a theme or a
+  font on a screen brings that screen all the tokens as they are now.
+- **Undo.** `Mod+Z` on this page takes back changes to tokens, themes and fonts. Deleting a component is final, but its
+  copies keep their look.
 
 ### Versions and statuses
 

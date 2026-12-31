@@ -24,7 +24,7 @@ import { ScreenFrame, ScreenImage } from './ScreenFrame'
 import { StatusBadge } from './StatusBadge'
 import { useDesignCommands, useDesignList, useDesignNavigation, useRetryDesignList } from './use-designs'
 
-export function DesignLibrary({ project }: { readonly project: Project }) {
+export function DesignGrid({ project }: { readonly project: Project }) {
   const { create, creating } = useDesignCommands()
   const { openDesign } = useDesignNavigation()
   const list = useDesignList(project.id)
