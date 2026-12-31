@@ -7,6 +7,7 @@ import { memo } from 'react'
 import { type Components, defaultRemarkPlugins, Streamdown, type StreamdownProps } from 'streamdown'
 
 import { remarkFileLinks } from './markdown-links'
+import { inlineMathPlugin } from './markdown-math'
 import { markdownRehypePlugins } from './markdown-rehype'
 import { markdownUrlTransform } from './markdown-url'
 import { MarkdownCode, MarkdownInlineCode } from './MarkdownCode'
@@ -14,7 +15,7 @@ import { MarkdownImage, MarkdownLink } from './MarkdownMedia'
 
 const plugins = {
   code: createCodePlugin(),
-  math: createMathPlugin({ singleDollarTextMath: true }),
+  math: inlineMathPlugin,
   mermaid: createMermaidPlugin({ config: { securityLevel: 'strict', startOnLoad: false } }),
 }
 const promptReferencePlugins = {

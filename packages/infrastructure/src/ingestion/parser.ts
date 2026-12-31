@@ -601,14 +601,23 @@ export function collectToolResultMeta(entry: JournalEntry, map: Map<string, Tool
   }
 }
 
+// Same form as the URLs found in text, so one pull request never gets two rows.
+function prLinkEntryUrls(entry: JournalEntry): string[] {
+  const url = (entry as Record<string, unknown>)['prUrl']
+  if (typeof url !== 'string' || !url) return []
+  const extracted = extractPrUrlsFromText(url)
+  return extracted.length > 0 ? extracted : [url]
+}
+
 // The last `ai-title` wins, because Claude refines the title during the session.
 export function collectSessionMeta(entry: JournalEntry, meta: SessionMeta): void {
   if (entry.type === 'ai-title') {
     const t = (entry as Record<string, unknown>)['aiTitle']
     if (typeof t === 'string' && t.trim()) meta.title = t.trim().slice(0, 200)
   } else if (entry.type === 'pr-link') {
-    const url = (entry as Record<string, unknown>)['prUrl']
-    if (typeof url === 'string' && url && !meta.prLinks.includes(url)) meta.prLinks.push(url)
+    for (const url of prLinkEntryUrls(entry)) {
+      if (!meta.prLinks.includes(url)) meta.prLinks.push(url)
+    }
   } else if (entry.type === 'user' || entry.type === 'assistant') {
     for (const url of collectPrUrlsFromEntry(entry)) {
       if (!meta.prLinks.includes(url)) meta.prLinks.push(url)
@@ -903,8 +912,9 @@ export function groupIntoTurns(
       }
       for (const advisorCall of parseAdvisorCalls(entry, pricing)) currentCalls.push(advisorCall)
     } else if (entry.type === 'pr-link') {
-      const url = (entry as Record<string, unknown>)['prUrl']
-      if (typeof url === 'string' && url && !currentPrRefs.includes(url)) currentPrRefs.push(url)
+      for (const url of prLinkEntryUrls(entry)) {
+        if (!currentPrRefs.includes(url)) currentPrRefs.push(url)
+      }
     }
   }
 
@@ -1226,8 +1236,8 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
 
       const cached = section.files[filePath]
       const action = reconcileFile(fp, cached)
-      // Caches from before PR detection need one full re-parse, never the append shortcut. The `modified` verdict
-      // makes the ledger replace rows instead of duplicating them.
+      // Caches from before the current PR detection need one full re-parse, never the append shortcut. The `modified`
+      // verdict makes the ledger replace rows instead of duplicating them.
       const forceEvidenceReparse = !readOnly && sectionNeedsPrEvidenceReparse(section) && !cached?.failed
       if (cached && !forceEvidenceReparse && (readOnly || action.action === 'unchanged')) {
         unchangedFiles.push({ filePath, dirName, source, cached: section.files[filePath]! })
@@ -1460,7 +1470,7 @@ const scanProjectDirsEffect = Effect.fnUntraced(function* (
 
   // With `onDelta` the caller discards the summaries, and building them would load the whole history on every scan.
   if (!readOnly && sectionNeedsPrEvidenceReparse(section)) {
-    section.prEvidenceV1 = true
+    section.prEvidenceV2 = true
     ;(diskCache as { _dirty?: boolean })._dirty = true
   }
   if (!onDelta) {
@@ -2150,7 +2160,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
 
     const cached = section.files[source.path]
     const action = reconcileFile(fp, cached)
-    // One full re-parse for caches from before PR detection, as in the Claude path above.
+    // One full re-parse for caches from before the current PR detection, as in the Claude path above.
     const forceEvidenceReparse = !readOnly && sectionNeedsPrEvidenceReparse(section) && !cached?.failed
     // An unchanged file that already failed is not read again.
     if (
@@ -2374,7 +2384,7 @@ const parseProviderSourcesEffect = Effect.fnUntraced(function* (
   }
 
   if (!readOnly && sectionNeedsPrEvidenceReparse(section)) {
-    section.prEvidenceV1 = true
+    section.prEvidenceV2 = true
     ;(diskCache as { _dirty?: boolean })._dirty = true
   }
 
