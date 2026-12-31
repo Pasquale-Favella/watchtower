@@ -18,8 +18,8 @@ const REQUEST_PAGE_LIMIT = 50
 
 /** The exact action an approval allows, as the agent reported it. */
 export const requestSummary = (request: AgentRequest): string => {
-  const { command, paths, url, description } = request.tool ?? {}
-  const details = [command ?? paths?.join(', ') ?? url, description].filter(
+  const { command, cwd, paths, url, description } = request.tool ?? {}
+  const details = [command, cwd && `in ${cwd}`, paths?.join(', '), url, description].filter(
     detail => detail && !request.prompt.includes(detail),
   )
   return plainText([request.prompt, ...details].join('\n  '))
