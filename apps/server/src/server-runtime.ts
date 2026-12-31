@@ -38,6 +38,7 @@ import { safeLogOperationalEvent } from '@watchtower/infrastructure/logging/oper
 import { IdGeneratorLive } from '@watchtower/infrastructure/platform/id-generator-live'
 import { TerminalHostLive } from '@watchtower/infrastructure/terminal/terminal-host'
 import { CheckoutActionsLive } from '@watchtower/infrastructure/workspace/checkout-actions'
+import { DesignFiles } from '@watchtower/infrastructure/workspace/design-files'
 import { WorkspaceDevicesLive } from '@watchtower/infrastructure/workspace/devices'
 import { ForgePullRequestAdaptersLive } from '@watchtower/infrastructure/workspace/forges/index'
 import { PromptAttachments, PromptAttachmentsLive } from '@watchtower/infrastructure/workspace/prompt-attachments'
@@ -335,6 +336,7 @@ export function makeServerRuntime(options: ServerRuntimeOptions) {
       DesignThumbnails.layer.pipe(
         Layer.provide(hostCapabilitiesLayer),
         Layer.provideMerge(DesignScreens.layer),
+        Layer.provideMerge(DesignFiles.layer(join(dataDir, 'workspace', 'design-files'))),
         Layer.provideMerge(WorkspaceDesignsLive),
       ),
     ),

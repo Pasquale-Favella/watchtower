@@ -145,6 +145,25 @@ its name to move it.
 - **Saving** is automatic, and what a closing window could not save returns when the design opens
   again. If an agent changes the screen while you edit it, your changes are applied to its version.
 
+### Components, tokens and fonts
+
+**Components and tokens**, under a project's designs, holds what all of them share.
+
+- **Tokens** are named colors, sizes, fonts and shadows. Pick one with the diamond beside a field, or keep a color of the
+  screen as a token from its color picker. Add a theme, such as `dark`, to give each token another value, then choose the
+  theme of a screen in **Style**.
+- **Font files** can be dropped anywhere on the tokens, or added with `+`. The app reads the family, weight and style from
+  each file, and the font appears in the **Font** field of every screen.
+- **Components.** Right-click a layer and choose **Make component**, then insert it on other screens from the toolbar.
+  Change a copy as you like, or select a layer in it and choose **Make a property**, so that every copy can set its
+  text, whether it shows or what it holds. Variants give the component other looks. The menu beside each property renames
+  or deletes it, and **Update component** brings the changes of one copy to the component.
+- **Updates wait for you.** Screens keep the look they had until you update them. The page says how many are behind and
+  shows each one before and after. Approved screens are left out unless you choose them. Using a token, a theme or a
+  font on a screen brings that screen all the tokens as they are now.
+- **Undo.** `Mod+Z` on this page takes back changes to tokens, themes and fonts. Deleting a component is final, but its
+  copies keep their look.
+
 ### Versions and statuses
 
 - **Versions.** Changes to what a screen contains add a version; your own edits within ten minutes share one. Select a
@@ -152,7 +171,7 @@ its name to move it.
 - **Statuses.** A screen is a draft, ready for review, approved or implemented. Only you can approve one, and approval
   holds for the version you saw. If the screen changes later, it reads **Changed since approval**.
 - **What a screen can show.** A screen runs no script and loads nothing from the internet, so remote images and fonts in
-  an imported file do not appear. Images and fonts embedded in the file do.
+  an imported file do not appear. Images and fonts embedded in the file do, and so do those you add in the app.
 
 The first time you open a large design, Watchtower draws a small image of each screen, starting with those in view.
 

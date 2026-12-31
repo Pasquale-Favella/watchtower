@@ -367,6 +367,16 @@ export function workspaceWorkerRpcServerLayer(options: WorkspaceWorkerRpcServerO
       ),
     'workspace-worker:readDesignThumbnail': ref =>
       execute('workspace-worker:readDesignThumbnail', ref, () => options.store.readDesignThumbnail(ref)),
+    'workspace-worker:readDesignLibrary': request =>
+      execute('workspace-worker:readDesignLibrary', request, () => options.store.readDesignLibrary(request.projectId)),
+    'workspace-worker:listDesignLibraryUses': request =>
+      execute('workspace-worker:listDesignLibraryUses', request, () =>
+        options.store.listDesignLibraryUses(request.projectId),
+      ),
+    'workspace-worker:readDesignComponent': ref =>
+      execute('workspace-worker:readDesignComponent', ref, () => options.store.readDesignComponent(ref)),
+    'workspace-worker:applyDesignLibrary': command =>
+      execute('workspace-worker:applyDesignLibrary', command, () => options.store.applyDesignLibrary(command), true),
     'workspace-worker:renameTask': command =>
       execute('workspace-worker:renameTask', command, () => options.store.renameTask(command), true),
     'workspace-worker:setTaskArchived': command =>

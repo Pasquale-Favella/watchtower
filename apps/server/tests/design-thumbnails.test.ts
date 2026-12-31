@@ -2,6 +2,7 @@ import { WorkspaceDesigns, WorkspaceDesignsLive } from '@watchtower/core/applica
 import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import { IdGeneratorLive } from '@watchtower/infrastructure/platform/id-generator-live'
 import { WorkspaceStoreLive } from '@watchtower/infrastructure/sqlite/workspace/workspace-store'
+import { DesignFiles } from '@watchtower/infrastructure/workspace/design-files'
 import { HostCapabilityError } from '@watchtower/shared/rpc/host'
 import type { DesignId, DesignOperation, DesignPageId } from '@watchtower/shared/schemas/design'
 import { describe, expect, it } from '@watchtower/test-support/effect'
@@ -23,6 +24,7 @@ const COUNT = 80
 const withThumbnails = (capture: HostCapabilities['Service']['captureDesignScreen']) =>
   DesignThumbnails.layer.pipe(
     Layer.provideMerge(DesignScreens.layer),
+    Layer.provide(Layer.mock(DesignFiles, {})),
     Layer.provideMerge(WorkspaceDesignsLive),
     Layer.provideMerge(WorkspaceStoreLive({ filename: ':memory:' })),
     Layer.provide(IdGeneratorLive),

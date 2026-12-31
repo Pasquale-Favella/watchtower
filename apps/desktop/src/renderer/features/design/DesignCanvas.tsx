@@ -172,7 +172,7 @@ export function DesignCanvas({
             <Ruler />
           </CanvasButton>
         </div>
-        <Toolbar onChosen={focus} />
+        <Toolbar place={place} onChosen={focus} />
       </div>
     </div>
   )
@@ -314,6 +314,8 @@ const CanvasScreen = memo(function CanvasScreen({
         )}
         {edited && (
           <EditableScreen
+            key={edited.load}
+            screensUrl={screensUrl}
             screen={screen}
             copy={edited}
             live={editable}

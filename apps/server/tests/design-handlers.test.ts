@@ -1,4 +1,5 @@
 import { WorkspaceDesigns } from '@watchtower/core/application/commands/designs'
+import { DesignFileError, DesignFiles } from '@watchtower/infrastructure/workspace/design-files'
 import { DesignRpcGroup } from '@watchtower/shared/rpc/design'
 import type { DesignDetail } from '@watchtower/shared/schemas/design'
 import { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
@@ -25,10 +26,15 @@ const detail: DesignDetail = {
 }
 const rename = { designId, operations: [{ _tag: 'renameDesign', name: 'Cart' }] } as const
 
-const withHandlers = (designs: Partial<WorkspaceDesigns['Service']>, request: DesignThumbnails['Service']['request']) =>
+const withHandlers = (
+  designs: Partial<WorkspaceDesigns['Service']>,
+  request: DesignThumbnails['Service']['request'],
+  files: Partial<DesignFiles['Service']> = {},
+) =>
   designHandlers.pipe(
     Layer.provide(Layer.mock(WorkspaceDesigns, { changes: Stream.empty, ...designs })),
     Layer.provide(Layer.mock(DesignThumbnails, { request })),
+    Layer.provide(Layer.mock(DesignFiles, files)),
     Layer.provide(Layer.mock(DesignScreens, { url: Effect.succeed('http://127.0.0.1:4000/design/secret') })),
     Layer.provide(
       Layer.effect(
@@ -89,6 +95,18 @@ describe('design RPC handlers', () => {
           () => Effect.void,
         ),
       ),
+    ),
+  )
+
+  it.effect.each([
+    ['unsupported', 'unsupported-file'],
+    ['io', 'unavailable'],
+  ] as const)('reports a file failure %s as %s', ([code, expected]) =>
+    Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(DesignRpcGroup)
+      expect(yield* Effect.flip(client['design:addFile']({ data: 'AAAA' }))).toMatchObject({ code: expected })
+    }).pipe(
+      Effect.provide(withHandlers({}, () => Effect.void, { add: () => Effect.fail(new DesignFileError({ code })) })),
     ),
   )
 

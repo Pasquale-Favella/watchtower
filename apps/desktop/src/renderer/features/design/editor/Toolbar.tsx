@@ -1,10 +1,13 @@
 import { Button } from '@/renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 
+import type { CanvasPlace } from './canvas-commands'
+import { InsertComponent } from './InsertComponent'
 import { TOOLS } from './tools/registry'
-import { useTool } from './use-editor'
+import { useSelection, useTool } from './use-editor'
 
-export function Toolbar({ onChosen }: { readonly onChosen: () => void }) {
+export function Toolbar({ place, onChosen }: { readonly place: CanvasPlace; readonly onChosen: () => void }) {
+  const { selection } = useSelection(place.designId)
   const { tool, setTool } = useTool()
   return (
     <div
@@ -37,6 +40,7 @@ export function Toolbar({ onChosen }: { readonly onChosen: () => void }) {
           </TooltipContent>
         </Tooltip>
       ))}
+      <InsertComponent place={place} disabled={selection.screenIds.length !== 1} onInserted={onChosen} />
     </div>
   )
 }

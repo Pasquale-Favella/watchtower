@@ -33,6 +33,7 @@ const REASON = {
   'not-found': 'gone',
   'invalid-request': 'too-large',
   full: 'too-large',
+  'unsupported-file': 'unavailable',
   unavailable: 'unavailable',
 } as const
 const TOO_LARGE = 'This screen holds too much to save. Remove or shrink an image.'

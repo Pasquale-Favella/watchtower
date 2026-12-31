@@ -1,3 +1,6 @@
+import { designFilesUrl } from '@watchtower/shared/rpc/design'
+import { COMPONENT_ATTRIBUTE } from '@watchtower/shared/schemas/design-library'
+
 /** Names an element in every copy of a screen, so an edit finds it again in a newer version. */
 export const KEY = 'data-el'
 export const NAME = 'data-name'
@@ -85,12 +88,15 @@ export function openDocument(html: string): Document {
 export const serializeDocument = (document: Document): string =>
   `<!doctype html>\n${document.documentElement.outerHTML}\n`
 
-/** The same policy the server sends with a screen, for the copy that is edited in place. */
-const POLICY =
-  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'"
-
-export const editableHtml = (document: Document): string =>
-  `<!doctype html><meta http-equiv="content-security-policy" content="${POLICY}">${document.documentElement.outerHTML}`
+/**
+ * A page the app shows itself, with the policy and the address it would have if the server sent it. `screensUrl` is
+ * where the server sends screens from.
+ */
+export function guardedHtml(html: string, screensUrl: string): string {
+  const files = designFilesUrl(screensUrl)
+  const policy = `default-src 'none'; style-src 'unsafe-inline'; img-src data: ${files}; font-src data: ${files}; form-action 'none'; base-uri ${screensUrl}/screen/`
+  return `<!doctype html><meta http-equiv="content-security-policy" content="${policy}"><base href="${screensUrl}/screen/">${html}`
+}
 
 /** The HTML of a copy, which gets keys of its own. */
 export function copyHtml(element: Element): { readonly key: string; readonly html: string } {
@@ -129,6 +135,8 @@ export interface Layer {
   readonly kind: LayerKind
   readonly locked: boolean
   readonly hidden: boolean
+  /** Made from a component. */
+  readonly instance: boolean
   readonly children: readonly Layer[]
 }
 
@@ -252,6 +260,7 @@ export const layerTree = (parent: Element, parentName = ''): readonly Layer[] =>
       kind,
       locked: element.hasAttribute(LOCKED),
       hidden: element.hasAttribute(HIDDEN),
+      instance: element.hasAttribute(COMPONENT_ATTRIBUTE),
       children: kind === 'text' ? [] : layerTree(element, own),
     }
   })

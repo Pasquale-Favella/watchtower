@@ -3,6 +3,7 @@ import { useContext } from 'react'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
+import { libraryOfDesignAtom } from '../design-atoms.js'
 import { type CanvasPlace, duplicateScreen, removeSelected, targetOf, zoomToScreen } from './canvas-commands.js'
 import { selectionAtom } from './editor-atoms.js'
 import {
@@ -52,7 +53,9 @@ export function useCanvasMenu(place: CanvasPlace) {
     paste: () =>
       void navigator.clipboard
         .readText()
-        .then(text => run(found => pasteLayers(found, pastedHtml('', text))))
+        .then(text =>
+          run(found => pasteLayers(found, registry.get(libraryOfDesignAtom(place.designId)), pastedHtml('', text))),
+        )
         .catch(() => showErrorToast('design:paste', "Couldn't read the clipboard", 'Try again.')),
     duplicate: () => run(duplicateLayers),
     group: () => run(groupLayers),

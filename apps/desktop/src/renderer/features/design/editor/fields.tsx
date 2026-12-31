@@ -1,9 +1,17 @@
 import type { Hotkey } from '@tanstack/react-hotkeys'
-import { Plus, X } from 'lucide-react'
+import type { DesignToken, DesignTokenKind } from '@watchtower/shared/schemas/design-library'
+import { Diamond, Plus, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { ColorPicker } from '@/renderer/components/ui/color-picker'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/renderer/components/ui/dropdown-menu'
 import { Input } from '@/renderer/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
@@ -90,6 +98,7 @@ export function NumberField({
   disabled = false,
   className,
   children,
+  onText,
   onPreview,
   onChange,
 }: {
@@ -107,6 +116,8 @@ export function NumberField({
   readonly className?: string
   /** After the number, such as a menu. */
   readonly children?: React.ReactNode
+  /** Takes what was typed before it is read as a number. True when that is all. */
+  readonly onText?: (text: string) => boolean
   /** While the label is dragged; null ends it without a change. */
   readonly onPreview: (value: number | null) => void
   readonly onChange: (value: number) => void
@@ -119,6 +130,7 @@ export function NumberField({
   const commit = () => {
     if (draft === null) return
     setDraft(null)
+    if (onText?.(draft)) return
     const next = readNumber(draft, value ?? 0)
     if (next !== null && clamp(next) !== value) onChange(clamp(next))
   }
@@ -200,7 +212,9 @@ export function ColorField({
   name,
   value,
   mixed = false,
+  token = null,
   palette,
+  onText,
   onPreview,
   onChange,
   onRemove,
@@ -208,7 +222,11 @@ export function ColorField({
   readonly name: string
   readonly value: Color
   readonly mixed?: boolean
+  /** The token the color comes from. Any other choice lets go of it. */
+  readonly token?: string | null
   readonly palette: React.ReactNode
+  /** Takes what was typed when it is no hexadecimal color. */
+  readonly onText?: (text: string) => void
   readonly onPreview: (color: Color | null) => void
   readonly onChange: (color: Color) => void
   readonly onRemove?: () => void
@@ -218,7 +236,8 @@ export function ColorField({
     if (draft === null) return
     setDraft(null)
     const hex = readHex(draft)
-    if (hex && (hex !== value.hex || mixed)) onChange({ hex, alpha: value.alpha })
+    if (!hex) onText?.(draft)
+    if (hex && (hex !== value.hex || mixed || token !== null)) onChange({ hex, alpha: value.alpha })
   }
   return (
     <div className="flex items-center gap-1">
@@ -240,7 +259,7 @@ export function ColorField({
               onChange={hex => onPreview({ hex, alpha: value.alpha })}
               onChangeEnd={hex => {
                 onPreview(null)
-                if (hex !== value.hex) onChange({ hex, alpha: value.alpha })
+                if (hex !== value.hex || token !== null) onChange({ hex, alpha: value.alpha })
               }}
             />
             {palette}
@@ -248,7 +267,8 @@ export function ColorField({
         </Popover>
         <input
           aria-label={name}
-          value={draft ?? (mixed ? '' : value.hex.slice(1).toUpperCase())}
+          value={draft ?? (mixed ? '' : (token ?? value.hex.slice(1).toUpperCase()))}
+          title={token === null ? undefined : `${token}, ${value.hex.toUpperCase()}`}
           placeholder="Mixed"
           data-entered={draft === null}
           spellCheck={false}
@@ -320,12 +340,112 @@ export function Swatches({
   )
 }
 
+export function TokenSwatches({
+  tokens,
+  valueOf,
+  used,
+  onPick,
+}: {
+  readonly tokens: readonly DesignToken[]
+  readonly valueOf: (token: DesignToken) => string
+  readonly used: string | null
+  readonly onPick: (token: DesignToken) => void
+}) {
+  if (tokens.length === 0) return null
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-muted-foreground text-xs">Tokens</span>
+      <ul className="-mx-1 flex max-h-44 w-58 flex-col overflow-y-auto">
+        {tokens.map(token => (
+          <li key={token.name}>
+            <button
+              type="button"
+              aria-pressed={token.name === used}
+              className="hover:bg-muted aria-pressed:bg-muted focus-visible:ring-ring flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset"
+              onClick={() => onPick(token)}
+            >
+              <span className="size-4 shrink-0 rounded-[4px] border" style={{ background: valueOf(token) }} />
+              <span className="truncate">{token.name}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export function AddButton({ label, onClick }: { readonly label: string; readonly onClick: () => void }) {
   return (
     <IconButton label={label} onClick={onClick}>
       <Plus />
     </IconButton>
   )
+}
+
+/** The project's tokens that fit a field, and the one it uses. */
+export function TokenMenu({
+  name,
+  tokens,
+  value,
+  valueOf,
+  onPick,
+}: {
+  /** What the token is for. */
+  readonly name: string
+  readonly tokens: readonly DesignToken[]
+  readonly value: string | null
+  /** In the theme that the layers show. */
+  readonly valueOf: (token: DesignToken) => string
+  readonly onPick: (token: DesignToken) => void
+}) {
+  if (tokens.length === 0) return null
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`${name} token`}
+        title={value ?? 'Use a token'}
+        className={cn(
+          'focus-visible:ring-ring flex h-full min-h-5 shrink-0 items-center rounded-sm px-1 outline-none focus-visible:ring-2 [&_svg]:size-3',
+          value === null ? 'text-muted-foreground hover:text-foreground' : 'text-primary',
+        )}
+      >
+        <Diamond className={value === null ? undefined : 'fill-current'} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-72 min-w-44">
+        <DropdownMenuRadioGroup
+          value={value ?? ''}
+          onValueChange={next => {
+            const token = tokens.find(item => item.name === next)
+            if (token) onPick(token)
+          }}
+        >
+          {tokens.map(token => (
+            <DropdownMenuRadioItem key={token.name} value={token.name} closeOnClick>
+              <span className="truncate">{token.name}</span>
+              <TokenSample kind={token.kind} value={valueOf(token)} />
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** What a token looks like, for the kinds that say little in words. */
+export function TokenSample({ kind, value }: { readonly kind: DesignTokenKind; readonly value: string }) {
+  if (kind === 'shadow')
+    return (
+      <span aria-hidden className="ml-auto grid h-6 w-9 shrink-0 place-items-center rounded-sm bg-[#f4f4f2]">
+        <span className="block h-3 w-5 rounded-[3px] bg-white" style={{ boxShadow: value }} />
+      </span>
+    )
+  if (kind === 'font')
+    return (
+      <span aria-hidden className="ml-auto shrink-0 pl-3 text-sm" style={{ fontFamily: value }}>
+        Ag
+      </span>
+    )
+  return <span className="text-muted-foreground ml-auto truncate pl-3 text-xs tabular-nums">{value}</span>
 }
 
 /** Commits when the field is left, so each word typed is not a step to undo. */
@@ -340,19 +460,28 @@ export function TextField({
   readonly placeholder?: string
   readonly onChange: (value: string) => void
 }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const commit = () => {
+    if (draft === null) return
+    setDraft(null)
+    if (draft !== value) onChange(draft)
+  }
   return (
     <Input
-      key={value}
       size="sm"
       aria-label={name}
-      defaultValue={value}
+      data-entered={draft === null}
+      value={draft ?? value}
       placeholder={placeholder}
       className="rounded-md px-2 text-xs md:text-xs"
-      onBlur={event => {
-        if (event.currentTarget.value !== value) onChange(event.currentTarget.value)
-      }}
+      onChange={event => setDraft(event.currentTarget.value)}
+      onBlur={commit}
       onKeyDown={event => {
-        if (event.key === 'Enter') event.currentTarget.blur()
+        if (event.key === 'Enter') commit()
+        else if (event.key === 'Escape' && draft !== null) {
+          event.stopPropagation()
+          setDraft(null)
+        }
       }}
     />
   )

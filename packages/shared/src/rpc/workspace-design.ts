@@ -2,6 +2,7 @@ import { Rpc } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
 import * as Design from '../schemas/design.js'
+import * as Library from '../schemas/design-library.js'
 import { projectIdSchema } from '../schemas/workspace.js'
 import * as Store from '../schemas/workspace-store.js'
 
@@ -56,6 +57,26 @@ export const workspaceDesignWorkerRpcs = [
   Rpc.make('workspace-worker:readDesignThumbnail', {
     payload: Design.designScreenVersionRefSchema,
     success: Schema.String,
+    error,
+  }),
+  Rpc.make('workspace-worker:readDesignLibrary', {
+    payload: Schema.Struct({ projectId: projectIdSchema }),
+    success: Library.designLibrarySchema,
+    error,
+  }),
+  Rpc.make('workspace-worker:listDesignLibraryUses', {
+    payload: Schema.Struct({ projectId: projectIdSchema }),
+    success: Schema.Array(Library.designLibraryUseSchema),
+    error,
+  }),
+  Rpc.make('workspace-worker:readDesignComponent', {
+    payload: Library.designComponentRefSchema,
+    success: Library.designComponentContentSchema,
+    error,
+  }),
+  Rpc.make('workspace-worker:applyDesignLibrary', {
+    payload: Library.applyDesignLibraryCommandSchema,
+    success: Library.designLibrarySchema,
     error,
   }),
 ] as const

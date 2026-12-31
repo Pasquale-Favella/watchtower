@@ -11,6 +11,7 @@ import { displayShortcut } from '@/renderer/platform/shortcuts'
 
 import type { CanvasPlace } from './canvas-commands'
 import { useCanvasMenu } from './use-canvas-menu'
+import { useMakeComponent } from './use-components'
 
 /** The menu of what was right-clicked, which the press selected. */
 export function CanvasMenu({
@@ -29,6 +30,7 @@ export function CanvasMenu({
 
 function Items({ place, onDeleteScreens }: React.ComponentProps<typeof CanvasMenu>) {
   const menu = useCanvasMenu(place)
+  const making = useMakeComponent(place)
   if (menu.layerCount > 0)
     return (
       <>
@@ -41,6 +43,7 @@ function Items({ place, onDeleteScreens }: React.ComponentProps<typeof CanvasMen
         <Item label="Ungroup" shortcut="Mod+Shift+G" disabled={!menu.canUngroup} onClick={menu.ungroup} />
         <Item label="Move later" shortcut="Mod+]" onClick={() => menu.order(1)} />
         <Item label="Move earlier" shortcut="Mod+[" onClick={() => menu.order(-1)} />
+        <Item label="Make component" disabled={!making.possible} onClick={making.start} />
         <ContextMenuSeparator />
         <Item label={menu.locked ? 'Unlock' : 'Lock'} onClick={menu.toggleLock} />
         <Item label="Hide" onClick={menu.hide} />

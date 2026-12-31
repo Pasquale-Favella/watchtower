@@ -27,10 +27,12 @@ import { showErrorToast } from '@/renderer/platform/lib/error-toast'
 import { DeleteDialog } from './DeleteDialog'
 import { type CanvasHandle, DesignCanvas } from './DesignCanvas'
 import { DesignHeader } from './DesignHeader'
+import type { CanvasPlace } from './editor/canvas-commands'
 import { CanvasMenu } from './editor/CanvasMenu'
 import { History } from './editor/History'
 import { onHistoryKey } from './editor/history-key'
 import { Layers } from './editor/Layers'
+import { useComponentCommands, useMakingComponent } from './editor/use-components'
 import { useEditorActions, useKeepEditor, usePageScreens, usePreview, useSelection } from './editor/use-editor'
 import { addScreenOperation, blankScreen, DEVICES, type NewScreen, readHtmlScreen } from './new-screen'
 import { PagePanel } from './PagePanel'
@@ -43,14 +45,14 @@ const DEVICE_ICON = { phone: Smartphone, tablet: Tablet, desktop: Monitor } as c
 const IMPORT_SIZE = DEVICES[2]
 
 export function DesignEditor({ project, designId }: { readonly project: Project; readonly designId: DesignId }) {
-  const { openLibrary } = useDesignNavigation()
+  const { openDesigns } = useDesignNavigation()
   const design = useDesign(designId)
   const retry = useRetryDesign(designId)
   const back = (
     <button
       type="button"
       className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex min-w-0 items-center gap-2 rounded-sm outline-none focus-visible:ring-2"
-      onClick={() => openLibrary(project.id)}
+      onClick={() => openDesigns(project.id)}
     >
       <ProjectAvatar projectId={project.id} name={project.name} />
       <span className="truncate">{project.name}</span>
@@ -232,6 +234,7 @@ function OpenDesign({
           )}
         </div>
       </div>
+      <MakeComponentDialog place={place} onMade={() => canvas.current?.focus()} />
       {dialog === 'rename' && (
         <RenameDialog
           title="Rename design"
@@ -261,6 +264,25 @@ function OpenDesign({
         />
       )}
     </>
+  )
+}
+
+function MakeComponentDialog({ place, onMade }: { readonly place: CanvasPlace; readonly onMade: () => void }) {
+  const [name, setName] = useMakingComponent()
+  const { make } = useComponentCommands(place)
+  if (name === null) return null
+  return (
+    <RenameDialog
+      title="Make component"
+      name={name}
+      action="Make component"
+      always
+      onRename={next => {
+        // The button that asked for it goes away.
+        void Promise.resolve(make(next)).then(onMade)
+      }}
+      onClose={() => setName(null)}
+    />
   )
 }
 

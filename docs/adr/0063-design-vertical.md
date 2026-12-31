@@ -21,8 +21,8 @@ and a design can hold hundreds of screens that must all stay visible at once.
    it back to review.
 4. **The server serves each version at a secret local address**, over plain HTTP on the endpoint of ADR 0060. An iframe
    cannot send that endpoint's token, so the address itself is the secret. The renderer's policy admits it for frames
-   and images only. The page gets a sandbox, an origin of its own, inline styles and embedded images and fonts, and
-   nothing else: no script, no network.
+   and images only. The page gets a sandbox, an origin of its own, inline styles, embedded images and fonts and
+   the files of decision 13, and nothing else: no script, no network.
 5. **The canvas is our own React, HTML and CSS.** One element holds the page and moves with a CSS transform that input
    handlers write directly, so React does not render while the camera moves over the same screens. Libraries that draw
    shapes would have us rebuild text and CSS layout, and node editors do not edit inside a node.
@@ -31,7 +31,7 @@ and a design can hold hundreds of screens that must all stay visible at once.
    image, and the store keeps the result. It takes the frames a window paints, because Chromium's screenshot command
    ends the whole app when the page's process dies meanwhile. The canvas opens a screen's page only when it shows at
    240 pixels or more, or has no image yet, for at most 40 at a time. An older version being looked at always opens its
-   page, and a design's cover in the library opens the pages of its screens that have no image yet.
+   page, and a design's cover in the list of designs opens the pages of its screens that have no image yet.
 7. **An edited screen has the app's origin, and no script.** The user edits elements where they are, so the app must read
    and change them, which a frame of another origin forbids. The frame that shows an edited screen gets
    `allow-same-origin` and never `allow-scripts`: together they would let a screen into the app. A content policy in the
@@ -46,9 +46,21 @@ and a design can hold hundreds of screens that must all stay visible at once.
    so it leaves unsaved edits in `localStorage` for the next time the design opens.
 10. **Gestures preview outside React.** A tool turns pointer events into previews on the page and hands over one edit
     when it ends. Tools are listed in a registry, which gives each its button, key and pointer.
+11. **A Project's designs share a library, and a screen carries its own copy of what it uses.** Tokens are CSS variables
+    and components are HTML with scoped CSS, both in style elements inside the screen, marked with their revision. So a
+    screen shows the same on its own, in an old version and in an agent's hands, and changing the library cannot change
+    a screen nobody looked at. The user updates screens after seeing the difference.
+12. **A component is taken from a layer as the page shows it.** Its rules are read from the page's own styles, including
+    states and media queries, because agents write pages with classes and not components. What the user changed in an
+    instance is found by comparing it with its revision, and stays when it is updated.
+13. **Added images and fonts are files on disk, named by the hash of their content.** The database would otherwise hold
+    them again with every version. Screens name them by a relative address below the secret one, which is the only place
+    their policy lets them load from. The server reads the family, weight and style out of a font.
 
 ## Consequences
 
+- Files are never removed, because an older version may still show them. The revisions of a deleted component stay too,
+  because other components may hold it.
 - A screen that relies on script or on remote images and fonts looks different here than in a browser.
 - The first time a large design opens, distant screens stay blank until their image is drawn, except the 40 nearest to
   the middle.

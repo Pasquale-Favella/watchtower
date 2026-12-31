@@ -18,6 +18,13 @@ import type {
   SaveDesignThumbnail,
 } from '@watchtower/shared/schemas/design'
 import type {
+  ApplyDesignLibraryCommand,
+  DesignComponentContent,
+  DesignComponentRef,
+  DesignLibrary,
+  DesignLibraryUse,
+} from '@watchtower/shared/schemas/design-library'
+import type {
   ApproveDirectorProposalCommand,
   CreateDirectorProposalCommand,
   DirectorChatFacts,
@@ -374,6 +381,18 @@ export class WorkspaceStore extends Context.Service<
     readonly saveDesignThumbnail: (thumbnail: SaveDesignThumbnail) => Effect.Effect<void, WorkspaceStoreError>
     /** Base64 JPEG. */
     readonly readDesignThumbnail: (ref: DesignScreenVersionRef) => Effect.Effect<string, WorkspaceStoreError>
+    readonly readDesignLibrary: (projectId: ProjectId) => Effect.Effect<DesignLibrary, WorkspaceStoreError>
+    /** Of components that still exist, and of the tokens. */
+    readonly listDesignLibraryUses: (
+      projectId: ProjectId,
+    ) => Effect.Effect<ReadonlyArray<DesignLibraryUse>, WorkspaceStoreError>
+    readonly readDesignComponent: (
+      ref: DesignComponentRef,
+    ) => Effect.Effect<DesignComponentContent, WorkspaceStoreError>
+    /** One transaction. Fails `stale-request` when a write starts from an older revision. */
+    readonly applyDesignLibrary: (
+      command: ApplyDesignLibraryCommand,
+    ) => Effect.Effect<DesignLibrary, WorkspaceStoreError>
   }
 >()('watchtower/core/WorkspaceStore') {}
 

@@ -2,7 +2,14 @@ import { WorkspaceDesigns, WorkspaceDesignsLive } from '@watchtower/core/applica
 import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
 import { IdGeneratorLive } from '@watchtower/infrastructure/platform/id-generator-live'
 import { WorkspaceStoreLive } from '@watchtower/infrastructure/sqlite/workspace/workspace-store'
-import { type DesignChange, designScreenUrl, designThumbnailUrl } from '@watchtower/shared/rpc/design'
+import { DesignFileError, DesignFiles } from '@watchtower/infrastructure/workspace/design-files'
+import {
+  type DesignChange,
+  designFilesUrl,
+  designFileUrl,
+  designScreenUrl,
+  designThumbnailUrl,
+} from '@watchtower/shared/rpc/design'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
@@ -16,7 +23,17 @@ const tokens = { app: 'app-token', panel: 'panel-token', beacon: 'beacon-token',
 const projectId = 'p-1' as never
 const screenId = 's-1' as never
 
+const fontName = `${'a'.repeat(64)}.woff2`
+
 const live = DesignScreens.layer.pipe(
+  Layer.provide(
+    Layer.mock(DesignFiles, {
+      read: name =>
+        name === fontName
+          ? Effect.succeed(new Uint8Array([1, 2]))
+          : Effect.fail(new DesignFileError({ code: 'not-found' })),
+    }),
+  ),
   Layer.provideMerge(WorkspaceDesignsLive),
   Layer.provideMerge(WorkspaceStoreLive({ filename: ':memory:' })),
   Layer.provide(IdGeneratorLive),
@@ -84,6 +101,14 @@ describe('design screens', () => {
       const drawn = yield* get(image)
       expect(drawn.headers.get('content-type')).toBe('image/jpeg')
       expect(new Uint8Array(yield* Effect.promise(() => drawn.arrayBuffer()))).toEqual(new Uint8Array([0, 1, 2]))
+
+      expect(policy).toContain(`font-src data: ${designFilesUrl(url)}`)
+      const font = yield* get(designFileUrl(url, fontName))
+      expect(font.headers.get('content-type')).toBe('font/woff2')
+      expect(font.headers.get('access-control-allow-origin')).toBe('*')
+      expect(font.headers.get('content-security-policy')).toContain('sandbox')
+      expect((yield* get(designFileUrl(url, `${'b'.repeat(64)}.png`))).status).toBe(404)
+      expect((yield* get(designFileUrl(url, '..%2fworkspace.db'))).status).toBe(404)
 
       expect((yield* get(designScreenUrl(url, screenId, 2))).status).toBe(404)
       expect((yield* get(`${url}/${screenId}/1/more`)).status).toBe(404)

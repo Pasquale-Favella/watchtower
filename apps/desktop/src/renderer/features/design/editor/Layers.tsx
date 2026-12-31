@@ -1,5 +1,5 @@
 import type { DesignScreen } from '@watchtower/shared/schemas/design'
-import { ChevronRight, Eye, EyeOff, Image, Lock, LockOpen, PenTool, Square, Type } from 'lucide-react'
+import { ChevronRight, Component, Eye, EyeOff, Image, Lock, LockOpen, PenTool, Square, Type } from 'lucide-react'
 import { useCallback, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
@@ -199,7 +199,7 @@ function Row({
   React.ComponentProps<'li'>,
   'onContextMenu' | 'onKeyDown' | 'onDragStart' | 'onDragOver' | 'onDrop' | 'onDragEnd'
 >) {
-  const Icon = ICON[layer.kind]
+  const Icon = layer.instance ? Component : ICON[layer.kind]
   const reveal = useCallback(
     (element: HTMLLIElement | null) => {
       if (selected) element?.scrollIntoView({ block: 'nearest' })
@@ -248,7 +248,10 @@ function Row({
       >
         {open !== null && <ChevronRight className={cn('size-3 transition-transform', open && 'rotate-90')} />}
       </span>
-      <Icon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+      <Icon
+        aria-hidden
+        className={cn('size-3.5 shrink-0', layer.instance ? 'text-primary' : 'text-muted-foreground')}
+      />
       {renaming ? (
         <Input
           size="sm"

@@ -12,7 +12,6 @@ import * as FiberMap from 'effect/FiberMap'
 import * as Semaphore from 'effect/Semaphore'
 
 import type { Box } from '../camera.js'
-import { editableHtml } from './document.js'
 import { applyEdits, type ScreenEdit } from './edits.js'
 import {
   type AppliedChange,
@@ -200,7 +199,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     if (previewed?.screenId === screenId) previewed = null
     live.delete(screenId)
     loads += 1
-    const html = session && state.loaded.includes(screenId) ? editableHtml(session.document) : null
+    const html = session && state.loaded.includes(screenId) ? session.document.documentElement.outerHTML : null
     setScreen(screenId, screen => ({
       ...screen,
       copy: html === null ? null : { load: loads, revision: screen.revision, html },

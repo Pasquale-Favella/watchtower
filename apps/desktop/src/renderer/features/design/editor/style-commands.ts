@@ -30,10 +30,11 @@ export function previewStyles(target: Target, styles: StylesOf | null): void {
 }
 
 /** Repeated changes of one kind undo together. */
-export function setStyles(target: Target, label: string, styles: StylesOf): void {
+export function setStyles(target: Target, label: string, styles: StylesOf, before: readonly ScreenEdit[] = []): void {
   target.editor.preview(target.screen.id, null)
   const edits = styleEdits(target, styles)
-  if (edits.length > 0) target.editor.edit(target.screen.id, { label, edits }, `${label} ${target.keys.join()}`)
+  if (edits.length > 0)
+    target.editor.edit(target.screen.id, { label, edits: [...before, ...edits] }, `${label} ${target.keys.join()}`)
 }
 
 export const FLOW_STYLES: Readonly<Record<Flow, Styles>> = {
