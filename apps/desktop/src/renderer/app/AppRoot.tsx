@@ -44,7 +44,7 @@ export function AppRoot() {
         <SidebarProvider
           className="h-full min-h-0"
           resize={sidebarWidth}
-          defaultOpenMobile={isBrowser() && !isOpenedOnChat}
+          defaultOpenMobile={isBrowser() && !isOpenedOnChat && !onboardingVertical}
         >
           <SidebarToggleShortcut />
           <AppSidebar />
