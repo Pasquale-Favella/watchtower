@@ -264,7 +264,8 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
   const keyDown = (event: globalThis.KeyboardEvent) => {
     if (!shouldSubmitComposerKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.isComposing })) return
     event.preventDefault()
-    submit()
+    // The Enter that adds a Project can still be held when the focus lands here.
+    if (!event.repeat) submit()
   }
   const selectProject = (projectId: ProjectId | null) => {
     onProjectChange?.(projectId)
