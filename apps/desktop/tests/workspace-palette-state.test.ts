@@ -49,10 +49,14 @@ describe('paletteChats', () => {
 })
 
 describe('paletteChats between two searches', () => {
-  it('keeps what the search before it found until the new one answers', () => {
+  it('keeps what the search before it found, then the recent chats, until the new one answers', () => {
     const input = { text: 'dialog', settledText: 'dialog', recent: ready('recent'), search: remoteLoading }
     const { data: previous } = ready('older') as { data: readonly WorkspaceChatMatch[] }
-    expect(paletteChats({ ...input, previous })).toMatchObject({ chats: [{ title: 'older' }], matched: false })
+    expect(paletteChats({ ...input, previous })).toMatchObject({
+      chats: [{ title: 'older' }, { title: 'recent' }],
+      matched: false,
+    })
+    expect(paletteChats({ ...input, recent: ready('older'), previous }).chats).toHaveLength(1)
     expect(paletteChats({ ...input, search: ready('found'), previous }).chats).toMatchObject([{ title: 'found' }])
     expect(paletteChats({ ...input, text: '', previous }).chats).toMatchObject([{ title: 'recent' }])
   })

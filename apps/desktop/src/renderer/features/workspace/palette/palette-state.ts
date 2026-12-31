@@ -13,7 +13,7 @@ export interface PaletteChats {
   readonly status: string | undefined
 }
 
-/** The search before it, or the recent chats, stand in until the search for `text` answers. */
+/** The chats of the search before it and the recent ones stand in until the search for `text` answers. */
 export function paletteChats(input: {
   readonly text: string
   readonly settledText: string
@@ -26,11 +26,14 @@ export function paletteChats(input: {
   const searching = input.text !== ''
   const recent = remoteData(input.recent)
   const found = searching && input.search ? remoteData(input.search) : null
+  const previous = (searching && input.previous) || []
+  const previousIds = new Set(previous.map(chat => chat.taskId))
+  const standIns = [...previous, ...(recent ?? []).filter(chat => !previousIds.has(chat.taskId))]
   const matched = found !== null && input.settledText === input.text
   const error = remoteErrorMessage(searching && input.search ? input.search : input.recent)
   const loading = searching ? !matched : recent === null
   return {
-    chats: found ?? (searching ? input.previous : null) ?? recent ?? [],
+    chats: found ?? standIns,
     matched,
     searching,
     status: error ?? (loading ? 'Loading chats…' : undefined),
