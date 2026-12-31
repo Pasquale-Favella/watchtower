@@ -1,9 +1,17 @@
 import type { Hotkey } from '@tanstack/react-hotkeys'
-import { Plus, X } from 'lucide-react'
+import type { DesignToken } from '@watchtower/shared/schemas/design-library'
+import { Diamond, Plus, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
 import { ColorPicker } from '@/renderer/components/ui/color-picker'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/renderer/components/ui/dropdown-menu'
 import { Input } from '@/renderer/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/renderer/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
@@ -200,6 +208,7 @@ export function ColorField({
   name,
   value,
   mixed = false,
+  token = null,
   palette,
   onPreview,
   onChange,
@@ -208,6 +217,8 @@ export function ColorField({
   readonly name: string
   readonly value: Color
   readonly mixed?: boolean
+  /** The token the color comes from. Any other choice lets go of it. */
+  readonly token?: string | null
   readonly palette: React.ReactNode
   readonly onPreview: (color: Color | null) => void
   readonly onChange: (color: Color) => void
@@ -218,7 +229,7 @@ export function ColorField({
     if (draft === null) return
     setDraft(null)
     const hex = readHex(draft)
-    if (hex && (hex !== value.hex || mixed)) onChange({ hex, alpha: value.alpha })
+    if (hex && (hex !== value.hex || mixed || token !== null)) onChange({ hex, alpha: value.alpha })
   }
   return (
     <div className="flex items-center gap-1">
@@ -240,7 +251,7 @@ export function ColorField({
               onChange={hex => onPreview({ hex, alpha: value.alpha })}
               onChangeEnd={hex => {
                 onPreview(null)
-                if (hex !== value.hex) onChange({ hex, alpha: value.alpha })
+                if (hex !== value.hex || token !== null) onChange({ hex, alpha: value.alpha })
               }}
             />
             {palette}
@@ -248,7 +259,8 @@ export function ColorField({
         </Popover>
         <input
           aria-label={name}
-          value={draft ?? (mixed ? '' : value.hex.slice(1).toUpperCase())}
+          value={draft ?? (mixed ? '' : (token ?? value.hex.slice(1).toUpperCase()))}
+          title={token === null ? undefined : `${token}, ${value.hex.toUpperCase()}`}
           placeholder="Mixed"
           data-entered={draft === null}
           spellCheck={false}
@@ -320,11 +332,96 @@ export function Swatches({
   )
 }
 
+export function TokenSwatches({
+  tokens,
+  theme,
+  used,
+  onPick,
+}: {
+  readonly tokens: readonly DesignToken[]
+  readonly theme: string
+  readonly used: string | null
+  readonly onPick: (token: DesignToken) => void
+}) {
+  if (tokens.length === 0) return null
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-muted-foreground text-xs">Tokens</span>
+      <ul className="-mx-1 flex max-h-44 w-58 flex-col overflow-y-auto">
+        {tokens.map(token => (
+          <li key={token.name}>
+            <button
+              type="button"
+              aria-pressed={token.name === used}
+              className="hover:bg-muted aria-pressed:bg-muted focus-visible:ring-ring flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset"
+              onClick={() => onPick(token)}
+            >
+              <span className="size-4 shrink-0 rounded-[4px] border" style={{ background: token.values[theme] }} />
+              <span className="truncate">{token.name}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export function AddButton({ label, onClick }: { readonly label: string; readonly onClick: () => void }) {
   return (
     <IconButton label={label} onClick={onClick}>
       <Plus />
     </IconButton>
+  )
+}
+
+/** The project's tokens that fit a field, and the one it uses. */
+export function TokenMenu({
+  name,
+  tokens,
+  value,
+  theme,
+  onPick,
+}: {
+  /** What the token is for. */
+  readonly name: string
+  readonly tokens: readonly DesignToken[]
+  readonly value: string | null
+  /** Whose values to show. */
+  readonly theme: string
+  readonly onPick: (token: DesignToken) => void
+}) {
+  if (tokens.length === 0) return null
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`${name} token`}
+        title={value ?? 'Use a token'}
+        className={cn(
+          'focus-visible:ring-ring flex h-full min-h-5 shrink-0 items-center rounded-sm px-1 outline-none focus-visible:ring-2 [&_svg]:size-3',
+          value === null ? 'text-muted-foreground hover:text-foreground' : 'text-primary',
+        )}
+      >
+        <Diamond className={value === null ? undefined : 'fill-current'} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-72 min-w-44">
+        <DropdownMenuRadioGroup
+          value={value ?? ''}
+          onValueChange={next => {
+            const token = tokens.find(item => item.name === next)
+            if (token) onPick(token)
+          }}
+        >
+          {tokens.map(token => (
+            <DropdownMenuRadioItem key={token.name} value={token.name}>
+              <span className="truncate">{token.name}</span>
+              <span className="text-muted-foreground ml-auto truncate pl-3 text-xs tabular-nums">
+                {token.values[theme]}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

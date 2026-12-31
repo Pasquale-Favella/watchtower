@@ -42,6 +42,7 @@ export function useDesignNavigation() {
   return {
     navigation,
     openLibrary: (projectId: ProjectId) => setNavigation({ projectId, designId: null, pageId: null }),
+    openShared: (projectId: ProjectId) => setNavigation({ projectId, designId: null, pageId: null, shared: true }),
     openDesign: (projectId: ProjectId, designId: DesignId) => setNavigation({ projectId, designId, pageId: null }),
     /** Does nothing when the user moved to another design meanwhile. */
     openPage: (designId: DesignId, pageId: DesignPageId) =>

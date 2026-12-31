@@ -6,8 +6,10 @@ import { persistedAtom } from '@/renderer/platform/atoms/persisted.js'
 
 const designNavigationSchema = Schema.Struct({
   projectId: Schema.NullOr(projectIdSchema),
-  /** Null shows the Project's library. */
+  /** Null shows what the Project has. */
   designId: Schema.NullOr(designIdSchema),
+  /** Without a design: the designs, or what they share. */
+  shared: Schema.optionalKey(Schema.Boolean),
   /** Null, or a page that is gone, shows the first page. */
   pageId: Schema.NullOr(designPageIdSchema),
 })

@@ -39,6 +39,8 @@ export const designTokenSchema = Schema.Struct({
   kind: designTokenKindSchema,
   /** By theme. A theme without a value takes that of the first one. */
   values: Schema.Record(slug, tokenValue),
+  /** Names it had before, which screens may still use. */
+  formerNames: Schema.optionalKey(Schema.Array(slug).check(Schema.isMaxLength(20))),
 })
 export type DesignToken = Schema.Schema.Type<typeof designTokenSchema>
 
@@ -51,7 +53,13 @@ const tokenSetFields = {
   ),
   tokens: Schema.Array(designTokenSchema).check(
     Schema.isMaxLength(DESIGN_TOKENS_MAX),
-    unique<DesignToken>(token => token.name),
+    Schema.makeFilter<readonly DesignToken[]>(
+      tokens => {
+        const names = tokens.flatMap(({ name: own, formerNames = [] }) => [own, ...formerNames])
+        return new Set(names).size === names.length
+      },
+      { expected: 'names used once' },
+    ),
   ),
 }
 interface TokenSet {
@@ -70,6 +78,25 @@ export const designTokenSetSchema = Schema.Struct(tokenSetFields).check(knownThe
 export type DesignTokenSet = Schema.Schema.Type<typeof designTokenSetSchema>
 
 export const NO_TOKENS: DesignTokenSet = { themes: ['light'], tokens: [] }
+
+/** On any element: the theme that it and what it holds show. */
+export const THEME_ATTRIBUTE = 'data-theme'
+/** Set apart from the variables a page brings along, which may have the same name and another value. */
+export const tokenVariable = (token: string): string => `--token-${token}`
+
+/** The CSS that gives a screen its tokens. */
+export function tokenCss({ themes, tokens }: DesignTokenSet): string {
+  const [first = ''] = themes
+  return themes
+    .map(theme => {
+      const lines = tokens.flatMap(({ name: own, formerNames = [], values }) =>
+        [own, ...formerNames].map(item => `  ${tokenVariable(item)}: ${values[theme] ?? values[first] ?? 'initial'};`),
+      )
+      const selector = `[${THEME_ATTRIBUTE}="${theme}"]`
+      return `${theme === first ? `:root, ${selector}` : selector} {\n${lines.join('\n')}\n}`
+    })
+    .join('\n')
+}
 
 export const designComponentIdSchema = designIdSchema.pipe(Schema.brand('DesignComponentId'))
 export type DesignComponentId = Schema.Schema.Type<typeof designComponentIdSchema>

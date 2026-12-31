@@ -1,6 +1,8 @@
+import { TOKENS_ATTRIBUTE } from '@watchtower/shared/schemas/design-library'
 import * as Schema from 'effect/Schema'
 
 import { ensureKeys, inlineStyle, KEY, layerOf } from './document.js'
+import { SHEET, sheetOf, TOKENS_SHEET } from './sheets.js'
 
 /** Null means the top of the screen, and the end of the parent. */
 const placeSchema = Schema.Struct({
@@ -18,6 +20,15 @@ const styleEditSchema = Schema.TaggedStruct('setStyle', {
 })
 export type StyleEdit = typeof styleEditSchema.Type
 
+const sheetEditSchema = Schema.TaggedStruct('setSheet', {
+  name: Schema.String,
+  /** Null for a sheet that has none. */
+  revision: Schema.NullOr(Schema.Finite),
+  /** Null removes the sheet. */
+  css: Schema.NullOr(Schema.String),
+})
+export type SheetEdit = typeof sheetEditSchema.Type
+
 /** The closed list of changes to the inside of a screen. Both copies of a screen change only through these. */
 export const screenEditSchema = Schema.Union([
   styleEditSchema,
@@ -31,6 +42,8 @@ export const screenEditSchema = Schema.Union([
   Schema.TaggedStruct('replace', { key: Schema.String, html: Schema.String }),
   /** The HTML of the whole screen. */
   Schema.TaggedStruct('setDocument', { html: Schema.String }),
+  /** What the screen took from the library, in a style element of its own. */
+  sheetEditSchema,
   Schema.TaggedStruct('insert', { at: placeSchema, html: Schema.String }),
   Schema.TaggedStruct('move', { key: Schema.String, at: placeSchema }),
   Schema.TaggedStruct('remove', { key: Schema.String }),
@@ -93,6 +106,29 @@ function put(document: Document, element: Element, { parentKey, beforeKey, gap =
   return true
 }
 
+function applySheet(document: Document, { name, revision, css }: SheetEdit): SheetEdit | null {
+  const sheet = sheetOf(document, name)
+  const own = sheet?.getAttribute(TOKENS_ATTRIBUTE)
+  const before: SheetEdit = {
+    _tag: 'setSheet',
+    name,
+    revision: own ? Number(own) : null,
+    css: sheet?.textContent ?? null,
+  }
+  if (before.css === css && before.revision === revision) return null
+  if (css === null) {
+    if (sheet) detach(sheet)
+    return before
+  }
+  const next = sheet ?? document.createElement('style')
+  next.setAttribute(SHEET, name)
+  if (name === TOKENS_SHEET && revision !== null) next.setAttribute(TOKENS_ATTRIBUTE, `${revision}`)
+  next.textContent = css
+  // After the page's own rules, so a component looks the same on every page.
+  if (!sheet) document.head.append(next)
+  return before
+}
+
 /** Returns the edits that take this one back, or null when its element is gone. */
 function applyEdit(document: Document, edit: ScreenEdit, splits: boolean): ScreenEdit | null {
   if (edit._tag === 'insert') {
@@ -111,6 +147,7 @@ function applyEdit(document: Document, edit: ScreenEdit, splits: boolean): Scree
     root.innerHTML = next.innerHTML
     return { _tag: 'setDocument', html: before }
   }
+  if (edit._tag === 'setSheet') return applySheet(document, edit)
   const { key } = edit
   const element = layerOf(document, key)
   if (!element) return null

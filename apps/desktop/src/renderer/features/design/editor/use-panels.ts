@@ -1,10 +1,19 @@
 import { RegistryContext, useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import type { DesignId, DesignScreen } from '@watchtower/shared/schemas/design'
+import {
+  type DesignLibrary,
+  type DesignToken,
+  NO_TOKENS,
+  THEME_ATTRIBUTE,
+} from '@watchtower/shared/schemas/design-library'
 import { useContext } from 'react'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
 import type { Box } from '../camera.js'
+import { libraryOfDesignAtom } from '../design-atoms.js'
+import { addToken } from '../library/token-changes.js'
+import { changeTokens } from '../library/use-library.js'
 import { type CanvasPlace, fitHeight, removeSelected, targetOf } from './canvas-commands.js'
 import { BODY, onlyRoot } from './document.js'
 import { canvasInputAtom, hoveredAtom, selectionAtom } from './editor-atoms.js'
@@ -30,6 +39,7 @@ import {
   type StylesOf,
   toggleFree,
 } from './style-commands.js'
+import { tokenNamed, tokenReference, tokensEdit } from './tokens.js'
 
 export function useLayers({ designId, pageId }: CanvasPlace, screen: DesignScreen) {
   const registry = useContext(RegistryContext)
@@ -88,9 +98,18 @@ export function useLayers({ designId, pageId }: CanvasPlace, screen: DesignScree
   }
 }
 
+const linkToken = (
+  target: Target,
+  library: DesignLibrary,
+  label: string,
+  token: DesignToken,
+  styles: (value: string) => StylesOf,
+) => setStyles(target, label, styles(tokenReference(token, library.tokens)), [tokensEdit(library)])
+
 export function useInspector({ designId, pageId }: CanvasPlace, screen: DesignScreen) {
   const registry = useContext(RegistryContext)
   const items = useAtomValue(inspectedAtom({ designId, screenId: screen.id }))
+  const library = useAtomValue(libraryOfDesignAtom(designId))
   const target = (): Target | null => {
     const found = targetOf(registry, { designId, pageId })
     return found && found.keys.length === 0 ? { ...found, keys: [BODY] } : found
@@ -112,6 +131,35 @@ export function useInspector({ designId, pageId }: CanvasPlace, screen: DesignSc
     items,
     preview: (styles: StylesOf | null) => run(found => previewStyles(found, styles)),
     set: (label: string, styles: StylesOf) => run(found => setStyles(found, label, styles)),
+    tokens: library?.tokens ?? NO_TOKENS,
+    /** Links the styles to a token, which brings the screen up to date with all of them. */
+    setToken: (label: string, token: DesignToken, styles: (value: string) => StylesOf) => {
+      if (library) run(found => linkToken(found, library, label, token, styles))
+    },
+    /** Makes a token of a color and links the styles to it. */
+    keepColor: async (label: string, name: string, value: string, styles: (value: string) => StylesOf) => {
+      const found = target()
+      if (!library || !found) return
+      const next = await changeTokens(
+        registry,
+        library.projectId,
+        "Couldn't keep the color",
+        addToken(name, 'color', value),
+      )
+      const token = next && tokenNamed(next.tokens, name)
+      if (token) linkToken(found, next, label, token, styles)
+    },
+    /** The first theme is what a screen shows when it names none. */
+    setTheme: (theme: string) => {
+      if (!library) return
+      const value = theme === library.tokens.themes[0] ? null : theme
+      run(({ editor }) =>
+        editor.edit(screen.id, {
+          label: 'Changed the theme',
+          edits: [tokensEdit(library), { _tag: 'setAttribute', key: BODY, name: THEME_ATTRIBUTE, value }],
+        }),
+      )
+    },
     align: (to: Alignment) => run(found => alignLayers(found, to)),
     distribute: (axis: 'x' | 'y') => run(found => distributeLayers(found, axis)),
     toggleFree: () => run(toggleFree),

@@ -142,7 +142,7 @@ const insertedKey = (html: string): string | null =>
   new DOMParser().parseFromString(html, 'text/html').body.firstElementChild?.getAttribute(KEY) ?? null
 
 const keyIn = (edit: ScreenEdit): string | null =>
-  edit._tag === 'insert' ? insertedKey(edit.html) : edit._tag === 'setDocument' ? null : edit.key
+  edit._tag === 'insert' ? insertedKey(edit.html) : 'key' in edit ? edit.key : null
 
 /** Goes back or forward one step, and selects and shows what it changed. */
 export function travel(registry: AtomRegistry, place: CanvasPlace, direction: 'undo' | 'redo'): void {

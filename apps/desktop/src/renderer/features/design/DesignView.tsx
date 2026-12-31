@@ -9,6 +9,7 @@ import { useAppVerticalStore } from '@/renderer/platform/hooks/use-app-vertical-
 import { DesignEditor } from './DesignEditor'
 import { DesignHeader } from './DesignHeader'
 import { DesignLibrary } from './DesignLibrary'
+import { LibraryPage } from './library/LibraryPage'
 import { useDesignNavigation, useDesignProjects, useRetryDesignProjects } from './use-designs'
 
 export function DesignView() {
@@ -30,6 +31,7 @@ export function DesignView() {
             const project = items.find(item => item.id === navigation.projectId)
             if (project && navigation.designId)
               return <DesignEditor key={navigation.designId} project={project} designId={navigation.designId} />
+            if (project && navigation.shared) return <LibraryPage key={project.id} project={project} />
             const shown = project ?? items[0]
             return shown ? <DesignLibrary key={shown.id} project={shown} /> : <NoProjects />
           }}

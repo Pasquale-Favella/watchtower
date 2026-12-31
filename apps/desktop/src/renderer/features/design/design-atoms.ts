@@ -1,5 +1,6 @@
 import { type applyDesignRequestSchema, DesignRpcError } from '@watchtower/shared/rpc/design'
 import type { DesignId, DesignScreenId } from '@watchtower/shared/schemas/design'
+import type { DesignLibrary, DesignTokenSet } from '@watchtower/shared/schemas/design-library'
 import { isHiddenProject, type Project, type ProjectId } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -65,6 +66,22 @@ export const shownNavigationAtom = Atom.make((get): DesignNavigation => {
     : navigation
 })
 
+export const designLibraryAtom = Atom.family((projectId: ProjectId) =>
+  ApplicationClient.query(
+    'design:library',
+    { projectId },
+    { serializationKey: `design-library:${projectId}`, reactivityKeys: [ALL_DESIGNS, projectKey(projectId)] },
+  ),
+)
+
+/** Null until both the design and its Project's library were read. */
+export const libraryOfDesignAtom = Atom.family((designId: DesignId) =>
+  Atom.make((get): DesignLibrary | null => {
+    const view = Option.getOrNull(AsyncResult.value(get(designAtom(designId))))
+    return view && Option.getOrNull(AsyncResult.value(get(designLibraryAtom(view.design.projectId))))
+  }),
+)
+
 export const screenVersionsAtom = Atom.family(
   (key: { readonly designId: DesignId; readonly screenId: DesignScreenId }) =>
     ApplicationClient.query(
@@ -113,4 +130,22 @@ export const applyDesignAtom = () =>
 export const deleteDesignAtom = () =>
   designRuntime.fn<{ readonly designId: DesignId }>()(request =>
     Effect.flatMap(ApplicationClient, rpc => rpc('design:delete', request)),
+  )
+
+/** Changes the tokens as they are when it runs, so changes that follow each other quickly all count. */
+export const changeTokensAtom = () =>
+  designRuntime.fn<{
+    readonly projectId: ProjectId
+    readonly change: (tokens: DesignTokenSet) => DesignTokenSet
+  }>()(({ projectId, change }) =>
+    Effect.gen(function* () {
+      const rpc = yield* ApplicationClient
+      const { tokenRevision, tokens } = yield* rpc('design:library', { projectId })
+      const operation = { _tag: 'writeTokens', baseRevision: tokenRevision, tokens: change(tokens) } as const
+      return yield* rpc('design:applyLibrary', { projectId, operations: [operation] })
+    }).pipe(
+      // The client refuses a request that breaks a rule of the schema with a defect.
+      Effect.catchDefect(() => Effect.fail(DesignRpcError.of('invalid-request'))),
+      Effect.retry({ times: 3, while: cause => cause instanceof DesignRpcError && cause.code === 'conflict' }),
+    ),
   )

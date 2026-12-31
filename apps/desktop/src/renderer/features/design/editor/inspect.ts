@@ -1,6 +1,10 @@
+import { THEME_ATTRIBUTE, tokenVariable } from '@watchtower/shared/schemas/design-library'
+
 import type { Box } from '../camera.js'
 import { isText, keyOf, kindOf, type LayerElement, type LayerKind, layerName } from './document.js'
 import { boxOf, isFree, sizeOf } from './picking.js'
+import { authoredStyles } from './style-rules.js'
+import { referencedToken } from './tokens.js'
 
 export interface Color {
   /** `#rrggbb`. */
@@ -62,6 +66,50 @@ export const shadowText = ({ x, y, blur, spread, color }: Shadow): string =>
 export type Flow = 'block' | 'row' | 'column' | 'grid'
 export type SizeMode = 'fixed' | 'fill' | 'fit' | 'auto'
 
+export type TokenUse =
+  'fill' | 'stroke' | 'shadow' | 'radius' | 'gap' | 'paddingX' | 'paddingY' | 'textColor' | 'textSize' | 'family'
+
+/** Where the author may have written each one. */
+const TOKEN_PROPERTIES: Readonly<Record<TokenUse, readonly string[]>> = {
+  fill: ['background-color', 'background'],
+  stroke: ['border-color', 'border-top-color'],
+  shadow: ['box-shadow'],
+  radius: ['border-radius'],
+  gap: ['gap'],
+  paddingX: ['padding-left', 'padding-inline', 'padding'],
+  paddingY: ['padding-top', 'padding-block', 'padding'],
+  textColor: ['color'],
+  textSize: ['font-size'],
+  family: ['font-family'],
+}
+const VECTOR_PROPERTIES = { fill: ['fill'], stroke: ['stroke'] } as const
+
+function tokensOf(
+  element: Element,
+  vector: boolean,
+  style: CSSStyleDeclaration,
+  shown: Readonly<Partial<Record<TokenUse, Color | number | null>>>,
+): Inspected['tokens'] {
+  const authored = authoredStyles(element)
+  const tokens: Partial<Record<TokenUse, string>> = {}
+  const properties = { ...TOKEN_PROPERTIES, ...(vector && VECTOR_PROPERTIES) }
+  for (const [use, names] of Object.entries(properties) as [TokenUse, readonly string[]][]) {
+    const written = names.map(authored).find(value => value !== '')
+    const token = written === undefined ? null : referencedToken(written)
+    const value = token === null ? '' : style.getPropertyValue(tokenVariable(token)).trim()
+    if (token === null || value === '') continue
+    const now = shown[use]
+    // Another rule may win over the one that was found.
+    if (typeof now === 'number' && value.endsWith('px') && number(value) !== now) continue
+    if (typeof now === 'object' && now !== null) {
+      const { hex, alpha } = parseColor(value)
+      if (hex !== now.hex || Math.abs(alpha - now.alpha) > 0.01) continue
+    }
+    tokens[use] = token
+  }
+  return tokens
+}
+
 /** What the panel shows of one layer, in the units of its screen. */
 export interface Inspected {
   readonly key: string
@@ -93,6 +141,10 @@ export interface Inspected {
   readonly paddingX: number | null
   readonly paddingY: number | null
   readonly text: InspectedText | null
+  /** The theme it asks for, or null when it takes the one around it. */
+  readonly theme: string | null
+  /** The tokens its styles refer to. */
+  readonly tokens: Readonly<Partial<Record<TokenUse, string>>>
   readonly image: { readonly alt: string; readonly fit: string } | null
 }
 
@@ -138,11 +190,12 @@ export function inspect(element: LayerElement): Inspected | null {
   const fill = parseColor(vector ? (style.fill === 'none' ? 'transparent' : style.fill) : style.backgroundColor)
   const strokeValue = vector ? (style.stroke === 'none' ? 'transparent' : style.stroke) : style.borderTopColor
   const stroked = vector ? style.stroke !== 'none' : style.borderTopStyle !== 'none'
-  return {
+  const item = {
     key: keyOf(element),
     name: layerName(element),
     kind,
     free,
+    theme: element.getAttribute(THEME_ATTRIBUTE),
     box: {
       x: free ? number(style.left) : number(`${x}`),
       y: free ? number(style.top) : number(`${y}`),
@@ -188,6 +241,18 @@ export function inspect(element: LayerElement): Inspected | null {
         : null,
     image: element.localName === 'img' ? { alt: element.getAttribute('alt') ?? '', fit: style.objectFit } : null,
   }
+  const { radius, gap, paddingX, paddingY, stroke, text } = item
+  const shown = {
+    fill,
+    stroke,
+    radius,
+    gap,
+    paddingX,
+    paddingY,
+    textColor: text?.color ?? null,
+    textSize: text?.size ?? null,
+  }
+  return { ...item, tokens: tokensOf(element, vector, style, shown) }
 }
 
 const PALETTE_MAX = 14

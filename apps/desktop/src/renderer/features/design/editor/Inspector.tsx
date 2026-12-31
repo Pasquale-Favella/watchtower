@@ -1,5 +1,6 @@
 import type { Hotkey } from '@tanstack/react-hotkeys'
 import type { DesignScreen } from '@watchtower/shared/schemas/design'
+import type { DesignToken } from '@watchtower/shared/schemas/design-library'
 import {
   AlignCenter,
   AlignCenterHorizontal,
@@ -40,12 +41,34 @@ import {
 } from '@/renderer/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/components/ui/select'
 
+import { NameForm } from '../library/NamePopover'
+import { roomForTokens } from '../library/token-changes'
 import type { CanvasPlace } from './canvas-commands'
 import { BODY } from './document'
-import { AddButton, ColorField, IconButton, NumberField, Section, Swatches, TextField } from './fields'
-import { type Color, colorText, type Flow, type Inspected, type Shadow, shadowText, type SizeMode } from './inspect'
+import {
+  AddButton,
+  ColorField,
+  IconButton,
+  NumberField,
+  Section,
+  Swatches,
+  TextField,
+  TokenMenu,
+  TokenSwatches,
+} from './fields'
+import {
+  type Color,
+  colorText,
+  type Flow,
+  type Inspected,
+  type Shadow,
+  shadowText,
+  type SizeMode,
+  type TokenUse,
+} from './inspect'
 import { Opening } from './Opening'
 import { type Alignment, FLOW_STYLES, sizeModeStyles, type StylesOf } from './style-commands'
+import { tokenNamed, tokensOf } from './tokens'
 import { type InspectorActions, useInspector, useScreenColors } from './use-panels'
 
 const BLACK: Color = { hex: '#000000', alpha: 1 }
@@ -59,6 +82,12 @@ function shared<Value>(items: readonly Inspected[], read: (item: Inspected) => V
   const value = read(first)
   const text = JSON.stringify(value)
   return others.every(other => JSON.stringify(read(other)) === text) ? value : null
+}
+
+/** The token all the layers take a style from, by the name it has now. */
+const tokenIn = (items: readonly Inspected[], { tokens }: InspectorActions, use: TokenUse): string | null => {
+  const name = shared(items, item => item.tokens[use] ?? null)
+  return name === null ? null : (tokenNamed(tokens, name)?.name ?? null)
 }
 
 interface PartProps {
@@ -77,7 +106,9 @@ export function Inspector({ place, screen }: { readonly place: CanvasPlace; read
   const kinds = new Set(items.map(({ kind }) => kind))
   const boxes = kinds.size === 1 && kinds.has('box')
   const part = { items, actions }
-  const palette = (onPick: (hex: string) => void) => <Palette place={place} screen={screen} onPick={onPick} />
+  const palette: PaletteFor = (onPick, token) => (
+    <Palette place={place} screen={screen} actions={actions} token={token} onPick={onPick} />
+  )
   return (
     <div className="flex flex-col">
       <h3 className="truncate border-b px-3 py-2 text-[13px] font-medium">
@@ -92,6 +123,7 @@ export function Inspector({ place, screen }: { readonly place: CanvasPlace; read
         </div>
       )}
       {isPage && <ScreenPlace screen={screen} actions={actions} />}
+      {isPage && actions.tokens.themes.length > 1 && <Theme page={first} actions={actions} />}
       {!isPage && <Arrange {...part} />}
       {!isPage && <Position {...part} />}
       {boxes && <Layout {...part} />}
@@ -137,18 +169,63 @@ function ScreenPlace({ screen, actions }: { readonly screen: DesignScreen; reado
   )
 }
 
+function Theme({ page, actions }: { readonly page: Inspected; readonly actions: InspectorActions }) {
+  const { themes } = actions.tokens
+  return (
+    <Section title="Theme">
+      <PlainSelect
+        name="Theme"
+        value={page.theme ?? themes[0] ?? null}
+        options={themes.map(theme => ({ value: theme, label: theme }))}
+        onChange={actions.setTheme}
+      />
+    </Section>
+  )
+}
+
+/** How a palette hands over a token, and what a new one would hold. */
+interface TokenPick {
+  readonly used: string | null
+  /** Null when there is no single color to keep. */
+  readonly value: string | null
+  readonly onPick: (token: DesignToken) => void
+  readonly onKeep: (name: string, value: string) => void
+}
+type PaletteFor = (onPick: (hex: string) => void, token: TokenPick) => React.ReactNode
+
 function Palette({
   place,
   screen,
+  actions,
+  token,
   onPick,
 }: {
   readonly place: CanvasPlace
   readonly screen: DesignScreen
+  readonly actions: InspectorActions
+  readonly token: TokenPick
   readonly onPick: (hex: string) => void
 }) {
-  return <Swatches colors={useScreenColors(place.designId, screen.id)} onPick={onPick} />
+  const colors = useScreenColors(place.designId, screen.id)
+  const { tokens } = actions
+  const { value } = token
+  return (
+    <>
+      <TokenSwatches tokens={tokensOf(tokens, 'color')} theme={tokens.themes[0] ?? ''} {...token} />
+      <Swatches colors={colors} onPick={onPick} />
+      {value !== null && token.used === null && roomForTokens(tokens) && (
+        <NameForm
+          title="Name of the new color token"
+          placeholder="Keep as a token, such as action"
+          action="Keep"
+          autoFocus={false}
+          taken={tokens.tokens.map(({ name }) => name)}
+          onName={name => token.onKeep(name, value)}
+        />
+      )}
+    </>
+  )
 }
-type PaletteFor = (onPick: (hex: string) => void) => React.ReactNode
 
 /** A number that is one CSS property. */
 function StyleNumber({
@@ -158,6 +235,8 @@ function StyleNumber({
   change,
   styles,
   scale = 1,
+  token,
+  children,
   ...field
 }: PartProps & {
   readonly read: (item: Inspected) => number | null
@@ -166,6 +245,7 @@ function StyleNumber({
   readonly styles: (value: number) => StylesOf
   /** What the field shows for a value of 1. */
   readonly scale?: number
+  readonly token?: { readonly use: TokenUse; readonly styles: (value: string) => StylesOf }
 } & Omit<React.ComponentProps<typeof NumberField>, 'value' | 'onPreview' | 'onChange'>) {
   const value = shared(items, read)
   return (
@@ -174,7 +254,18 @@ function StyleNumber({
       value={value === null ? null : Math.round(value * scale * 100) / 100}
       onPreview={next => actions.preview(next === null ? null : styles(next / scale))}
       onChange={next => actions.set(change, styles(next / scale))}
-    />
+    >
+      {children}
+      {token && (
+        <TokenMenu
+          name={field.name}
+          tokens={tokensOf(actions.tokens, 'size')}
+          theme={actions.tokens.themes[0] ?? ''}
+          value={tokenIn(items, actions, token.use)}
+          onPick={picked => actions.setToken(change, picked, token.styles)}
+        />
+      )}
+    </NumberField>
   )
 }
 
@@ -260,6 +351,7 @@ function Position({ items, actions }: PartProps) {
           read={({ radius }) => radius}
           change="Changed the corners"
           styles={value => ({ 'border-radius': `${value}px` })}
+          token={{ use: 'radius', styles: value => ({ 'border-radius': value }) }}
         />
         <StyleNumber
           {...part}
@@ -418,6 +510,7 @@ function Layout(part: PartProps) {
             read={({ gap }) => gap}
             change="Changed the gap"
             styles={value => ({ gap: `${value}px` })}
+            token={{ use: 'gap', styles: value => ({ gap: value }) }}
           />
         </div>
       )}
@@ -430,6 +523,7 @@ function Layout(part: PartProps) {
           read={({ paddingX }) => paddingX}
           change="Changed the padding"
           styles={value => ({ 'padding-left': `${value}px`, 'padding-right': `${value}px` })}
+          token={{ use: 'paddingX', styles: value => ({ 'padding-left': value, 'padding-right': value }) }}
         />
         <StyleNumber
           {...part}
@@ -439,6 +533,7 @@ function Layout(part: PartProps) {
           read={({ paddingY }) => paddingY}
           change="Changed the padding"
           styles={value => ({ 'padding-top': `${value}px`, 'padding-bottom': `${value}px` })}
+          token={{ use: 'paddingY', styles: value => ({ 'padding-top': value, 'padding-bottom': value }) }}
         />
       </div>
     </Section>
@@ -513,6 +608,7 @@ function Picture({ item: { image }, actions }: { readonly item: Inspected; reado
 function StyleColor({
   actions,
   name,
+  token,
   value,
   change,
   styles,
@@ -521,6 +617,8 @@ function StyleColor({
 }: {
   readonly actions: InspectorActions
   readonly name: string
+  /** Null for a color that cannot be a token of its own. */
+  readonly token: { readonly used: string | null } | null
   /** Null when the layers differ. */
   readonly value: Color | null
   readonly change: string
@@ -534,7 +632,13 @@ function StyleColor({
       name={name}
       value={value ?? BLACK}
       mixed={value === null}
-      palette={palette(hex => set({ hex, alpha: value?.alpha ?? 1 }))}
+      token={token?.used ?? null}
+      palette={palette(hex => set({ hex, alpha: value?.alpha ?? 1 }), {
+        used: token?.used ?? null,
+        value: token && value && colorText(value),
+        onPick: picked => actions.setToken(change, picked, styles),
+        onKeep: (name, kept) => void actions.keepColor(change, name, kept, styles),
+      })}
       onPreview={color => actions.preview(color && styles(colorText(color)))}
       onChange={set}
       {...(onRemove && { onRemove })}
@@ -556,6 +660,7 @@ function Fill({ items, actions, palette }: PartProps & { readonly palette: Palet
         <StyleColor
           actions={actions}
           name="Fill"
+          token={{ used: tokenIn(items, actions, 'fill') }}
           value={shared(items, ({ fill }) => fill)}
           change={change}
           styles={styles}
@@ -602,6 +707,7 @@ function Stroke({ items, actions, palette }: PartProps & { readonly palette: Pal
           <StyleColor
             actions={actions}
             name="Stroke"
+            token={{ used: tokenIn(items, actions, 'stroke') }}
             value={shared(items, ({ stroke }) => stroke)}
             change="Changed the stroke"
             styles={color => ({ [colorProperty]: color })}
@@ -646,7 +752,16 @@ function ShadowPart({ items, actions, palette }: PartProps & { readonly palette:
     <Section
       title="Shadow"
       action={
-        none && <AddButton label="Add shadow" onClick={() => actions.set('Added a shadow', styles(NEW_SHADOW))} />
+        <div className="flex items-center">
+          <TokenMenu
+            name="Shadow"
+            tokens={tokensOf(actions.tokens, 'shadow')}
+            theme={actions.tokens.themes[0] ?? ''}
+            value={tokenIn(items, actions, 'shadow')}
+            onPick={token => actions.setToken('Changed the shadow', token, value => ({ 'box-shadow': value }))}
+          />
+          {none && <AddButton label="Add shadow" onClick={() => actions.set('Added a shadow', styles(NEW_SHADOW))} />}
+        </div>
       }
     >
       {!none && (shadow === 'many' || shadow === null) && (
@@ -662,6 +777,7 @@ function ShadowPart({ items, actions, palette }: PartProps & { readonly palette:
           <StyleColor
             actions={actions}
             name="Shadow"
+            token={null}
             value={shadow.color}
             change="Changed the shadow"
             styles={color => ({
@@ -752,12 +868,21 @@ function Words({ items, actions, palette }: PartProps & { readonly palette: Pale
         </div>
       }
     >
-      <PlainSelect
-        name="Font"
-        value={known?.value ?? family}
-        options={families}
-        onChange={value => actions.set('Changed the font', { 'font-family': value })}
-      />
+      <div className="flex items-center gap-1">
+        <PlainSelect
+          name="Font"
+          value={known?.value ?? family}
+          options={families}
+          onChange={value => actions.set('Changed the font', { 'font-family': value })}
+        />
+        <TokenMenu
+          name="Font"
+          tokens={tokensOf(actions.tokens, 'font')}
+          theme={actions.tokens.themes[0] ?? ''}
+          value={tokenIn(items, actions, 'family')}
+          onPick={token => actions.setToken('Changed the font', token, value => ({ 'font-family': value }))}
+        />
+      </div>
       <div className="grid grid-cols-2 gap-2">
         <PlainSelect
           name="Weight"
@@ -773,6 +898,7 @@ function Words({ items, actions, palette }: PartProps & { readonly palette: Pale
           read={({ text }) => text?.size ?? null}
           change="Changed the font size"
           styles={value => ({ 'font-size': `${value}px` })}
+          token={{ use: 'textSize', styles: value => ({ 'font-size': value }) }}
         />
         <StyleNumber
           {...part}
@@ -803,6 +929,7 @@ function Words({ items, actions, palette }: PartProps & { readonly palette: Pale
       <StyleColor
         actions={actions}
         name="Text color"
+        token={{ used: tokenIn(items, actions, 'textColor') }}
         value={read(text => text.color)}
         change="Changed the text color"
         styles={color => ({ color })}

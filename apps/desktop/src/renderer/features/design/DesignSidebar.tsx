@@ -1,6 +1,6 @@
 import type { DesignId, DesignSummary } from '@watchtower/shared/schemas/design'
 import type { Project } from '@watchtower/shared/schemas/workspace'
-import { ChevronDown, Frame, Plus, Search } from 'lucide-react'
+import { ChevronDown, Component, Frame, Plus, Search } from 'lucide-react'
 import { useState } from 'react'
 
 import { RemoteBoundary } from '@/renderer/components/blocks/RemoteBoundary'
@@ -88,17 +88,18 @@ function ProjectDesigns({
   readonly search: string
   readonly onNavigate: () => void
 }) {
-  const { navigation, openDesign, openLibrary } = useDesignNavigation()
+  const { navigation, openDesign, openLibrary, openShared } = useDesignNavigation()
   const { create, creating } = useDesignCommands()
   const list = useDesignList(project.id)
   const retry = useRetryDesignList(project.id)
+  const isHere = navigation.projectId === project.id && navigation.designId === null
 
   return (
     <Collapsible defaultOpen>
       <div className="group/project flex items-center gap-1 pr-1">
         <button
           type="button"
-          aria-current={navigation.projectId === project.id && navigation.designId === null ? 'page' : undefined}
+          aria-current={isHere && !navigation.shared ? 'page' : undefined}
           className="text-muted-foreground hover:text-foreground aria-[current=page]:text-foreground focus-visible:ring-ring flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-xs focus-visible:ring-2"
           onClick={() => {
             openLibrary(project.id)
@@ -149,6 +150,18 @@ function ProjectDesigns({
             />
           )}
         </RemoteBoundary>
+        <button
+          type="button"
+          aria-current={isHere && navigation.shared ? 'page' : undefined}
+          className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-foreground focus-visible:ring-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-inset"
+          onClick={() => {
+            openShared(project.id)
+            onNavigate()
+          }}
+        >
+          <Component aria-hidden className="size-3.5 shrink-0" />
+          Components and tokens
+        </button>
       </CollapsibleContent>
     </Collapsible>
   )
