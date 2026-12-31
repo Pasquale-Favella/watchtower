@@ -27,6 +27,13 @@ describe('dollars in agent replies', () => {
     expect(markup).toMatch(/>\$5<.*>\$10</)
   })
 
+  it('keeps code with a dollar after an amount', () => {
+    const markup = render('It costs $5 a month. Set `$HOME` first.')
+    expect(markup).not.toContain('katex')
+    expect(markup).toContain('It costs $5 a month. Set ')
+    expect(markup).toContain('>$HOME</')
+  })
+
   it.each(['The energy is $E = mc^2$.', 'The $n$th term', 'Take $5x$ and $x$.', 'Also $$a + 5$$ inline.', '$$\na\n$$'])(
     'still renders the formulas in %j',
     text => {

@@ -23,11 +23,12 @@ type RemarkMath = readonly [(this: Processor, options: unknown) => void, unknown
 
 const DOLLAR = 36
 
-/** Pandoc's rule: no space just inside the dollars and no digit right after them. */
+/** Pandoc's rule: no space just inside the dollars and no digit right after them. An odd backtick is a cut code span. */
 function isFormula(source: string, next: number | null): boolean {
   if (source.startsWith('$$')) return true
   const digitFollows = next !== null && next >= 48 && next <= 57
-  return !digitFollows && !/^\$\s|\s\$$/.test(source)
+  const cutsCodeSpan = source.split('`').length % 2 === 0
+  return !digitFollows && !cutsCodeSpan && !/^\$\s|\s\$$/.test(source)
 }
 
 function skipAmounts(math: Construct): Construct {
