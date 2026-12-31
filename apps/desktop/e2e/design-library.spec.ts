@@ -1,3 +1,5 @@
+import { resolve } from 'node:path'
+
 import { expect, test } from '@playwright/test'
 
 import { withDesign } from './open-design'
@@ -124,5 +126,75 @@ test('a component made of a layer is inserted, given a variant and updated from 
     await window.getByRole('button', { name: 'Components and tokens' }).click()
     await expect(main.getByRole('region', { name: 'Components' }).getByText('2 uses')).toBeVisible()
     await shot('components')
+  })
+})
+
+test('fonts and images are kept as files that every view of a screen can load', async () => {
+  test.setTimeout(180_000)
+  await withDesign(1, async ({ launched, designName }) => {
+    const { window } = launched
+    const main = window.getByRole('main', { name: 'Design' })
+    const shot = (name: string) => window.screenshot({ path: test.info().outputPath(`${name}.png`) })
+    const pick = async (open: () => Promise<void>, files: string | string[]) => {
+      const chooser = window.waitForEvent('filechooser')
+      await open()
+      await (await chooser).setFiles(files)
+    }
+    const fonts = resolve('node_modules/katex/dist/fonts')
+
+    await window.getByRole('button', { name: 'Components and tokens' }).click()
+    const tokens = main.getByRole('complementary', { name: 'Tokens' })
+    await pick(
+      () => tokens.getByRole('button', { name: 'Add font files' }).click(),
+      ['KaTeX_Fraktur-Regular.woff2', 'KaTeX_Fraktur-Bold.woff2']
+        .map(name => `${fonts}/${name}`)
+        .concat('package.json'),
+    )
+    await expect(window.getByText("Couldn't add package.json")).toBeVisible()
+    await expect(tokens.getByText('2 styles')).toBeVisible()
+    await shot('font-files')
+
+    await window.getByRole('navigation', { name: 'Designs' }).getByRole('button', { name: designName }).click()
+    const canvas = main.getByRole('application', { name: 'Canvas' })
+    await canvas.getByRole('button', { name: 'Select Cart 1', exact: true }).dblclick()
+    const page = canvas.frameLocator('iframe[sandbox="allow-same-origin"]')
+    const title = page.getByText('Your cart 1')
+    await expect(title).toBeVisible()
+    const box = await title.boundingBox()
+    if (!box) throw new Error('No title')
+    await window.mouse.dblclick(box.x + 20, box.y + box.height / 2)
+    const panel = main.getByRole('complementary', { name: 'Screen Cart 1', exact: true })
+    await panel.getByRole('combobox', { name: 'Font', exact: true }).click()
+    await window.getByRole('option', { name: 'KaTeX_Fraktur' }).click()
+    await expect(title).toHaveCSS('font-family', /KaTeX_Fraktur/)
+    const loaded = () =>
+      title.evaluate(element => [...element.ownerDocument.fonts].filter(({ status }) => status === 'loaded').length)
+    await expect.poll(loaded).toBe(1)
+
+    await canvas.press('i')
+    await pick(async () => {
+      await window.mouse.click(box.x + 40, box.y + 200)
+    }, resolve('build/icon.png'))
+    const image = page.locator('img[src^="../files/"]')
+    await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await shot('font-and-image')
+    await window.keyboard.press('Escape')
+    await expect(main.getByText('Saved', { exact: true })).toBeVisible()
+
+    // The page as the server sends it, which has an origin of its own.
+    const served = await window.evaluate(async () => {
+      const source = document.querySelector<HTMLImageElement>('img[src*="/thumbnail"]')?.src ?? ''
+      return source.replace(/\/\d+\/thumbnail.*$/, '')
+    })
+    const files = async () => {
+      let html = ''
+      for (let version = 1; ; version += 1) {
+        const answer = await window.request.get(`${served}/${version}`)
+        if (!answer.ok()) return [...new Set(html.match(/files\/[0-9a-f]{64}\.\w+/g))]
+        html = await answer.text()
+      }
+    }
+    await expect.poll(async () => (await files()).length).toBe(3)
+    for (const name of await files()) expect((await window.request.get(`${served}/../${name}`)).status()).toBe(200)
   })
 })

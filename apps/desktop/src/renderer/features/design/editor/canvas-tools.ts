@@ -5,6 +5,8 @@ import { toast } from 'sonner'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
 import type { Box, Direction } from '../camera.js'
+import { libraryOfDesignAtom } from '../design-atoms.js'
+import { addImage, fileProblem } from '../design-files.js'
 import {
   cameraOf,
   type CanvasPlace,
@@ -32,7 +34,6 @@ import {
   toolAtom,
 } from './editor-atoms.js'
 import { contains, type Handle, HANDLES, type Point } from './geometry.js'
-import { readImage } from './image-file.js'
 import {
   duplicateLayers,
   groupLayers,
@@ -426,14 +427,14 @@ export function attachCanvasTools(
   }
   const pasteImage = async (target: Target, file: File) => {
     try {
-      const { source, width } = await readImage(file)
+      const { source, width } = await addImage(registry, file)
       const style = `width:${Math.min(width, Math.round(target.screen.width / 2))}px;height:auto`
       selectKeys(
         target,
-        pasteLayers(target, `<img ${KEY}="${newKey()}" ${NAME}="Image" alt="" src="${source}" style="${style}">`),
+        pasteLayers(target, null, `<img ${KEY}="${newKey()}" ${NAME}="Image" alt="" src="${source}" style="${style}">`),
       )
-    } catch {
-      showErrorToast('design:image', "Couldn't paste the image", 'It is not an image this app can read.')
+    } catch (cause) {
+      showErrorToast('design:image', "Couldn't paste the image", fileProblem(cause))
     }
   }
   const paste = (event: ClipboardEvent) => {
@@ -444,7 +445,7 @@ export function attachCanvasTools(
     if (image) void pasteImage(target, image)
     else {
       const html = pastedHtml(event.clipboardData.getData('text/html'), event.clipboardData.getData('text/plain'))
-      selectKeys(target, pasteLayers(target, html))
+      selectKeys(target, pasteLayers(target, registry.get(libraryOfDesignAtom(place.designId)), html))
     }
   }
   const onCopy = (event: ClipboardEvent) => {

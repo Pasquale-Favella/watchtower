@@ -1,4 +1,5 @@
 import type { DesignScreen } from '@watchtower/shared/schemas/design'
+import type { DesignLibrary } from '@watchtower/shared/schemas/design-library'
 import { toast } from 'sonner'
 
 import { boundsOf, type Direction } from '../camera.js'
@@ -24,6 +25,7 @@ import {
   parentLayer,
 } from './document.js'
 import { type Place, placeOf, type ScreenEdit } from './edits.js'
+import { fontEdits } from './fonts.js'
 import { coveringStyle, freeMover, movedInto, styleOf, wrappingStyles } from './layout-edits.js'
 import { boxOf, isFree, outermostLayers } from './picking.js'
 import { SHEET, sheetEditOf, sheetOf, sheetsIn, usesSheet } from './sheets.js'
@@ -364,7 +366,12 @@ function asideOf(document: Document, element: LayerElement): void {
 }
 
 /** Pastes after the selected layer, or on top of the screen. Goes outwards until HTML allows the layers there. */
-export function pasteLayers(target: Target, html: string, name = 'Pasted'): readonly string[] | null {
+export function pasteLayers(
+  target: Target,
+  library: DesignLibrary | null,
+  html: string,
+  name = 'Pasted',
+): readonly string[] | null {
   const page = target.editor.documentOf(target.screen.id)
   if (!page) return null
   // A template takes any element, where a page drops a table row without its table.
@@ -385,6 +392,7 @@ export function pasteLayers(target: Target, html: string, name = 'Pasted'): read
       ...sheetsIn(template.content)
         .filter(sheet => !sheetOf(page, sheet.getAttribute(SHEET) ?? ''))
         .map(sheetEditOf),
+      ...(library ? fontEdits(library, page, html) : []),
       ...copies.map(copy => ({ _tag: 'insert', at, html: copy.html }) as const),
     ],
   })

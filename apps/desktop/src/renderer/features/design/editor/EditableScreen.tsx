@@ -1,16 +1,17 @@
 import type { DesignScreen } from '@watchtower/shared/schemas/design'
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 
 import { cn } from '@/renderer/platform/lib/utils'
 
 import type { ScreenCopy } from './design-editor'
-import { adoptStyles, FRAME_OUTLINES } from './document'
+import { adoptStyles, FRAME_OUTLINES, guardedHtml } from './document'
 
 /**
  * Shows the copy of a screen that is edited. The app reaches into this page to read and change it, so the page has the
- * app's origin and must never get scripts: do not add `allow-scripts` here.
+ * app's origin and must never get scripts: do not add `allow-scripts` here. Give it `copy.load` as its key.
  */
 export function EditableScreen({
+  screensUrl,
   screen,
   copy,
   live,
@@ -18,6 +19,7 @@ export function EditableScreen({
   onAttach,
   onMount,
 }: {
+  readonly screensUrl: string
   readonly screen: DesignScreen
   readonly copy: ScreenCopy
   readonly live: boolean
@@ -26,6 +28,8 @@ export function EditableScreen({
   /** Returns what to do when the page goes. */
   readonly onMount: (copy: ScreenCopy) => () => void
 }) {
+  // A new address after the server restarted must not load the page again, without the edits made since.
+  const [html] = useState(() => guardedHtml(copy.html, screensUrl))
   const watch = useCallback(
     (element: HTMLIFrameElement | null) => {
       if (!element) return
@@ -35,9 +39,8 @@ export function EditableScreen({
   )
   return (
     <iframe
-      key={copy.load}
       ref={watch}
-      srcDoc={copy.html}
+      srcDoc={html}
       title={screen.name}
       sandbox="allow-same-origin"
       scrolling="no"

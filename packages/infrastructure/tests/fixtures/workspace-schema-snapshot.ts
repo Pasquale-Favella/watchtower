@@ -479,7 +479,7 @@ export const workspaceSchemaSnapshot = [
     type: 'table',
     name: 'workspace_design_tokens',
     tbl_name: 'workspace_design_tokens',
-    sql: 'CREATE TABLE workspace_design_tokens (\n      project_id TEXT PRIMARY KEY REFERENCES workspace_project(id) ON DELETE CASCADE,\n      revision INTEGER NOT NULL,\n      tokens TEXT NOT NULL,\n      updated_at TEXT NOT NULL\n    )',
+    sql: 'CREATE TABLE workspace_design_tokens (\n      project_id TEXT PRIMARY KEY REFERENCES workspace_project(id) ON DELETE CASCADE,\n      revision INTEGER NOT NULL,\n      same_since INTEGER NOT NULL,\n      tokens TEXT NOT NULL,\n      updated_at TEXT NOT NULL\n    )',
   },
   {
     type: 'table',

@@ -10,6 +10,7 @@ import { useCallback, useContext } from 'react'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
+import { addImage, fileProblem, pickImageFile } from '../design-files.js'
 import { blankScreen } from '../new-screen.js'
 import { addScreen, type CanvasPlace, duplicateScreen, editorOf, revealScreen, travel } from './canvas-commands.js'
 import { attachCanvasTools } from './canvas-tools.js'
@@ -28,7 +29,6 @@ import {
   textEditingAtom,
   toolAtom,
 } from './editor-atoms.js'
-import { pickImageFile, readImage } from './image-file.js'
 
 /** Listens on the canvas for the current tool. */
 export function useCanvasTools(
@@ -53,9 +53,9 @@ export function useCanvasTools(
           const file = await pickImageFile()
           if (!file) return null
           try {
-            return await readImage(file)
-          } catch {
-            showErrorToast('design:image', "Couldn't add the image", `${file.name} is not an image this app can read.`)
+            return await addImage(registry, file)
+          } catch (cause) {
+            showErrorToast('design:image', `Couldn't add ${file.name}`, fileProblem(cause))
             return null
           }
         },

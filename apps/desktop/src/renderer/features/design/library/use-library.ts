@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import type { DesignLibraryView } from '@watchtower/shared/rpc/design'
 import type { DesignScreen } from '@watchtower/shared/schemas/design'
 import type {
   DesignComponentRef,
@@ -69,7 +70,7 @@ export async function applyLibrary(
   return library
 }
 
-export function useLibrary(projectId: ProjectId): Remote<DesignLibrary> {
+export function useLibrary(projectId: ProjectId): Remote<DesignLibraryView> {
   return remoteOf(useAtomValue(designLibraryAtom(projectId)))
 }
 

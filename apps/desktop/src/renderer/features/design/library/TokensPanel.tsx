@@ -1,5 +1,6 @@
-import type { DesignLibrary, DesignToken, DesignTokenKind } from '@watchtower/shared/schemas/design-library'
-import { Ellipsis, Plus, X } from 'lucide-react'
+import type { DesignLibraryView } from '@watchtower/shared/rpc/design'
+import type { DesignToken, DesignTokenKind, DesignTokenSet } from '@watchtower/shared/schemas/design-library'
+import { ChevronDown, Ellipsis, Plus, X } from 'lucide-react'
 import { useState } from 'react'
 
 import { SegTabs } from '@/renderer/components/blocks/SegTabs'
@@ -14,8 +15,10 @@ import {
 
 import { DeleteDialog } from '../DeleteDialog'
 import { ColorField, IconButton, NumberField, Section, TextField } from '../editor/fields'
+import { familyOptions } from '../editor/fonts'
 import { colorText, parseColor } from '../editor/inspect'
 import { tokensOf } from '../editor/tokens'
+import { FontsSection } from './FontsSection'
 import { NameForm, NamePopover } from './NamePopover'
 import {
   addTheme,
@@ -48,7 +51,8 @@ const KINDS: readonly {
   },
 ]
 
-export function TokensPanel({ library: { projectId, tokens: set } }: { readonly library: DesignLibrary }) {
+export function TokensPanel({ library }: { readonly library: DesignLibraryView }) {
+  const { projectId, tokens: set } = library
   const change = useTokenChange(projectId)
   const [picked, setPicked] = useState<string | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
@@ -121,6 +125,7 @@ export function TokensPanel({ library: { projectId, tokens: set } }: { readonly 
             <TokenRow
               key={token.name}
               token={token}
+              set={set}
               theme={theme}
               first={first}
               names={names}
@@ -131,6 +136,7 @@ export function TokensPanel({ library: { projectId, tokens: set } }: { readonly 
           ))}
         </Section>
       ))}
+      <FontsSection library={library} />
       {removing !== null && (
         <DeleteDialog
           title={`Delete the ${removing} theme?`}
@@ -145,6 +151,7 @@ export function TokensPanel({ library: { projectId, tokens: set } }: { readonly 
 
 function TokenRow({
   token,
+  set,
   theme,
   first,
   names,
@@ -153,6 +160,7 @@ function TokenRow({
   onRemove,
 }: {
   readonly token: DesignToken
+  readonly set: DesignTokenSet
   readonly theme: string
   readonly first: string
   readonly names: readonly string[]
@@ -170,7 +178,7 @@ function TokenRow({
         {own === undefined && <span className="text-muted-foreground"> as in {first}</span>}
       </span>
       <div className="w-36 shrink-0">
-        <TokenValue token={token} value={value} onValue={onValue} />
+        <TokenValue token={token} set={set} value={value} onValue={onValue} />
       </div>
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -216,10 +224,12 @@ const PIXELS = /^-?\d+(?:\.\d+)?px$/
 
 function TokenValue({
   token: { name, kind },
+  set,
   value,
   onValue,
 }: {
   readonly token: DesignToken
+  readonly set: DesignTokenSet
   readonly value: string
   readonly onValue: (value: string) => void
 }) {
@@ -249,5 +259,25 @@ function TokenValue({
         onChange={next => onValue(`${next}px`)}
       />
     )
-  return <TextField name={name} value={value} onChange={next => next.trim() !== '' && onValue(next.trim())} />
+  const field = <TextField name={name} value={value} onChange={next => next.trim() !== '' && onValue(next.trim())} />
+  if (kind !== 'font') return field
+  return (
+    <div className="flex items-center gap-0.5">
+      {field}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Pick a font for ${name}`} />}
+        >
+          <ChevronDown />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="max-h-72 min-w-44">
+          {familyOptions(set).map(option => (
+            <DropdownMenuItem key={option.value} onClick={() => onValue(option.value)}>
+              {option.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
 }

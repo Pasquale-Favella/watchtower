@@ -27,7 +27,7 @@ const action = {
   formerNames: ['brand'],
 } as const
 const ink = { name: 'ink', kind: 'color', values: { light: '#14161a' } } as const
-const tokens: DesignTokenSet = { themes: ['light', 'dark'], tokens: [action, ink] }
+const tokens: DesignTokenSet = { themes: ['light', 'dark'], tokens: [action, ink], fonts: [] }
 const library = (tokenRevision: number, set = tokens) => ({
   projectId: 'p-1' as never,
   tokenRevision,

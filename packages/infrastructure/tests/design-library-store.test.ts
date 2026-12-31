@@ -1,5 +1,9 @@
 import { WorkspaceStore } from '@watchtower/core/ports/workspace-store'
-import type { DesignComponentContent, DesignLibraryOperation } from '@watchtower/shared/schemas/design-library'
+import {
+  type DesignComponentContent,
+  type DesignLibraryOperation,
+  NO_TOKENS,
+} from '@watchtower/shared/schemas/design-library'
 import { describe, expect, it } from '@watchtower/test-support/effect'
 import * as Effect from 'effect/Effect'
 
@@ -35,7 +39,7 @@ const change = (baseRevision: number): DesignLibraryOperation => ({
 const tokens = (baseRevision: number, values: Record<string, string> = { light: '#fff' }): DesignLibraryOperation => ({
   _tag: 'writeTokens',
   baseRevision,
-  tokens: { themes: ['light', 'dark'], tokens: [{ name: 'surface', kind: 'color', values }] },
+  tokens: { themes: ['light', 'dark'], tokens: [{ name: 'surface', kind: 'color', values }], fonts: [] },
 })
 
 const withLibrary = <A, E>(
@@ -79,7 +83,7 @@ describe('design library store', () => {
           projectId,
           tokenRevision: 0,
           tokenSameSince: 0,
-          tokens: { themes: ['light'], tokens: [] },
+          tokens: NO_TOKENS,
           components: [],
         })
         const { components } = yield* apply(add, change(1))
@@ -124,7 +128,7 @@ describe('design library store', () => {
         expect(yield* same(tokens(0))).toBe(0)
         expect(yield* same(tokens(1, { light: '#fff', dark: '#fff' }))).toBe(0)
         expect(yield* same(tokens(2, { light: '#fff', dark: '#000' }))).toBe(3)
-        expect(yield* same({ _tag: 'writeTokens', baseRevision: 3, tokens: { themes: ['light'], tokens: [] } })).toBe(4)
+        expect(yield* same({ _tag: 'writeTokens', baseRevision: 3, tokens: NO_TOKENS })).toBe(4)
       }),
     ),
   )

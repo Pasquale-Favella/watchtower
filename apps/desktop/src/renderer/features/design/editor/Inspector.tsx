@@ -58,6 +58,7 @@ import {
   TokenMenu,
   TokenSwatches,
 } from './fields'
+import { familyOptions, firstFamily } from './fonts'
 import {
   type Color,
   colorText,
@@ -819,15 +820,6 @@ function ShadowPart({ items, actions, palette }: PartProps & { readonly palette:
   )
 }
 
-const FAMILIES = [
-  { value: 'system-ui, sans-serif', label: 'System' },
-  { value: 'Inter, system-ui, sans-serif', label: 'Inter' },
-  { value: 'Arial, Helvetica, sans-serif', label: 'Arial' },
-  { value: 'Verdana, sans-serif', label: 'Verdana' },
-  { value: 'Georgia, serif', label: 'Georgia' },
-  { value: '"Times New Roman", Times, serif', label: 'Times New Roman' },
-  { value: 'ui-monospace, Menlo, Consolas, monospace', label: 'Monospace' },
-] as const
 const WEIGHTS = [
   { value: '300', label: 'Light' },
   { value: '400', label: 'Regular' },
@@ -844,16 +836,14 @@ const TEXT_ALIGN = [
   { value: 'justify', label: 'Justify', icon: <AlignJustify /> },
 ] as const
 
-const firstFamily = (family: string): string => family.split(',')[0]?.trim().replaceAll(/["']/g, '') ?? family
-
 function Words({ items, actions, palette }: PartProps & { readonly palette: PaletteFor }) {
   const part = { items, actions }
   const read = <Value,>(pick: (text: NonNullable<Inspected['text']>) => Value) =>
     shared(items, ({ text }) => (text ? pick(text) : null))
   const family = read(text => text.family)
-  const known = FAMILIES.find(({ value }) => family !== null && firstFamily(value) === firstFamily(family))
-  const families =
-    family === null || known ? FAMILIES : [{ value: family, label: firstFamily(family) } as const, ...FAMILIES]
+  const options = familyOptions(actions.tokens)
+  const known = options.find(({ value }) => family !== null && firstFamily(value) === firstFamily(family))
+  const families = family === null || known ? options : [{ value: family, label: firstFamily(family) }, ...options]
   const italic = read(text => text.italic)
   const underline = read(text => text.underline)
   return (
@@ -881,12 +871,7 @@ function Words({ items, actions, palette }: PartProps & { readonly palette: Pale
       }
     >
       <div className="flex items-center gap-1">
-        <PlainSelect
-          name="Font"
-          value={known?.value ?? family}
-          options={families}
-          onChange={value => actions.set('Changed the font', { 'font-family': value })}
-        />
+        <PlainSelect name="Font" value={known?.value ?? family} options={families} onChange={actions.setFont} />
         <TokenMenu
           name="Font"
           tokens={tokensOf(actions.tokens, 'font')}

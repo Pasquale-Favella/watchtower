@@ -7,7 +7,8 @@ import { ApplicationClient } from '@/renderer/platform/lib/application-rpc.js'
 
 import { refsIn, updateEdits } from '../editor/component-revision.js'
 import { openDocument, serializeDocument } from '../editor/document.js'
-import { applyEdits } from '../editor/edits.js'
+import { addedBy, applyEdits } from '../editor/edits.js'
+import { fontEdits } from '../editor/fonts.js'
 import { sheetOf, TOKENS_SHEET } from '../editor/sheets.js'
 import { tokensEdit } from '../editor/tokens.js'
 
@@ -71,8 +72,14 @@ export const readUpdated = Effect.fnUntraced(function* (
       return content ? [[ref.componentId, { revision: ref.revision, content }] as const] : []
     }),
   )
-  applyEdits(document, updateEdits(document, latest, contents))
-  if (sheetOf(document, TOKENS_SHEET)) applyEdits(document, [tokensEdit(library)])
+  const edits = updateEdits(document, latest, contents)
+  applyEdits(document, edits)
+  applyEdits(
+    document,
+    sheetOf(document, TOKENS_SHEET)
+      ? [tokensEdit(library)]
+      : fontEdits(library, document, edits.map(addedBy).join('\n')),
+  )
   return { before, after: serializeDocument(document) }
 })
 

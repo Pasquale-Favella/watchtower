@@ -1,10 +1,17 @@
+import type { DesignFontFace } from '@watchtower/shared/schemas/design-file'
 import {
   DESIGN_THEMES_MAX,
   DESIGN_TOKENS_MAX,
+  type DesignFont,
   type DesignToken,
   type DesignTokenKind,
   type DesignTokenSet,
 } from '@watchtower/shared/schemas/design-library'
+
+export interface AddedFont {
+  readonly family: string
+  readonly face: DesignFontFace
+}
 
 export type TokenChange = (set: DesignTokenSet) => DesignTokenSet
 
@@ -81,6 +88,29 @@ export const addTheme =
 export const removeTheme =
   (theme: string): TokenChange =>
   set => ({
+    ...set,
     themes: set.themes.filter(item => item !== theme),
     tokens: set.tokens.map(token => ({ ...token, values: withoutTheme(token.values, theme) })),
   })
+
+/** A file takes the place of one with the same weight and style. */
+const withFace = (fonts: DesignTokenSet['fonts'], { family, face }: AddedFont): DesignTokenSet['fonts'] => {
+  const isSame = (font: DesignFont) => font.family.toLowerCase() === family.toLowerCase()
+  if (!fonts.some(isSame)) return [...fonts, { family, faces: [face] }]
+  return fonts.map(font =>
+    isSame(font)
+      ? {
+          ...font,
+          faces: [...font.faces.filter(({ weight, style }) => weight !== face.weight || style !== face.style), face],
+        }
+      : font,
+  )
+}
+
+export const addFonts =
+  (added: readonly AddedFont[]): TokenChange =>
+  set => ({ ...set, fonts: added.reduce(withFace, set.fonts) })
+
+export const removeFont =
+  (family: string): TokenChange =>
+  set => ({ ...set, fonts: set.fonts.filter(font => font.family !== family) })

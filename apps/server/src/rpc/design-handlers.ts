@@ -1,5 +1,6 @@
 import { WorkspaceDesigns } from '@watchtower/core/application/commands/designs'
 import { rpcBoundary } from '@watchtower/infrastructure/rpc/rpc-boundary'
+import { DesignFileError, DesignFiles } from '@watchtower/infrastructure/workspace/design-files'
 import { type DesignChange, DesignRpcError, DesignRpcGroup } from '@watchtower/shared/rpc/design'
 import { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
 import * as Effect from 'effect/Effect'
@@ -12,6 +13,7 @@ import { DesignThumbnails } from '../workspace/design-thumbnails.js'
 import { WorkspaceHost } from '../workspace/host.js'
 
 const isStoreError = Schema.is(WorkspaceStoreError)
+const isFileError = Schema.is(DesignFileError)
 const unavailable = () => DesignRpcError.of('unavailable')
 
 const fromStore = ({ code }: WorkspaceStoreError): DesignRpcError => {
@@ -32,9 +34,13 @@ const fromStore = ({ code }: WorkspaceStoreError): DesignRpcError => {
   }
 }
 
+const fromFiles = ({ code }: DesignFileError): DesignRpcError =>
+  DesignRpcError.of(code === 'unsupported' ? 'unsupported-file' : 'unavailable')
+
 const boundary = rpcBoundary({
   op: 'rpc.design',
-  expected: (error: unknown) => (isStoreError(error) ? fromStore(error) : undefined),
+  expected: (error: unknown) =>
+    isStoreError(error) ? fromStore(error) : isFileError(error) ? fromFiles(error) : undefined,
   unexpected: unavailable,
   interrupted: unavailable,
 })
@@ -47,6 +53,7 @@ export const designHandlers = Layer.unwrap(
     const host = yield* WorkspaceHost
     const screens = yield* DesignScreens
     const thumbnails = yield* DesignThumbnails
+    const files = yield* DesignFiles
     const ready = <A, E, R>(effect: Effect.Effect<A, E, R>) => boundary.effect(Effect.andThen(host.ensureOpen, effect))
     const withScreens = <A extends object, E, R>(effect: Effect.Effect<A, E, R>) =>
       ready(Effect.zipWith(screens.url, effect, (screensUrl, value) => ({ screensUrl, ...value })))
@@ -61,10 +68,11 @@ export const designHandlers = Layer.unwrap(
       'design:delete': ({ designId }) => ready(designs.remove(designId)),
       'design:versions': ({ screenId }) => ready(designs.versions(screenId)),
       'design:html': ref => ready(designs.html(ref)),
-      'design:library': ({ projectId }) => ready(designs.library(projectId)),
+      'design:library': ({ projectId }) => withScreens(designs.library(projectId)),
       'design:libraryUses': ({ projectId }) => ready(designs.libraryUses(projectId)),
       'design:component': ref => ready(designs.component(ref)),
-      'design:applyLibrary': request => ready(designs.applyLibrary({ ...request, author: { _tag: 'user' } })),
+      'design:applyLibrary': request => withScreens(designs.applyLibrary({ ...request, author: { _tag: 'user' } })),
+      'design:addFile': ({ data }) => boundary.effect(files.add(Buffer.from(data, 'base64'))),
       'design:changes': () => boundary.stream(Stream.concat(Stream.succeed(REFRESH_ALL), designs.changes)),
     })
   }),

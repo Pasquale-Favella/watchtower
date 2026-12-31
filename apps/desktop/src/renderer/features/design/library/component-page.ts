@@ -9,7 +9,6 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
 import { parseOne } from '../editor/component.js'
-import { guardedHtml } from '../editor/document.js'
 import { componentSheet } from '../editor/sheets.js'
 
 const decodeRef = Schema.decodeUnknownOption(designComponentRefSchema)
@@ -30,5 +29,5 @@ export function componentPage(
   const root = parseOne(document, contents.get(mark)?.html ?? '')
   root?.setAttribute(COMPONENT_ATTRIBUTE, mark)
   const sheets = [tokenCss(tokens), ...styles].map(css => `<style>${css}</style>`).join('')
-  return guardedHtml(`${sheets}<body style="${FRAME}">${root?.outerHTML ?? ''}</body>`)
+  return `${sheets}<body style="${FRAME}">${root?.outerHTML ?? ''}</body>`
 }

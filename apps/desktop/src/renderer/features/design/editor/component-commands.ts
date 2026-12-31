@@ -23,7 +23,8 @@ import {
   updateEdits,
 } from './component-revision.js'
 import { BODY, HIDDEN, isLocked, keyOf, layerOf } from './document.js'
-import type { ScreenEdit } from './edits.js'
+import { addedBy, type ScreenEdit } from './edits.js'
+import { fontEdits } from './fonts.js'
 import { pasteLayers, type Target } from './layer-commands.js'
 import { componentSheet, DETACHED, SHEET, unusedSheets } from './sheets.js'
 
@@ -160,7 +161,9 @@ export async function updateInstances(place: ComponentPlace, target: Target, onl
   ])
   const now = target.editor.documentOf(target.screen.id)
   const edits = now ? updateEdits(now, latest, contents) : []
-  if (edits.length > 0) target.editor.edit(target.screen.id, { label: 'Updated from the component', edits })
+  if (!now || edits.length === 0) return
+  const fonts = fontEdits(place.library, now, edits.map(addedBy).join('\n'))
+  target.editor.edit(target.screen.id, { label: 'Updated from the component', edits: [...edits, ...fonts] })
 }
 
 /** Returns the keys to select. */
@@ -181,7 +184,7 @@ export async function insertComponent(place: ComponentPlace, target: Target, com
     sheet.textContent = edit.css
     return [sheet.outerHTML]
   })
-  return pasteLayers(target, [...sheets, instance.outerHTML].join(''), 'Inserted')
+  return pasteLayers(target, place.library, [...sheets, instance.outerHTML].join(''), 'Inserted')
 }
 
 /** Its words, styles and parts are the user's from now on. */

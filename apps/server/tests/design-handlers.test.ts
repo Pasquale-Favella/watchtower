@@ -1,4 +1,5 @@
 import { WorkspaceDesigns } from '@watchtower/core/application/commands/designs'
+import { DesignFiles } from '@watchtower/infrastructure/workspace/design-files'
 import { DesignRpcGroup } from '@watchtower/shared/rpc/design'
 import type { DesignDetail } from '@watchtower/shared/schemas/design'
 import { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
@@ -29,6 +30,7 @@ const withHandlers = (designs: Partial<WorkspaceDesigns['Service']>, request: De
   designHandlers.pipe(
     Layer.provide(Layer.mock(WorkspaceDesigns, { changes: Stream.empty, ...designs })),
     Layer.provide(Layer.mock(DesignThumbnails, { request })),
+    Layer.provide(Layer.mock(DesignFiles, {})),
     Layer.provide(Layer.mock(DesignScreens, { url: Effect.succeed('http://127.0.0.1:4000/design/secret') })),
     Layer.provide(
       Layer.effect(

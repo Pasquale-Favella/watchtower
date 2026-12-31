@@ -1,10 +1,18 @@
 import * as Schema from 'effect/Schema'
 
 import { designAuthorSchema, designIdSchema, designSchema, designScreenIdSchema } from './design.js'
+import {
+  designFileReference,
+  type DesignFontFace,
+  designFontFaceSchema,
+  designFontFamilySchema,
+} from './design-file.js'
 import { projectIdSchema } from './workspace.js'
 
 export const DESIGN_TOKENS_MAX = 500
 export const DESIGN_THEMES_MAX = 8
+export const DESIGN_FONTS_MAX = 50
+export const DESIGN_FONT_FACES_MAX = 40
 export const DESIGN_COMPONENTS_MAX = 500
 export const DESIGN_COMPONENT_PROPERTIES_MAX = 40
 /** Of one component's HTML and CSS together. */
@@ -44,6 +52,17 @@ export const designTokenSchema = Schema.Struct({
 })
 export type DesignToken = Schema.Schema.Type<typeof designTokenSchema>
 
+/** A font the Project brings along as files. */
+export const designFontSchema = Schema.Struct({
+  family: designFontFamilySchema,
+  faces: Schema.Array(designFontFaceSchema).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(DESIGN_FONT_FACES_MAX),
+    unique<DesignFontFace>(({ weight, style }) => `${weight} ${style}`),
+  ),
+})
+export type DesignFont = Schema.Schema.Type<typeof designFontSchema>
+
 const tokenSetFields = {
   /** The first one is what a screen shows when it names no theme. */
   themes: Schema.Array(slug).check(
@@ -61,6 +80,10 @@ const tokenSetFields = {
       { expected: 'names used once' },
     ),
   ),
+  fonts: Schema.Array(designFontSchema).check(
+    Schema.isMaxLength(DESIGN_FONTS_MAX),
+    unique<DesignFont>(({ family }) => family.toLowerCase()),
+  ),
 }
 interface TokenSet {
   readonly themes: readonly string[]
@@ -77,7 +100,7 @@ const knownThemes = Schema.makeFilter<TokenSet>(
 export const designTokenSetSchema = Schema.Struct(tokenSetFields).check(knownThemes)
 export type DesignTokenSet = Schema.Schema.Type<typeof designTokenSetSchema>
 
-export const NO_TOKENS: DesignTokenSet = { themes: ['light'], tokens: [] }
+export const NO_TOKENS: DesignTokenSet = { themes: ['light'], tokens: [], fonts: [] }
 
 const tokenValues = ({ themes: [first = ''], tokens }: DesignTokenSet) => {
   const known = new Map(
@@ -91,8 +114,17 @@ const tokenValues = ({ themes: [first = ''], tokens }: DesignTokenSet) => {
 /** Whether a screen with the tokens `before` would look the same with the ones `after`. */
 export function tokensLookSame(before: DesignTokenSet, after: DesignTokenSet): boolean {
   const [was, is] = [tokenValues(before), tokenValues(after)]
-  return before.tokens.every(({ name: own, formerNames = [] }) =>
-    [own, ...formerNames].every(item => before.themes.every(theme => was(item, theme) === is(item, theme))),
+  const facesOf = ({ family, faces }: DesignFont) =>
+    [...faces]
+      .map(face => fontFaceCss(family, face))
+      .sort()
+      .join()
+  const fonts = new Set(after.fonts.map(facesOf))
+  return (
+    before.fonts.every(font => fonts.has(facesOf(font))) &&
+    before.tokens.every(({ name: own, formerNames = [] }) =>
+      [own, ...formerNames].every(item => before.themes.every(theme => was(item, theme) === is(item, theme))),
+    )
   )
 }
 
@@ -101,18 +133,22 @@ export const THEME_ATTRIBUTE = 'data-theme'
 /** Set apart from the variables a page brings along, which may have the same name and another value. */
 export const tokenVariable = (token: string): string => `--token-${token}`
 
-/** The CSS that gives a screen its tokens. */
-export function tokenCss({ themes, tokens }: DesignTokenSet): string {
+/** Waits for the file instead of showing another font first, because the file is on this computer. */
+const fontFaceCss = (family: string, { file, weight, style }: DesignFontFace): string =>
+  `@font-face { font-family: "${family}"; src: url("${designFileReference(file)}"); font-weight: ${weight}; font-style: ${style}; font-display: block; }`
+
+/** The CSS that gives a screen its tokens and fonts. */
+export function tokenCss({ themes, tokens, fonts }: DesignTokenSet): string {
   const [first = ''] = themes
-  return themes
-    .map(theme => {
-      const lines = tokens.flatMap(({ name: own, formerNames = [], values }) =>
-        [own, ...formerNames].map(item => `  ${tokenVariable(item)}: ${values[theme] ?? values[first] ?? 'initial'};`),
-      )
-      const selector = `[${THEME_ATTRIBUTE}="${theme}"]`
-      return `${theme === first ? `:root, ${selector}` : selector} {\n${lines.join('\n')}\n}`
-    })
-    .join('\n')
+  const faces = fonts.flatMap(({ family, faces: files }) => files.map(face => fontFaceCss(family, face)))
+  const values = themes.map(theme => {
+    const lines = tokens.flatMap(({ name: own, formerNames = [], values }) =>
+      [own, ...formerNames].map(item => `  ${tokenVariable(item)}: ${values[theme] ?? values[first] ?? 'initial'};`),
+    )
+    const selector = `[${THEME_ATTRIBUTE}="${theme}"]`
+    return `${theme === first ? `:root, ${selector}` : selector} {\n${lines.join('\n')}\n}`
+  })
+  return [...faces, ...values].join('\n')
 }
 
 export const designComponentIdSchema = designIdSchema.pipe(Schema.brand('DesignComponentId'))

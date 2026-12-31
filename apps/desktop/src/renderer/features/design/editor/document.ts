@@ -1,3 +1,4 @@
+import { designFilesUrl } from '@watchtower/shared/rpc/design'
 import { COMPONENT_ATTRIBUTE } from '@watchtower/shared/schemas/design-library'
 
 /** Names an element in every copy of a screen, so an edit finds it again in a newer version. */
@@ -87,13 +88,15 @@ export function openDocument(html: string): Document {
 export const serializeDocument = (document: Document): string =>
   `<!doctype html>\n${document.documentElement.outerHTML}\n`
 
-/** The same policy the server sends with a screen, for the copy that is edited in place. */
-const POLICY =
-  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'"
-
-export const guardedHtml = (html: string): string =>
-  `<!doctype html><meta http-equiv="content-security-policy" content="${POLICY}">${html}`
-export const editableHtml = (document: Document): string => guardedHtml(document.documentElement.outerHTML)
+/**
+ * A page the app shows itself, with the policy and the address it would have if the server sent it. `screensUrl` is
+ * where the server sends screens from.
+ */
+export function guardedHtml(html: string, screensUrl: string): string {
+  const files = designFilesUrl(screensUrl)
+  const policy = `default-src 'none'; style-src 'unsafe-inline'; img-src data: ${files}; font-src data: ${files}; form-action 'none'; base-uri ${screensUrl}/screen/`
+  return `<!doctype html><meta http-equiv="content-security-policy" content="${policy}"><base href="${screensUrl}/screen/">${html}`
+}
 
 /** The HTML of a copy, which gets keys of its own. */
 export function copyHtml(element: Element): { readonly key: string; readonly html: string } {

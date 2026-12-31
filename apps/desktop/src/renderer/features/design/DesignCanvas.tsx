@@ -314,6 +314,8 @@ const CanvasScreen = memo(function CanvasScreen({
         )}
         {edited && (
           <EditableScreen
+            key={edited.load}
+            screensUrl={screensUrl}
             screen={screen}
             copy={edited}
             live={editable}

@@ -50,6 +50,10 @@ export const screenEditSchema = Schema.Union([
 ])
 export type ScreenEdit = typeof screenEditSchema.Type
 
+/** The HTML or CSS an edit brings to the page. */
+export const addedBy = (edit: ScreenEdit): string =>
+  edit._tag === 'setSheet' ? (edit.css ?? '') : 'html' in edit ? edit.html : ''
+
 const isTextNode = (node: Node): node is Text => node.nodeType === 3
 const lengthOf = (node: Node): number => (isTextNode(node) ? node.data.length : 1)
 const keyed = (node: Node): string | null => (node.nodeType === 1 ? (node as Element).getAttribute(KEY) : null)

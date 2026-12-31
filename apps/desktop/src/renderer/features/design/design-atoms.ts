@@ -172,6 +172,11 @@ export const changeTokensAtom = () =>
     ),
   )
 
+export const addFileAtom = () =>
+  designRuntime.fn<{ readonly data: string }>()(request =>
+    Effect.flatMap(ApplicationClient, rpc => rpc('design:addFile', request)),
+  )
+
 /** A revision never changes, so it is read once. */
 export const componentContentAtom = Atom.family((mark: string) => {
   const [componentId = '', revision] = mark.split(':')
@@ -194,7 +199,7 @@ export const componentPageAtom = Atom.family(
         for (const { componentId, revision } of libraryUsesOf(content.html))
           if (componentId !== null) waiting.push(componentMark({ componentId, revision }))
       }
-      return library && componentPage(mark, contents, library.tokens)
+      return library && guardedHtml(componentPage(mark, contents, library.tokens), library.screensUrl)
     }),
 )
 
@@ -264,7 +269,10 @@ export const updatedScreenAtom = Atom.family(
       Effect.gen(function* () {
         const library = yield* get.result(designLibraryAtom(key.projectId))
         const { before, after } = yield* readUpdated(library, { id: key.screenId, version: key.version })
-        return { before: guardedHtml(before), after: guardedHtml(after) }
+        return {
+          before: guardedHtml(before, library.screensUrl),
+          after: guardedHtml(after, library.screensUrl),
+        }
       }),
     ),
 )

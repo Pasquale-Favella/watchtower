@@ -12,13 +12,14 @@ import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
 import type { Box } from '../camera.js'
 import { libraryOfDesignAtom } from '../design-atoms.js'
+import { addImage, fileProblem, pickImageFile } from '../design-files.js'
 import { addToken } from '../library/token-changes.js'
 import { changeTokens } from '../library/use-library.js'
 import { type CanvasPlace, fitHeight, removeSelected, targetOf } from './canvas-commands.js'
 import { BODY, onlyRoot } from './document.js'
 import { canvasInputAtom, hoveredAtom, selectionAtom } from './editor-atoms.js'
 import type { Place } from './edits.js'
-import { pickImageFile, readImage } from './image-file.js'
+import { fontEdits } from './fonts.js'
 import { moveLayers, renameLayer, type Target, toggleHidden, toggleLock, writeHtml } from './layer-commands.js'
 import {
   hoveredKeyAtom,
@@ -132,6 +133,13 @@ export function useInspector({ designId, pageId }: CanvasPlace, screen: DesignSc
     preview: (styles: StylesOf | null) => run(found => previewStyles(found, styles)),
     set: (label: string, styles: StylesOf) => run(found => setStyles(found, label, styles)),
     tokens: library?.tokens ?? NO_TOKENS,
+    /** The screen gets the Project's fonts when this is one of them. */
+    setFont: (value: string) =>
+      run(found => {
+        const page = found.editor.documentOf(screen.id)
+        const fonts = library && page ? fontEdits(library, page, `font-family:${value}`) : []
+        setStyles(found, 'Changed the font', { 'font-family': value }, fonts)
+      }),
     /** Links the styles to a token, which brings the screen up to date with all of them. */
     setToken: (label: string, token: DesignToken, styles: (value: string) => StylesOf) => {
       if (library) run(found => linkToken(found, library, label, token, styles))
@@ -179,13 +187,13 @@ export function useInspector({ designId, pageId }: CanvasPlace, screen: DesignSc
       const file = found && (await pickImageFile())
       if (!file) return
       try {
-        const { source } = await readImage(file)
+        const { source } = await addImage(registry, file)
         found.editor.edit(screen.id, {
           label: 'Replaced an image',
           edits: found.keys.map(key => ({ _tag: 'setAttribute', key, name: 'src', value: source })),
         })
-      } catch {
-        showErrorToast('design:image', "Couldn't replace the image", `${file.name} is not an image this app can read.`)
+      } catch (cause) {
+        showErrorToast('design:image', `Couldn't use ${file.name}`, fileProblem(cause))
       }
     },
   }
