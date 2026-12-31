@@ -67,6 +67,7 @@ describe('extractPrUrlsFromText (provider-neutral shapes)', () => {
     ['JSON output', JSON.stringify({ url: AZURE, status: 'active' })],
     ['a clone address with a token', 'https://acme:secret@dev.azure.com/acme/My%20Project/_git/repo/pullrequest/90'],
     ['the older host', 'https://acme.visualstudio.com/My%20Project/_git/repo/pullrequest/90'],
+    ['an organization in capitals', 'https://dev.azure.com/ACME/My%20Project/_git/repo/pullrequest/90'],
     ['the older collection', 'https://acme.visualstudio.com/DefaultCollection/My%20Project/_git/repo/pullrequest/90'],
   ])('reads one Azure DevOps address from %s', (_, text) => {
     expect(extractPrUrlsFromText(text)).toEqual([AZURE])
@@ -82,6 +83,10 @@ describe('extractPrUrlsFromText (provider-neutral shapes)', () => {
     expect(
       extractPrUrlsFromText('see https://me:secret@tfs.corp.example/tfs/Main/app/_git/repo/pullrequest/5'),
     ).toEqual(['https://tfs.corp.example/tfs/Main/app/_git/repo/pullrequest/5'])
+  })
+
+  it('never keeps a password with an unescaped slash', () => {
+    expect(extractPrUrlsFromText('https://me:se/cret@tfs.corp.example/Main/app/_git/repo/pullrequest/5')).toEqual([])
   })
 
   it('keeps an Azure DevOps address that cannot be decoded', () => {
@@ -202,6 +207,19 @@ describe('Claude assistant / tool-result PR capture', () => {
     collectSessionMeta(assistantEntry(`Working on ${GH}`), meta)
     collectSessionMeta({ type: 'pr-link', prUrl: GHE } as unknown as JournalEntry, meta)
     expect(meta.prLinks).toEqual([GH, GHE])
+  })
+
+  it('gives a pr-link entry the same address as the text', () => {
+    const meta = emptySessionMeta()
+    collectSessionMeta(assistantEntry(`Opened ${AZURE}`), meta)
+    collectSessionMeta(
+      {
+        type: 'pr-link',
+        prUrl: 'https://acme.visualstudio.com/My%20Project/_git/repo/pullrequest/90',
+      } as unknown as JournalEntry,
+      meta,
+    )
+    expect(meta.prLinks).toEqual([AZURE])
   })
 
   it('groupIntoTurns attributes assistant and tool-result URLs to the turn', () => {

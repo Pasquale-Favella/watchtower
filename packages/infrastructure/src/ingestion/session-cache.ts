@@ -126,8 +126,8 @@ export function isCacheComplete(cache: SessionCache): boolean {
 }
 
 /**
- * True once per provider for caches written before PR evidence covered every forge. The env fingerprint stays unchanged so the
- * ledger replaces each source instead of duplicating its rows.
+ * True once per provider for caches written before PR evidence covered every forge. The env fingerprint stays
+ * unchanged so the ledger replaces each source instead of duplicating its rows.
  */
 export function sectionNeedsPrEvidenceReparse(section: { prEvidenceV2?: boolean }): boolean {
   return section.prEvidenceV2 !== true

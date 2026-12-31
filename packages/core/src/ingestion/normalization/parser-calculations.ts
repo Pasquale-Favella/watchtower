@@ -58,19 +58,19 @@ const PR_URL_RES = [
 // Matches any host, because Azure DevOps Server is self-hosted. The user info of a clone URL is left out: it can hold a
 // token.
 const AZURE_PR_URL_RE =
-  /(https?:\/\/)(?:[^/\s@]+@)?([^/\s@"'<>]+)\/((?:[^/\s?#"<>|\\,;:[\]{}]+\/){0,4})_git\/([^/\s?#"<>|\\,;:[\]{}]+)\/pullrequest\/(\d+)/gi
+  /(https?:\/\/)(?:[^/\s@]+@)?([^/\s@"'<>]+)\/((?:[^/\s@?#"<>|\\,;:[\]{}]+\/){0,4})_git\/([^/\s?#"<>|\\,;:[\]{}]+)\/pullrequest\/(\d+)/gi
 const PR_URL_TRAILING_PUNCT_RE = /[.,;:!?)\]}'"]+$/
 
 /** One pull request has several addresses (`org.visualstudio.com`, an omitted project), and each would get its own row. */
 function canonicalAzurePrUrl([, scheme = '', host = '', parents = '', repository = '', number = '']: string[]): string {
-  const cloudHost = host.toLowerCase()
-  const legacyOrganization = /^([a-z0-9-]+)\.visualstudio\.com$/.exec(cloudHost)?.[1]
+  const normalizedHost = host.toLowerCase()
+  const legacyOrganization = /^([a-z0-9-]+)\.visualstudio\.com$/.exec(normalizedHost)?.[1]
   const segments = parents.split('/').filter(part => part && part.toLowerCase() !== 'defaultcollection')
   if (legacyOrganization) segments.unshift(legacyOrganization)
   const [organization, project = repository] = segments
-  return organization && (legacyOrganization || cloudHost === 'dev.azure.com')
-    ? `https://dev.azure.com/${organization}/${project}/_git/${repository}/pullrequest/${number}`
-    : `${scheme}${host}/${parents}_git/${repository}/pullrequest/${number}`
+  return organization && (legacyOrganization || normalizedHost === 'dev.azure.com')
+    ? `https://dev.azure.com/${organization.toLowerCase()}/${project}/_git/${repository}/pullrequest/${number}`
+    : `${scheme}${normalizedHost}/${parents}_git/${repository}/pullrequest/${number}`
 }
 
 export function extractPrUrlsFromText(text: string): string[] {

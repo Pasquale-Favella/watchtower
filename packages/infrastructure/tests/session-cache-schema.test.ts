@@ -8,7 +8,13 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { emptyCache, loadCacheEffect, saveCacheEffect, sessionCachePath } from '../src/ingestion/session-cache.js'
+import {
+  emptyCache,
+  loadCacheEffect,
+  saveCacheEffect,
+  sectionNeedsPrEvidenceReparse,
+  sessionCachePath,
+} from '../src/ingestion/session-cache.js'
 import { buildFixtureCachedFile } from './fixtures/cached-file.js'
 import { withAppPaths } from './support/app-config.js'
 
@@ -64,6 +70,16 @@ describe('session cache Effect Schema decoding at load boundaries', () => {
     expect(loaded.providers['demo']).not.toHaveProperty('futureProviderField')
     expect(loaded.providers['demo']?.files['/demo.jsonl']).not.toHaveProperty('futureFileField')
     expect(loaded.providers['demo']?.files['/demo.jsonl']?.turns[0]).not.toHaveProperty('futureTurnField')
+  })
+
+  it('asks for one re-parse of a cache stamped by the previous PR detection', async () => {
+    useCacheDir('tr-cache-schema-evidence-')
+    const demo = { envFingerprint: 'env-1', prEvidenceV1: true, files: { '/demo.jsonl': buildFixtureCachedFile() } }
+    writeFileSync(sessionCachePath(cacheDir), JSON.stringify({ version: 7, complete: true, providers: { demo } }))
+
+    const section = (await loadCache()).providers['demo']
+    expect(Object.keys(section?.files ?? {})).toEqual(['/demo.jsonl'])
+    expect(section && sectionNeedsPrEvidenceReparse(section)).toBe(true)
   })
 
   it('decodes and rewrites a valid legacy cache through the same stripping schema', async () => {
