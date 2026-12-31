@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+
 import { agentAccessModeSchema } from '@watchtower/shared/schemas/execution'
 import * as Argument from 'effect/cli/Argument'
 import * as Command from 'effect/cli/Command'
@@ -19,8 +21,9 @@ import { answerApproval, requestSummary } from './requests.js'
 import { runHistory } from './run-events.js'
 import { type OutputFormat, printHint } from './run-output.js'
 import { serve } from './serve.js'
+import { installService, serviceStatus, uninstallService } from './service.js'
 import { continueChat, type SentMessage, startChat } from './start-chat.js'
-import { printJson, printLine } from './terminal.js'
+import { printActivity, printJson, printLine } from './terminal.js'
 import { WorkspaceClient, WorkspaceClientLive } from './workspace-client.js'
 
 const watchtower = Command.make('watchtower').pipe(
@@ -30,8 +33,13 @@ const watchtower = Command.make('watchtower').pipe(
       Flag.withFallbackConfig(Config.String('WATCHTOWER_DATA_DIR')),
       Flag.optional,
     ),
+    // Handled before parsing (see `remoteInvocation`); declared for the help and shell completions.
+    on: Flag.String('on').pipe(
+      Flag.withDescription('Run the command on another machine: a name from your SSH settings, or user@address'),
+      Flag.optional,
+    ),
   }),
-  Command.withDescription('Run coding agents on this machine from the terminal'),
+  Command.withDescription('Run coding agents from the terminal, on this machine or another'),
 )
 
 const dataDirectory = Effect.gen(function* () {
@@ -69,6 +77,41 @@ const serveCommand = Command.make(
     yield* serve({ dataDir: yield* dataDirectory, port })
   }),
 ).pipe(Command.withDescription('Run the Watchtower server on this machine, without the desktop app'))
+
+const serviceCommand = Command.make('service').pipe(
+  Command.withDescription('Keep the server running in the background'),
+  Command.withSubcommands([
+    Command.make(
+      'install',
+      {},
+      Effect.fnUntraced(function* () {
+        const { launcher, startsAt } = yield* installService({
+          entry: fileURLToPath(import.meta.url),
+          dataDir: yield* dataDirectory,
+        })
+        yield* printLine(`Watchtower is running in the background. ${startsAt}`)
+        yield* printActivity(`Command: ${launcher}`)
+      }),
+    ).pipe(Command.withDescription('Start the server now and whenever this machine starts, or update it')),
+    Command.make(
+      'uninstall',
+      {},
+      Effect.fnUntraced(function* () {
+        yield* uninstallService()
+        yield* printLine('The service is removed. Your chats are still in the data folder.')
+      }),
+    ).pipe(Command.withDescription('Stop the server and remove the service')),
+    Command.make(
+      'status',
+      {},
+      Effect.fnUntraced(function* () {
+        const { installed, active, logs } = yield* serviceStatus()
+        if (!installed) return yield* printLine('The service is not installed.')
+        yield* printLine(active ? 'The service is running.' : `The service is stopped. Details: ${logs}`)
+      }),
+    ).pipe(Command.withDescription('Show whether the service is installed and running')),
+  ]),
+)
 
 const statusCommand = Command.make('status', { json }, options =>
   connected(
@@ -136,6 +179,16 @@ const chatsCommand = Command.make(
     ),
 ).pipe(Command.withDescription('List chats, the most recent first'))
 
+/** A command sent over SSH starts in the home folder, which is hardly ever the project meant. */
+const projectDirectory = Effect.fnUntraced(function* (chosen: Option.Option<string>) {
+  if (Option.isSome(chosen)) return chosen.value
+  const path = yield* Path.Path
+  const home = yield* Config.option(Config.String('HOME'))
+  if (Option.isSome(home) && path.resolve('.') === path.resolve(home.value))
+    return yield* CliFailure.failed('Choose the project folder with --dir. A relative one starts from the home folder.')
+  return '.'
+})
+
 const runCommand = Command.make(
   'run',
   {
@@ -154,7 +207,7 @@ const runCommand = Command.make(
       Flag.withDefault(false),
     ),
     directory: Flag.Directory('dir').pipe(
-      Flag.withDescription('Project folder for a new chat. The current one by default'),
+      Flag.withDescription('Project folder for a new chat. The current one by default; needed with --on'),
       Flag.optional,
     ),
     agent: Flag.String('agent').pipe(
@@ -198,11 +251,10 @@ const runCommand = Command.make(
         const send = Effect.gen(function* () {
           if (reference !== null) return yield* continueChat(yield* openByReference(reference), prompt, choice)
           if (!options.continueLast)
-            return yield* startChat(
-              prompt,
-              Option.getOrElse(options.directory, () => '.'),
-              { ...choice, agent: Option.getOrNull(options.agent) },
-            )
+            return yield* startChat(prompt, yield* projectDirectory(options.directory), {
+              ...choice,
+              agent: Option.getOrNull(options.agent),
+            })
           const [latest] = yield* listChats()
           if (!latest) return yield* CliFailure.failed('There is no chat to continue.')
           return yield* continueChat(yield* openChat(latest.id), prompt, choice)
@@ -261,6 +313,7 @@ const stopCommand = Command.make('stop', { chat }, options =>
 export const cli = watchtower.pipe(
   Command.withSubcommands([
     serveCommand,
+    serviceCommand,
     statusCommand,
     agentsCommand,
     runCommand,

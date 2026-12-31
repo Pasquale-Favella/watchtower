@@ -4,6 +4,7 @@ import * as Stdio from 'effect/Stdio'
 import * as Stream from 'effect/Stream'
 
 import { displayId } from './chats.js'
+import { commandName } from './command-name.js'
 import { CliFailure } from './failure.js'
 import { askDecision, respond } from './requests.js'
 import { followRun, type RunUpdate } from './run-events.js'
@@ -21,15 +22,15 @@ export interface FollowOptions {
   readonly refused: ReadonlySet<string>
 }
 
-const waitsForYou = (chatId: TaskId) =>
+const waitsForYou = (command: string, chatId: TaskId) =>
   new CliFailure({
-    message: `The agent is waiting for you. Answer with "watchtower watch ${displayId(chatId)}", or allow it with "watchtower approve ${displayId(chatId)}".`,
+    message: `The agent is waiting for you. Answer with "${command} watch ${displayId(chatId)}", or allow it with "${command} approve ${displayId(chatId)}".`,
     exit: 'needsInput',
   })
 
-const answerRefused = (chatId: TaskId) =>
+const answerRefused = (command: string, chatId: TaskId) =>
   CliFailure.failed(
-    `The agent did not accept the answer, and cannot be answered again. Stop it with "watchtower stop ${displayId(chatId)}", then continue the chat with a new message.`,
+    `The agent did not accept the answer, and cannot be answered again. Stop it with "${command} stop ${displayId(chatId)}", then continue the chat with a new message.`,
   )
 
 /**
@@ -38,6 +39,7 @@ const answerRefused = (chatId: TaskId) =>
  */
 export const follow = Effect.fn('Follow.run')(function* (options: FollowOptions) {
   const stdio = yield* Stdio.Stdio
+  const command = yield* commandName
   const interactive = options.format === 'text' && (yield* stdio.stdinIsTerminal) && (yield* stdio.stdoutIsTerminal)
   const print = makeRunPrinter(options.format, options.chatId)
 
@@ -45,14 +47,14 @@ export const follow = Effect.fn('Follow.run')(function* (options: FollowOptions)
     if (update._tag === 'Request' && options.settled.has(update.request.requestId)) return
     if (update._tag !== 'Request' || !interactive) yield* print(update)
     if (update._tag === 'Request') {
-      if (options.refused.has(update.request.requestId)) return yield* answerRefused(options.chatId)
-      if (!interactive) return yield* waitsForYou(options.chatId)
+      if (options.refused.has(update.request.requestId)) return yield* answerRefused(command, options.chatId)
+      if (!interactive) return yield* waitsForYou(command, options.chatId)
       const decision = yield* askDecision(update.request)
       yield* respond(update.request, decision).pipe(
         Effect.catchTag(
           'WorkspaceRpcError',
           Effect.fnUntraced(function* (error) {
-            if (error.code !== 'stale') return yield* answerRefused(options.chatId)
+            if (error.code !== 'stale') return yield* answerRefused(command, options.chatId)
             yield* printActivity('This request was already answered elsewhere.')
           }),
         ),
@@ -67,7 +69,7 @@ export const follow = Effect.fn('Follow.run')(function* (options: FollowOptions)
   const stillRunning = printHint(
     options.format,
     options.chatId,
-    id => `\nStill running. Follow it with "watchtower watch ${id}".`,
+    id => `\nStill running. Follow it with "${command} watch ${id}".`,
   ).pipe(Effect.ignore)
 
   yield* followRun(options.runId, options.afterSequence).pipe(
