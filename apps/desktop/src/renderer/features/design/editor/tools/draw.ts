@@ -2,13 +2,13 @@ import type { DesignScreen } from '@watchtower/shared/schemas/design'
 import { Circle, Frame, type LucideIcon, Square } from 'lucide-react'
 import { toast } from 'sonner'
 
-import type { Box } from '../../camera.js'
+import { boundsOf, type Box } from '../../camera.js'
 import { FRAME, KEY, keyOf, type LayerElement, NAME, newKey } from '../document.js'
 import type { ScreenEdit } from '../edits.js'
 import { boxBetween, type Point, roundBox, shift } from '../geometry.js'
 import { frameLayers } from '../layer-commands.js'
 import { coversLayers, frameAt, layersInside, movedInto, placedAt } from '../layout-edits.js'
-import { isFree } from '../picking.js'
+import { boxOf, isFree } from '../picking.js'
 import { type At, type Gesture, type Tool, type Workbench } from './tool.js'
 
 /** The box between two points: Shift makes it square, Alt grows it from the first point. */
@@ -91,6 +91,9 @@ function enclosed(bench: Workbench, screen: DesignScreen, box: Box): Enclosed {
   if (parent && layers.some(layer => layer.parentElement !== parent)) return { kind: 'mixed', layers, covers: true }
   if (!parent || (parent === holder && layers.every(isFree)))
     return { kind: 'free', layers, covers: coversLayers(holder, box, layers) }
+  // Around less than half of its room, it was not drawn to hold those layers.
+  const held = boundsOf(layers.map(boxOf))
+  if (held && held.width * held.height < (box.width * box.height) / 2) return { kind: 'free', layers: [], covers: true }
   return { kind: layers.some(isFree) ? 'mixed' : 'laid-out', layers, covers: true }
 }
 

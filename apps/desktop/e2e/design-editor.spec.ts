@@ -442,8 +442,8 @@ test('copies land where they are dropped, and keys never reach further than the 
 })
 
 const LAYOUTS = `<!doctype html><style>body{margin:0;padding:20px;box-sizing:border-box;height:844px;display:flex;flex-direction:column;gap:16px;font:16px sans-serif}
-.row{display:flex;gap:12px}.card{flex:1}.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}.card,.tile{height:50px;background:#ddd}.owned>div{box-shadow:0 0 3px red}
-.turns>div{transition:background-color .2s}.turns>:nth-child(odd){background:#f99}.padded{padding:0 9px;border:1px solid}.tabs{justify-content:space-between}
+.row{display:flex;gap:12px}.card{flex:1}.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}.card,.tile{height:50px;background:#ddd}.owned>.card::before{content:"*"}
+.turns>div{transition:background-color .2s!important}.tile{animation:in .1s both}@keyframes in{from{opacity:0;transform:translateY(20px)}}.turns>:nth-child(odd){background:#f99}.padded{padding:0 9px;border:1px solid}.tabs{justify-content:space-between}
 #pay{margin-top:auto;height:48px}.free{position:absolute;top:560px;height:30px;background:#bbb}</style>
 <div class="row"><div class="card" id="r1"></div><div class="card" id="r2"></div><div class="card" id="r3"></div></div>
 <div class="row owned"><div class="card" id="o1"></div><div class="card" id="o2"></div><div class="card" id="o3"></div></div>
@@ -499,20 +499,13 @@ test('frames and groups leave every layer of a layout where it is', async () => 
       await window.mouse.up()
       await expect(page.locator('[data-frame]')).toHaveCount(1)
       await expect(page.locator('[data-frame] [id]'), `${from} to ${to}`).toHaveCount(holds)
-      expect(await places(), `${from} to ${to}`).toEqual(before)
+      await expect.poll(places, `${from} to ${to}`).toEqual(before)
       await canvas.press('Control+z')
       await expect(page.locator('[data-frame]')).toHaveCount(0)
     }
     const layers = main.getByRole('tree', { name: 'Layers of layouts' })
     const notice = window.getByText('Grouping changed how these layers look')
-    for (const [ids, exact] of [
-      [['#f1', '#f2'], true],
-      [['#g1', '#g2'], true],
-      [['#p1', '#p2'], true],
-      [['#p1', '#p2', '#p3'], true],
-      [['#d1', '#d2'], true],
-      [['#o1', '#o2'], false],
-    ] as const) {
+    const group = async (...ids: readonly string[]) => {
       await canvas.press('Escape')
       await canvas.press('Escape')
       await window.keyboard.down('Control')
@@ -526,11 +519,26 @@ test('frames and groups leave every layer of a layout where it is', async () => 
       await window.keyboard.up('Control')
       await expect(layers.locator('[aria-selected="true"]')).toHaveCount(ids.length)
       await canvas.press('Control+g')
+    }
+    for (const [ids, exact] of [
+      [['#f1', '#f2'], true],
+      [['#g1', '#g2'], true],
+      [['#p1', '#p2'], true],
+      [['#p1', '#p2', '#p3'], true],
+      [['#d1', '#d2'], true],
+      [['#o1', '#o2'], false],
+    ] as const) {
+      await group(...ids)
       await expect(page.locator('[data-name="Group"] > [id]'), ids.join()).toHaveCount(ids.length)
-      expect(await places(), ids.join()).toEqual(before)
+      await expect.poll(places, ids.join()).toEqual(before)
       await expect(notice).toHaveCount(exact ? 0 : 1)
       await canvas.press('Control+z')
       await expect(page.locator('[data-name="Group"]')).toHaveCount(0)
+      await expect(notice).toHaveCount(0)
     }
+    await group('#g3', '#g4', '#g5')
+    await group('#g4', '#g5')
+    await expect(page.locator('[data-name="Group"] > [data-name="Group"] > [id]')).toHaveCount(2)
+    await expect.poll(places).toEqual(before)
   })
 })

@@ -4,6 +4,21 @@ export const NAME = 'data-name'
 export const LOCKED = 'data-locked'
 /** Marks a box that takes in what is drawn or dropped on it. */
 export const FRAME = 'data-frame'
+
+/** Shows, only while editing, where a frame without a fill is. */
+export const FRAME_OUTLINES = `[${FRAME}]:not([style*="background"]){outline:1px dashed rgb(113 113 122/60%);outline-offset:-1px}`
+
+/** Adds styles to a page on the canvas without touching its elements. Returns how to take them away. */
+export function adoptStyles(document: Document, css: string): () => void {
+  const view = document.defaultView
+  if (!view) return () => {}
+  const sheet = new view.CSSStyleSheet()
+  sheet.replaceSync(css)
+  document.adoptedStyleSheets = [sheet, ...document.adoptedStyleSheets]
+  return () => {
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet)
+  }
+}
 /** Holds the inline `display` a hidden element had. */
 export const HIDDEN = 'data-hidden'
 

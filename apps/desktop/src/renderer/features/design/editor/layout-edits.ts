@@ -110,21 +110,33 @@ export function coveringStyle(container: Element, { x, y, width, height }: Box):
   return `position:absolute;left:${px(x - origin.x)};top:${px(y - origin.y)};width:${px(width)};height:${px(height)}`
 }
 
-/** The sizes of the columns or rows of a grid, from its computed style. */
-const tracksOf = (template: string): readonly string[] =>
-  template
-    .replace(/\[[^\]]*\]/g, ' ')
-    .trim()
-    .split(/\s+/)
+interface Stretch {
+  readonly from: number
+  readonly to: number
+}
+const meet = (a: Stretch, b: Stretch): boolean => a.from < b.to - 1 && b.from < a.to - 1
 
-/** How many tracks a stretch of a grid covers. */
-function spanOf(template: string, gap: number, origin: number, start: number, end: number): number {
-  const sizes = tracksOf(template).map(number)
-  const covered = sizes.filter((size, index) => {
-    const from = sizes.slice(0, index).reduce((total, before) => total + before + gap, origin)
-    return from < end - 1 && from + size > start + 1
+const alongOf = ({ x, y, width, height }: Box, across: boolean): Stretch =>
+  across ? { from: x, to: x + width } : { from: y, to: y + height }
+
+/** Where the columns or the rows of a grid are. */
+function tracksOf(grid: Element, across: boolean): readonly Stretch[] {
+  const style = styleOf(grid)
+  if (!style?.display.endsWith('grid')) return []
+  const template = across ? style.gridTemplateColumns : style.gridTemplateRows
+  if (template.startsWith('subgrid')) {
+    const own = alongOf(boxOf(grid), across)
+    return grid.parentElement ? tracksOf(grid.parentElement, across).filter(track => meet(track, own)) : []
+  }
+  const { x, y } = originOf(grid)
+  const start = across ? x + number(style.paddingLeft) : y + number(style.paddingTop)
+  const gap = number(across ? style.columnGap : style.rowGap)
+  const names = /\[[^\]]*\]/g
+  const sizes = template.replace(names, ' ').trim().split(/\s+/).map(number)
+  return sizes.map((size, index) => {
+    const from = sizes.slice(0, index).reduce((total, before) => total + before + gap, start)
+    return { from, to: from + size }
   })
-  return Math.max(1, covered.length)
 }
 
 /**
@@ -137,13 +149,12 @@ export function wrappingStyles(container: Element, layers: readonly LayerElement
   const [first, last] = [layers[0], layers.at(-1)]
   if (!style || !bounds || !first || !last) return ['']
   if (style.display.endsWith('grid')) {
-    const { x, y } = originOf(container)
-    const [left, top] = [x + number(style.paddingLeft), y + number(style.paddingTop)]
-    const { gridTemplateColumns, gridTemplateRows, columnGap, rowGap } = style
-    const columns = spanOf(gridTemplateColumns, number(columnGap), left, bounds.x, bounds.x + bounds.width)
-    const rows = spanOf(gridTemplateRows, number(rowGap), top, bounds.y, bounds.y + bounds.height)
+    const span = (across: boolean) => {
+      const covered = alongOf(bounds, across)
+      return Math.max(1, tracksOf(container, across).filter(track => meet(track, covered)).length)
+    }
     return [
-      `display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;grid-column:span ${columns};grid-row:span ${rows}`,
+      `display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;grid-column:span ${span(true)};grid-row:span ${span(false)}`,
     ]
   }
   if (!style.display.endsWith('flex')) return ['']
@@ -218,8 +229,7 @@ const EDGE = 12
 const isAcross = (container: Element): boolean => {
   const style = styleOf(container)
   if (style?.display.endsWith('flex')) return style.flexDirection.startsWith('row')
-  if (!style?.display.endsWith('grid')) return false
-  return tracksOf(style.gridTemplateColumns).length > 1
+  return tracksOf(container, true).length > 1
 }
 
 const isAlike = (first: Element, second: Element | undefined): boolean =>

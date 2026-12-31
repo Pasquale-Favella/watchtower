@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { boundsOf, type Direction } from '../camera.js'
 import type { DesignEditor } from './design-editor.js'
 import {
+  adoptStyles,
   childLayers,
   copyHtml,
   FRAME,
@@ -183,16 +184,28 @@ const LOOK = [
   ...['background-color', 'background-image', 'box-shadow', 'opacity', 'filter', 'visibility', 'transform'],
   ...['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing'],
   ...['text-align', 'text-transform', 'text-decoration-line', 'text-shadow', 'list-style-type', 'fill', 'stroke'],
-  ...['top', 'right', 'bottom', 'left'].flatMap(side =>
-    ['width', 'style', 'color'].map(part => `border-${side}-${part}`),
-  ),
+  ...['display', 'align-items', 'justify-content', 'gap', 'white-space'],
+  ...['top', 'right', 'bottom', 'left'].flatMap(side => [
+    `padding-${side}`,
+    ...['width', 'style', 'color'].map(part => `border-${side}-${part}`),
+  ]),
   ...['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(corner => `border-${corner}-radius`),
 ]
 
 const lookOf = (element: Element): string => {
   const style = styleOf(element)
-  return LOOK.map(name => style?.getPropertyValue(name)).join()
+  const added = ['::before', '::after'].map(
+    pseudo => element.ownerDocument.defaultView?.getComputedStyle(element, pseudo).content,
+  )
+  return [...LOOK.map(name => style?.getPropertyValue(name)), ...added].join()
 }
+
+/**
+ * In the middle of a transition a layer still answers with how it was, and a moved one starts its animations again. In
+ * a layer, `!important` wins over that of the page. An animation without a duration keeps its progress.
+ */
+const STILL =
+  '@layer still{*,::before,::after{transition:none!important;animation-duration:0s!important;animation-delay:0s!important}}'
 
 /** Tries edits on the canvas, to know whether every layer would stay where and as it is. */
 function changesNothing({ editor, screen }: Target, edits: readonly ScreenEdit[]): boolean {
@@ -200,10 +213,7 @@ function changesNothing({ editor, screen }: Target, edits: readonly ScreenEdit[]
   if (!document) return false
   const layers = () => [...document.body.querySelectorAll(`[${KEY}]`)]
   editor.preview(screen.id, null)
-  // In the middle of a transition a layer still answers with how it was.
-  const still = document.createElement('style')
-  still.textContent = '*{transition:none!important}'
-  document.head.append(still)
+  const move = adoptStyles(document, STILL)
   const before = new Map(layers().map(layer => [layer.getAttribute(KEY), { box: boxOf(layer), look: lookOf(layer) }]))
   editor.preview(screen.id, edits)
   const same = layers().filter(layer => {
@@ -214,8 +224,20 @@ function changesNothing({ editor, screen }: Target, edits: readonly ScreenEdit[]
   editor.preview(screen.id, null)
   // Read once more, so that nothing is left to animate when transitions are back.
   layers().forEach(lookOf)
-  still.remove()
+  move()
   return same.length === before.size
+}
+
+const sayChanged = (layers: readonly LayerElement[]): void => {
+  const siblings = layers[0]?.parentElement ? childLayers(layers[0].parentElement) : []
+  const from = layers[0] ? siblings.indexOf(layers[0]) : 0
+  const together = layers.every((layer, index) => siblings[from + index] === layer)
+  toast.info(together ? 'Grouping changed how these layers look' : 'Grouping moved these layers', {
+    id: 'design:nesting',
+    description: together
+      ? 'The page styles them by the box they were in. Undo brings them back.'
+      : 'They were not next to each other. Undo puts them back.',
+  })
 }
 
 /** Puts layers in a box. When that cannot leave them as they are, it says so. */
@@ -226,11 +248,7 @@ export const groupLayers: Command = target => {
   const exact = ways.find(({ edits }) => changesNothing(target, edits))
   const wrapped = exact ?? ways[0]
   if (!wrapped) return notAllowed("These layers can't share a box")
-  if (!exact)
-    toast.info('Grouping changed how these layers look', {
-      id: 'design:nesting',
-      description: 'The page styles them by the box they were in. Undo brings them back.',
-    })
+  if (!exact && target.editor.liveOf(target.screen.id)) sayChanged(layers)
   target.editor.edit(target.screen.id, { label: 'Grouped layers', edits: wrapped.edits })
   return [wrapped.key]
 }

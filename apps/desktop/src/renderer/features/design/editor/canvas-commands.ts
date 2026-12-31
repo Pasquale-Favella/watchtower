@@ -10,6 +10,7 @@ import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import type * as Atom from 'effect/reactivity/Atom'
 import type { AtomRegistry } from 'effect/reactivity/AtomRegistry'
+import { toast } from 'sonner'
 
 import { boundsOf, type Box, type Camera, fitCamera, revealCamera } from '../camera.js'
 import { canvasSizeAtom, pageCameraAtom } from '../canvas-atoms.js'
@@ -146,6 +147,8 @@ const keyIn = (edit: ScreenEdit): string | null =>
 /** Goes back or forward one step, and selects and shows what it changed. */
 export function travel(registry: AtomRegistry, place: CanvasPlace, direction: 'undo' | 'redo'): void {
   finishTyping(registry)
+  // What it says is about the step that goes away.
+  toast.dismiss('design:nesting')
   const editor = editorOf(registry, place.designId)
   const travelled = editor?.[direction]()
   if (!editor) return

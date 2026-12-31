@@ -4,6 +4,7 @@ import { useCallback } from 'react'
 import { cn } from '@/renderer/platform/lib/utils'
 
 import type { ScreenCopy } from './design-editor'
+import { adoptStyles, FRAME_OUTLINES } from './document'
 
 /**
  * Shows the copy of a screen that is edited. The app reaches into this page to read and change it, so the page has the
@@ -43,7 +44,9 @@ export function EditableScreen({
       referrerPolicy="no-referrer"
       tabIndex={-1}
       onLoad={({ currentTarget: { contentDocument } }) => {
-        if (contentDocument) onAttach(copy, contentDocument)
+        if (!contentDocument) return
+        adoptStyles(contentDocument, FRAME_OUTLINES)
+        onAttach(copy, contentDocument)
       }}
       className={cn(
         'absolute inset-0 block size-full border-0 bg-white',
