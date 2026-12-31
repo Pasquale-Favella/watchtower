@@ -151,12 +151,13 @@ function ProjectPaletteInput({
   placeholder,
   value,
   onValueChange,
-  disabled,
+  busy = false,
 }: {
   readonly placeholder: string
   readonly value: string
   readonly onValueChange: (value: string) => void
-  readonly disabled?: boolean | undefined
+  /** Holds the input and its shortcuts while an operation runs. */
+  readonly busy?: boolean
 }) {
   const { label, listId, rows, active, chosen, onTab, onBack, optionId, highlight, move, enter } = useProjectPalette()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -164,10 +165,15 @@ function ProjectPaletteInput({
   // Each callback claims its key itself, so an Enter that confirms an IME composition, or a Backspace that deletes
   // text, still reaches the input.
   const claim = (event: KeyboardEvent, run: () => void) => {
-    if (event.isComposing) return
+    if (event.isComposing || busy) return
     event.preventDefault()
     run()
   }
+  // The next step takes the focus at once, so a held Enter would run through every step.
+  const claimEnter = (event: KeyboardEvent, forceSubmit: boolean) =>
+    claim(event, () => {
+      if (!event.repeat) enter(forceSubmit)
+    })
   useHotkeys(
     [
       {
@@ -182,14 +188,14 @@ function ProjectPaletteInput({
       },
       {
         hotkey: PALETTE_SUBMIT_HOTKEY,
-        callback: event => claim(event, () => enter(false)),
+        callback: event => claimEnter(event, false),
         options: {
           meta: { name: 'Submit', description: 'Submit the typed value, or activate the highlighted option' },
         },
       },
       {
         hotkey: PALETTE_FORCE_SUBMIT_HOTKEY,
-        callback: event => claim(event, () => enter(true)),
+        callback: event => claimEnter(event, true),
         options: {
           meta: { name: 'Submit typed value', description: 'Submit the typed value even with an option highlighted' },
         },
@@ -197,7 +203,7 @@ function ProjectPaletteInput({
       {
         hotkey: PALETTE_COMPLETE_HOTKEY,
         callback: event => {
-          if (event.isComposing) return
+          if (event.isComposing || busy) return
           if (onTab?.(chosen)) event.preventDefault()
         },
         options: {
@@ -208,7 +214,7 @@ function ProjectPaletteInput({
       {
         hotkey: PALETTE_BACK_HOTKEY,
         callback: event => {
-          if (event.isComposing || !paletteBackspaceGoesBack({ value, repeat: event.repeat })) return
+          if (event.isComposing || busy || !paletteBackspaceGoesBack({ value, repeat: event.repeat })) return
           event.preventDefault()
           onBack?.()
         },
@@ -221,6 +227,10 @@ function ProjectPaletteInput({
   return (
     <input
       ref={inputRef}
+      // Each step mounts its own input, and disabling a focused one would drop the keyboard out of the dialog.
+      autoFocus
+      readOnly={busy}
+      aria-busy={busy}
       data-slot="project-palette-input"
       role="combobox"
       aria-label={label}
@@ -231,12 +241,11 @@ function ProjectPaletteInput({
       spellCheck={false}
       placeholder={placeholder}
       value={value}
-      disabled={disabled}
       onChange={event => {
         highlight(null)
         onValueChange(event.target.value)
       }}
-      className="placeholder:text-muted-foreground flex h-9 min-w-0 flex-1 bg-transparent py-3 text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
+      className="placeholder:text-muted-foreground flex h-9 min-w-0 flex-1 bg-transparent py-3 text-sm outline-hidden read-only:cursor-not-allowed read-only:opacity-50"
     />
   )
 }
@@ -346,7 +355,17 @@ function ProjectPaletteFooter({ children }: { readonly children?: ReactNode }) {
 }
 
 function FooterAction(props: Omit<ComponentProps<typeof Button>, 'type' | 'variant' | 'size'>) {
-  return <Button data-slot="project-palette-footer-action" type="button" variant="ghost" size="xs" {...props} />
+  return (
+    <Button
+      data-slot="project-palette-footer-action"
+      type="button"
+      variant="ghost"
+      size="xs"
+      focusableWhenDisabled
+      className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+      {...props}
+    />
+  )
 }
 
 export {

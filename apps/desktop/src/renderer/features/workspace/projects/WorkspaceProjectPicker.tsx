@@ -1,7 +1,7 @@
 import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace-chat-search'
 import type { WorkspaceProjectReadPage } from '@watchtower/shared/schemas/workspace-store'
-import { Command as CommandPrimitive } from 'cmdk'
+import { Command as CommandPrimitive, defaultFilter } from 'cmdk'
 import { Folder, FolderPlus, MessageSquare, SearchIcon } from 'lucide-react'
 import { useState } from 'react'
 
@@ -21,6 +21,17 @@ interface Props {
   readonly onSelect: (projectId: ProjectId | null) => void
   readonly onLoadMore: () => void
   readonly onRefresh: () => void
+}
+
+const ADD_PROJECT = 'Add project'
+
+/**
+ * Matches a Project by its name, never its id. Adding one ranks below names that contain the search, and above the loose
+ * matches cmdk accepts, such as `add` for `roadmap`.
+ */
+function projectFilter(value: string, search: string, keywords?: string[]): number {
+  const score = defaultFilter(keywords?.[0] ?? value, search)
+  return value === ADD_PROJECT ? score * 0.1 : score
 }
 
 const ITEM_CLASS = 'min-h-7 cursor-pointer data-[current=true]:bg-muted/60'
@@ -74,7 +85,7 @@ export function WorkspaceProjectPicker({
         }
       />
       <PopoverContent align="center" className="w-72 gap-0 overflow-hidden p-0">
-        <Command className="bg-transparent p-0">
+        <Command className="bg-transparent p-0" filter={projectFilter}>
           <div className="px-3 pt-2.5">
             <div className="focus-within:border-ring border-border/70 relative border-b pb-1.5 transition-colors">
               <SearchIcon
@@ -105,7 +116,8 @@ export function WorkspaceProjectPicker({
             {projects.map(project => (
               <CommandItem
                 key={project.id}
-                value={`${project.name} ${project.id}`}
+                value={project.id}
+                keywords={[project.name]}
                 data-current={projectId === project.id}
                 className={ITEM_CLASS}
                 onSelect={() => select(project.id)}
@@ -122,20 +134,18 @@ export function WorkspaceProjectPicker({
                 <span className="text-muted-foreground">Load more projects…</span>
               </CommandItem>
             )}
-            {!query.trim() && (
-              <CommandItem
-                value="Add project"
-                className={ITEM_CLASS}
-                onSelect={() => {
-                  setOpen(false)
-                  registration.open()
-                }}
-              >
-                <FolderPlus className="text-muted-foreground" />
-                Add project
-                {addProjectShortcut && <CommandShortcut>{addProjectShortcut}</CommandShortcut>}
-              </CommandItem>
-            )}
+            <CommandItem
+              value={ADD_PROJECT}
+              className={ITEM_CLASS}
+              onSelect={() => {
+                setOpen(false)
+                registration.open()
+              }}
+            >
+              <FolderPlus className="text-muted-foreground" />
+              Add project
+              {addProjectShortcut && <CommandShortcut>{addProjectShortcut}</CommandShortcut>}
+            </CommandItem>
           </CommandList>
         </Command>
       </PopoverContent>
