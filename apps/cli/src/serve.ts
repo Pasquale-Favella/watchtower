@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { type ServerFatalCode, serverProcessLineSchema } from '@watchtower/shared/rpc/host'
 import { PREFERRED_PORT } from '@watchtower/shared/rpc/web'
 import * as Config from 'effect/Config'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as FileSystem from 'effect/FileSystem'
 import * as Option from 'effect/Option'
@@ -25,7 +26,7 @@ const FATAL_MESSAGES: Record<ServerFatalCode, string> = {
 }
 
 /** Longer than the server's own limit for a clean shutdown. */
-const FORCE_STOP_AFTER = '16 seconds'
+const STOP_TIMEOUT = '16 seconds'
 
 const decodeProcessLine = Schema.decodeUnknownEffect(Schema.fromJsonString(serverProcessLineSchema))
 
@@ -43,6 +44,7 @@ export const serve = Effect.fn('Serve.run')(function* (options: {
   // The app's own interface, when it was built next to this command.
   const webRoot = path.resolve(path.dirname(entry), '..', '..', 'desktop', 'out', 'renderer')
   const hasWeb = yield* Effect.orElseSucceed(fs.exists(path.join(webRoot, 'index.html')), () => false)
+  const stopping = yield* Deferred.make<undefined>()
   const server = yield* ChildProcess.make(
     process.execPath,
     [
@@ -59,11 +61,18 @@ export const serve = Effect.fn('Serve.run')(function* (options: {
       extendEnv: true,
       ...(process.platform === 'win32' ? {} : { env: { PATH: userPath(yield* Config.String('PATH')) } }),
       // Closes with this process however it ends, and the server stops with it.
-      stdin: 'pipe',
+      stdin: Stream.drain(Stream.fromEffect(Deferred.await(stopping))),
       stderr: 'ignore',
-      killSignal: 'SIGTERM',
-      forceKillAfter: FORCE_STOP_AFTER,
+      killSignal: 'SIGKILL',
     },
+  )
+  // Windows has no signal that asks a process to stop.
+  yield* Effect.addFinalizer(() =>
+    Deferred.succeed(stopping, undefined).pipe(
+      Effect.andThen(server.exitCode),
+      Effect.timeoutOption(STOP_TIMEOUT),
+      Effect.ignore,
+    ),
   )
   // The Listening line carries the tokens, so it is never echoed.
   yield* server.stdout.pipe(

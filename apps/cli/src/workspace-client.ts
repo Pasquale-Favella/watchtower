@@ -30,7 +30,7 @@ const notRunning = new CliFailure({
   exit: 'notRunning',
 })
 
-const isAlive = (pid: number): boolean => {
+export const isAlive = (pid: number): boolean => {
   try {
     return process.kill(pid, 0)
   } catch {

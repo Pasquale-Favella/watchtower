@@ -77,9 +77,13 @@ const windowsQuoted = (value: string): string => `"${value.replace(/\\+$/, '$&$&
 
 /**
  * A task of the user, started at sign-in: starting before it would need an administrator and a session without the
- * user's credentials. `conhost --headless` gives the server a console without a window.
+ * user's credentials. `conhost --headless` gives the server a console without a window, but reports every failure as a
+ * success, so `service run` starts the server again instead of Windows.
  */
-export const windowsTask = (settings: ServiceSettings, user: string): string => `\uFEFF<?xml version="1.0" encoding="UTF-16"?>
+export const windowsTask = (
+  { node, entry, dataDir }: ServiceSettings,
+  user: string,
+): string => `\uFEFF<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <Triggers>
     <LogonTrigger>
@@ -99,15 +103,11 @@ export const windowsTask = (settings: ServiceSettings, user: string): string => 
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
     <Priority>5</Priority>
-    <RestartOnFailure>
-      <Interval>PT1M</Interval>
-      <Count>999</Count>
-    </RestartOnFailure>
   </Settings>
   <Actions Context="Author">
     <Exec>
       <Command>conhost.exe</Command>
-      <Arguments>${xmlText(['--headless', ...serveArguments(settings).map(windowsQuoted)].join(' '))}</Arguments>
+      <Arguments>${xmlText(['--headless', ...[node, entry, 'service', 'run', '--data-dir', dataDir].map(windowsQuoted)].join(' '))}</Arguments>
     </Exec>
   </Actions>
 </Task>

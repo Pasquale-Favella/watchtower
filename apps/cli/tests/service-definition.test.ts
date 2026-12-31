@@ -49,7 +49,7 @@ describe('service definitions', () => {
       dataDir: 'D:\\100%\\',
     }
     expect(windowsTask(windows, 'PC\\Zoë')).toContain(
-      String.raw`<Arguments>--headless "C:\Program Files\node.exe" "C:\R&amp;D\cli.js" "serve" "--data-dir" "D:\100%\\"</Arguments>`,
+      String.raw`<Arguments>--headless "C:\Program Files\node.exe" "C:\R&amp;D\cli.js" "service" "run" "--data-dir" "D:\100%\\"</Arguments>`,
     )
     expect(windowsLauncher(windows)).toContain('set "WATCHTOWER_DATA_DIR=D:\\100%%\\"\r\n')
   })

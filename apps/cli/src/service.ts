@@ -19,8 +19,9 @@ import {
   windowsLauncher,
   windowsTask,
 } from './service-definition.js'
+import { serve } from './serve.js'
 import { userPath } from './user-path.js'
-import { isServerProcessAlive, WorkspaceClient, WorkspaceClientLive } from './workspace-client.js'
+import { isAlive, isServerProcessAlive, WorkspaceClient, WorkspaceClientLive } from './workspace-client.js'
 
 const WINDOWS_TASK = 'Watchtower'
 const SYSTEMD_UNIT = 'watchtower.service'
@@ -266,4 +267,18 @@ export const serviceStatus = Effect.fn('Service.status')(function* () {
   const fs = yield* FileSystem.FileSystem
   const manager = yield* serviceManager
   return { installed: yield* fs.exists(manager.file), active: yield* manager.isActive, logs: manager.logs }
+})
+
+const RESTART_AFTER = '10 seconds'
+
+/** What the Windows task runs. Ending the task ends only its console, so this stops when the console is gone. */
+export const runService = Effect.fn('Service.run')(function* (dataDir: string) {
+  const { ppid } = process
+  const consoleClosed = Effect.sync(() => isAlive(ppid)).pipe(
+    Effect.repeat({ until: alive => !alive, schedule: Schedule.spaced('1 second') }),
+  )
+  yield* serve({ dataDir, port: Option.none() }).pipe(
+    Effect.retry(Schedule.spaced(RESTART_AFTER)),
+    Effect.raceFirst(consoleClosed),
+  )
 })

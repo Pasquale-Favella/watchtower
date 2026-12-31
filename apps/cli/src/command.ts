@@ -25,7 +25,7 @@ import { answerApproval, requestSummary } from './requests.js'
 import { runHistory } from './run-events.js'
 import { type OutputFormat, printHint } from './run-output.js'
 import { serve } from './serve.js'
-import { installService, serviceStatus, uninstallService } from './service.js'
+import { installService, runService, serviceStatus, uninstallService } from './service.js'
 import { continueChat, type SentMessage, startChat } from './start-chat.js'
 import { printActivity, printJson, printLine } from './terminal.js'
 import { WorkspaceClient, WorkspaceClientLive } from './workspace-client.js'
@@ -114,6 +114,9 @@ const serviceCommand = Command.make('service').pipe(
         yield* printLine(active ? 'The service is running.' : `The service is stopped. Details: ${logs}`)
       }),
     ).pipe(Command.withDescription('Show whether the service is installed and running')),
+    Command.make('run', {}, () => Effect.flatMap(dataDirectory, runService)).pipe(
+      Command.withDescription('Run the server and start it again when it fails. The Windows service runs this'),
+    ),
   ]),
 )
 
