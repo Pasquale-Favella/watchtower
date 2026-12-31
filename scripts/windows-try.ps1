@@ -1,7 +1,6 @@
 $PSNativeCommandUseErrorActionPreference = $false
 $cli = "$(Resolve-Path apps/cli/dist/watchtower.js)"
 $node = (Get-Command node).Source
-Get-ChildItem apps/desktop/test-results -Recurse -Filter error-context.md | Get-Content | Select-Object -First 260
 Write-Host '=== a standard user, over SSH'
 $password = 'Wt-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '!9'
 net user 'zoe r' $password /add | Out-Null
@@ -20,8 +19,10 @@ ssh -o BatchMode=yes zoe "`"$node`" `"$cli`" service install --data-dir C:\Users
 ssh -o BatchMode=yes zoe "schtasks /query /v /fo list /tn Watchtower" | Select-String 'Status|Last|Run As|Schedule Type'
 Get-CimInstance Win32_Process -Filter "name='node.exe'" | Format-Table ProcessId, SessionId, CommandLine -AutoSize | Out-String -Width 200
 "--- as that user, on the desktop session"
-Start-Process cmd -ArgumentList "/c `"`"$node`" `"$cli`" service install > C:\Users\Public\out.txt 2>&1`"" -Credential $credential -LoadUserProfile -Wait -WorkingDirectory C:\
+Start-Process cmd -ArgumentList "/c `"set `"USERPROFILE=C:\Users\zoe r`"&& set `"APPDATA=C:\Users\zoe r\AppData\Roaming`"&& set `"USERNAME=zoe r`"&& `"$node`" `"$cli`" service install > C:\Users\Public\out.txt 2>&1`"" -Credential $credential -LoadUserProfile -Wait -WorkingDirectory C:\
 Get-Content C:\Users\Public\out.txt
+schtasks /query /v /fo list /tn Watchtower | Select-String 'Status|Last|Run As|Schedule Type'
+schtasks /delete /f /tn Watchtower
 "--- browser"
 node $cli service install --data-dir "$HOME\web data"
 $pair = node $cli pair --data-dir "$HOME\web data"; $pair

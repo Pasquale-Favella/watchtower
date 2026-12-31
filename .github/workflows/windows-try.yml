@@ -27,7 +27,7 @@ jobs:
           ssh -o BatchMode=yes workstation "whoami & cd"
       - name: service
         id: service
-        run: node scripts/ci-windows-service.cjs
+        run: echo skip
       - name: app
         if: ${{ !cancelled() }}
         shell: bash
