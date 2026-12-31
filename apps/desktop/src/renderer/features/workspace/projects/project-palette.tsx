@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useId, useMemo, useRef, useState } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
-import { Kbd } from '@/renderer/components/ui/kbd'
+import { Kbd, KeyHint } from '@/renderer/components/ui/kbd'
 import { TextTooltip } from '@/renderer/components/ui/tooltip'
 import { cn } from '@/renderer/platform/lib/utils'
 import { displayShortcut, displayShortcutText } from '@/renderer/platform/shortcuts'
@@ -342,17 +342,6 @@ function ProjectPaletteFooter({ children }: { readonly children?: ReactNode }) {
       </div>
       {children}
     </div>
-  )
-}
-
-function KeyHint({ keys, children }: { readonly keys: readonly string[]; readonly children: ReactNode }) {
-  return (
-    <span data-slot="project-palette-key-hint" className="flex items-center gap-1">
-      {keys.map(key => (
-        <Kbd key={key}>{key}</Kbd>
-      ))}
-      {children}
-    </span>
   )
 }
 

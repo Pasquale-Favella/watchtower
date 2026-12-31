@@ -11,7 +11,7 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import * as SqlSchema from 'effect/sql/SqlSchema'
 
-import type { WorkspaceStoreContext } from './store-support.js'
+import { taskActivityAt, type WorkspaceStoreContext } from './store-support.js'
 
 const decodeChatMatches = Schema.decodeEffect(Schema.Array(workspaceChatMatchSchema))
 
@@ -38,10 +38,7 @@ export function makeChatSearch(ctx: WorkspaceStoreContext) {
         CASE WHEN COALESCE(json_extract(${project}, '$.isScratch'), 0) = 1 THEN NULL
           ELSE json_extract(${project}, '$.name') END AS "projectName",
         json_extract(${task}, '$.title') AS title,
-        MAX(
-          COALESCE(json_extract(${task}, '$.updatedAt'), ''),
-          COALESCE((SELECT MAX(e.occurred_at) FROM workspace_execution_event e WHERE e.task_id = t.id), '')
-        ) AS "activityAt"
+        ${taskActivityAt(sql, 't')} AS "activityAt"
       FROM workspace_task t
       JOIN workspace_project p ON p.id = t.project_id
       WHERE t.archived = 0 AND t.side_chat = 0

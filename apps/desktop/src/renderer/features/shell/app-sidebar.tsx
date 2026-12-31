@@ -1,5 +1,5 @@
 import { useRouterState } from '@tanstack/react-router'
-import { ChartNoAxesCombined, Check, ChevronsUpDown, PanelsTopLeft, Search, Settings } from 'lucide-react'
+import { Check, ChevronsUpDown, Search, Settings } from 'lucide-react'
 import type { ComponentProps } from 'react'
 
 import { WatchtowerIcon } from '@/renderer/components/blocks/WatchtowerIcon'
@@ -28,6 +28,7 @@ import {
 } from '@/renderer/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
 import { SECTION_ICONS } from '@/renderer/features/shell/section-icons'
+import { VERTICALS } from '@/renderer/features/shell/verticals'
 import { SidebarUpdateButton, UpdateToasts } from '@/renderer/features/updates/public'
 import { WorkspaceSidebar } from '@/renderer/features/workspace/public-ui'
 import { useAppVerticalStore } from '@/renderer/platform/hooks/use-app-vertical-store'
@@ -36,13 +37,8 @@ import { useScopeStore } from '@/renderer/platform/hooks/use-scope-store'
 import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store'
 import { PERIOD_LABELS } from '@/renderer/platform/lib/settings-constants'
 import { providerOptionsFromDetected } from '@/renderer/platform/lib/shell'
-import { type AppVertical, navigateToSection, sectionForPath } from '@/renderer/platform/navigation'
+import { navigateToSection, sectionForPath } from '@/renderer/platform/navigation'
 import { displayShortcutForAction, NAV_SECTIONS, shortcutForAction } from '@/renderer/platform/shortcuts'
-
-const VERTICALS = [
-  { id: 'analytics', label: 'Analytics', icon: ChartNoAxesCombined },
-  { id: 'workspace', label: 'Workspace', icon: PanelsTopLeft },
-] as const satisfies readonly { id: AppVertical; label: string; icon: typeof ChartNoAxesCombined }[]
 
 function VerticalSwitcher() {
   const { vertical, switchVertical } = useAppVerticalStore()

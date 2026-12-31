@@ -11,7 +11,7 @@ import {
   CommandList,
   CommandShortcut,
 } from '@/renderer/components/ui/command'
-import { Kbd } from '@/renderer/components/ui/kbd'
+import { KeyHint } from '@/renderer/components/ui/kbd'
 import { usePaletteHotkey } from '@/renderer/features/shell/use-palette-hotkey'
 import { usePaletteContributions } from '@/renderer/platform/hooks/use-palette-commands'
 import { usePaletteStore } from '@/renderer/platform/hooks/use-palette-store'
@@ -180,25 +180,14 @@ function PaletteGroupRows({
 function PaletteFooter({ page }: { readonly page: boolean }): ReactElement {
   return (
     <div className="bg-muted/50 text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-2 text-xs">
-      <PaletteHint keys={['↑', '↓']} label="Navigate" />
-      <PaletteHint keys={['Enter']} label="Select" />
+      <KeyHint keys={['↑', '↓']}>Navigate</KeyHint>
+      <KeyHint keys={['Enter']}>Select</KeyHint>
       {page ? (
-        <PaletteHint keys={['Backspace']} label="Back" />
+        <KeyHint keys={['Backspace']}>Back</KeyHint>
       ) : (
-        <PaletteHint keys={[PALETTE_ACTIONS_PREFIX]} label="Actions only" />
+        <KeyHint keys={[PALETTE_ACTIONS_PREFIX]}>Actions only</KeyHint>
       )}
-      <PaletteHint keys={['Esc']} label="Close" />
+      <KeyHint keys={['Esc']}>Close</KeyHint>
     </div>
-  )
-}
-
-function PaletteHint({ keys, label }: { readonly keys: readonly string[]; readonly label: string }): ReactElement {
-  return (
-    <span className="flex items-center gap-1">
-      {keys.map(key => (
-        <Kbd key={key}>{key}</Kbd>
-      ))}
-      {label}
-    </span>
   )
 }

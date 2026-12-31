@@ -1,29 +1,22 @@
-import { ChartNoAxesCombined, Monitor, Moon, PanelLeft, PanelsTopLeft, Settings, Sun, SunMoon } from 'lucide-react'
+import { Monitor, Moon, PanelLeft, Settings, Sun, SunMoon } from 'lucide-react'
 
 import { useSidebar } from '@/renderer/components/ui/sidebar'
 import { useAppearanceSettingsStore } from '@/renderer/features/settings/public'
+import { VERTICALS } from '@/renderer/features/shell/verticals'
 import { useAppVerticalStore } from '@/renderer/platform/hooks/use-app-vertical-store'
 import { usePaletteCommands } from '@/renderer/platform/hooks/use-palette-commands'
 import { useSettingsDialogStore } from '@/renderer/platform/hooks/use-settings-dialog-store'
+import { THEME_OPTIONS } from '@/renderer/platform/lib/appearance'
 import { PALETTE_ORDER, type PaletteCommand, type PaletteGroup } from '@/renderer/platform/lib/palette'
 import {
   SETTINGS_GROUP_LABELS,
   SETTINGS_GROUPS,
   SETTINGS_PANES,
 } from '@/renderer/platform/lib/settings-dialog-navigation'
-import type { AppVertical } from '@/renderer/platform/navigation'
+import type { Theme } from '@/renderer/platform/lib/shell'
 import { displayShortcutForAction } from '@/renderer/platform/shortcuts'
 
-const VERTICAL_COMMANDS = [
-  { id: 'workspace', label: 'Switch to Workspace', icon: <PanelsTopLeft /> },
-  { id: 'analytics', label: 'Switch to Analytics', icon: <ChartNoAxesCombined /> },
-] as const satisfies readonly { id: AppVertical; label: string; icon: React.ReactNode }[]
-
-const THEMES = [
-  { id: 'light', label: 'Light', icon: <Sun /> },
-  { id: 'dark', label: 'Dark', icon: <Moon /> },
-  { id: 'system', label: 'System', icon: <Monitor /> },
-] as const
+const THEME_ICONS: Record<Theme, React.ReactNode> = { light: <Sun />, dark: <Moon />, system: <Monitor /> }
 
 /** Available in every vertical. */
 export function AppPaletteCommands(): null {
@@ -33,11 +26,11 @@ export function AppPaletteCommands(): null {
   const { toggleSidebar } = useSidebar()
 
   const commands: PaletteCommand[] = [
-    ...VERTICAL_COMMANDS.filter(command => command.id !== vertical).map(command => ({
-      id: `app:vertical:${command.id}`,
-      label: command.label,
-      icon: command.icon,
-      run: () => switchVertical(command.id),
+    ...VERTICALS.filter(item => item.id !== vertical).map(item => ({
+      id: `app:vertical:${item.id}`,
+      label: `Switch to ${item.label}`,
+      icon: <item.icon />,
+      run: () => switchVertical(item.id),
     })),
     {
       id: 'app:toggle-sidebar',
@@ -56,13 +49,13 @@ export function AppPaletteCommands(): null {
         {
           id: 'app:themes',
           heading: 'Theme',
-          commands: THEMES.map(theme => ({
-            id: `app:theme:${theme.id}`,
+          commands: THEME_OPTIONS.map(theme => ({
+            id: `app:theme:${theme.value}`,
             label: theme.label,
-            icon: theme.icon,
+            icon: THEME_ICONS[theme.value],
             keywords: ['theme', 'mode'],
-            current: appearance.theme === theme.id,
-            run: () => setAppearance({ theme: theme.id }),
+            current: appearance.theme === theme.value,
+            run: () => setAppearance({ theme: theme.value }),
           })),
         },
       ],

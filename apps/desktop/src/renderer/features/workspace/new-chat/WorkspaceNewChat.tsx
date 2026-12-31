@@ -1,5 +1,6 @@
 import { taskTitleFromPrompt } from '@watchtower/shared/lib/task-title'
 import type { ConversationId, ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
+import { NO_PROJECT_LABEL } from '@watchtower/shared/schemas/workspace-chat-search'
 import { type ComponentType, useMemo, useRef } from 'react'
 
 import { Button } from '@/renderer/components/ui/button'
@@ -280,7 +281,7 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
       {!coach && (
         <ChatHeader>
           <ChatHeaderBreadcrumb>
-            <ChatHeaderProject>{selectedProject?.name ?? 'No project'}</ChatHeaderProject>
+            <ChatHeaderProject>{selectedProject?.name ?? NO_PROJECT_LABEL}</ChatHeaderProject>
             <ChatHeaderTitle>New chat</ChatHeaderTitle>
           </ChatHeaderBreadcrumb>
           <ChatHeaderToggles>
@@ -345,7 +346,7 @@ export function WorkspaceNewChat({ projectId, onStarted, onProjectChange, coach 
                           <div className="text-muted-foreground text-sm">
                             <WorkspaceProjectPicker
                               projectId={null}
-                              label="No project"
+                              label={NO_PROJECT_LABEL}
                               projects={projectPicker.projects}
                               hasMore={projectPicker.hasMore}
                               disabled={creating || starting}
