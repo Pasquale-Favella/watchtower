@@ -17,6 +17,7 @@ import type { DesignEditor } from './design-editor.js'
 import { BODY, KEY, keyOf, layerOf, serializeDocument } from './document.js'
 import {
   designEditorAtom,
+  emptiedAtom,
   finishTyping,
   hoveredAtom,
   pageScreensAtom,
@@ -26,7 +27,7 @@ import {
 } from './editor-atoms.js'
 import type { ScreenEdit } from './edits.js'
 import type { Point } from './geometry.js'
-import type { Target } from './layer-commands.js'
+import { removeLayers, type Target } from './layer-commands.js'
 import { outermostLayers } from './picking.js'
 
 export interface CanvasPlace {
@@ -40,6 +41,15 @@ export const editorOf = (registry: AtomRegistry, designId: DesignId): DesignEdit
 export function selectOn(registry: AtomRegistry, { designId }: CanvasPlace, selection: Selection): void {
   registry.set(selectionAtom(designId), selection)
   registry.set(hoveredAtom, null)
+}
+
+/** Deletes the selected layers. */
+export function removeSelected(registry: AtomRegistry, place: CanvasPlace): void {
+  const target = targetOf(registry, place)
+  const keys = target && removeLayers(target)
+  if (!keys) return
+  selectOn(registry, place, { screenIds: [target.screen.id], keys })
+  registry.set(emptiedAtom, registry.get(selectionAtom(place.designId)))
 }
 
 /** What the layer commands act on. Null without one selected screen, or while it shows an older version. */

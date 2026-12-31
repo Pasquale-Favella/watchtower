@@ -197,7 +197,12 @@ const withEditor = <E>(
     readonly operations: DesignOperation[][]
     readonly reports: string[]
   }) => Effect.Effect<void, E>,
-  options: { readonly restored?: Unsaved; readonly keep?: (unsaved: Unsaved) => void } = {},
+  options: {
+    readonly restored?: Unsaved
+    readonly keep?: (unsaved: Unsaved) => void
+    /** How many the server takes before it fails. */
+    readonly batches?: number
+  } = {},
 ) => {
   const files = makeFiles()
   const operations: DesignOperation[][] = []
@@ -208,7 +213,10 @@ const withEditor = <E>(
       publish: next => {
         state = next
       },
-      applyOperations: applied => Effect.sync(() => void operations.push([...applied])),
+      applyOperations: applied =>
+        operations.length === options.batches
+          ? Effect.fail(new ScreenWriteError({ reason: 'unavailable', message: 'Down' }))
+          : Effect.sync(() => void operations.push([...applied])),
       report: title => void reports.push(title),
       restored: options.restored ?? new Map(),
       keep: options.keep ?? (() => undefined),
@@ -520,6 +528,39 @@ describe('design editor', () => {
     )
   })
 
+  it.effect('keeps words whole when it restores over a version an agent wrote', () => {
+    const insert: ScreenEdit = {
+      _tag: 'insert',
+      at: { parentKey: PAY, beforeKey: null, gap: 1 },
+      html: '<i data-el="icon"></i>',
+    }
+    return withEditor(
+      ({ editor }) =>
+        Effect.gen(function* () {
+          yield* settle
+          expect(editor.documentOf(screenId)?.querySelector(`[data-el="${PAY}"]`)?.innerHTML).toBe(
+            'Pay<i data-el="icon"></i>',
+          )
+        }),
+      { restored: new Map([[screenId, [{ label: 'Pasted a layer', edits: [insert] }]]]) },
+    )
+  })
+
+  it.effect('leaves a screen closed when its save ends later', () =>
+    withEditor(({ editor, files, state }) =>
+      Effect.gen(function* () {
+        files.takeTime('300 millis')
+        files.versions.push(HTML.replace('Your cart', 'Basket'))
+        editor.edit(screenId, { label: 'Changed the colour', edits: [recolour] })
+        yield* TestClock.adjust('600 millis')
+        editor.discard([screenId])
+        yield* settle
+        expect(state()).toMatchObject({ undoLabel: null, saving: 'saved' })
+        expect(state().screens.has(screenId)).toBe(false)
+      }),
+    ),
+  )
+
   const added = 's-new' as never
   const adding = {
     label: 'Added a screen',
@@ -604,4 +645,22 @@ describe('design editor', () => {
       }),
     ),
   )
+
+  for (const [batches, undoLabel] of [
+    [0, null],
+    [1, 'Resized screens'],
+  ] as const)
+    it.effect(`can undo what arrived when the server fails after ${batches} parts`, () =>
+      withEditor(
+        ({ editor, reports, state }) =>
+          Effect.gen(function* () {
+            const steps = Array.from({ length: 101 }, () => ({ _tag: 'updateScreen', screenId, height: 900 }) as const)
+            editor.changeDesign({ label: 'Resized screens', operations: steps, undo: [] })
+            yield* settle
+            expect(reports).toEqual(["Couldn't change the design"])
+            expect(state().undoLabel).toBe(undoLabel)
+          }),
+        { batches },
+      ),
+    )
 })

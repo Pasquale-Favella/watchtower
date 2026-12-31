@@ -18,7 +18,16 @@ import {
   snapMove,
   snapResize,
 } from '../geometry.js'
-import { type Drop, dropFinder, frameAt, freeingMover, freeMover, resizer, shiftBetween } from '../layout-edits.js'
+import {
+  type Drop,
+  dropFinder,
+  frameAt,
+  freeingMover,
+  freeMover,
+  resizer,
+  settledStyles,
+  shiftBetween,
+} from '../layout-edits.js'
 import { boxOf, isFree, layersIn, outermostLayers, pickDeeper, pickLayer, snapTargets } from '../picking.js'
 import { sizeLabel } from './draw.js'
 import { type At, type Gesture, type Press, toLocal, type Tool, type Workbench } from './tool.js'
@@ -194,6 +203,7 @@ function reframe(document: Document | null, elements: readonly LayerElement[], p
     frame,
     moves: elements.map(element => ({
       by: shiftBetween(element, frame),
+      styles: settledStyles(element),
       edit: { _tag: 'move', key: keyOf(element), at: { parentKey: frame && keyOf(frame), beforeKey: null } } as const,
     })),
   }
@@ -236,8 +246,10 @@ function moveFree(bench: Workbench, start: Point, screen: DesignScreen, elements
       const { dx, dy } = put(at)
       const joined = reframe(bench.editor.liveOf(screen.id), elements, toLocal(screen, at.point))
       const moves = movers.map((move, index) => {
-        const by = joined?.moves[index]?.by ?? { x: 0, y: 0 }
-        return move(dx + by.x, dy + by.y)
+        const into = joined?.moves[index]
+        if (!into) return move(dx, dy)
+        const { styles, ...edit } = move(dx + into.by.x, dy + into.by.y)
+        return { ...edit, styles: { ...styles, ...into.styles } }
       })
       bench.editor.edit(screen.id, {
         label: at.alt ? 'Copied a layer' : 'Moved a layer',

@@ -89,6 +89,15 @@ export interface Travelled {
   readonly edits: readonly ScreenEdit[]
 }
 
+/** A change made while its screen is still being read. */
+interface Early {
+  readonly change: ScreenChange
+  /** Undo already knows it. */
+  readonly recorded: boolean
+  /** Made over the version that is read now, not one an earlier window showed. */
+  readonly current: boolean
+}
+
 /** Changes that have not reached the server, by screen. */
 export type Unsaved = ReadonlyMap<DesignScreenId, readonly ScreenChange[]>
 
@@ -145,7 +154,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
   /** The copies on the canvas. They take previews too, which the sessions never see. */
   const live = new Map<DesignScreenId, Document>()
   /** Changes made while a screen is still being read. */
-  const early = new Map<DesignScreenId, readonly { readonly change: ScreenChange; readonly recorded: boolean }[]>()
+  const early = new Map<DesignScreenId, readonly Early[]>()
   const openings = new Map<DesignScreenId, Promise<unknown>>()
   const failures = new Map<DesignScreenId, string>()
   /** Screens whose adding was undone. Their steps stay, to be redone. */
@@ -286,12 +295,12 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     previewed = null
   }
 
-  const applyChange = (session: ScreenSession, change: ScreenChange): AppliedChange => {
+  const applyChange = (session: ScreenSession, change: ScreenChange, splits = true): AppliedChange => {
     endPreview()
-    const applied = session.apply(change)
+    const applied = session.apply(change, splits)
     if (applied.undo.length === 0) return applied
     const document = live.get(session.screenId)
-    if (document) applyEdits(document, change.edits)
+    if (document) applyEdits(document, change.edits, splits)
     setScreen(session.screenId, screen => ({ ...screen, revision: screen.revision + 1 }))
     saveSoon(session)
     return applied
@@ -375,9 +384,9 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
                   setScreen(screenId, screen => ({ ...screen, status: 'ready' }))
                   const waiting = early.get(screenId) ?? []
                   early.delete(screenId)
-                  for (const { change, recorded } of waiting)
+                  for (const { change, recorded, current } of waiting)
                     if (recorded) applyChange(session, change)
-                    else edit(screenId, change)
+                    else edit(screenId, change, undefined, current)
                   renewCopy(screenId)
                 }),
               ),
@@ -397,8 +406,8 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
 
   const versionOf = (screenId: DesignScreenId): number => screens.find(({ id }) => id === screenId)?.version ?? 1
   /** Applies a change once the screen has been read. */
-  const applyLater = (screenId: DesignScreenId, change: ScreenChange, recorded: boolean) => {
-    early.set(screenId, [...(early.get(screenId) ?? []), { change, recorded }])
+  const applyLater = (screenId: DesignScreenId, change: ScreenChange, recorded: boolean, current = true) => {
+    early.set(screenId, [...(early.get(screenId) ?? []), { change, recorded, current }])
     read(screenId, versionOf(screenId))
     set({})
   }
@@ -462,13 +471,13 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
   }
 
   /** `kind` joins steps that follow each other quickly, such as nudges. */
-  const edit = (screenId: DesignScreenId, change: ScreenChange, kind?: string) => {
+  const edit = (screenId: DesignScreenId, change: ScreenChange, kind?: string, splits = true) => {
     const session = sessions.get(screenId)
     if (!session) {
       applyLater(screenId, change, false)
       return
     }
-    const applied = applyChange(session, change)
+    const applied = applyChange(session, change, splits)
     if (applied.undo.length === 0) return
     const last = done.at(-1)
     const now = clock.currentTimeMillisUnsafe()
@@ -552,7 +561,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
       const document = live.get(screenId)
       if (edits && document) previewed = { screenId, undo: applyEdits(document, edits) }
     },
-    edit,
+    edit: (screenId: DesignScreenId, change: ScreenChange, kind?: string) => edit(screenId, change, kind),
     changeDesign: (step: DesignStep) => {
       const recorded: Step = { _tag: 'design', step }
       record(recorded)
@@ -602,7 +611,8 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
         if (screen) run(`follow:${screen.id}`, session.follow(screen.version)).catch(() => undefined)
       }
       for (const [screenId, changes] of toRestore)
-        if (known.some(({ id }) => id === screenId)) for (const change of changes) applyLater(screenId, change, false)
+        if (known.some(({ id }) => id === screenId))
+          for (const change of changes) applyLater(screenId, change, false, false)
       toRestore = new Map()
     },
   }

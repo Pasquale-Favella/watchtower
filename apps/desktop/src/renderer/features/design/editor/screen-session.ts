@@ -158,8 +158,9 @@ export const makeScreenSession = Effect.fn('ScreenSession.make')(function* ({
     get unsaved() {
       return unsaved
     },
-    apply: (change: ScreenChange): AppliedChange => {
-      const applied = { ...change, undo: applyEdits(document, change.edits) }
+    /** `splits` is false for a change made over another version. */
+    apply: (change: ScreenChange, splits: boolean): AppliedChange => {
+      const applied = { ...change, undo: applyEdits(document, change.edits, splits) }
       if (applied.undo.length > 0) unsaved = [...unsaved, change]
       return applied
     },

@@ -5,19 +5,28 @@ import { toast } from 'sonner'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
 import type { Box, Direction } from '../camera.js'
-import { cameraOf, type CanvasPlace, editorOf, selectOn, targetOf, zoomToScreen } from './canvas-commands.js'
+import {
+  cameraOf,
+  type CanvasPlace,
+  editorOf,
+  removeSelected,
+  selectOn,
+  targetOf,
+  zoomToScreen,
+} from './canvas-commands.js'
 import type { DesignEditor } from './design-editor.js'
 import { childLayers, isText, KEY, keyOf, layerOf, NAME, newKey, parentLayer } from './document.js'
 import {
   canvasInputAtom,
   editorStateAtom,
+  emptiedAtom,
   feedbackAtom,
   finishTyping,
   hoveredAtom,
   NOTHING,
+  overlayAtom,
   pageScreensAtom,
   previewAtom,
-  type Selection,
   selectionAtom,
   textEditingAtom,
   toolAtom,
@@ -34,7 +43,6 @@ import {
   orderLayers,
   pastedHtml,
   pasteLayers,
-  removeLayers,
   siblingLayers,
   type Target,
   ungroupLayers,
@@ -48,6 +56,8 @@ import { type ActiveTool, type At, type Gesture, type Press, toLocal, type Workb
 
 /** A press that moves less than this, on the display, is a click. */
 const DRAG_MIN = 3
+/** How far from the edge of the canvas the keyboard opens the menu. */
+const MENU_EDGE = 16
 
 export interface CanvasActions {
   readonly addScreen: (box: Box) => void
@@ -274,13 +284,6 @@ export function attachCanvasTools(
       description: 'Show the newest one to edit it, or restore this one.',
     })
 
-  /** What is selected after layers were deleted. Another Delete must not go on to the whole screen. */
-  let emptied: Selection | null = null
-  const remove = (target: Target) => {
-    selectKeys(target, removeLayers(target))
-    emptied = registry.get(selected)
-  }
-
   const selectKeys = ({ screen }: Target, keys: readonly string[] | null) => {
     if (keys) selectOn(registry, place, { screenIds: [screen.id], keys })
   }
@@ -308,7 +311,7 @@ export function attachCanvasTools(
     const alignment = event.altKey && !command ? ALIGN_KEYS[letter] : undefined
     if (alignment) alignLayers(target, alignment)
     else if (arrow && !event.altKey) nudgeLayers(target, arrow, event.shiftKey ? NUDGE_FAR : NUDGE)
-    else if (event.key === 'Delete' || event.key === 'Backspace') remove(target)
+    else if (event.key === 'Delete' || event.key === 'Backspace') removeSelected(registry, place)
     else if (event.key === 'Enter') return goInside(target)
     else if (event.key === 'Escape') goOutside(target)
     else if (command && letter === 'D') selectKeys(target, duplicateLayers(target))
@@ -349,7 +352,7 @@ export function attachCanvasTools(
     if (screenIds.length === 0) return false
     if (event.key === 'Delete' || event.key === 'Backspace') {
       if (registry.get(previewAtom(place.designId))) sayOlder()
-      else if (registry.get(selected) !== emptied) actions.deleteScreens(screenIds)
+      else if (registry.get(selected) !== registry.get(emptiedAtom)) actions.deleteScreens(screenIds)
     } else if (command && event.code === 'KeyD') actions.duplicateScreen()
     else return false
     return true
@@ -367,10 +370,31 @@ export function attachCanvasTools(
     event.stopImmediatePropagation()
   }
 
+  /** Asks for the menu beside a box, or at the nearest place the canvas shows. */
+  const menuAt = (box: Box) => {
+    const { left, top, width, height } = canvas.getBoundingClientRect()
+    const { x, y, zoom } = camera()
+    const within = (value: number, length: number) => Math.min(Math.max(value, MENU_EDGE), length - MENU_EDGE)
+    return new PointerEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      button: -1,
+      clientX: left + within(box.x * zoom + x, width),
+      clientY: top + within((box.y + box.height) * zoom + y, height),
+    })
+  }
+
   /** The menu acts on the selection, so a press outside it selects first. */
   const onContextMenu = (event: MouseEvent) => {
     // The keyboard opens it for what is selected. Electron says so with a button that does not exist.
-    if (event.button === -1 || (event instanceof PointerEvent && event.pointerType === '')) return
+    if (event.button === -1 || (event instanceof PointerEvent && event.pointerType === '')) {
+      const [box] = registry.get(overlayAtom(place)).boxes
+      if (!event.isTrusted || !box) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      canvas.dispatchEvent(menuAt(box))
+      return
+    }
     finishTyping(registry)
     const press = pressOf(event)
     const { screen } = press
@@ -398,7 +422,7 @@ export function attachCanvasTools(
     const html = layersHtml(target)
     event.clipboardData.setData('text/html', html)
     event.clipboardData.setData('text/plain', html)
-    if (event.type === 'cut') remove(target)
+    if (event.type === 'cut') removeSelected(registry, place)
   }
   const pasteImage = async (target: Target, file: File) => {
     try {

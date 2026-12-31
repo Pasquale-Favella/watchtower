@@ -4,21 +4,14 @@ import { useContext } from 'react'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
-import type { Box } from '../camera.js'
-import { type CanvasPlace, targetOf } from './canvas-commands.js'
+import { type Box, revealCamera } from '../camera.js'
+import { canvasSizeAtom, pageCameraAtom } from '../canvas-atoms.js'
+import { cameraOf, type CanvasPlace, removeSelected, targetOf } from './canvas-commands.js'
 import { BODY, onlyRoot } from './document.js'
-import { canvasInputAtom, hoveredAtom, selectionAtom } from './editor-atoms.js'
+import { canvasInputAtom, hoveredAtom, overlayAtom, selectionAtom } from './editor-atoms.js'
 import type { Place } from './edits.js'
 import { pickImageFile, readImage } from './image-file.js'
-import {
-  moveLayers,
-  removeLayers,
-  renameLayer,
-  type Target,
-  toggleHidden,
-  toggleLock,
-  writeHtml,
-} from './layer-commands.js'
+import { moveLayers, renameLayer, type Target, toggleHidden, toggleLock, writeHtml } from './layer-commands.js'
 import {
   hoveredKeyAtom,
   htmlAtom,
@@ -88,7 +81,7 @@ export function useLayers({ designId, pageId }: CanvasPlace, screen: DesignScree
         toggleHidden(target, layer)
         return null
       }),
-    remove: () => run(keys, removeLayers),
+    remove: () => removeSelected(registry, { designId, pageId }),
     /** Hands a key or a clipboard event to the canvas, which knows what to do with the selection. */
     key: (event: KeyboardEvent) => registry.get(canvasInputAtom)?.key(event) ?? false,
     copy: (event: ClipboardEvent) => registry.get(canvasInputAtom)?.copy(event),
@@ -125,11 +118,18 @@ export function useInspector({ designId, pageId }: CanvasPlace, screen: DesignSc
     distribute: (axis: 'x' | 'y') => run(found => distributeLayers(found, axis)),
     toggleFree: () => run(toggleFree),
     placeScreen,
+    /** Makes the screen as tall as what it holds, and shows the selection there. */
     fitHeight: () =>
       run(({ editor }) => {
         const document = editor.liveOf(screen.id)
         const height = document ? contentHeight(document) : 0
         if (height > 0) placeScreen('Resized a screen', { height })
+        const [box] = registry.get(overlayAtom({ designId, pageId })).boxes
+        if (box)
+          registry.set(
+            pageCameraAtom(pageId),
+            revealCamera(box, cameraOf(registry, { designId, pageId }), registry.get(canvasSizeAtom)),
+          )
       }),
     setAttribute: (label: string, name: string, value: string) =>
       run(({ editor, keys }) =>
@@ -168,15 +168,19 @@ export function useHtml({ designId, pageId }: CanvasPlace, screen: DesignScreen,
     text: draft?.text ?? html,
     changed,
     /** Null when the draft can be applied. */
-    problem: fits ? null : 'A layer is one element. Put everything inside it.',
+    problem: !fits
+      ? 'A layer is one element. Put everything inside it.'
+      : draft?.refused
+        ? 'HTML does not allow this element here.'
+        : null,
     /** The screen changed since the user started to type. */
     outdated: changed && draft.from !== html,
-    write: (text: string) => setDraft({ from: draft?.from ?? html ?? '', text }),
+    write: (text: string) => setDraft({ from: draft?.from ?? html ?? '', text, refused: false }),
     discard: () => setDraft(null),
     apply: () => {
       const target = targetOf(registry, { designId, pageId })
       if (!target || !changed || !fits) return
-      if (writeHtml(target, selectedKey, draft.text)) setDraft(null)
+      setDraft(writeHtml(target, selectedKey, draft.text) ? null : { ...draft, refused: true })
     },
   }
 }

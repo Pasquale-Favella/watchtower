@@ -3,7 +3,7 @@ import { useContext } from 'react'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
-import { type CanvasPlace, duplicateScreen, targetOf, zoomToScreen } from './canvas-commands.js'
+import { type CanvasPlace, duplicateScreen, removeSelected, targetOf, zoomToScreen } from './canvas-commands.js'
 import { selectionAtom } from './editor-atoms.js'
 import {
   duplicateLayers,
@@ -12,7 +12,6 @@ import {
   orderLayers,
   pastedHtml,
   pasteLayers,
-  removeLayers,
   type Target,
   toggleHidden,
   toggleLock,
@@ -44,11 +43,12 @@ export function useCanvasMenu(place: CanvasPlace) {
         copy(found)
         return null
       }),
-    cut: () =>
-      run(found => {
-        copy(found)
-        return removeLayers(found)
-      }),
+    cut: () => {
+      const found = targetOf(registry, place)
+      if (!found) return
+      copy(found)
+      removeSelected(registry, place)
+    },
     paste: () =>
       void navigator.clipboard
         .readText()
@@ -57,7 +57,7 @@ export function useCanvasMenu(place: CanvasPlace) {
     duplicate: () => run(duplicateLayers),
     group: () => run(groupLayers),
     ungroup: () => run(ungroupLayers),
-    remove: () => run(removeLayers),
+    remove: () => removeSelected(registry, place),
     order: (by: 1 | -1) =>
       run(found => {
         orderLayers(found, by)

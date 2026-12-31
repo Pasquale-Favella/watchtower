@@ -78,6 +78,7 @@ export function freeingMover(element: LayerElement): (dx: number, dy: number) =>
 
 /** Where `left: 0; top: 0` is for a free child of the element's parent. */
 function positionedParent(element: Element): Point {
+  if (styleOf(element)?.position === 'fixed') return { x: 0, y: 0 }
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
     const style = styleOf(parent)
     if (style && (style.position !== 'static' || style.transform !== 'none')) return originOf(parent)
@@ -138,10 +139,10 @@ const BESIDE = 0.3
 /** On any other box, in pixels of the screen. */
 const EDGE = 12
 
-const isAcross = (container: Element, siblings: readonly Element[]): boolean => {
+const isAcross = (container: Element): boolean => {
   const style = styleOf(container)
   if (style?.display.endsWith('flex')) return style.flexDirection.startsWith('row')
-  return (style?.display.endsWith('grid') ?? false) && isRow(siblings)
+  return (style?.display.endsWith('grid') ?? false) && (style?.gridTemplateColumns.split(' ').length ?? 0) > 1
 }
 
 const isAlike = (first: Element, second: Element | undefined): boolean =>
@@ -167,7 +168,7 @@ export function dropFinder(document: Document, dragged: readonly LayerElement[])
     if (isAlike(element, dragged[0])) return false
     const parent = element.parentElement
     const { x, y, width, height } = boxOf(element)
-    const across = parent !== null && isAcross(parent, childLayers(parent))
+    const across = parent !== null && isAcross(parent)
     const [at, length] = across ? [point.x - x, width] : [point.y - y, height]
     const edge = parent === home ? length * BESIDE : Math.min(EDGE, length * BESIDE)
     return at >= edge && at <= length - edge
@@ -186,7 +187,7 @@ export function dropFinder(document: Document, dragged: readonly LayerElement[])
     if (!canHold(parent)) return null
 
     const siblings = childLayers(parent).filter(element => !dragged.includes(element) && !isFree(element))
-    const across = isAcross(parent, siblings)
+    const across = isAcross(parent)
     const before = siblings.find(element => {
       const { x, y, width, height } = boxOf(element)
       if (!across) return point.y < y + height / 2
@@ -211,9 +212,6 @@ export function dropFinder(document: Document, dragged: readonly LayerElement[])
   }
 }
 
-const isRow = ([first, second]: readonly Element[]): boolean =>
-  first !== undefined && second !== undefined && boxOf(second).x > boxOf(first).x
-
 /** The frame under a point, for what is drawn or dropped there. */
 export function frameAt(document: Document, point: Point, dragged: readonly Element[] = []): LayerElement | null {
   for (const element of document.elementsFromPoint(point.x, point.y)) {
@@ -223,24 +221,30 @@ export function frameAt(document: Document, point: Point, dragged: readonly Elem
   return null
 }
 
-/** Free layers that lie wholly in a new box and share its parent. */
+/** The outermost layers that lie wholly in a box. */
 export const layersInside = (parent: Element, box: Box): readonly LayerElement[] =>
-  childLayers(parent).filter(element => {
+  childLayers(parent).flatMap(element => {
+    if (isLocked(element)) return []
     const { x, y, width, height } = boxOf(element)
-    return (
-      isFree(element) &&
-      !isLocked(element) &&
-      x >= box.x &&
-      y >= box.y &&
-      x + width <= box.x + box.width &&
-      y + height <= box.y + box.height
-    )
+    const inside = x >= box.x && y >= box.y && x + width <= box.x + box.width && y + height <= box.y + box.height
+    if (inside) return width > 0 && height > 0 ? [element] : []
+    return isText(element) ? [] : layersInside(element, box)
   })
+
+const isRelative = (element: Element, side: 'width' | 'height'): boolean =>
+  element.computedStyleMap().get(side)?.toString().includes('%') === true
+
+/** What a layer needs to look the same in another parent. */
+export const settledStyles = (element: LayerElement): StyleEdit['styles'] => ({
+  position: 'absolute',
+  ...((isRelative(element, 'width') || isRelative(element, 'height')) && sizeStyles(element, sizeOf(element))),
+})
 
 /** Keeps a free layer where it is when it goes into a new box without a border. */
 export function movedInto(element: LayerElement, box: Point): StyleEdit {
   const from = positionedParent(element)
-  return freeMover(element)(from.x - box.x, from.y - box.y)
+  const { styles, ...edit } = freeMover(element)(from.x - box.x, from.y - box.y)
+  return { ...edit, styles: { ...styles, ...settledStyles(element) } }
 }
 
 /** How far a free layer's own coordinates shift when it goes to another parent without moving on the screen. */

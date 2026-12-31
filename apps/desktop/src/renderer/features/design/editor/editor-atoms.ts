@@ -144,6 +144,9 @@ export const selectionAtom = Atom.family((designId: DesignId) =>
   Atom.make<Selection>(NOTHING).pipe(Atom.keepAlive, Atom.withLabel(`design-selection:${designId}`)),
 )
 
+/** What is selected after layers were deleted. Another Delete must not go on to the whole screen. */
+export const emptiedAtom = Atom.keepAlive(Atom.make<Selection | null>(null))
+
 export interface ShownVersion {
   readonly screenId: DesignScreenId
   readonly version: number

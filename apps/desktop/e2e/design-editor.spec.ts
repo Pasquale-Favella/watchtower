@@ -307,7 +307,8 @@ test('a text typed on a screen that is still opening arrives, and frames hold wh
 const ROWS = `<!doctype html><style>body{margin:0;padding:24px;font:16px sans-serif;display:flex;flex-direction:column;gap:16px}
 .card{background:#fff;border:1px solid #ccc;padding:16px;height:80px;box-sizing:border-box}</style>
 <div class="card" id="one"><b>One</b><p>1</p></div><div class="card" id="two"><b>Two</b><p>2</p></div><div class="card" id="three"><b>Three</b><p>3</p></div>
-<table><tbody><tr id="row"><td>Total</td><td>9</td></tr></tbody></table>`
+<table><tbody><tr id="row"><td>Total</td><td>9</td></tr></tbody></table>
+<div id="bar" style="position:fixed;right:40px;bottom:60px;width:30%;height:40px;background:#ddd"></div>`
 
 test('copies land where they are dropped, and keys never reach further than the selected layer', async () => {
   test.setTimeout(120_000)
@@ -398,5 +399,44 @@ test('copies land where they are dropped, and keys never reach further than the 
     await expect(page.locator('[data-frame] > [data-name="Rectangle"]')).toHaveCount(1)
     const held = await boxOf('[data-name="Rectangle"]')
     expect(Math.hypot(held.x - drawn.x, held.y - drawn.y)).toBeLessThan(1.5)
+
+    // Around cards in a layout it is a box in that layout.
+    const [first, second] = [await boxOf('#one'), await boxOf('#three')]
+    await window.keyboard.press('f')
+    await window.mouse.move(first.x - 5, first.y - 5)
+    await window.mouse.down()
+    await window.mouse.move(second.x + second.width + 5, second.y + second.height + 5, { steps: 4 })
+    await window.mouse.up()
+    await expect(page.locator('[data-frame] > .card')).toHaveCount(2)
+    expect(Math.abs((await boxOf('#three')).y - second.y)).toBeLessThan(1.5)
+    await canvas.press('Control+z')
+    await expect(page.locator('[data-frame] > .card')).toHaveCount(0)
+
+    // A bar fixed to the screen stays where it is when a frame takes it in.
+    const bar = await boxOf('#bar')
+    await window.keyboard.press('f')
+    await window.mouse.move(bar.x - 8, bar.y - 8)
+    await window.mouse.down()
+    await window.mouse.move(bar.x + bar.width + 8, bar.y + bar.height + 8, { steps: 4 })
+    await window.mouse.up()
+    await expect(page.locator('[data-frame] > #bar')).toHaveCount(1)
+    const inside = await boxOf('#bar')
+    expect(Math.hypot(inside.x - bar.x, inside.y - bar.y)).toBeLessThan(1.5)
+    expect(Math.abs(inside.width - bar.width)).toBeLessThan(1.5)
+
+    // HTML that cannot stand in a place is refused, and stays in the field.
+    await layers.getByRole('treeitem', { name: 'Table' }).click()
+    await main.getByRole('tab', { name: 'HTML' }).click()
+    await code.fill('<tr><td>Loose</td></tr>')
+    await main.getByRole('button', { name: 'Apply' }).click()
+    await expect(main.getByRole('alert')).toBeVisible()
+    await expect(code).toHaveValue('<tr><td>Loose</td></tr>')
+    await code.fill('<p>See <img alt="A" src="data:,"> and <img alt="B" src="data:,"></p>')
+    await main.getByRole('button', { name: 'Apply' }).click()
+    await expect(page.locator('p > img')).toHaveCount(2)
+    await layers.getByRole('treeitem', { name: 'A', exact: true }).click()
+    await layers.getByRole('treeitem', { name: 'B', exact: true }).click({ modifiers: ['Control'] })
+    await window.keyboard.press('Control+g')
+    await expect(page.locator('p > span[data-name="Group"] > img')).toHaveCount(2)
   })
 })

@@ -120,8 +120,8 @@ function flowOf(parent: Element | null): string {
   return `display:flex;flex-direction:${style.flexDirection};gap:${style.gap};align-items:${style.alignItems}`
 }
 
-const notAllowed = (): null => {
-  toast.info("These layers can't go there", { id: 'design:nesting', description: 'HTML does not allow it.' })
+const notAllowed = (title = "These layers can't go there"): null => {
+  toast.info(title, { id: 'design:nesting', description: 'HTML does not allow it.' })
   return null
 }
 
@@ -137,8 +137,15 @@ function wrapperOf(elements: readonly LayerElement[]): string | null {
   return ['div', 'span'].find(fits) ?? null
 }
 
+interface Wrapper {
+  readonly label: string
+  readonly name: string
+  readonly mark?: string
+  readonly style?: string
+}
+
 /** Wraps layers of one parent in a box that takes their place. */
-export const groupLayers: Command = target => {
+function wrapLayers(target: Target, { label, name, mark = '', style: own = '' }: Wrapper): readonly string[] | null {
   const elements = elementsOf(target)
   const [first] = elements
   if (!first || elements.some(element => element.parentElement !== first.parentElement)) return null
@@ -146,23 +153,24 @@ export const groupLayers: Command = target => {
   const [top] = ordered
   if (!top) return null
   const tag = wrapperOf(ordered)
-  if (tag === null) return notAllowed()
+  if (tag === null) return notAllowed("These layers can't share a box")
   const key = newKey()
   const free = ordered.every(isFree)
   const bounds = boundsOf(ordered.map(boxOf))
   const parentKey = parentLayer(top) ? keyOf(parentLayer(top) as Element) : null
   const origin = parentLayer(top) ? boxOf(parentLayer(top) as Element) : { x: 0, y: 0 }
-  const style =
+  const flow =
     free && bounds
       ? `${placedAt(top.ownerDocument, { x: bounds.x - origin.x, y: bounds.y - origin.y })};width:${bounds.width}px;height:${bounds.height}px`
       : flowOf(top.parentElement)
+  const style = [own, flow].filter(Boolean).join(';')
   target.editor.edit(target.screen.id, {
-    label: 'Grouped layers',
+    label,
     edits: [
       {
         _tag: 'insert',
         at: { parentKey, beforeKey: keyOf(top) },
-        html: `<${tag} ${KEY}="${key}" ${NAME}="Group"${style && ` style="${style}"`}></${tag}>`,
+        html: `<${tag} ${KEY}="${key}" ${NAME}="${name}"${mark}${style && ` style="${style}"`}></${tag}>`,
       },
       ...ordered.flatMap((element): readonly ScreenEdit[] => [
         ...(free && bounds ? [freeMover(element)(origin.x - bounds.x, origin.y - bounds.y)] : []),
@@ -172,6 +180,12 @@ export const groupLayers: Command = target => {
   })
   return [key]
 }
+
+export const groupLayers: Command = target => wrapLayers(target, { label: 'Grouped layers', name: 'Group' })
+
+/** A frame around layers in a layout, which keep their places. */
+export const frameLayers: Command = target =>
+  wrapLayers(target, { label: 'Drew a frame', name: 'Frame', mark: ` ${FRAME}`, style: 'position:relative' })
 
 /** Taking apart a box that shows something, such as a card, would lose what it shows. */
 export function canUngroup(target: Target): boolean {
@@ -312,10 +326,7 @@ export function writeHtml({ editor, screen }: Target, key: string | null, html: 
     const parent = document && layerOf(document, key)?.parentElement
     const root = onlyRoot(html)
     if (!parent || !root) return false
-    if (!nestingOf([root])(parent)) {
-      notAllowed()
-      return false
-    }
+    if (!nestingOf([root])(parent)) return false
   }
   editor.edit(screen.id, {
     label: 'Edited the HTML',

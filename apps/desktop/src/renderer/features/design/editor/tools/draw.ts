@@ -2,10 +2,12 @@ import type { DesignScreen } from '@watchtower/shared/schemas/design'
 import { Circle, Frame, type LucideIcon, Square } from 'lucide-react'
 
 import type { Box } from '../../camera.js'
-import { FRAME, KEY, keyOf, NAME, newKey } from '../document.js'
+import { FRAME, KEY, keyOf, type LayerElement, NAME, newKey } from '../document.js'
 import type { ScreenEdit } from '../edits.js'
 import { boxBetween, type Point, roundBox, shift } from '../geometry.js'
+import { frameLayers } from '../layer-commands.js'
 import { frameAt, layersInside, movedInto, placedAt } from '../layout-edits.js'
+import { isFree } from '../picking.js'
 import { type At, type Gesture, type Tool, type Workbench } from './tool.js'
 
 /** The box between two points: Shift makes it square, Alt grows it from the first point. */
@@ -37,8 +39,8 @@ export function drawGesture(bench: Workbench, start: Point, finish: (box: Box | 
 }
 
 /**
- * Puts a new element on a screen, or in the frame under its corner, on top of the others. Selects it. Given a box, it
- * takes in the free layers there.
+ * Puts a new element on a screen, or in the frame under its corner, on top of the others. Selects it. `inside` are
+ * free layers that go into it.
  */
 export function insertLayer(
   bench: Workbench,
@@ -46,12 +48,11 @@ export function insertLayer(
   label: string,
   html: (style: string, key: string) => string,
   at: Point,
-  takesIn: Box | null = null,
+  inside: readonly LayerElement[] = [],
 ): string {
   const document = bench.editor.liveOf(screen.id)
   const frame = document && frameAt(document, at)
   const key = newKey()
-  const inside = document && takesIn ? layersInside(frame ?? document.body, takesIn) : []
   bench.editor.edit(screen.id, {
     label,
     edits: [
@@ -68,6 +69,26 @@ export function insertLayer(
   })
   bench.select({ screenIds: [screen.id], keys: [key] })
   return key
+}
+
+interface Enclosed {
+  /** Free layers move into the frame, and it wraps those in a layout. It only lies over a mix of both. */
+  readonly kind: 'free' | 'laid-out' | 'mixed'
+  readonly layers: readonly LayerElement[]
+}
+const NOTHING_INSIDE: Enclosed = { kind: 'free', layers: [] }
+
+/** What a new frame was drawn around, in units of the screen. */
+function enclosed(bench: Workbench, screen: DesignScreen, box: Box): Enclosed {
+  const document = bench.editor.liveOf(screen.id)
+  if (!document) return NOTHING_INSIDE
+  const holder = frameAt(document, box) ?? document.body
+  const layers = layersInside(holder, box)
+  const parent = layers[0]?.parentElement
+  if (!parent) return NOTHING_INSIDE
+  if (!layers.every(layer => layer.parentElement === parent)) return { kind: 'mixed', layers }
+  if (parent === holder && layers.every(isFree)) return { kind: 'free', layers }
+  return { kind: layers.some(isFree) ? 'mixed' : 'laid-out', layers }
 }
 
 function shapeTool<Id extends string>(
@@ -90,14 +111,25 @@ function shapeTool<Id extends string>(
         return drawGesture(bench, point, drawn => {
           const box = drawn ?? { ...point, width: size, height: size }
           const { x, y } = shift(box, -screen.x, -screen.y)
+          const at = { x: Math.round(x), y: Math.round(y) }
+          const around = id === 'frame' && drawn ? enclosed(bench, screen, { ...drawn, ...at }) : NOTHING_INSIDE
+          if (around.kind === 'laid-out') {
+            const target = { editor: bench.editor, screen, keys: around.layers.map(keyOf) }
+            const keys = frameLayers(target)
+            if (keys) bench.select({ screenIds: [screen.id], keys })
+            bench.leaveTool()
+            return
+          }
+          // A fill would hide the layers that stay under the frame.
+          const look = around.kind === 'mixed' ? '' : style
           insertLayer(
             bench,
             screen,
             `Drew a ${label.toLowerCase()}`,
             (place, key) =>
-              `<div ${KEY}="${key}" ${NAME}="${label}"${mark} style="${place};width:${box.width}px;height:${box.height}px;box-sizing:border-box;${style}"></div>`,
-            { x: Math.round(x), y: Math.round(y) },
-            id === 'frame' && drawn ? { ...drawn, x, y } : null,
+              `<div ${KEY}="${key}" ${NAME}="${label}"${mark} style="${place};width:${box.width}px;height:${box.height}px;box-sizing:border-box;${look}"></div>`,
+            at,
+            around.kind === 'free' ? around.layers : [],
           )
           bench.leaveTool()
         })

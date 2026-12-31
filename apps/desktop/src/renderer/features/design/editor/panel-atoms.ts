@@ -119,6 +119,8 @@ interface HtmlDraft {
   /** The HTML it started from. */
   readonly from: string
   readonly text: string
+  /** HTML does not allow it where the layer is. */
+  readonly refused: boolean
 }
 /** What the user typed and has not applied. It waits while other layers are selected. */
 export const htmlDraftAtom = Atom.family(
