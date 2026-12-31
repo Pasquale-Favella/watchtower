@@ -27,4 +27,6 @@ jobs:
           ssh -o BatchMode=yes workstation "whoami & cd"
       - name: try
         shell: pwsh
-        run: ./scripts/windows-try.ps1
+        run: |
+          $ErrorActionPreference = 'Continue'
+          ./scripts/windows-try.ps1

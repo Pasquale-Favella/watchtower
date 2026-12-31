@@ -233,7 +233,8 @@ export const installService = Effect.fn('Service.install')(function* (options: {
     node: process.execPath,
     entry: options.entry,
     dataDir: options.dataDir,
-    path: userPath(yield* Config.String('PATH')),
+    // Windows spells it `Path`, and gives a task the user's own.
+    path: userPath(yield* Config.String('PATH').pipe(Config.withDefault(''))),
   }
   yield* write(launcher, (process.platform === 'win32' ? windowsLauncher : launcherScript)(settings), 0o755)
   yield* write(manager.file, manager.definition(settings), 0o600)

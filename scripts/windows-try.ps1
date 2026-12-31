@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Continue'
+$PSNativeCommandUseErrorActionPreference = $false
 $cli = Resolve-Path apps/cli/dist/watchtower.js
 $bin = "$HOME\agents"
 mkdir -Force $bin, "$HOME\shop" | Out-Null
@@ -10,7 +11,7 @@ $env:Path = "$bin;$env:Path"
 function Show($name, $block) { Write-Host "--- $name"; $t = Get-Date; & $block; Write-Host "=> exit $LASTEXITCODE in $([int]((Get-Date) - $t).TotalMilliseconds) ms" }
 Show 'not installed yet' { node $cli --on workstation status }
 Show 'install' { node $cli service install }
-Get-ScheduledTask Watchtower | Format-List State, TaskName
+Get-ScheduledTask Watchtower -ErrorAction Continue | Format-List State, TaskName
 schtasks /query /v /fo list /tn Watchtower
 Get-Process node, conhost -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, SessionId, MainWindowTitle
 Get-Content "$HOME\.local\bin\watchtower.cmd"
