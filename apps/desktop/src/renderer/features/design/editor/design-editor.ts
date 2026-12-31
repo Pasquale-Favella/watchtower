@@ -20,7 +20,7 @@ import {
   type ScreenChange,
   ScreenFiles,
   type ScreenSession,
-  type ScreenWriteError,
+  ScreenWriteError,
 } from './screen-session.js'
 
 const SAVE_AFTER = '500 millis'
@@ -146,6 +146,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
   const live = new Map<DesignScreenId, Document>()
   /** Changes made while a screen is still being read. */
   const early = new Map<DesignScreenId, readonly { readonly change: ScreenChange; readonly recorded: boolean }[]>()
+  const openings = new Map<DesignScreenId, Promise<unknown>>()
   const failures = new Map<DesignScreenId, string>()
   /** Screens whose adding was undone. Their steps stay, to be redone. */
   const withdrawn = new Set<DesignScreenId>()
@@ -231,6 +232,10 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
 
   const save = (session: ScreenSession) =>
     session.save.pipe(
+      // Whoever waits for the save must hear that it ended.
+      Effect.catchDefect(() =>
+        Effect.fail(new ScreenWriteError({ reason: 'unavailable', message: "Your changes couldn't be saved." })),
+      ),
       Effect.tap(() => Effect.sync(() => set({}))),
       Effect.tapError(error =>
         Effect.sync(() => {
@@ -336,7 +341,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     if (sessions.has(screenId) || state.screens.get(screenId)?.status === 'opening') return
     failures.delete(screenId)
     setScreen(screenId, screen => ({ ...screen, status: 'opening' }))
-    run(
+    const opening = run(
       `open:${screenId}`,
       designWrites
         .withPermits(1)(Effect.void)
@@ -366,6 +371,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
           ),
         ),
     ).catch(() => undefined)
+    openings.set(screenId, opening)
   }
 
   const versionOf = (screenId: DesignScreenId): number => screens.find(({ id }) => id === screenId)?.version ?? 1
@@ -467,6 +473,25 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     set({})
   }
 
+  /** Saves these screens now, or all of them. False when something is still not saved. */
+  const flush = async (screenIds?: readonly DesignScreenId[]): Promise<boolean> => {
+    const asked = (screenId: DesignScreenId) => screenIds?.includes(screenId) ?? true
+    const waiting = () =>
+      [...sessions.values()].filter(({ screenId, unsaved: changes }) => changes.length > 0 && asked(screenId))
+    const unread = () => [...early.keys()].filter(asked)
+    await Promise.all(
+      unread().map(screenId => {
+        read(screenId, versionOf(screenId))
+        return openings.get(screenId)
+      }),
+    )
+    for (const { screenId } of waiting()) failures.delete(screenId)
+    // An edit made meanwhile starts a save of its own, which takes the place of this one.
+    while (waiting().some(({ screenId }) => !failures.has(screenId)))
+      await Promise.allSettled(waiting().map(session => run(`save:${session.screenId}`, save(session))))
+    return waiting().length === 0 && unread().length === 0
+  }
+
   return {
     /** Reads the screen once, so its elements can be selected and edited. */
     open: ({ id, version }: Pick<DesignScreen, 'id' | 'version'>) => {
@@ -518,23 +543,24 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     /** Returns the screen it changed, for the canvas to show. */
     undo: () => travel('undo'),
     redo: () => travel('redo'),
-    /** The version the edited copy was last saved as, and the last one that was not written here. */
-    versionsOf: (screenId: DesignScreenId): { readonly saved: number; readonly foreign: number } | null => {
-      const session = sessions.get(screenId)
-      return session ? { saved: session.version, foreign: session.foreignVersion } : null
-    },
-    /** Saves these screens now, or all of them. False when something is still not saved. */
-    flush: async (screenIds?: readonly DesignScreenId[]): Promise<boolean> => {
-      const waiting = () =>
-        [...sessions.values()].filter(
-          ({ screenId, unsaved: changes }) => changes.length > 0 && (screenIds?.includes(screenId) ?? true),
-        )
-      for (const screenId of early.keys()) read(screenId, versionOf(screenId))
-      for (const { screenId } of waiting()) failures.delete(screenId)
-      // An edit made meanwhile starts a save of its own, which takes the place of this one.
-      while (waiting().some(({ screenId }) => !failures.has(screenId)))
-        await Promise.allSettled(waiting().map(session => run(`save:${session.screenId}`, save(session))))
-      return waiting().length === 0
+    flush,
+    /**
+     * Saves what is pending, then names the versions that saving wrote in operations made for the ones before. A version
+     * someone else wrote meanwhile is not named: the user has not seen it.
+     */
+    settle: async (
+      operations: readonly DesignOperation[],
+    ): Promise<readonly DesignOperation[] | 'unsaved' | 'overtaken'> => {
+      // Only these depend on what a screen holds.
+      const versioned = operations.filter(operation => 'baseVersion' in operation)
+      if (!(await flush(versioned.map(({ screenId }) => screenId)))) return 'unsaved'
+      if (versioned.some(({ screenId, baseVersion }) => (sessions.get(screenId)?.foreignVersion ?? 0) > baseVersion))
+        return 'overtaken'
+      return operations.map(operation =>
+        'baseVersion' in operation
+          ? { ...operation, baseVersion: sessions.get(operation.screenId)?.version ?? operation.baseVersion }
+          : operation,
+      )
     },
     /** The user deleted these screens, so what was not saved goes too. */
     discard: (screenIds: readonly DesignScreenId[]) => screenIds.forEach(forget),

@@ -1,37 +1,41 @@
+import * as Schema from 'effect/Schema'
+
 import { ensureKeys, inlineStyle, KEY, layerOf } from './document.js'
 
-/** The closed list of changes to the inside of a screen. Both copies of a screen change only through these. */
-export type ScreenEdit =
-  | StyleEdit
-  | {
-      readonly _tag: 'setAttribute'
-      readonly key: string
-      readonly name: string
-      readonly value: string | null
-    }
-  | { readonly _tag: 'setContent'; readonly key: string; readonly html: string }
-  /** The HTML of one element, which already carries its key. */
-  | { readonly _tag: 'replace'; readonly key: string; readonly html: string }
-  /** The HTML of the whole screen. */
-  | { readonly _tag: 'setDocument'; readonly html: string }
-  | { readonly _tag: 'insert'; readonly at: Place; readonly html: string }
-  | { readonly _tag: 'move'; readonly key: string; readonly at: Place }
-  | { readonly _tag: 'remove'; readonly key: string }
-
-export interface StyleEdit {
-  readonly _tag: 'setStyle'
-  readonly key: string
-  /** By CSS property name; null removes it. */
-  readonly styles: Readonly<Record<string, string | null>>
-}
-
 /** Null means the top of the screen, and the end of the parent. */
-export interface Place {
-  readonly parentKey: string | null
-  readonly beforeKey: string | null
+const placeSchema = Schema.Struct({
+  parentKey: Schema.NullOr(Schema.String),
+  beforeKey: Schema.NullOr(Schema.String),
   /** How much lies between the place and `beforeKey`: a letter of text counts one, any other node too. */
-  readonly gap?: number
-}
+  gap: Schema.optionalKey(Schema.Finite),
+})
+export type Place = typeof placeSchema.Type
+
+const styleEditSchema = Schema.TaggedStruct('setStyle', {
+  key: Schema.String,
+  /** By CSS property name; null removes it. */
+  styles: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+})
+export type StyleEdit = typeof styleEditSchema.Type
+
+/** The closed list of changes to the inside of a screen. Both copies of a screen change only through these. */
+export const screenEditSchema = Schema.Union([
+  styleEditSchema,
+  Schema.TaggedStruct('setAttribute', {
+    key: Schema.String,
+    name: Schema.String,
+    value: Schema.NullOr(Schema.String),
+  }),
+  Schema.TaggedStruct('setContent', { key: Schema.String, html: Schema.String }),
+  /** The HTML of one element, which already carries its key. */
+  Schema.TaggedStruct('replace', { key: Schema.String, html: Schema.String }),
+  /** The HTML of the whole screen. */
+  Schema.TaggedStruct('setDocument', { html: Schema.String }),
+  Schema.TaggedStruct('insert', { at: placeSchema, html: Schema.String }),
+  Schema.TaggedStruct('move', { key: Schema.String, at: placeSchema }),
+  Schema.TaggedStruct('remove', { key: Schema.String }),
+])
+export type ScreenEdit = typeof screenEditSchema.Type
 
 const isTextNode = (node: Node): node is Text => node.nodeType === 3
 const lengthOf = (node: Node): number => (isTextNode(node) ? node.data.length : 1)

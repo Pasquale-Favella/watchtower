@@ -24,12 +24,13 @@ import { type Place, placeOf, type ScreenEdit } from './edits.js'
 import { freeMover, placedAt } from './layout-edits.js'
 import { boxOf, isFree, outermostLayers } from './picking.js'
 
-/** What the commands act on. Each returns the keys to select afterwards, or null when it did nothing. */
+/** What the commands act on. */
 export interface Target {
   readonly editor: DesignEditor
   readonly screen: DesignScreen
   readonly keys: readonly string[]
 }
+/** Returns the keys to select afterwards, or null when it did nothing. */
 type Command = (target: Target) => readonly string[] | null
 
 /** Every layer beside the selected ones, or at the top of the screen. */

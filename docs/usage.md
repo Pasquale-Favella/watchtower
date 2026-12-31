@@ -141,7 +141,8 @@ click on the first point ends the path. Drag a screen by its name to move it.
 - **Style** changes size, layout, fill, stroke, shadow and text. Drag a field's label to change its number, or type a
   sum such as `100/3`. **HTML** shows the same layer as code, which you can edit and apply.
 - **Rulers** (`Shift+R`) measure the page. Drag from a ruler to add a guide that layers snap to, and back to remove it.
-- **Saving** is automatic, and what a closing window could not save returns when the design opens again. If an agent changes the screen while you edit it, your changes are applied to its version.
+- **Saving** is automatic, and what a closing window could not save returns when the design opens
+  again. If an agent changes the screen while you edit it, your changes are applied to its version.
 
 ### Versions and statuses
 

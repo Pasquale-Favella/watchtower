@@ -1,6 +1,17 @@
-import type { DesignId, DesignScreenId } from '@watchtower/shared/schemas/design'
+import { type DesignId, designScreenIdSchema } from '@watchtower/shared/schemas/design'
+import * as Schema from 'effect/Schema'
+
+import { readPersisted } from '@/renderer/platform/atoms/persisted.js'
 
 import type { Unsaved } from './design-editor.js'
+import { screenEditSchema } from './edits.js'
+
+const unsavedSchema = Schema.Array(
+  Schema.Tuple([
+    designScreenIdSchema,
+    Schema.Array(Schema.Struct({ label: Schema.String, edits: Schema.Array(screenEditSchema) })),
+  ]),
+)
 
 const storageKey = (designId: DesignId): string => `watchtower.design.unsaved.v1:${designId}`
 
@@ -14,12 +25,12 @@ export function keepUnsaved(designId: DesignId, unsaved: Unsaved): void {
   }
 }
 
-/** Written only by this app, so it is trusted to have the right shape once it parses. */
+/** Hands over what was kept, once. Nothing when another version of the app wrote it in a way this one cannot read. */
 export function takeUnsaved(designId: DesignId): Unsaved {
   try {
-    const stored = localStorage.getItem(storageKey(designId))
+    const unsaved = new Map(readPersisted(localStorage, storageKey(designId), unsavedSchema, []))
     localStorage.removeItem(storageKey(designId))
-    return new Map(stored === null ? [] : (JSON.parse(stored) as [DesignScreenId, []][]))
+    return unsaved
   } catch {
     return new Map()
   }

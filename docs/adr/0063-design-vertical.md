@@ -38,10 +38,12 @@ and a design can hold hundreds of screens that must all stay visible at once.
    page keeps it off the network, and the frame takes no pointer events except while the user types in it.
 8. **Every edit is one of a closed list, and carries its inverse.** The saved copy and the one on the canvas change only
    through them, so undo, saving and applying an edit again over a newer version share one path. Elements are named by
-   an attribute in the page, derived from their place when an agent left it out.
+   an attribute in the page, derived from their place when an agent left it out. A frame is marked in the page too, so
+   it stays one in every copy.
 9. **Edits save on their own, and a stretch of them is one version.** A save made on an outdated version is not refused
    to the user: the edits are applied again to the newer one, and those whose element is gone are dropped. A user's
-   write replaces the version of the same stretch, unless it was approved.
+   write replaces the version of the same stretch, unless it was approved. A closing window cannot wait for the server,
+   so it leaves unsaved edits in `localStorage` for the next time the design opens.
 10. **Gestures preview outside React.** A tool turns pointer events into previews on the page and hands over one edit
     when it ends. Tools are listed in a registry, which gives each its button, key and pointer.
 

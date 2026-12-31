@@ -155,35 +155,20 @@ export function useEditorActions(designId: DesignId, pageId: DesignPageId) {
     /** Saves again what failed. */
     save: () => void editorOf(registry, designId)?.flush(),
     discard: (screenIds: readonly DesignScreenId[]) => editorOf(registry, designId)?.discard(screenIds),
-    /**
-     * Saves what is pending, then names the versions that saving wrote in operations made for the ones before. Null when
-     * the user must look again first.
-     */
+    /** Makes operations fit what the screens hold now. Null when the user must look again first. */
     settle: async (operations: readonly DesignOperation[]): Promise<readonly DesignOperation[] | null> => {
-      const editor = editorOf(registry, designId)
-      if (!editor) return operations
       finishTyping(registry)
-      // Only these depend on what a screen holds.
-      const versioned = operations.filter(operation => 'baseVersion' in operation)
-      const refuse = (title: string, message: string) => {
-        showErrorToast(`design:apply:${designId}`, title, message)
-        return null
-      }
-      if (!(await editor.flush(versioned.map(({ screenId }) => screenId))))
-        return refuse("Couldn't save your last changes", 'Try again.')
-      const unseen = versioned.some(
-        ({ screenId, baseVersion }) => (editor.versionsOf(screenId)?.foreign ?? 0) > baseVersion,
-      )
-      if (unseen)
-        return refuse(
+      const settled = await (editorOf(registry, designId)?.settle(operations) ?? operations)
+      if (settled === 'unsaved')
+        showErrorToast(`design:apply:${designId}`, "Couldn't save your last changes", 'Try again.')
+      else if (settled === 'overtaken')
+        showErrorToast(
+          `design:apply:${designId}`,
           'An agent changed this screen meanwhile',
           'Your changes are in its new version. Look at it and try again.',
         )
-      return operations.map(operation =>
-        'baseVersion' in operation
-          ? { ...operation, baseVersion: editor.versionsOf(operation.screenId)?.saved ?? operation.baseVersion }
-          : operation,
-      )
+      else return settled
+      return null
     },
   }
 }

@@ -263,6 +263,11 @@ test('a text typed on a screen that is still opening arrives, and frames hold wh
     await main.getByRole('listitem').filter({ hasText: designName }).getByRole('button').click()
     const canvas = main.getByRole('application', { name: 'Canvas' })
     await expect(canvas.locator('img')).toHaveCount(3)
+    // The menu follows a screen that opens under it.
+    await canvas.getByRole('button', { name: 'Select Cart 3', exact: true }).click({ button: 'right' })
+    await window.getByRole('menuitem', { name: 'Duplicate' }).and(window.locator(':not([data-disabled])')).waitFor()
+    await window.keyboard.press('Escape')
+
     const screen = canvas.getByRole('button', { name: 'Select Cart 2', exact: true })
     const page = canvas.frameLocator('iframe[title="Cart 2"][sandbox="allow-same-origin"]')
     const { x, y, width, height } = (await screen.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 }

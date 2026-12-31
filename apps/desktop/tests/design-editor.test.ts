@@ -104,14 +104,25 @@ const makeFiles = () => {
   const versions = [HTML]
   let refusal: ScreenWriteError['reason'] = 'unavailable'
   let losesAnswer = false
+  let breaks = false
+  let unreadable = false
   let writeTime: Duration.Input = 0
   const writes: ScreenWrite[] = []
   let failures = 0
   const layer = Layer.succeed(ScreenFiles, {
     newestVersion: () => Effect.sync(() => versions.length),
-    html: (_, version) => Effect.sync(() => versions[version - 1] ?? ''),
+    html: (_, version) =>
+      Effect.suspend(() =>
+        unreadable
+          ? Effect.fail(new ScreenWriteError({ reason: 'unavailable', message: 'Down' }))
+          : Effect.succeed(versions[version - 1] ?? ''),
+      ),
     write: write =>
       Effect.suspend(() => {
+        if (breaks) {
+          breaks = false
+          return Effect.die('Broken')
+        }
         if (failures > 0) {
           failures -= 1
           return Effect.fail(new ScreenWriteError({ reason: refusal, message: 'Down' }))
@@ -136,6 +147,12 @@ const makeFiles = () => {
     loseNextAnswer: () => {
       losesAnswer = true
     },
+    breakNext: () => {
+      breaks = true
+    },
+    unreadable: (is: boolean) => {
+      unreadable = is
+    },
     takeTime: (time: Duration.Input) => {
       writeTime = time
     },
@@ -157,6 +174,8 @@ const screen: DesignScreen = {
   thumbnailVersion: null,
   updatedAt: '2026-12-30T10:00:00.000Z',
 }
+const approve = (baseVersion: number) =>
+  ({ _tag: 'setStatus', screenId, status: 'approved', baseVersion, width: 390, height: 844 }) as const
 const settle = TestClock.adjust('1 second')
 
 const withEditor = <E>(
@@ -344,7 +363,50 @@ describe('design editor', () => {
         const flushed = editor.flush([screenId])
         yield* settle
         expect(yield* Effect.promise(() => flushed)).toBe(true)
-        expect(editor.versionsOf(screenId)).toEqual({ saved: 3, foreign: 2 })
+        expect(yield* Effect.promise(() => editor.settle([approve(1)]))).toBe('overtaken')
+        expect(yield* Effect.promise(() => editor.settle([approve(2)]))).toEqual([approve(3)])
+      }),
+    ),
+  )
+
+  it.effect('approves what an edit left, even one made before the screen opened', () =>
+    withEditor(({ editor, files }) =>
+      Effect.gen(function* () {
+        const other = 's-2' as never
+        editor.edit(other, { label: 'Changed the colour', edits: [recolour] })
+        const operations = yield* Effect.promise(() => editor.settle([{ ...approve(1), screenId: other }]))
+        expect(files.writes).toHaveLength(1)
+        expect(operations).toEqual([{ ...approve(2), screenId: other }])
+      }),
+    ),
+  )
+
+  it.effect('stops when a save breaks, and says so', () =>
+    withEditor(({ editor, files, state }) =>
+      Effect.gen(function* () {
+        files.breakNext()
+        editor.edit(screenId, { label: 'Changed the colour', edits: [recolour] })
+        expect(yield* Effect.promise(() => editor.settle([approve(1)]))).toBe('unsaved')
+        expect(state().saving).toEqual({ failed: "Your changes couldn't be saved." })
+        expect(yield* Effect.promise(() => editor.flush())).toBe(true)
+      }),
+    ),
+  )
+
+  it.effect('keeps an edit for a screen that cannot be read, until it can', () =>
+    withEditor(({ editor, files, state }) =>
+      Effect.gen(function* () {
+        const other = 's-2' as never
+        files.unreadable(true)
+        editor.edit(other, { label: 'Changed the colour', edits: [recolour] })
+        expect(yield* Effect.promise(() => editor.flush([other]))).toBe(false)
+        expect(state().screens.get(other)?.status).toBe('failed')
+        expect(state().saving).toEqual({ failed: "This screen couldn't be opened." })
+        files.unreadable(false)
+        editor.open({ id: other, version: 1 })
+        yield* settle
+        expect(colourOf(editor.documentOf(other))).toBe('blue')
+        expect(state().saving).toBe('saved')
       }),
     ),
   )

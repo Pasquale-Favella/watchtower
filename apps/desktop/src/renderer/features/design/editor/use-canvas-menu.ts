@@ -4,10 +4,8 @@ import { useContext } from 'react'
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
 import { type CanvasPlace, duplicateScreen, targetOf, zoomToScreen } from './canvas-commands.js'
-import { layerOf, LOCKED } from './document.js'
-import { editorStateAtom, selectionAtom } from './editor-atoms.js'
+import { selectionAtom } from './editor-atoms.js'
 import {
-  canUngroup,
   duplicateLayers,
   groupLayers,
   layersHtml,
@@ -20,15 +18,13 @@ import {
   toggleLock,
   ungroupLayers,
 } from './layer-commands.js'
+import { menuOffersAtom } from './panel-atoms.js'
 
 /** What the menu of the canvas offers for the selection. */
 export function useCanvasMenu(place: CanvasPlace) {
   const registry = useContext(RegistryContext)
   const { screenIds, keys } = useAtomValue(selectionAtom(place.designId))
-  // What the menu says depends on the page, which changes without the selection.
-  useAtomValue(editorStateAtom(place.designId))
-  const target = targetOf(registry, place)
-  const document = target?.editor.documentOf(target.screen.id)
+  const offers = useAtomValue(menuOffersAtom(place))
   const [key] = keys
   const run = (command: (target: Target) => readonly string[] | null) => {
     const found = targetOf(registry, place)
@@ -42,10 +38,7 @@ export function useCanvasMenu(place: CanvasPlace) {
   return {
     screenIds,
     layerCount: keys.length,
-    /** The selected screen can be edited. */
-    ready: document !== null && document !== undefined,
-    locked: key !== undefined && document ? (layerOf(document, key)?.hasAttribute(LOCKED) ?? false) : false,
-    canUngroup: target !== null && keys.length > 0 && canUngroup(target),
+    ...offers,
     copy: () =>
       run(found => {
         copy(found)
@@ -82,6 +75,7 @@ export function useCanvasMenu(place: CanvasPlace) {
       }),
     duplicateScreen: () => duplicateScreen(registry, place),
     zoomToScreen: () => {
+      const target = targetOf(registry, place)
       if (target) zoomToScreen(registry, place, target.screen)
     },
   }

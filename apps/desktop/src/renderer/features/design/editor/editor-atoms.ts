@@ -98,6 +98,9 @@ export const designEditorAtom = Atom.family((designId: DesignId) =>
       Effect.gen(function* () {
         const rpc = yield* ApplicationClient
         const stateAtom = editorStateAtom(designId)
+        // An atom that reads the editor and its state would build again, and the editor with it, if the state changed
+        // while the editor is being read. A yield is not enough: atoms run those at once.
+        yield* Effect.promise(() => Promise.resolve())
         get.set(stateAtom, EMPTY_STATE)
         const editor = yield* makeDesignEditor({
           publish: state => get.set(stateAtom, state),

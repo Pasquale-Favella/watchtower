@@ -17,7 +17,7 @@ export type LayerElement = HTMLElement | SVGSVGElement
 
 export const tagOf = (element: Element): string => element.localName
 
-export const isLayer = (element: Element): element is LayerElement => !NOT_LAYERS.has(tagOf(element))
+const isLayer = (element: Element): element is LayerElement => !NOT_LAYERS.has(tagOf(element))
 
 /** Not `children`, which an input of that name hides in a form. */
 function childElements(element: Element): readonly Element[] {

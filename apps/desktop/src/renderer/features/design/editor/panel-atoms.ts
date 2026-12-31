@@ -3,9 +3,21 @@ import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Atom from 'effect/reactivity/Atom'
 
-import { BODY, keyOf, type Layer, layerOf, type LayerRow, layerTree, parentLayer, readableHtml } from './document.js'
+import { type CanvasPlace, readTarget } from './canvas-commands.js'
+import {
+  BODY,
+  keyOf,
+  type Layer,
+  layerOf,
+  type LayerRow,
+  layerTree,
+  LOCKED,
+  parentLayer,
+  readableHtml,
+} from './document.js'
 import { designEditorAtom, editorStateAtom, hoveredAtom, selectionAtom } from './editor-atoms.js'
 import { colorsIn, inspect, type Inspected } from './inspect.js'
+import { canUngroup } from './layer-commands.js'
 
 interface ScreenKey {
   readonly designId: DesignId
@@ -116,3 +128,19 @@ export const htmlDraftAtom = Atom.family(
 
 export type PanelTab = 'style' | 'html' | 'versions'
 export const panelTabAtom = Atom.keepAlive(Atom.make<PanelTab>('style'))
+
+/** What the menu of the canvas can do with the selection. */
+export const menuOffersAtom = Atom.family(({ designId, pageId }: CanvasPlace) =>
+  Atom.make(get => {
+    const target = readTarget(get, { designId, pageId })
+    if (target) get(editorStateAtom(designId))
+    const document = target?.editor.documentOf(target.screen.id) ?? null
+    const [key] = target?.keys ?? []
+    return {
+      /** The selected screen can be edited. */
+      ready: document !== null,
+      locked: key !== undefined && document !== null && layerOf(document, key)?.hasAttribute(LOCKED) === true,
+      canUngroup: target !== null && key !== undefined && canUngroup(target),
+    }
+  }),
+)

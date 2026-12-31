@@ -7,13 +7,14 @@ import {
 } from '@watchtower/shared/schemas/design'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import type * as Atom from 'effect/reactivity/Atom'
 import type { AtomRegistry } from 'effect/reactivity/AtomRegistry'
 
 import { boundsOf, type Camera, fitCamera, revealCamera } from '../camera.js'
 import { canvasSizeAtom, pageCameraAtom } from '../canvas-atoms.js'
 import { addScreenOperation, copyName, type NewScreen } from '../new-screen.js'
 import type { DesignEditor } from './design-editor.js'
-import { KEY, keyOf, layerOf, serializeDocument } from './document.js'
+import { BODY, KEY, keyOf, layerOf, serializeDocument } from './document.js'
 import {
   designEditorAtom,
   finishTyping,
@@ -42,13 +43,15 @@ export function selectOn(registry: AtomRegistry, { designId }: CanvasPlace, sele
 }
 
 /** What the layer commands act on. Null without one selected screen, or while it shows an older version. */
-export function targetOf(registry: AtomRegistry, place: CanvasPlace): Target | null {
-  const editor = editorOf(registry, place.designId)
-  const { screenIds, keys } = registry.get(selectionAtom(place.designId))
-  const screen = registry.get(pageScreensAtom(place)).find(({ id }) => id === screenIds[0])
-  if (!editor || !screen || screenIds.length !== 1 || registry.get(previewAtom(place.designId))) return null
+export function readTarget(get: <Value>(atom: Atom.Atom<Value>) => Value, place: CanvasPlace): Target | null {
+  const editor = Option.getOrNull(AsyncResult.value(get(designEditorAtom(place.designId))))
+  const { screenIds, keys } = get(selectionAtom(place.designId))
+  const screen = get(pageScreensAtom(place)).find(({ id }) => id === screenIds[0])
+  if (!editor || !screen || screenIds.length !== 1 || get(previewAtom(place.designId))) return null
   return { editor, screen, keys }
 }
+export const targetOf = (registry: AtomRegistry, place: CanvasPlace): Target | null =>
+  readTarget(atom => registry.get(atom), place)
 
 export const cameraOf = (registry: AtomRegistry, place: CanvasPlace): Camera =>
   registry.get(pageCameraAtom(place.pageId)) ??
@@ -119,7 +122,7 @@ export function travel(registry: AtomRegistry, place: CanvasPlace, direction: 'u
   if (travelled || kept.length !== keys.length)
     selectOn(registry, place, {
       screenIds: travelled ? [screenId] : screenIds,
-      keys: present.length > 0 ? [...new Set(present.map(keyOf))].filter(key => key !== 'body') : kept,
+      keys: present.length > 0 ? [...new Set(present.map(keyOf))].filter(key => key !== BODY) : kept,
     })
   if (travelled) revealScreen(registry, place, screenId)
 }
