@@ -241,25 +241,23 @@ Each agent's app shows only its own sessions. Watchtower runs all of them side b
 
 ## Development
 
-**Prerequisites:** Node.js **22+** (the ledger uses the built-in `node:sqlite`) and pnpm (the version `package.json` pins).
+You need Node.js 22 or later and pnpm.
 
 ```bash
 pnpm install
 pnpm dev         # Electron app with hot reload
-pnpm test        # Vitest, every workspace package
-pnpm lint
 ```
 
 Watchtower is an Electron app written in TypeScript on [Effect](https://effect.website), with a sandboxed React interface. Agents, scans, terminals and the SQLite ledger run in their own server process. The interface, the Electron shell and the server talk through versioned, schema-validated RPC.
 
-The code is a pnpm workspace: the desktop shell in `apps/desktop`, the server in `apps/server` and the engine in `packages/`. The [development guide](docs/development.md) covers scripts and layout. The [architecture](docs/architecture.md) and [ADRs](docs/adr) explain the reasoning behind each boundary.
+The [contributing guide](CONTRIBUTING.md) shows where the code lives and which checks to run.
 
 ## Contributing
 
 Bug reports, ideas and pull requests are welcome. A report from a setup we don't have is worth a lot.
 
 - **Found a bug or have an idea?** [Open an issue](https://github.com/Pasquale-Favella/watchtower/issues/new/choose).
-- **Want to write code?** Start with the [contributing guide](CONTRIBUTING.md). Adding an analytics source or an agent means writing one module and registering it.
+- **Want to write code?** Start with the [contributing guide](CONTRIBUTING.md). It also explains how to add an analytics source or an agent.
 - **Found a security problem?** Report it privately, as the [security policy](SECURITY.md) explains.
 
 Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
