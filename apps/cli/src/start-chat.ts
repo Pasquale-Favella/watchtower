@@ -1,9 +1,10 @@
+import { realpath } from 'node:fs/promises'
+
 import { taskTitleFromPrompt } from '@watchtower/shared/lib/task-title'
 import { type AgentAccessMode, DEFAULT_AGENT_ACCESS_MODE } from '@watchtower/shared/schemas/execution'
 import type { AgentRunId, TaskId, WorkspaceCheckoutId } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceConnection } from '@watchtower/shared/schemas/workspace-connections'
 import * as Effect from 'effect/Effect'
-import * as FileSystem from 'effect/FileSystem'
 import * as Path from 'effect/Path'
 
 import { type Chat, isActive, listChats } from './chats.js'
@@ -66,11 +67,12 @@ const chooseConnection = Effect.fn('StartChat.chooseConnection')(function* (name
 /** A linked worktree Watchtower did not create would silently run in the main checkout instead. */
 const checkoutOf = Effect.fn('StartChat.checkoutOf')(function* (directory: string) {
   const client = yield* WorkspaceClient
-  const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const folder = yield* fs
-    .realPath(directory)
-    .pipe(Effect.mapError(() => CliFailure.failed(`The folder ${directory} does not exist.`)))
+  // The `FileSystem` one keeps short Windows names such as `RUNNER~1`, which the server's paths never have.
+  const folder = yield* Effect.tryPromise({
+    try: () => realpath(directory),
+    catch: () => CliFailure.failed(`The folder ${directory} does not exist.`),
+  })
   const registration = yield* client['workspace:registerProject']({
     commandId: yield* newCommandId,
     path: folder,

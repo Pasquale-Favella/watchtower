@@ -29,7 +29,11 @@ function watchtower(args, expected = 0, input = '') {
 }
 const remote = (...args) => watchtower(['--on', HOST, ...args])
 const service = action => watchtower(['service', action, '--data-dir', dataDir])
-const json = text => text.trim().split('\n').map(line => JSON.parse(line))
+const json = text =>
+  text
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line))
 const serverPid = () => JSON.parse(readFileSync(path.join(dataDir, 'server.json'), 'utf8')).pid
 
 async function until(what, check) {

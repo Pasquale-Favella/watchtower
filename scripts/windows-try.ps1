@@ -2,7 +2,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 $cli = "$(Resolve-Path apps/cli/dist/watchtower.js)"
 $node = (Get-Command node).Source
 Write-Host '=== a standard user, over SSH'
-$password = 'Wt-' + [guid]::NewGuid().ToString('N').Substring(0, 16) + '!9'
+$password = 'Wt-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '!9'
 net user 'zoe r' $password /add | Out-Null
 $credential = [pscredential]::new("$env:COMPUTERNAME\zoe r", (ConvertTo-SecureString $password -AsPlainText -Force))
 Start-Process cmd -ArgumentList '/c exit' -Credential $credential -LoadUserProfile -Wait -WorkingDirectory C:\
@@ -10,7 +10,7 @@ $h = "C:\Users\zoe r"
 mkdir -Force "$h\.ssh" | Out-Null
 Copy-Item $HOME\.ssh\id_ed25519.pub "$h\.ssh\authorized_keys"
 icacls "$h\.ssh\authorized_keys" /inheritance:r /grant 'zoe r:F' /grant 'SYSTEM:F' | Out-Null
-"`nHost zoe`n  HostName 127.0.0.1`n  User zoe r`n" | Add-Content -Encoding ascii $HOME/.ssh/config
+"`nHost zoe`n  HostName 127.0.0.1`n  User `"zoe r`"`n" | Add-Content -Encoding ascii $HOME/.ssh/config
 ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new zoe whoami /groups | Select-String 'Mandatory|Administrators'
 ssh zoe "`"$node`" `"$cli`" service install --data-dir C:\Users\Public\zoe-data"
 "exit $LASTEXITCODE"

@@ -131,6 +131,7 @@ test('opens a chat of another machine, survives its server stopping and comes ba
   } finally {
     await launched?.close()
     await stop(server)
+    if (isWindows) rmSync(join(launchers, 'watchtower.cmd'), { force: true })
     rmSync(directory, { recursive: true, force: true })
   }
 })
