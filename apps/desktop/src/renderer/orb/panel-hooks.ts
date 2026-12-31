@@ -41,5 +41,15 @@ export function useOrbPanelAppStore() {
   const expanded = useAtomValue(placementAtom).expanded
   const request = useAtomSet(requestPlacementAtom)
 
-  return { expanded, request, panelPainted: orbControls.panelPainted }
+  // On the window, because a focused button that is disabled or removed leaves the focus outside the panel.
+  useEffect(() => {
+    if (!expanded) return
+    const fold = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) request('fold')
+    }
+    window.addEventListener('keydown', fold)
+    return () => window.removeEventListener('keydown', fold)
+  }, [expanded, request])
+
+  return { expanded, panelPainted: orbControls.panelPainted }
 }

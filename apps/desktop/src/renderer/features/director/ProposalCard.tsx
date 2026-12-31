@@ -5,7 +5,7 @@ import {
   type DirectorLessonScope,
   type DirectorProposalView,
 } from '@watchtower/shared/schemas/director'
-import { ArrowUp, ArrowUpRight, Check, Pencil, RotateCw, SkipForward } from 'lucide-react'
+import { ArrowUp, ArrowUpRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { ProposalActions } from '@/renderer/components/blocks/ProposalActions'

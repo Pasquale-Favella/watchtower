@@ -41,16 +41,13 @@ export function useOrbAnswer(key: string) {
   }
 }
 
-/** A focused button that is disabled or removed leaves the focus nowhere, and Escape would no longer fold the panel. */
-export function useKeptFocus(): RefObject<HTMLDivElement | null> {
+/** Shows each item from its first line, however far the one before was scrolled. */
+export function useItemScroll(): RefObject<HTMLDivElement | null> {
   const ref = useRef<HTMLDivElement>(null)
-  const { item, index } = useAtomValue(shownItemAtom)
+  const { item } = useAtomValue(shownItemAtom)
   const key = item && itemKey(item)
-  const state = useAtomValue(answerStatesAtom)[key ?? '']
-  const writing = (key ?? '') in useAtomValue(orbDraftsAtom)
   useEffect(() => {
-    const { activeElement, body } = document
-    if (activeElement === body || activeElement?.matches(':disabled')) ref.current?.focus({ preventScroll: true })
-  }, [key, index, state, writing])
+    if (ref.current) ref.current.scrollTop = 0
+  }, [key])
   return ref
 }

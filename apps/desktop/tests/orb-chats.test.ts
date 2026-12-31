@@ -174,6 +174,16 @@ describe('orb panel state', () => {
     expect(registry.get(orbDraftsAtom)).toEqual({ [c]: 'Yes, and' })
   })
 
+  it('does not return to a reply that failed to send', () => {
+    applyPanelChats(registry, chats(request('b'), proposal('a')))
+    const key = itemKey(proposal('a'))
+    writeDraft(registry, key, 'No, wait')
+    registry.set(answerStatesAtom, { [key]: 'failed' })
+    applyPanelPlacement(registry, open)
+    expect(shown()).toBe('b')
+    expect(registry.get(orbDraftsAtom)).toEqual({ [key]: 'No, wait' })
+  })
+
   it('treats the next request of a chat as another item', () => {
     applyPanelChats(registry, chats(request('a', 'r1')))
     registry.set(answerStatesAtom, { [itemKey(request('a', 'r1'))]: 'sending' })

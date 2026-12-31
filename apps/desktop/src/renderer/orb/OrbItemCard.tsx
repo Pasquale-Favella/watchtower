@@ -45,7 +45,7 @@ export function OrbItemCard({
   const look = ORB_LOOKS[itemKind(item)]
   const openChat = () => onOpenChat(item)
   return (
-    <article aria-label={item.title} className={cn('flex flex-col gap-2.5', !armed && 'pointer-events-none')}>
+    <article aria-label={item.title} className="flex flex-col gap-2.5" inert={!armed}>
       <header className="flex min-w-0 items-center gap-2">
         <span
           className={cn('grid size-7 shrink-0 place-items-center rounded-lg bg-current/10', ORB_TONE_TEXT[look.tone])}
@@ -91,8 +91,18 @@ function ItemBody({
     case 'Proposal':
       return <ProposalBody proposal={item} answering={answering} />
     case 'Request':
-      // The workspace takes one answer for each request, so a second try would always fail.
-      if (answering.failed) return <OpenChat onClick={onOpenChat}>Open chat</OpenChat>
+      // The answer may have arrived, so the panel never sends a second one.
+      if (answering.failed)
+        return (
+          <>
+            {answering.draft && (
+              <p className="bg-muted max-h-32 overflow-y-auto rounded-lg px-3 py-2 text-[13px] leading-snug break-words whitespace-pre-wrap select-text">
+                {answering.draft}
+              </p>
+            )}
+            <OpenChat onClick={onOpenChat}>Open chat</OpenChat>
+          </>
+        )
       if (item.request?.kind === 'approval' && canChoose(item.request))
         return <ApprovalBody request={item.request} answering={answering} />
       if (item.request?.kind === 'question') return <QuestionBody request={item.request} answering={answering} />

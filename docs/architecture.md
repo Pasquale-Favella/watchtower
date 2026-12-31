@@ -388,7 +388,7 @@ returns, and created again the next time the app goes away. The first-close
 explanation is consumed only when its panel appears. The orb receives counts of
 the chats that need the user; its panel receives those chats and can answer a
 request or settle a Director proposal
-([ADR 0066](./adr/0066-orb-chats.md)).
+([ADR 0070](./adr/0070-orb-chats.md)).
 Shell preferences retain their existing `shell-preferences.json` representation,
 with a Schema-derived contract and typed read, decode and write failures.
 

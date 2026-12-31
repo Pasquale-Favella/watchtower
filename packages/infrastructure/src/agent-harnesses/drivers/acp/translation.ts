@@ -241,6 +241,25 @@ export function toolMetadata(update: ToolCallUpdate, knownOrchestration = false)
   }
 }
 
+const SHOWN_INPUT = new Set(['command', 'cmd', 'cwd', 'path', 'filePath', 'file_path', 'paths', 'url'])
+
+/** Includes the arguments and warnings that the tool metadata leaves out, so nobody approves without them. */
+export function permissionPrompt(toolCall: ToolCallUpdate): string {
+  const { rawInput } = toolCall
+  const hidden =
+    typeof rawInput === 'object' && rawInput !== null && !Array.isArray(rawInput)
+      ? Object.entries(rawInput)
+          .filter(([key, value]) => !SHOWN_INPUT.has(key) && value != null)
+          .map(([key, value]) => `${key}: ${displayValue(value)}`)
+      : [displayValue(rawInput)]
+  const texts = (toolCall.content ?? []).map(entry =>
+    entry.type === 'content' && entry.content.type === 'text' ? entry.content.text : undefined,
+  )
+  return boundedToolText(
+    [toolCall.title ?? 'The agent requests permission to run a tool.', ...hidden, ...texts].filter(Boolean).join('\n'),
+  )
+}
+
 function imageEvent(
   content: Extract<ContentBlock, { type: 'image' }>,
   itemId?: string,

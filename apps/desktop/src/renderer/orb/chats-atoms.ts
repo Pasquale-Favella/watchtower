@@ -78,7 +78,11 @@ export function applyPanelPlacement(registry: AtomRegistry.AtomRegistry, placeme
     registry.set(chosenViewAtom, null)
     return
   }
-  if (opening) registry.set(chosenItemAtom, Object.keys(registry.get(orbDraftsAtom)).at(-1) ?? null)
+  if (opening) {
+    const states = registry.get(answerStatesAtom)
+    const unsent = Object.keys(registry.get(orbDraftsAtom)).filter(key => states[key] !== 'failed')
+    registry.set(chosenItemAtom, unsent.at(-1) ?? null)
+  }
   holdView(registry)
   holdShownItem(registry)
 }

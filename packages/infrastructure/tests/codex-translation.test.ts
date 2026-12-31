@@ -119,6 +119,35 @@ describe('Codex request answers', () => {
     ).toEqual({ category: 'command', command: 'git status', cwd: '/repo' })
   })
 
+  const promptOf = (method: string, details: object) => {
+    const review = reviewCodexRequest({
+      method,
+      nativeId: 1,
+      details: { threadId: 'thread', turnId: 'turn', ...details },
+      session: { nativeSessionId: 'thread', sessionId: 'session' as AgentSessionId },
+      run: { id: 'run' as AgentRunId, generation: 1, nativeTurnId: 'turn', failed: false },
+      pendingCount: 0,
+    })
+    return review._tag === 'Pending' && review.event.kind === 'requestPending' ? review.event.request.prompt : undefined
+  }
+
+  it('names the extra access that a command asks for', () => {
+    expect(
+      promptOf('item/commandExecution/requestApproval', {
+        command: 'curl https://example.com',
+        additionalPermissions: { fileSystem: { write: ['/'] } },
+        networkApprovalContext: { host: 'example.com' },
+      }),
+    ).toBe(
+      'curl https://example.com\nExtra permissions: {"fileSystem":{"write":["/"]}}\nNetwork access: {"host":"example.com"}',
+    )
+  })
+
+  it('does not call a question a permission', () => {
+    const questions = [{ id: 'q', question: 'Which color?', header: 'Color' }]
+    expect(promptOf('item/tool/requestUserInput', { questions })).toBe('Which color?')
+  })
+
   it('bounds native text by its UTF-8 size', () => {
     expect(boundedNativeText('short', 100)).toBe('short')
     expect(new TextEncoder().encode(boundedNativeText('é'.repeat(200), 100)).byteLength).toBeLessThanOrEqual(100)

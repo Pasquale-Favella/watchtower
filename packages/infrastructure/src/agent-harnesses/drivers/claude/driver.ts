@@ -563,10 +563,17 @@ const makeSession = (
       const decision = Deferred.makeUnsafe<AgentRequestDecision, unknown>()
       pending.set(requestId, { runId, generation, decision })
       const title = boundedText(
-        options.title
-          ? // The sentence of Claude does not say it, and the user must know before approving.
-            `${options.title}${toolInput['dangerouslyDisableSandbox'] === true ? '\nIt runs outside the sandbox.' : ''}`
-          : `${toolName} requires your approval.\n${encodeToolInput(toolInput) ?? '[Tool input could not be rendered]'}`,
+        [
+          options.title ||
+            `${toolName} requires your approval.\n${encodeToolInput(toolInput) ?? '[Tool input could not be rendered]'}`,
+          // The sentence of Claude does not say these, and the user must know them before approving.
+          options.description,
+          options.decisionReason,
+          options.blockedPath && `Path: ${options.blockedPath}`,
+          options.title && toolInput['dangerouslyDisableSandbox'] === true && 'It runs outside the sandbox.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
       )
       const event = parsedQuestions
         ? questionRequest(

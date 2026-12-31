@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 
 /**
- * The open root takes DOM focus so Escape folds it. Focusing an element never activates the window, so a peek steals
+ * The open root takes DOM focus so Tab starts from the top. Focusing an element never activates the window, so a peek steals
  * nothing.
  * Main shows the window transparent and reveals it on `panelPainted`, sent two animation frames later, once a fresh
  * frame is on screen.

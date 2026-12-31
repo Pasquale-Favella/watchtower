@@ -9,6 +9,7 @@ import {
   choosePermissionResponse,
   consentResponse,
   elicitationResponse,
+  permissionPrompt,
   questionFields,
   translateUpdate,
 } from '../src/agent-harnesses/drivers/acp/translation.js'
@@ -263,5 +264,21 @@ describe('ACP catalog translation', () => {
     expect(capabilities.modes).toEqual(levels)
     expect(capabilities.models).toEqual([{ id: 'm1', label: 'Model one', modes: levels }])
     expect(capabilities.configOptions?.map(option => option.id)).toEqual(['effort', 'acp-session-mode'])
+  })
+})
+
+describe('ACP permission prompt', () => {
+  it('names the arguments and warnings that the tool metadata leaves out', () => {
+    expect(
+      permissionPrompt({
+        toolCallId: 'tool',
+        title: 'Run command',
+        rawInput: { command: 'npm', args: ['publish', '--force'] },
+        content: [{ type: 'content', content: { type: 'text', text: 'Runs with full disk access' } }],
+      }),
+    ).toBe('Run command\nargs: ["publish","--force"]\nRuns with full disk access')
+    expect(permissionPrompt({ toolCallId: 'tool', title: 'List files', rawInput: { command: 'ls' } })).toBe(
+      'List files',
+    )
   })
 })
