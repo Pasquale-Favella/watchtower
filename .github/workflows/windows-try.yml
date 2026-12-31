@@ -25,7 +25,18 @@ jobs:
           icacls C:/ProgramData/ssh/administrators_authorized_keys /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F'
           "Host workstation`n  HostName 127.0.0.1`n  StrictHostKeyChecking accept-new`n" | Set-Content -Encoding ascii $HOME/.ssh/config
           ssh -o BatchMode=yes workstation "whoami & cd"
+      - name: service
+        id: service
+        run: node scripts/ci-windows-service.cjs
+      - name: app
+        if: ${{ !cancelled() }}
+        shell: bash
+        working-directory: apps/desktop
+        run: pnpm exec playwright test machines.spec.ts --retries 0
+        env:
+          WATCHTOWER_E2E_SSH: '1'
       - name: try
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'

@@ -1,48 +1,43 @@
-$ErrorActionPreference = 'Continue'
 $PSNativeCommandUseErrorActionPreference = $false
-$cli = Resolve-Path apps/cli/dist/watchtower.js
-$bin = "$HOME\agents"
-mkdir -Force $bin, "$HOME\shop" | Out-Null
-git -C "$HOME\shop" init -q
-$agent = Resolve-Path apps/desktop/e2e/fixtures/workspace-agent.mjs
-"@echo off`r`n`"$((Get-Command node).Source)`" `"$agent`" `"$HOME\protocol.jsonl`" %*" | Set-Content -Encoding ascii "$bin\gemini.cmd"
-[Environment]::SetEnvironmentVariable('Path', "$bin;" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')
-$env:Path = "$bin;$env:Path"
-function Show($name, $block) { Write-Host "--- $name"; $t = Get-Date; & $block; Write-Host "=> exit $LASTEXITCODE in $([int]((Get-Date) - $t).TotalMilliseconds) ms" }
-Show 'not installed yet' { node $cli --on workstation status }
-Show 'install' { node $cli service install }
-Get-ScheduledTask Watchtower -ErrorAction Continue | Format-List State, TaskName
-schtasks /query /v /fo list /tn Watchtower
-Get-Process node, conhost -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, SessionId, MainWindowTitle
-Get-Content "$HOME\.local\bin\watchtower.cmd"
-Get-ChildItem "$env:APPDATA\watchtower-desktop"
-Show 'status' { node $cli service status }
-Show 'local status' { node $cli status --json }
-$message = "it's `"quoted`" & %PATH% ^ | è`nsecond"
-foreach ($shell in 'cmd', 'powershell', 'pwsh') {
-  $path = (Get-Command $shell).Source
-  New-ItemProperty -Path HKLM:\SOFTWARE\OpenSSH -Name DefaultShell -Value $path -PropertyType String -Force | Out-Null
-  Write-Host "===== $path"
-  Show 'status' { node $cli --on workstation status --json }
-  Show 'agents' { node $cli --on workstation agents }
-  Show 'run' { node $cli --on workstation run $message --agent gemini --dir shop --json }
-  Show 'run piped' { "piped è" | node $cli --on workstation run hi --stdin --agent gemini --dir shop }
-  Show 'chats' { node $cli --on workstation chats }
-  Show 'bridge' { "" | ssh -T workstation "~/.local/bin/watchtower ' 2>nul&.local\bin\watchtower.cmd ' over-ssh $([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"host":"w","args":["bridge"]}')).TrimEnd('=')) ;exit `$LASTEXITCODE" }
-}
-Write-Host '--- kill the server: it must come back'
-$before = (Get-Content "$env:APPDATA\watchtower-desktop\server.json" | ConvertFrom-Json).pid
-Stop-Process -Force -Id $before
-Start-Sleep 14
-$after = (Get-Content "$env:APPDATA\watchtower-desktop\server.json" | ConvertFrom-Json).pid
-"before $before after $after"
-Show 'status' { node $cli status --json }
-Show 'pair' { node $cli pair }
-Show 'install again' { node $cli service install }
-Show 'status after' { node $cli --on workstation status --json }
-Show 'uninstall' { node $cli service uninstall }
-Start-Sleep 5
-Get-Process node -ErrorAction SilentlyContinue | Format-Table Id, StartTime
-Show 'uninstalled' { node $cli --on workstation status }
-Get-Content "$env:APPDATA\watchtower-desktop\logs\operational.log" -Tail 25
+$cli = "$(Resolve-Path apps/cli/dist/watchtower.js)"
+$node = (Get-Command node).Source
+Write-Host '=== a standard user, over SSH'
+$password = 'Wt-' + [guid]::NewGuid().ToString('N').Substring(0, 16) + '!9'
+net user 'zoe r' $password /add | Out-Null
+$credential = [pscredential]::new("$env:COMPUTERNAME\zoe r", (ConvertTo-SecureString $password -AsPlainText -Force))
+Start-Process cmd -ArgumentList '/c exit' -Credential $credential -LoadUserProfile -Wait -WorkingDirectory C:\
+$h = "C:\Users\zoe r"
+mkdir -Force "$h\.ssh" | Out-Null
+Copy-Item $HOME\.ssh\id_ed25519.pub "$h\.ssh\authorized_keys"
+icacls "$h\.ssh\authorized_keys" /inheritance:r /grant 'zoe r:F' /grant 'SYSTEM:F' | Out-Null
+"`nHost zoe`n  HostName 127.0.0.1`n  User zoe r`n" | Add-Content -Encoding ascii $HOME/.ssh/config
+ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new zoe whoami /groups | Select-String 'Mandatory|Administrators'
+ssh zoe "`"$node`" `"$cli`" service install --data-dir C:\Users\Public\zoe-data"
+"exit $LASTEXITCODE"
+ssh zoe "schtasks /query /v /fo list /tn Watchtower" | Select-String 'Status|Last|Run As|Schedule Type'
+Get-CimInstance Win32_Process -Filter "name='node.exe'" | Format-Table ProcessId, SessionId, CommandLine -AutoSize | Out-String -Width 200
+"--- as that user, on the desktop session"
+Start-Process cmd -ArgumentList "/c `"`"$node`" `"$cli`" service install > C:\Users\Public\out.txt 2>&1`"" -Credential $credential -LoadUserProfile -Wait -WorkingDirectory C:\
+Get-Content C:\Users\Public\out.txt
+"--- browser"
+node $cli service install --data-dir "$HOME\web data"
+$pair = node $cli pair --data-dir "$HOME\web data"; $pair
+$link = ($pair | Select-String 'http://\S+').Matches[0].Value
+Set-Content apps/desktop/try.cjs @"
+const { chromium, devices } = require('@playwright/test')
+;(async () => {
+  const b = await chromium.launch({ channel: 'msedge' })
+  const c = await b.newContext({ ...devices['Pixel 7'] })
+  const p = await c.newPage()
+  p.on('pageerror', e => console.log('ERR', e.message))
+  await p.goto('$link')
+  await p.getByRole('button', { name: 'Skip' }).click({ timeout: 15000 }).catch(() => console.log('no onboarding'))
+  await p.waitForTimeout(3000)
+  console.log(p.url(), (await p.locator('body').innerText()).slice(0, 700))
+  await b.close()
+})().catch(e => { console.log('FAIL', e.message); process.exit(1) })
+"@
+Push-Location apps/desktop; node try.cjs; Pop-Location
+node $cli browsers --data-dir "$HOME\web data"
+node $cli service uninstall --data-dir "$HOME\web data"
 exit 0
