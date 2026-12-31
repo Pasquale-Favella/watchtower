@@ -116,8 +116,8 @@ adds a blank phone, tablet or desktop screen. Select a screen, then click inside
 
 The toolbar holds the tools: **Select** (`V`), **Hand** (`H`), **Frame** (`F`), **Rectangle** (`R`), **Ellipse** (`O`),
 **Pen** (`P`), **Text** (`T`) and **Image** (`I`). Drawing a frame outside the screens adds a screen of that size. On a
-screen, a frame holds what you draw or drop on it, and the layers you draw it around. With the pen, click for corners and drag for curves; `Enter` or a
-click on the first point ends the path. Drag a screen by its name to move it.
+screen, a frame holds what you draw or drop on it, and the layers you draw it around. With the pen, click for corners
+and drag for curves; `Enter` or a click on the first point ends the path. Drag a screen by its name to move it.
 
 | With layers                             | Action                                           |
 | --------------------------------------- | ------------------------------------------------ |
