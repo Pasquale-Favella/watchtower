@@ -5,6 +5,10 @@ const holdsRules = (rule: CSSRule): rule is CSSGroupingRule => 'cssRules' in rul
 const isStyleRule = (rule: CSSRule): rule is CSSStyleRule => 'selectorText' in rule && 'style' in rule
 const isMediaRule = (rule: CSSRule): rule is CSSMediaRule => 'media' in rule && holdsRules(rule)
 
+/** The page's own style elements. A linked sheet never loads, and reading it throws. */
+export const readableSheets = (document: Document): readonly CSSStyleSheet[] =>
+  [...document.styleSheets].filter(({ href }) => href === null)
+
 /** The style rules that apply at the size the page has now, in order. */
 export function styleRules(document: Document): readonly CSSStyleRule[] {
   const rules: CSSStyleRule[] = []
@@ -15,7 +19,7 @@ export function styleRules(document: Document): readonly CSSStyleRule[] {
       else if (holdsRules(rule)) visit(rule.cssRules)
     }
   }
-  for (const sheet of document.styleSheets) visit(sheet.cssRules)
+  for (const sheet of readableSheets(document)) visit(sheet.cssRules)
   return rules
 }
 

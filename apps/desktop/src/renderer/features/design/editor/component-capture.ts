@@ -6,7 +6,7 @@ import {
 
 import { parseOne, PART, templateOf } from './component.js'
 import { HIDDEN, inlineStyle, NAME } from './document.js'
-import { authoredStyles, matches } from './style-rules.js'
+import { authoredStyles, matches, readableSheets } from './style-rules.js'
 
 /** Names the element whose words, or whose presence, a property sets. */
 export const TEXT_PROPERTY = 'data-text'
@@ -143,7 +143,7 @@ function rulesFor(root: Element, copied: readonly Copied[]): readonly string[] {
       const inside = visit((rule as CSSGroupingRule).cssRules)
       return inside.length === 0 ? [] : [`${prelude} {\n${inside.join('\n')}\n}`]
     })
-  return [...root.ownerDocument.styleSheets].flatMap(sheet => visit(sheet.cssRules))
+  return readableSheets(root.ownerDocument).flatMap(sheet => visit(sheet.cssRules))
 }
 
 /** The animations that the rules start. */
@@ -156,7 +156,7 @@ function keyframesFor(document: Document, css: string): readonly string[] {
       } else if ('cssRules' in rule) visit((rule as CSSGroupingRule).cssRules)
     }
   }
-  for (const sheet of document.styleSheets) visit(sheet.cssRules)
+  for (const sheet of readableSheets(document)) visit(sheet.cssRules)
   return [...new Set(found)]
 }
 
