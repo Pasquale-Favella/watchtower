@@ -126,11 +126,11 @@ export function isCacheComplete(cache: SessionCache): boolean {
 }
 
 /**
- * True once per provider for caches written before PR evidence existed. The env fingerprint stays unchanged so the
- * ledger replaces each source instead of duplicating its rows.
+ * True once per provider for caches written before PR evidence covered every forge. The env fingerprint stays
+ * unchanged so the ledger replaces each source instead of duplicating its rows.
  */
-export function sectionNeedsPrEvidenceReparse(section: { prEvidenceV1?: boolean }): boolean {
-  return section.prEvidenceV1 !== true
+export function sectionNeedsPrEvidenceReparse(section: { prEvidenceV2?: boolean }): boolean {
+  return section.prEvidenceV2 !== true
 }
 
 /**
@@ -155,7 +155,7 @@ function normalizeOptionalFlag<
 const providerSectionCacheSchema = providerSectionSchema.mapFields(fields => ({
   ...fields,
   durable: normalizeOptionalFlag(fields.durable, value => Boolean(value)),
-  prEvidenceV1: normalizeOptionalFlag(fields.prEvidenceV1, value => value === true),
+  prEvidenceV2: normalizeOptionalFlag(fields.prEvidenceV2, value => value === true),
 }))
 
 const sessionCacheFileSchema = sessionCacheSchema.mapFields(fields => ({

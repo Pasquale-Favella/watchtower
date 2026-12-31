@@ -219,6 +219,7 @@ export function parseGitRemote(remoteUrl: string): ParsedRemote | null {
     let url: URL
     try {
       url = new URL(raw)
+      path = decodeURIComponent(url.pathname)
     } catch {
       return null
     }
@@ -228,7 +229,6 @@ export function parseGitRemote(remoteUrl: string): ParsedRemote | null {
     else return null
     // An SSH port is not the web port.
     host = transport === 'ssh' ? url.hostname : url.host
-    path = decodeURIComponent(url.pathname)
   } else {
     const match = SCP_REMOTE.exec(raw)
     if (!match?.[1] || !match[2] || /^[a-z]$/i.test(match[1])) return null
@@ -413,15 +413,17 @@ export function revertedPullRequestNumber(
 export function parseForgePullRequestUrl(remote: Pick<ForgeRemote, 'kind' | 'webUrl'>, value: string): number | null {
   let link: URL
   let base: URL
+  let prefix: string
+  let path: string
   try {
     link = new URL(value.trim())
     base = new URL(remote.webUrl)
+    prefix = decodeURIComponent(base.pathname).replace(/\/$/, '').toLowerCase()
+    path = decodeURIComponent(link.pathname).replace(/\/$/, '')
   } catch {
     return null
   }
   if (!['http:', 'https:'].includes(link.protocol) || link.host.toLowerCase() !== base.host.toLowerCase()) return null
-  const prefix = decodeURIComponent(base.pathname).replace(/\/$/, '').toLowerCase()
-  const path = decodeURIComponent(link.pathname).replace(/\/$/, '')
   if (!path.toLowerCase().startsWith(`${prefix}/`)) return null
   const rest = path.slice(prefix.length + 1)
   const pattern = {
