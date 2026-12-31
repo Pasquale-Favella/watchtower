@@ -443,7 +443,7 @@ test('copies land where they are dropped, and keys never reach further than the 
 
 const LAYOUTS = `<!doctype html><style>body{margin:0;padding:20px;box-sizing:border-box;height:844px;display:flex;flex-direction:column;gap:16px;font:16px sans-serif}
 .row{display:flex;gap:12px}.card{flex:1}.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}.card,.tile{height:50px;background:#ddd}.owned>.card::before{content:"*"}
-.turns>div{transition:background-color .2s!important}.tile{animation:in .1s both}@keyframes in{from{opacity:0;transform:translateY(20px)}}.turns>:nth-child(odd){background:#f99}.padded{padding:0 9px;border:1px solid}.middle{display:grid;grid-template-columns:repeat(3,90px);justify-content:center;gap:10px}.dot{height:20px;background:#ccc}.tabs{justify-content:space-between}
+.turns>div{transition:background-color .2s!important}.tile{animation:in .1s both}@keyframes in{from{opacity:0;transform:translateY(20px)}}.turns>:nth-child(odd){background:#f99}.padded{padding:0 9px;border:1px solid}.middle{display:grid;grid-template-columns:repeat(auto-fit,90px);justify-content:center;gap:10px}.dot{height:20px;background:#ccc}.tabs{justify-content:space-between}
 #pay{margin-top:auto;height:48px}.free{position:absolute;top:600px;height:30px;background:#bbb}</style>
 <div class="row"><div class="card" id="r1"></div><div class="card" id="r2"></div><div class="card" id="r3"></div></div>
 <div class="row owned"><div class="card" id="o1"></div><div class="card" id="o2"></div><div class="card" id="o3"></div></div>

@@ -120,7 +120,8 @@ const alongOf = ({ x, y, width, height }: Box, across: boolean): Stretch =>
   across ? { from: x, to: x + width } : { from: y, to: y + height }
 
 /** What `justify-content` and `align-content` put before the first of some tracks, and between them. */
-function spread(alignment: string, room: number, count: number): { readonly before: number; readonly between: number } {
+function spread(alignment: string, free: number, count: number): { readonly before: number; readonly between: number } {
+  const room = /space|safe/.test(alignment) && !alignment.includes('unsafe') ? Math.max(0, free) : free
   if (alignment.includes('center')) return { before: room / 2, between: 0 }
   if (alignment.includes('end') || alignment === 'right') return { before: room, between: 0 }
   if (alignment === 'space-between') return { before: 0, between: count > 1 ? room / (count - 1) : 0 }
@@ -140,7 +141,13 @@ function tracksOf(grid: Element, across: boolean): readonly Stretch[] {
   }
   const gap = number(across ? style.columnGap : style.rowGap)
   const names = /\[[^\]]*\]/g
-  const sizes = template.replace(names, ' ').trim().split(/\s+/).map(number)
+  // `auto-fit` leaves its empty tracks in the answer, without a size or a gap.
+  const sizes = template
+    .replace(names, ' ')
+    .trim()
+    .split(/\s+/)
+    .map(number)
+    .filter(size => size > 0)
   const { x, y } = originOf(grid)
   const [origin, padding, inner] = across
     ? [x, number(style.paddingLeft), grid.clientWidth - number(style.paddingRight)]
