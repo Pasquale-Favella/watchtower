@@ -35,23 +35,29 @@ const isAlive = (pid: number): boolean => {
   }
 }
 
+/** Open for the lifetime of the scope. */
+export const connectToServer = Effect.fn('WorkspaceClient.connect')(function* (dataDir: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const endpoint = yield* fs.readFileString(path.join(dataDir, SERVER_ENDPOINT_FILE)).pipe(
+    Effect.flatMap(decodeEndpointFile),
+    Effect.mapError(() => notRunning),
+  )
+  // A crashed server leaves its file behind, and another program may have its port since.
+  if (!isAlive(endpoint.pid)) return yield* notRunning
+  const socket = yield* openServerSocket(endpoint.port, SERVER_RPC_PATH, endpoint.token).pipe(
+    Effect.mapError(() => notRunning),
+  )
+  return { port: rpcMessagePortFromWebSocket(socket), appVersion: endpoint.appVersion }
+})
+
 /** Connects to the server whose endpoint file is in the data directory. */
 export const WorkspaceClientLive = (dataDir: string) =>
   Layer.effect(
     WorkspaceClient,
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
-      const endpoint = yield* fs.readFileString(path.join(dataDir, SERVER_ENDPOINT_FILE)).pipe(
-        Effect.flatMap(decodeEndpointFile),
-        Effect.mapError(() => notRunning),
-      )
-      // A crashed server leaves its file behind, and another program may have its port since.
-      if (!isAlive(endpoint.pid)) return yield* notRunning
-      const socket = yield* openServerSocket(endpoint.port, SERVER_RPC_PATH, endpoint.token).pipe(
-        Effect.mapError(() => notRunning),
-      )
-      const protocol = yield* Layer.build(clientProtocolLayer(rpcMessagePortFromWebSocket(socket)))
+      const { port } = yield* connectToServer(dataDir)
+      const protocol = yield* Layer.build(clientProtocolLayer(port))
       return yield* RpcClient.make(WorkspaceRpcGroup, { disableTracing: true }).pipe(Effect.provideContext(protocol))
     }),
   )

@@ -26,6 +26,7 @@ import { AnalyticsPane } from './analytics-pane'
 import { ExportPane } from './export-pane'
 import { GeneralPane } from './general-pane'
 import { HarnessesPane } from './harness-pane'
+import { MachinesPane } from './machines-pane'
 import { McpPane } from './mcp-pane'
 import { PricingPane } from './pricing-pane'
 import { PrivacyPane } from './privacy-pane'
@@ -59,6 +60,8 @@ function SettingsPaneContent({ pane }: { readonly pane: SettingsPane }): React.J
       return <SkillsPane />
     case 'mcp':
       return <McpPane />
+    case 'machines':
+      return <MachinesPane />
     case 'workspace':
       return <WorkspacePane />
     case 'harnesses':

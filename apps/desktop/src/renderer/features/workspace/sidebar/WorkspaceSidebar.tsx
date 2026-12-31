@@ -12,6 +12,7 @@ import {
 
 import { useWorkspaceNavigation } from '../navigation/use-workspace-navigation.js'
 import { WorkspaceProjects } from '../projects/WorkspaceProjects.js'
+import { SidebarMachines } from './SidebarMachines.js'
 
 export function WorkspaceSidebar({ onNewChat }: { readonly onNewChat?: (projectId: ProjectId | null) => void }) {
   const { navigation, selectProject, selectTask } = useWorkspaceNavigation()
@@ -44,6 +45,7 @@ export function WorkspaceSidebar({ onNewChat }: { readonly onNewChat?: (projectI
               onNewChat?.(projectId)
             }}
           />
+          <SidebarMachines />
         </div>
       </SidebarGroupContent>
     </SidebarGroup>

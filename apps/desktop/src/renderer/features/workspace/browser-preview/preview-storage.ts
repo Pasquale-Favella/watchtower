@@ -2,9 +2,11 @@ import { type WorkspacePreviewRef, workspacePreviewUrlSchema } from '@watchtower
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
+import { machineStorageKey } from '@/renderer/platform/lib/window-machine.js'
+
 const isWorkspacePreviewUrl = Schema.is(workspacePreviewUrlSchema)
 
-const STORAGE_KEY = 'watchtower.workspace.browser-urls.v1'
+const STORAGE_KEY = machineStorageKey('watchtower.workspace.browser-urls.v1')
 const urlsSchema = Schema.Record(Schema.String, workspacePreviewUrlSchema)
 const decodeUrlsJson = Schema.decodeUnknownOption(Schema.fromJsonString(urlsSchema))
 const LIMIT = 100

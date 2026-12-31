@@ -38,7 +38,10 @@ export interface ElectronRpcHandlers {
   readonly onConnection: (port: RpcMessagePort, role: RpcWindowRole, webContents: WebContents) => () => void
   readonly onClosed?: (role: RpcWindowRole, reason: RpcCloseReason) => void
   /** Undefined while the server is not listening. */
-  readonly serverEndpoint?: (role: RpcWindowRole) => { readonly url: string; readonly token: string } | undefined
+  readonly serverEndpoint?: (
+    role: RpcWindowRole,
+    webContents: WebContents,
+  ) => { readonly url: string; readonly token: string } | undefined
 }
 
 export interface ElectronRpcRegistration {
@@ -257,7 +260,7 @@ export const registerElectronRpc = (options: RegisterElectronRpcOptions): Electr
     try {
       connection.stopServer = handlers.onConnection(rpcPort, role, sender)
       // With a server endpoint configured the window learns its role, and the server's address once it listens.
-      const server = handlers.serverEndpoint?.(role)
+      const server = handlers.serverEndpoint?.(role, sender)
       const routed = handlers.serverEndpoint !== undefined
       sender.postMessage(
         PORT_CHANNEL,

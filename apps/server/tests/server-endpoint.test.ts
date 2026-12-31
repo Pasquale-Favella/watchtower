@@ -37,6 +37,7 @@ describe('the server endpoint (ADR 0060)', () => {
         port: 0,
         serve: (_port, role) => Effect.sync(() => roles.push(role)),
         attachHost: () => Deferred.succeed(hosts, true).pipe(Effect.asVoid),
+        serveMachine: () => Effect.void,
       })
       expect(yield* attempt(port, '/rpc', [SERVER_RPC_PROTOCOL, tokens.app])).toBe(true)
       expect(yield* attempt(port, '/rpc', [SERVER_RPC_PROTOCOL, tokens.panel])).toBe(true)
@@ -54,7 +55,13 @@ describe('the server endpoint (ADR 0060)', () => {
 
   it.live('listens on loopback and answers its health check', () =>
     Effect.gen(function* () {
-      const port = yield* serveEndpoint({ tokens, port: 0, serve: () => Effect.void, attachHost: () => Effect.void })
+      const port = yield* serveEndpoint({
+        tokens,
+        port: 0,
+        serve: () => Effect.void,
+        attachHost: () => Effect.void,
+        serveMachine: () => Effect.void,
+      })
       const response = yield* Effect.promise(() => fetch(`http://127.0.0.1:${port}/health`))
       expect(yield* Effect.promise(() => response.text())).toBe('ok')
     }).pipe(Effect.scoped),
@@ -72,6 +79,7 @@ describe('the server endpoint (ADR 0060)', () => {
             RpcServer.layer(queries).pipe(Layer.provide(handlers), Layer.provide(serverProtocolLayer(connection))),
           ),
         attachHost: () => Effect.void,
+        serveMachine: () => Effect.void,
       })
       const outcome = yield* Effect.callback<string>(resume => {
         const socket = new WebSocket(`ws://127.0.0.1:${port}/rpc`, [SERVER_RPC_PROTOCOL, tokens.app])
@@ -105,6 +113,7 @@ describe('the server endpoint (ADR 0060)', () => {
         port: 0,
         serve: () => Effect.never,
         attachHost: () => Effect.never,
+        serveMachine: () => Effect.void,
       }).pipe(Scope.provide(scope))
       const closed = yield* Deferred.make<number>()
       const socket = new WebSocket(`ws://127.0.0.1:${port}/rpc`, [SERVER_RPC_PROTOCOL, tokens.app])

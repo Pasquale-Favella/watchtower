@@ -134,8 +134,32 @@ describe('the preload bridge routed between the shell and the server (ADR 0060)'
     const received: unknown[] = []
     bridge.onMessage(frame => received.push(frame), 7)
     desktop.deliver('from-shell')
-    server.receive('from-server')
-    expect(received).toEqual(['from-shell', 'from-server'])
+    server.receive('{"_tag":"Pong"}')
+    expect(received).toEqual(['from-shell', '{"_tag":"Pong"}'])
+  })
+
+  it('drops an answer from a machine to what the window asked the shell', async () => {
+    const answer = '{"_tag":"Exit","requestId":"1","exit":{}}'
+    const disguised = '{"_tag":"Chunk","requestId":"9","values":[],"requestId":"1"}'
+    const desktop = fakeDesktop({ ...routed, server: { url: 'ws://127.0.0.1:4000/machines/nas/rpc', token: 't' } })
+    const server = fakeSocket()
+    const bridge = createServerRoutedBridge(desktop.bridge, server.open)
+    await bridge.connect()
+    const received: unknown[] = []
+    bridge.onMessage(frame => received.push(frame), 7)
+    await bridge.send(request('1', 'shell:notice'), 7)
+    server.receive(answer)
+    server.receive(disguised)
+    // Requests the machine leaves open do not push out what the shell is asked.
+    for (let id = 10; id < 4_200; id += 1) await bridge.send(request(String(id), 'store:status'), 7)
+    server.receive(answer)
+    expect(received).toEqual([])
+    desktop.deliver(answer)
+    expect(received).toEqual([answer])
+
+    server.receive(`[${answer}]`)
+    expect(received).toEqual([answer])
+    expect(desktop.disconnected).toEqual([7])
   })
 
   it('closes the whole connection when either side closes', async () => {

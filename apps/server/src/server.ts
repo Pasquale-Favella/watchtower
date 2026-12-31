@@ -47,6 +47,8 @@ import * as Scope from 'effect/Scope'
 import { createNativeApplicationCapabilities } from './application/native-capabilities.js'
 import { HostCapabilities } from './host/host-capabilities.js'
 import { LedgerWorker } from './ledger-worker.js'
+import { relay } from './machines/machine-relay.js'
+import { Machines } from './machines/machines.js'
 import { LocalLedgerMcp } from './mcp/local-ledger-mcp.js'
 import { createLedgerMcpQueries } from './mcp/query-api.js'
 import { analyticsHandlers, configHandlers } from './rpc/handlers.js'
@@ -80,6 +82,7 @@ export interface RunningServer {
   readonly closed: Promise<void>
 }
 
+const UNREACHABLE_PAUSE = '2 seconds'
 /** Window connections get this long to unwind before the data plane closes under them. */
 const CONNECTION_DRAIN_MS = 1_500
 /**
@@ -197,12 +200,28 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }),
     )
 
+  const serveMachine = (port: RpcMessagePort, host: string) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const machines = yield* Machines
+        yield* relay(port, yield* machines.open(host))
+      }),
+    ).pipe(
+      // The window sees the close and retries; the list of machines says what is wrong. Closing also ends the window's
+      // connection to the shell, which must last long enough to move it to another machine.
+      Effect.catchTag('MachineConnectionError', () => Effect.andThen(Effect.sleep(UNREACHABLE_PAUSE), port.close())),
+    )
+
   /** Closing it closes every connection, the shell's capability connection included. */
   const endpointScope = Effect.runSync(Scope.make())
   const port = await runtime.runPromise(
-    serveEndpoint({ tokens: bootstrap.tokens, port: options.port, serve: serveConnection, attachHost }).pipe(
-      Scope.provide(endpointScope),
-    ),
+    serveEndpoint({
+      tokens: bootstrap.tokens,
+      port: options.port,
+      serve: serveConnection,
+      attachHost,
+      serveMachine,
+    }).pipe(Scope.provide(endpointScope)),
   )
   safeLogOperationalEvent('info', 'server.listening', {})
   options.onListening(port)

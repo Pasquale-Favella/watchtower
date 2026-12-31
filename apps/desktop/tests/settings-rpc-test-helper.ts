@@ -15,6 +15,7 @@ import {
   unexpectedCheckoutInspectionHandlers,
   unexpectedHarnessHandlers,
   unexpectedLedgerHandlers,
+  unexpectedMachinesHandlers,
   unexpectedShellRpcs,
   unexpectedSourceControlHandlers,
   unexpectedTerminalHandlers,
@@ -65,6 +66,7 @@ export function makeSettingsRpcTestClient(
     unexpectedTerminalHandlers,
     unexpectedHarnessHandlers,
     unexpectedLedgerHandlers,
+    unexpectedMachinesHandlers,
     ShellRpcGroup.toLayer({ ...unexpectedShellRpcs, 'shell:open-settings': shellOverrides.openSettings ?? unexpected }),
     Layer.merge(
       analyticsHandlers(),

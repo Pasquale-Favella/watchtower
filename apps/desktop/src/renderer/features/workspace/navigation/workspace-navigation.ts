@@ -2,6 +2,7 @@ import { conversationIdSchema, projectIdSchema, taskIdSchema } from '@watchtower
 import * as Schema from 'effect/Schema'
 
 export const WORKSPACE_NAVIGATION_STORAGE_KEY = 'watchtower.workspace.navigation.v1'
+
 export const workspaceNavigationStateSchema = Schema.Struct({
   projectId: Schema.NullOr(projectIdSchema),
   taskId: Schema.NullOr(taskIdSchema),

@@ -1,12 +1,12 @@
+import { listChatSummaries } from '@watchtower/shared/rpc/chat-list'
 import type { AgentRun, AgentRunStatus } from '@watchtower/shared/schemas/execution'
-import type { ConversationId, ProjectId, TaskId } from '@watchtower/shared/schemas/workspace'
+import type { ConversationId, TaskId } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceRunContext } from '@watchtower/shared/schemas/workspace-store'
 import * as Effect from 'effect/Effect'
 
 import { CliFailure } from './failure.js'
 import { WorkspaceClient } from './workspace-client.js'
 
-const PAGE_LIMIT = 50
 const RECENT_RUNS = 20
 
 const activeStatuses: ReadonlySet<AgentRunStatus> = new Set([
@@ -16,16 +16,6 @@ const activeStatuses: ReadonlySet<AgentRunStatus> = new Set([
   'awaitingInput',
   'interruptRequested',
 ])
-
-export interface ChatSummary {
-  readonly id: TaskId
-  readonly title: string
-  readonly project: string
-  readonly status: AgentRunStatus | 'idle'
-  readonly needsYou: boolean
-  readonly connectionId: string | null
-  readonly lastActivityAt: string
-}
 
 export interface ChatRun {
   readonly run: AgentRun
@@ -42,50 +32,8 @@ export interface Chat {
 
 export const isActive = (run: AgentRun): boolean => activeStatuses.has(run.status)
 
-const listProjects = Effect.fn('Chats.listProjects')(function* () {
-  const client = yield* WorkspaceClient
-  const projects: Array<{ readonly id: ProjectId; readonly name: string }> = []
-  let afterId: ProjectId | null = null
-  do {
-    const page: Effect.Success<ReturnType<(typeof client)['workspace:listProjects']>> = yield* client[
-      'workspace:listProjects'
-    ]({ options: { limit: PAGE_LIMIT, ...(afterId ? { afterId } : {}) } })
-    for (const project of page.items)
-      if (!project.isCoach && !project.archivedAt)
-        projects.push({ id: project.id, name: project.isScratch ? 'No project' : project.name })
-    afterId = page.nextAfterId
-  } while (afterId)
-  return projects
-})
-
-const listProjectChats = Effect.fnUntraced(function* (project: { readonly id: ProjectId; readonly name: string }) {
-  const client = yield* WorkspaceClient
-  const chats: ChatSummary[] = []
-  let afterId: TaskId | null = null
-  do {
-    const page: Effect.Success<ReturnType<(typeof client)['workspace:listTasks']>> = yield* client[
-      'workspace:listTasks'
-    ]({ projectId: project.id, options: { limit: PAGE_LIMIT, ...(afterId ? { afterId } : {}) } })
-    for (const { runtime, ...task } of page.items)
-      chats.push({
-        id: task.id,
-        title: task.title,
-        project: project.name,
-        status: runtime.runStatus ?? 'idle',
-        needsYou: runtime.pendingRequestKind !== null,
-        connectionId: runtime.latestRun?.connectionId ?? null,
-        lastActivityAt: runtime.lastActivityAt ?? task.updatedAt,
-      })
-    afterId = page.nextAfterId
-  } while (afterId)
-  return chats
-})
-
 /** Newest first. */
-export const listChats = Effect.fn('Chats.list')(function* () {
-  const chats = yield* Effect.forEach(yield* listProjects(), listProjectChats, { concurrency: 4 })
-  return chats.flat().sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))
-})
+export const listChats = () => Effect.flatMap(WorkspaceClient, listChatSummaries)
 
 /** Accepts the start of an id when only one chat matches. */
 export const findChat = Effect.fn('Chats.find')(function* (reference: string) {

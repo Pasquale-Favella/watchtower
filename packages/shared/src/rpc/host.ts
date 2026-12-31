@@ -9,6 +9,7 @@ import {
   taskIdSchema,
   workspaceCheckoutIdSchema,
 } from '../schemas/workspace.js'
+import { MachinesRpcGroup } from './machines.js'
 import { StartScan } from './native.js'
 
 /**
@@ -114,10 +115,12 @@ export const ServerHostRpcGroup = RpcGroup.make(
   Rpc.make('host:updates:publish', { payload: { status: updateStatusSchema }, success: Schema.Void }),
   /** Starts a graceful shutdown; the shell then waits for the process to exit. */
   Rpc.make('host:shutdown', { success: Schema.Void }),
-)
+).merge(MachinesRpcGroup)
 
 export const SERVER_RPC_PATH = '/rpc'
 export const SERVER_CAPABILITIES_PATH = '/capabilities'
+/** The same RPC as `SERVER_RPC_PATH`, answered by another machine's server (ADR 0068). */
+export const machineRpcPath = (host: string): string => `/machines/${encodeURIComponent(host)}/rpc`
 /** The second subprotocol carries the connection's token. */
 export const SERVER_RPC_PROTOCOL = 'watchtower.rpc.v1'
 
@@ -150,6 +153,7 @@ export const serverEndpointFileSchema = Schema.Struct({
   pid: Schema.Int,
   port: Schema.Int,
   token: Schema.String,
+  appVersion: Schema.String,
 })
 export type ServerEndpointFile = Schema.Schema.Type<typeof serverEndpointFileSchema>
 

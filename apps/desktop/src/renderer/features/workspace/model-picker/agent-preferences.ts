@@ -10,9 +10,11 @@ import type * as AtomRegistry from 'effect/reactivity/AtomRegistry'
 import * as Schema from 'effect/Schema'
 import { useContext } from 'react'
 
+import { machineStorageKey } from '@/renderer/platform/lib/window-machine.js'
+
 import { withoutModelSpecificConfigValues } from './config-values.js'
 
-const STORAGE_KEY = 'watchtower.workspace.agent-preferences.v1'
+const STORAGE_KEY = machineStorageKey('watchtower.workspace.agent-preferences.v1')
 const choiceSchema = Schema.Struct({
   modelId: Schema.String,
   modeId: Schema.String,

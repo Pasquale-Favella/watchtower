@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 
 import { agentAccessModeSchema } from '@watchtower/shared/schemas/execution'
+import type { ChatSummary } from '@watchtower/shared/schemas/machines'
 import * as Argument from 'effect/cli/Argument'
 import * as Command from 'effect/cli/Command'
 import * as Flag from 'effect/cli/Flag'
@@ -11,7 +12,8 @@ import * as Path from 'effect/Path'
 import * as Stdio from 'effect/Stdio'
 import * as Stream from 'effect/Stream'
 
-import { type ChatSummary, displayId, findChat, isActive, listChats, openChat } from './chats.js'
+import { bridge } from './bridge.js'
+import { displayId, findChat, isActive, listChats, openChat } from './chats.js'
 import { newCommandId } from './command-id.js'
 import { desktopDataDirectory } from './data-directory.js'
 import { CliFailure } from './failure.js'
@@ -143,6 +145,10 @@ const agentsCommand = Command.make('agents', { json }, options =>
     }),
   ),
 ).pipe(Command.withDescription('List the coding agents this machine can run'))
+
+const bridgeCommand = Command.make('bridge', {}, () => Effect.flatMap(dataDirectory, bridge)).pipe(
+  Command.withDescription('Connect another Watchtower to the server on this machine. It starts this over SSH'),
+)
 
 const statusLabel = (item: ChatSummary): string => (item.needsYou ? 'needs you' : item.status)
 
@@ -322,5 +328,6 @@ export const cli = watchtower.pipe(
     answerCommand('approve', 'Allow, once, the action a chat waits for', 'Allowed'),
     answerCommand('deny', 'Refuse the action a chat waits for', 'Denied'),
     stopCommand,
+    bridgeCommand,
   ]),
 )

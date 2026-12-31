@@ -25,6 +25,19 @@ export interface ServerEndpointOptions<R> {
   readonly port: number
   readonly serve: (port: RpcMessagePort, role: ServerConnectionRole) => Effect.Effect<void, never, R>
   readonly attachHost: (port: RpcMessagePort) => Effect.Effect<void, never, R>
+  /** Connects a window to another machine's server. */
+  readonly serveMachine: (port: RpcMessagePort, host: string) => Effect.Effect<void, never, R>
+}
+
+const MACHINE_PATH = /^\/machines\/([^/]+)\/rpc$/
+
+const machineOf = (pathname: string): string | undefined => {
+  const encoded = MACHINE_PATH.exec(pathname)?.[1]
+  try {
+    return encoded && decodeURIComponent(encoded)
+  } catch {
+    return undefined
+  }
 }
 
 /** The fixed protocol name, then the connection's token. */
@@ -65,12 +78,13 @@ export const serveEndpoint = Effect.fnUntraced(function* <R>(
     const request = yield* HttpServerRequest.HttpServerRequest
     const pathname = new URL(request.url, 'http://127.0.0.1').pathname
     if (pathname === '/health') return HttpServerResponse.text('ok')
-    if (pathname !== SERVER_RPC_PATH && pathname !== SERVER_CAPABILITIES_PATH)
+    const machine = machineOf(pathname)
+    if (pathname !== SERVER_RPC_PATH && pathname !== SERVER_CAPABILITIES_PATH && !machine)
       return HttpServerResponse.empty({ status: 404 })
     const [protocol, token] = offeredProtocols(request.headers['sec-websocket-protocol'])
     if (protocol !== SERVER_RPC_PROTOCOL) return HttpServerResponse.empty({ status: 400 })
     const role = roleForToken(options.tokens, token)
-    if (!role || (pathname === SERVER_CAPABILITIES_PATH && role !== 'host'))
+    if (!role || (pathname === SERVER_CAPABILITIES_PATH && role !== 'host') || (machine && role !== 'app'))
       return HttpServerResponse.empty({ status: 401 })
     const connections = yield* Deferred.await(serving)
     const socket = yield* request.upgrade
@@ -78,9 +92,10 @@ export const serveEndpoint = Effect.fnUntraced(function* <R>(
     const connection = yield* FiberSet.run(
       connections,
       Effect.scoped(
-        Effect.flatMap(socketMessagePort(socket), port =>
-          pathname === SERVER_CAPABILITIES_PATH ? options.attachHost(port) : options.serve(port, role),
-        ),
+        Effect.flatMap(socketMessagePort(socket), port => {
+          if (machine) return options.serveMachine(port, machine)
+          return pathname === SERVER_CAPABILITIES_PATH ? options.attachHost(port) : options.serve(port, role)
+        }),
       ).pipe(Effect.tapCause(logFailure('connection')), Effect.ignoreCause),
     )
     yield* Fiber.await(connection)

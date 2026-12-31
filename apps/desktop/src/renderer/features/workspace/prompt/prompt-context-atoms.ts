@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema'
 
 import { persistedStorageAtom, readPersisted, writePersisted } from '@/renderer/platform/atoms/persisted.js'
 import { ApplicationClient, ApplicationProtocolLayer } from '@/renderer/platform/lib/application-rpc.js'
+import { machineStorageKey } from '@/renderer/platform/lib/window-machine.js'
 
 import type { WorkspaceRequest } from '../lib.js'
 import { workspaceProjectionAtom } from '../workspace-atoms.js'
@@ -99,7 +100,7 @@ export const promptHistoryAtom = Atom.family((key: string) => {
   })
 })
 
-const STORAGE_KEY = 'watchtower.workspace.prompt-attachments.v1'
+const STORAGE_KEY = machineStorageKey('watchtower.workspace.prompt-attachments.v1')
 const entrySchema = Schema.Struct({ items: promptAttachmentsSchema, updatedAt: Schema.Number })
 const storageSchema = Schema.Record(Schema.String, entrySchema)
 export type PromptAttachmentEntries = Schema.Schema.Type<typeof storageSchema>

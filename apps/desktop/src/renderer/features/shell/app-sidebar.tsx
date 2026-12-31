@@ -27,6 +27,7 @@ import {
   useSidebar,
 } from '@/renderer/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/renderer/components/ui/tooltip'
+import { useMachines } from '@/renderer/features/machines/public'
 import { SECTION_ICONS } from '@/renderer/features/shell/section-icons'
 import { SidebarUpdateButton, UpdateToasts } from '@/renderer/features/updates/public'
 import { WorkspaceSidebar } from '@/renderer/features/workspace/public-ui'
@@ -46,6 +47,7 @@ const VERTICALS = [
 function VerticalSwitcher() {
   const { vertical, switchVertical } = useAppVerticalStore()
   const { isMobile, state } = useSidebar()
+  const { current: machine } = useMachines()
   const active = vertical === 'analytics' ? VERTICALS[0] : VERTICALS[1]
 
   return (
@@ -66,7 +68,9 @@ function VerticalSwitcher() {
             </div>
             <div className="grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden">
               <span className="truncate font-semibold">Watchtower</span>
-              <span className="text-muted-foreground truncate text-xs">{active.label}</span>
+              <span className="text-muted-foreground truncate text-xs">
+                {machine === null ? active.label : `${active.label} on ${machine}`}
+              </span>
             </div>
             <ChevronsUpDown className="ml-auto group-data-[collapsible=icon]:hidden" />
           </DropdownMenuTrigger>

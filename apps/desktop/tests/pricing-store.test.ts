@@ -12,7 +12,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { analyticsHandlers, configHandlers } from 'watchtower-server/rpc/handlers'
 import { lifecycleHandlers, lifecycleLayer } from 'watchtower-server/rpc/lifecycle'
 import { fakeDbWorker, type FakeDbWorkerRequest } from 'watchtower-server/testing/db-worker-fake'
-import { unexpectedNativeHandlers } from 'watchtower-server/testing/fixtures/unexpected-native-rpc'
+import {
+  unexpectedMachinesHandlers,
+  unexpectedNativeHandlers,
+} from 'watchtower-server/testing/fixtures/unexpected-native-rpc'
 
 import {
   createPricingAtoms,
@@ -48,6 +51,7 @@ function setup(options: PricingSetupOptions) {
   })
   const handlers = Layer.mergeAll(
     unexpectedNativeHandlers,
+    unexpectedMachinesHandlers,
     unexpectedUpdatesHandlers,
     Layer.merge(analyticsHandlers(), configHandlers(Effect.sync(options.configRevision ?? (() => 0)))).pipe(
       Layer.provide(fakeDbWorker(options.request)),

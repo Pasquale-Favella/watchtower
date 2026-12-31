@@ -131,6 +131,18 @@ A relative `--dir` starts from the home folder of that machine. On Linux the
 service may need `sudo loginctl enable-linger $USER` to start before you sign in,
 and `service install` says so. On macOS it starts when you sign in.
 
+### Other machines in the app
+
+Once a machine has the service, add it in Settings > General > Machines with the
+name you use for `ssh`. `ssh` must sign in without asking for a password, and
+both machines need the same version of Watchtower.
+
+The Workspace sidebar then lists its chats under yours, with the ones waiting
+for you first. Click a chat to continue it there, or the pencil next to the
+machine's name to start a new one. The whole window moves to that machine: its
+projects, files, terminals and analytics. **Back to this computer** returns to
+where you were. If a machine does not answer, Settings says why and what to do.
+
 ## Updates
 
 The sidebar footer has two icon buttons. **Settings** opens Settings (`Mod+,`).

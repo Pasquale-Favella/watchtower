@@ -24,6 +24,7 @@ import {
 } from '@watchtower/shared/rpc/application'
 import {
   HostCapabilityError,
+  machineRpcPath,
   SERVER_RPC_PATH,
   type ServerBootstrap,
   type ServerFatalCode,
@@ -62,6 +63,7 @@ import {
   registerElectronRpc,
   type RpcWindowRole,
 } from '@/platform/electron/main/rpc/electron.js'
+import { machinesHandlers } from '@/platform/electron/main/rpc/machines-handlers.js'
 import { shellHandlers } from '@/platform/electron/main/rpc/shell-handlers.js'
 import { updatesHandlers } from '@/platform/electron/main/rpc/updates-handlers.js'
 import { workspacePreviewHandlers } from '@/platform/electron/main/rpc/workspace-preview-handlers.js'
@@ -74,6 +76,7 @@ import {
 } from '@/platform/electron/main/server/server-supervisor.js'
 import { AppUpdates, AutomaticUpdateChecks, updatesLayer } from '@/platform/electron/main/updates.js'
 import { applyPageTheme, windowChromeOptions } from '@/platform/electron/main/window-chrome.js'
+import { WindowMachines } from '@/platform/electron/main/window-machines.js'
 
 /**
  * The desktop shell (ADR 0060). The preload routes each window request to the process that serves it: this shell or the
@@ -83,6 +86,7 @@ import { applyPageTheme, windowChromeOptions } from '@/platform/electron/main/wi
 /** Must start before any worker, so the exit watchdog can name the threads still alive after the quit. */
 const liveWorkers = trackLiveWorkers()
 const rendererRoles = new WeakMap<Electron.WebContents, RpcWindowRole>()
+const windowMachines = new WindowMachines()
 /** Read once. */
 const desktop = loadDesktopConfig()
 /** Null until the server serves, while the window is already open. */
@@ -413,11 +417,13 @@ app.whenReady().then(async () => {
   const previews = previewService.manager
   rendererRpc.serve({
     // Undefined while the server restarts: the window retries, and reaches the new port.
-    serverEndpoint: role => {
+    serverEndpoint: (role, sender) => {
       if (quitting) return undefined
       const serving = runtime.runSync(server.current)
+      const machine = windowMachines.current(sender)
+      const path = machine === null ? SERVER_RPC_PATH : machineRpcPath(machine)
       return Option.isSome(serving)
-        ? { url: `ws://127.0.0.1:${serving.value.port}${SERVER_RPC_PATH}`, token: tokens[role] }
+        ? { url: `ws://127.0.0.1:${serving.value.port}${path}`, token: tokens[role] }
         : undefined
     },
     onClosed: (role, code) => safeLogOperationalEvent('info', 'shell.connection.closed', { label: role, code }),
@@ -437,7 +443,7 @@ app.whenReady().then(async () => {
                   server.use(host => host['host:task:exists']({ taskId }), { whileRespawning: 'queue' }),
                 ),
               ),
-              Effect.provide(updatesHandlers),
+              Effect.provide(Layer.merge(updatesHandlers, machinesHandlers(windowMachines, sender))),
               provideHandlers,
             )
           case 'panel':

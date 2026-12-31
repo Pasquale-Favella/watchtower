@@ -7,7 +7,9 @@ import {
 } from '@watchtower/shared/schemas/terminal'
 import * as Schema from 'effect/Schema'
 
-const STORAGE_KEY = 'watchtower.workspace.terminal-drawer.v1'
+import { machineStorageKey } from '@/renderer/platform/lib/window-machine.js'
+
+const STORAGE_KEY = machineStorageKey('watchtower.workspace.terminal-drawer.v1')
 export const TERMINAL_DRAWER_RETENTION_MS = 60 * 24 * 60 * 60 * 1000
 export const TERMINAL_DRAWER_MAX_TASKS = 40
 export const TERMINAL_DRAWER_DEFAULT_HEIGHT = 280

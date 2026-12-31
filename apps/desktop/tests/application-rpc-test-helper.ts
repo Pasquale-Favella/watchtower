@@ -15,6 +15,7 @@ import {
   unexpectedCheckoutInspectionHandlers,
   unexpectedHarnessHandlers,
   unexpectedLedgerHandlers,
+  unexpectedMachinesHandlers,
   unexpectedShellHandlers,
   unexpectedSourceControlHandlers,
   unexpectedTerminalHandlers,
@@ -81,6 +82,7 @@ export function makeApplicationRpcTestClient(
     unexpectedTerminalHandlers,
     unexpectedHarnessHandlers,
     unexpectedLedgerHandlers,
+    unexpectedMachinesHandlers,
     Layer.merge(analyticsHandlers(), configHandlers(Effect.succeed(0))).pipe(
       Layer.provide(fakeDbWorker(workerRequest)),
     ),

@@ -133,7 +133,13 @@ async function main(): Promise<void> {
     process.stdin.resume()
   }
   if (!fromShell) {
-    const endpoint = { version: 1, pid: process.pid, port: listeningPort, token: bootstrap.tokens.app } as const
+    const endpoint = {
+      version: 1,
+      pid: process.pid,
+      port: listeningPort,
+      token: bootstrap.tokens.app,
+      appVersion: bootstrap.appVersion,
+    } as const
     await Effect.runPromise(publishEndpoint(bootstrap.dataDir, endpoint).pipe(Effect.provide(NodeServices.layer)))
     emit({ _tag: 'Listening', port: listeningPort, tokens: bootstrap.tokens })
   }

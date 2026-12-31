@@ -6,6 +6,7 @@ export const SETTINGS_PANES = {
     { id: 'general', label: 'Appearance & updates' },
     { id: 'privacy', label: 'Privacy & data' },
     { id: 'mcp', label: 'Local MCP' },
+    { id: 'machines', label: 'Machines' },
   ],
   analytics: [
     { id: 'analytics', label: 'Display & scanning' },
