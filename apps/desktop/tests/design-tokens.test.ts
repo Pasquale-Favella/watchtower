@@ -31,6 +31,7 @@ const tokens: DesignTokenSet = { themes: ['light', 'dark'], tokens: [action, ink
 const library = (tokenRevision: number, set = tokens) => ({
   projectId: 'p-1' as never,
   tokenRevision,
+  tokenSameSince: tokenRevision,
   tokens: set,
   components: [],
 })

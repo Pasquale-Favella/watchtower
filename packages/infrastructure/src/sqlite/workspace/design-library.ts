@@ -12,6 +12,7 @@ import {
   designTokenSetSchema,
   libraryUsesOf,
   NO_TOKENS,
+  tokensLookSame,
 } from '@watchtower/shared/schemas/design-library'
 import { projectIdSchema } from '@watchtower/shared/schemas/workspace'
 import * as Effect from 'effect/Effect'
@@ -25,7 +26,11 @@ const decodeApply = decodeInput(applyDesignLibraryCommandSchema, 'Design library
 const decodeProjectId = decodeInput(projectIdSchema, 'Project identity is invalid')
 const decodeRef = decodeInput(designComponentRefSchema, 'Design component revision is invalid')
 
-const tokensRow = Schema.Struct({ revision: Schema.Number, tokens: Schema.fromJsonString(designTokenSetSchema) })
+const tokensRow = Schema.Struct({
+  revision: Schema.Number,
+  sameSince: Schema.Number,
+  tokens: Schema.fromJsonString(designTokenSetSchema),
+})
 const contentRow = Schema.Struct({ content: Schema.fromJsonString(designComponentContentSchema) })
 
 /** Replaces what is known about the library parts in a screen's newest version. */
@@ -46,7 +51,9 @@ export function makeDesignLibrary({ sql, guard }: WorkspaceStoreContext) {
   const findTokens = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: tokensRow,
-    execute: projectId => sql`SELECT revision, tokens FROM workspace_design_tokens WHERE project_id = ${projectId}`,
+    execute: projectId => sql`
+      SELECT revision, same_since AS "sameSince", tokens FROM workspace_design_tokens WHERE project_id = ${projectId}
+    `,
   })
 
   const findComponents = SqlSchema.findAll({
@@ -91,9 +98,13 @@ export function makeDesignLibrary({ sql, guard }: WorkspaceStoreContext) {
     const project = yield* sql`SELECT 1 FROM workspace_project WHERE id = ${projectId}`
     if (project.length === 0) return yield* safeError('not-found', 'Project does not exist')
     const stored = yield* storedData(findTokens(projectId))
-    const { revision, tokens } = Option.getOrElse(stored, () => ({ revision: 0, tokens: NO_TOKENS }))
+    const { revision, sameSince, tokens } = Option.getOrElse(stored, () => ({
+      revision: 0,
+      sameSince: 0,
+      tokens: NO_TOKENS,
+    }))
     const components = yield* storedData(findComponents(projectId))
-    return { projectId, tokenRevision: revision, tokens, components } satisfies DesignLibrary
+    return { projectId, tokenRevision: revision, tokenSameSince: sameSince, tokens, components } satisfies DesignLibrary
   })
 
   const refuseStale = (base: number, current: number) =>
@@ -108,11 +119,13 @@ export function makeDesignLibrary({ sql, guard }: WorkspaceStoreContext) {
     `
     if (operation._tag === 'writeTokens') {
       yield* refuseStale(operation.baseRevision, current.tokenRevision)
+      const revision = current.tokenRevision + 1
+      const sameSince = tokensLookSame(current.tokens, operation.tokens) ? current.tokenSameSince : revision
       return yield* sql`
-        INSERT INTO workspace_design_tokens (project_id, revision, tokens, updated_at)
-        VALUES (${projectId}, ${current.tokenRevision + 1}, ${encode(operation.tokens)}, ${appliedAt})
+        INSERT INTO workspace_design_tokens (project_id, revision, same_since, tokens, updated_at)
+        VALUES (${projectId}, ${revision}, ${sameSince}, ${encode(operation.tokens)}, ${appliedAt})
         ON CONFLICT (project_id) DO UPDATE
-        SET revision = excluded.revision, tokens = excluded.tokens, updated_at = excluded.updated_at
+        SET revision = excluded.revision, same_since = excluded.same_since, tokens = excluded.tokens, updated_at = excluded.updated_at
       `
     }
     const { componentId } = operation

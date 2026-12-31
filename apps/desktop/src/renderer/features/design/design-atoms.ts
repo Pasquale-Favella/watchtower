@@ -10,6 +10,7 @@ import {
   designComponentIdSchema,
   type DesignComponentRef,
   type DesignLibrary,
+  type DesignLibraryUse,
   type DesignTokenSet,
   libraryUsesOf,
 } from '@watchtower/shared/schemas/design-library'
@@ -26,7 +27,15 @@ import { type RoleConnectionReadiness, runRoleLifecycle } from '@/renderer/platf
 import { runtime } from '@/renderer/platform/renderer-runtime.js'
 
 import { type DesignNavigation, designNavigationAtom } from './design-navigation-atoms.js'
+import { guardedHtml } from './editor/document.js'
 import { componentPage } from './library/component-page.js'
+import {
+  isOutdated,
+  type OutdatedScreen,
+  readOutdated,
+  readUpdated,
+  updateScreens,
+} from './library/outdated-screens.js'
 
 export const designRuntime = ApplicationClient.runtime.factory(get =>
   Layer.merge(get(ApplicationClient.runtime.layer), ApplicationProtocolLayer),
@@ -215,4 +224,53 @@ export const applyLibraryAtom = () =>
     Effect.flatMap(ApplicationClient, rpc => rpc('design:applyLibrary', request)).pipe(
       Effect.catchDefect(() => Effect.fail(DesignRpcError.of('invalid-request'))),
     ),
+  )
+
+const libraryUsesAtom = Atom.family((projectId: ProjectId) =>
+  ApplicationClient.query(
+    'design:libraryUses',
+    { projectId },
+    { serializationKey: `design-uses:${projectId}`, reactivityKeys: [ALL_DESIGNS, projectKey(projectId)] },
+  ),
+)
+
+const outdatedUsesAtom = Atom.family((projectId: ProjectId) =>
+  Atom.make((get): readonly DesignLibraryUse[] => {
+    const library = Option.getOrNull(AsyncResult.value(get(designLibraryAtom(projectId))))
+    const uses = Option.getOrNull(AsyncResult.value(get(libraryUsesAtom(projectId))))
+    return library && uses ? uses.filter(use => isOutdated(library, use)) : []
+  }),
+)
+
+/** How many screens, and in how many designs, show something the library has changed since. */
+export const outdatedCountAtom = Atom.family((projectId: ProjectId) =>
+  Atom.make(get => {
+    const uses = get(outdatedUsesAtom(projectId))
+    return {
+      screens: new Set(uses.map(({ screenId }) => screenId)).size,
+      designs: new Set(uses.map(({ designId }) => designId)).size,
+    }
+  }),
+)
+
+export const outdatedScreensAtom = Atom.family((projectId: ProjectId) =>
+  designRuntime.atom(get => readOutdated(get(outdatedUsesAtom(projectId)))),
+)
+
+/** Before and after an update, as pages. */
+export const updatedScreenAtom = Atom.family(
+  (key: { readonly projectId: ProjectId; readonly screenId: DesignScreenId; readonly version: number }) =>
+    designRuntime.atom(get =>
+      Effect.gen(function* () {
+        const library = yield* get.result(designLibraryAtom(key.projectId))
+        const { before, after } = yield* readUpdated(library, { id: key.screenId, version: key.version })
+        return { before: guardedHtml(before), after: guardedHtml(after) }
+      }),
+    ),
+)
+
+/** Succeeds with the number of screens that could not be updated. */
+export const updateScreensAtom = () =>
+  designRuntime.fn<{ readonly library: DesignLibrary; readonly screens: readonly OutdatedScreen[] }>()(
+    ({ library, screens }) => updateScreens(library, screens),
   )

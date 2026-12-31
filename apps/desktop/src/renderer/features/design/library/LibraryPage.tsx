@@ -6,6 +6,7 @@ import { ProjectAvatar } from '@/renderer/features/workspace/public-ui'
 import { DesignHeader } from '../DesignHeader'
 import { ComponentGrid } from './ComponentGrid'
 import { TokensPanel } from './TokensPanel'
+import { UpdateScreens } from './UpdateScreens'
 import { useLibrary, useRetryLibrary } from './use-library'
 
 /** What the designs of a Project share. */
@@ -22,6 +23,7 @@ export function LibraryPage({ project }: { readonly project: Project }) {
         {data => (
           <div className="flex min-h-0 flex-1">
             <div className="min-w-0 flex-1 overflow-y-auto">
+              <UpdateScreens library={data} />
               <ComponentGrid library={data} />
             </div>
             <TokensPanel library={data} />

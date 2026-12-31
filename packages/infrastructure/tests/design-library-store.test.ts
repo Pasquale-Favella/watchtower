@@ -78,6 +78,7 @@ describe('design library store', () => {
         expect(yield* store.readDesignLibrary(projectId)).toEqual({
           projectId,
           tokenRevision: 0,
+          tokenSameSince: 0,
           tokens: { themes: ['light'], tokens: [] },
           components: [],
         })
@@ -111,6 +112,19 @@ describe('design library store', () => {
           { light: 'red', blue: 'red' },
         ]
         for (const values of refused) expect((yield* Effect.flip(apply(tokens(0, values)))).code).toBe('invalid-data')
+      }),
+    ),
+  )
+
+  it.effect('knows since when the tokens look the same', () =>
+    withLibrary((_, apply) =>
+      Effect.gen(function* () {
+        const same = (operation: DesignLibraryOperation) =>
+          Effect.map(apply(operation), ({ tokenSameSince }) => tokenSameSince)
+        expect(yield* same(tokens(0))).toBe(0)
+        expect(yield* same(tokens(1, { light: '#fff', dark: '#fff' }))).toBe(0)
+        expect(yield* same(tokens(2, { light: '#fff', dark: '#000' }))).toBe(3)
+        expect(yield* same({ _tag: 'writeTokens', baseRevision: 3, tokens: { themes: ['light'], tokens: [] } })).toBe(4)
       }),
     ),
   )

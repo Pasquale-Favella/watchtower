@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import type { DesignScreen } from '@watchtower/shared/schemas/design'
 import type {
   DesignComponentRef,
   DesignLibrary,
@@ -11,16 +12,21 @@ import { useContext } from 'react'
 import { isolatedCommand } from '@/renderer/platform/atoms/rpc-command.js'
 import { type Remote, remoteOf } from '@/renderer/platform/hooks/use-remote-query.js'
 import { errorMessage } from '@/renderer/platform/lib/error-message.js'
-import { reportOperation } from '@/renderer/platform/lib/error-toast.js'
+import { reportCommandResult, reportOperation } from '@/renderer/platform/lib/error-toast.js'
 
 import {
   applyLibraryAtom,
   changeTokensAtom,
   componentPageAtom,
   designLibraryAtom,
+  outdatedCountAtom,
+  outdatedScreensAtom,
   readComponentsAtom,
+  updatedScreenAtom,
+  updateScreensAtom,
 } from '../design-atoms.js'
 import type { Contents } from '../editor/component-revision.js'
+import type { OutdatedScreen } from './outdated-screens.js'
 import type { TokenChange } from './token-changes.js'
 
 const changeTokensCommand = isolatedCommand(changeTokensAtom)
@@ -81,4 +87,35 @@ export const useComponentPage = (projectId: ProjectId, mark: string): string | n
 export function useLibraryWrite(projectId: ProjectId): (title: string, operation: DesignLibraryOperation) => void {
   const registry = useContext(RegistryContext)
   return (title, operation) => void applyLibrary(registry, projectId, title, [operation])
+}
+
+export const useOutdatedCount = (projectId: ProjectId) => useAtomValue(outdatedCountAtom(projectId))
+
+export const useOutdatedScreens = (projectId: ProjectId): Remote<readonly OutdatedScreen[]> =>
+  remoteOf(useAtomValue(outdatedScreensAtom(projectId)))
+
+export const useUpdatedScreen = (projectId: ProjectId, { id, version }: DesignScreen) =>
+  remoteOf(useAtomValue(updatedScreenAtom({ projectId, screenId: id, version })))
+
+const updateScreensCommand = isolatedCommand(updateScreensAtom)
+
+export function useUpdateScreens() {
+  const registry = useContext(RegistryContext)
+  return {
+    updating: useAtomValue(updateScreensCommand.inFlightAtom) > 0,
+    /** Resolves to false after it showed what went wrong. */
+    update: (library: DesignLibrary, screens: readonly OutdatedScreen[]) =>
+      updateScreensCommand.run(registry, { library, screens }).then(
+        failed =>
+          reportCommandResult('design:update-screens', "Some screens weren't updated", {
+            ok: failed === 0,
+            message: `${failed} of ${screens.length} could not be written. Try again.`,
+          }),
+        (cause: unknown) =>
+          reportCommandResult('design:update-screens', "The screens weren't updated", {
+            ok: false,
+            message: messageOf(cause),
+          }),
+      ),
+  }
 }

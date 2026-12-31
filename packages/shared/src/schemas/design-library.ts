@@ -79,6 +79,23 @@ export type DesignTokenSet = Schema.Schema.Type<typeof designTokenSetSchema>
 
 export const NO_TOKENS: DesignTokenSet = { themes: ['light'], tokens: [] }
 
+const tokenValues = ({ themes: [first = ''], tokens }: DesignTokenSet) => {
+  const known = new Map(
+    tokens.flatMap(({ name: own, formerNames = [], values }) =>
+      [own, ...formerNames].map(item => [item, values] as const),
+    ),
+  )
+  return (token: string, theme: string) => known.get(token)?.[theme] ?? known.get(token)?.[first]
+}
+
+/** Whether a screen with the tokens `before` would look the same with the ones `after`. */
+export function tokensLookSame(before: DesignTokenSet, after: DesignTokenSet): boolean {
+  const [was, is] = [tokenValues(before), tokenValues(after)]
+  return before.tokens.every(({ name: own, formerNames = [] }) =>
+    [own, ...formerNames].every(item => before.themes.every(theme => was(item, theme) === is(item, theme))),
+  )
+}
+
 /** On any element: the theme that it and what it holds show. */
 export const THEME_ATTRIBUTE = 'data-theme'
 /** Set apart from the variables a page brings along, which may have the same name and another value. */
@@ -152,6 +169,8 @@ export type DesignComponent = Schema.Schema.Type<typeof designComponentSchema>
 export const designLibrarySchema = Schema.Struct({
   projectId: projectIdSchema,
   tokenRevision: revision,
+  /** The oldest revision whose tokens still have the same values. A screen from an earlier one is outdated. */
+  tokenSameSince: revision,
   tokens: designTokenSetSchema,
   components: Schema.Array(designComponentSchema),
 })

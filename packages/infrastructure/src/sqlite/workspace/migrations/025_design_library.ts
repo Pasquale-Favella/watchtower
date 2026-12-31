@@ -8,6 +8,7 @@ export const migration: SqliteMigration = {
     CREATE TABLE IF NOT EXISTS workspace_design_tokens (
       project_id TEXT PRIMARY KEY REFERENCES workspace_project(id) ON DELETE CASCADE,
       revision INTEGER NOT NULL,
+      same_since INTEGER NOT NULL,
       tokens TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
