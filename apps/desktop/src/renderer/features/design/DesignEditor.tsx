@@ -226,6 +226,7 @@ function OpenDesign({
               previewed={preview?.version ?? selected.version}
               onPreview={version => showVersion(selected.id, version)}
               onApply={applyHere}
+              onLeave={() => canvas.current?.focus()}
               onClose={closeScreen}
             />
           )}

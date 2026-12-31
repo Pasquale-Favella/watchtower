@@ -29,11 +29,7 @@ export function HtmlPanel({
         className="min-h-0 flex-1 resize-none rounded-md font-mono text-xs leading-5 md:text-xs"
         onChange={event => write(event.currentTarget.value)}
         onKeyDown={event => {
-          if (event.key === 'Escape') {
-            // Leaves the field; the panel closes with the next one.
-            event.stopPropagation()
-            event.currentTarget.closest<HTMLElement>('aside')?.focus()
-          } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
             event.preventDefault()
             apply()
           }

@@ -1,4 +1,5 @@
 import type { DesignScreen } from '@watchtower/shared/schemas/design'
+import { toast } from 'sonner'
 
 import { boundsOf, type Direction } from '../camera.js'
 import type { DesignEditor } from './design-editor.js'
@@ -18,6 +19,7 @@ import {
   NAME,
   nestingOf,
   newKey,
+  onlyRoot,
   parentLayer,
 } from './document.js'
 import { type Place, placeOf, type ScreenEdit } from './edits.js'
@@ -118,6 +120,23 @@ function flowOf(parent: Element | null): string {
   return `display:flex;flex-direction:${style.flexDirection};gap:${style.gap};align-items:${style.alignItems}`
 }
 
+const notAllowed = (): null => {
+  toast.info("These layers can't go there", { id: 'design:nesting', description: 'HTML does not allow it.' })
+  return null
+}
+
+/** Between words only a `span` may stand, and between table cells nothing. */
+function wrapperOf(elements: readonly LayerElement[]): string | null {
+  const parent = elements[0]?.parentElement
+  if (!parent) return null
+  const fits = (tag: string) => {
+    const wrapper = parent.ownerDocument.createElement(tag)
+    wrapper.append(...elements.map(element => element.cloneNode(true)))
+    return nestingOf([wrapper])(parent)
+  }
+  return ['div', 'span'].find(fits) ?? null
+}
+
 /** Wraps layers of one parent in a box that takes their place. */
 export const groupLayers: Command = target => {
   const elements = elementsOf(target)
@@ -126,6 +145,8 @@ export const groupLayers: Command = target => {
   const ordered = childLayers(first.parentElement ?? first).filter(element => elements.includes(element))
   const [top] = ordered
   if (!top) return null
+  const tag = wrapperOf(ordered)
+  if (tag === null) return notAllowed()
   const key = newKey()
   const free = ordered.every(isFree)
   const bounds = boundsOf(ordered.map(boxOf))
@@ -141,7 +162,7 @@ export const groupLayers: Command = target => {
       {
         _tag: 'insert',
         at: { parentKey, beforeKey: keyOf(top) },
-        html: `<div ${KEY}="${key}" ${NAME}="Group"${style && ` style="${style}"`}></div>`,
+        html: `<${tag} ${KEY}="${key}" ${NAME}="Group"${style && ` style="${style}"`}></${tag}>`,
       },
       ...ordered.flatMap((element): readonly ScreenEdit[] => [
         ...(free && bounds ? [freeMover(element)(origin.x - bounds.x, origin.y - bounds.y)] : []),
@@ -250,11 +271,15 @@ function asideOf(document: Document, element: LayerElement): void {
 export function pasteLayers(target: Target, html: string): readonly string[] | null {
   const page = target.editor.documentOf(target.screen.id)
   if (!page) return null
-  const pasted = childLayers(new DOMParser().parseFromString(html, 'text/html').body)
+  // A template takes any element, where a page drops a table row without its table.
+  const template = page.createElement('template')
+  template.innerHTML = html
+  const pasted = childLayers(template.content)
   if (pasted.length === 0) return null
   const canHold = nestingOf(pasted)
   let after = target.keys[0] === undefined ? null : layerOf(page, target.keys[0])
   while (after?.parentElement && !canHold(after.parentElement)) after = parentLayer(after)
+  if (!after && !canHold(page.body)) return notAllowed()
   for (const element of pasted) asideOf(page, element)
   const copies = pasted.map(copyHtml)
   const at = after ? placeOf(after) : { parentKey: null, beforeKey: null }
@@ -265,16 +290,36 @@ export function pasteLayers(target: Target, html: string): readonly string[] | n
   return copies.map(({ key }) => key)
 }
 
-/** Moves layers to a place in the list. False when HTML does not allow them there. */
-export function moveLayers({ editor, screen, keys }: Target, at: Place): boolean {
+/** Moves layers to a place in the list. */
+export function moveLayers({ editor, screen, keys }: Target, at: Place): readonly string[] | null {
   const document = editor.documentOf(screen.id)
-  if (!document) return false
+  if (!document) return null
   const elements = outermostLayers(document, keys)
   const parent = at.parentKey === null ? document.body : layerOf(document, at.parentKey)
-  if (!parent || !nestingOf(elements)(parent)) return false
+  if (!parent) return null
+  if (!nestingOf(elements)(parent)) return notAllowed()
   editor.edit(screen.id, {
     label: plural(elements.length, 'Moved a layer', 'Moved layers'),
     edits: elements.map(element => ({ _tag: 'move', key: keyOf(element), at })),
+  })
+  return keys
+}
+
+/** Replaces a layer, or the whole screen without a key, with HTML the user wrote. False when it cannot stand there. */
+export function writeHtml({ editor, screen }: Target, key: string | null, html: string): boolean {
+  if (key !== null) {
+    const document = editor.documentOf(screen.id)
+    const parent = document && layerOf(document, key)?.parentElement
+    const root = onlyRoot(html)
+    if (!parent || !root) return false
+    if (!nestingOf([root])(parent)) {
+      notAllowed()
+      return false
+    }
+  }
+  editor.edit(screen.id, {
+    label: 'Edited the HTML',
+    edits: [key === null ? { _tag: 'setDocument', html } : { _tag: 'replace', key, html }],
   })
   return true
 }

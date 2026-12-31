@@ -3,8 +3,9 @@ import { Circle, Frame, type LucideIcon, Square } from 'lucide-react'
 
 import type { Box } from '../../camera.js'
 import { FRAME, KEY, keyOf, NAME, newKey } from '../document.js'
+import type { ScreenEdit } from '../edits.js'
 import { boxBetween, type Point, roundBox, shift } from '../geometry.js'
-import { frameAt, placedAt } from '../layout-edits.js'
+import { frameAt, layersInside, movedInto, placedAt } from '../layout-edits.js'
 import { type At, type Gesture, type Tool, type Workbench } from './tool.js'
 
 /** The box between two points: Shift makes it square, Alt grows it from the first point. */
@@ -35,17 +36,22 @@ export function drawGesture(bench: Workbench, start: Point, finish: (box: Box | 
   }
 }
 
-/** Puts a new element on a screen, or in the frame under its corner, on top of the others. Selects it. */
+/**
+ * Puts a new element on a screen, or in the frame under its corner, on top of the others. Selects it. Given a box, it
+ * takes in the free layers there.
+ */
 export function insertLayer(
   bench: Workbench,
   screen: DesignScreen,
   label: string,
   html: (style: string, key: string) => string,
   at: Point,
+  takesIn: Box | null = null,
 ): string {
   const document = bench.editor.liveOf(screen.id)
   const frame = document && frameAt(document, at)
   const key = newKey()
+  const inside = document && takesIn ? layersInside(frame ?? document.body, takesIn) : []
   bench.editor.edit(screen.id, {
     label,
     edits: [
@@ -54,6 +60,10 @@ export function insertLayer(
         at: { parentKey: frame && keyOf(frame), beforeKey: null },
         html: html(document ? placedAt(document, at, frame) : `position:absolute;left:${at.x}px;top:${at.y}px`, key),
       },
+      ...inside.flatMap((element): readonly ScreenEdit[] => [
+        movedInto(element, at),
+        { _tag: 'move', key: keyOf(element), at: { parentKey: key, beforeKey: null } },
+      ]),
     ],
   })
   bench.select({ screenIds: [screen.id], keys: [key] })
@@ -87,6 +97,7 @@ function shapeTool<Id extends string>(
             (place, key) =>
               `<div ${KEY}="${key}" ${NAME}="${label}"${mark} style="${place};width:${box.width}px;height:${box.height}px;box-sizing:border-box;${style}"></div>`,
             { x: Math.round(x), y: Math.round(y) },
+            id === 'frame' && drawn ? { ...drawn, x, y } : null,
           )
           bench.leaveTool()
         })

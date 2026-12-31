@@ -157,6 +157,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
   let undone: readonly Step[] = []
   let merge: Merge | null = null
   let loads = 0
+  let closed = false
   let state = EMPTY_STATE
 
   const savingNow = (): EditorState['saving'] => {
@@ -269,7 +270,10 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
   }
   yield* Effect.addFinalizer(() =>
     // First of all, because a closing window does not wait for the server.
-    Effect.sync(() => keep(unsaved())).pipe(
+    Effect.sync(() => {
+      closed = true
+      keep(unsaved())
+    }).pipe(
       Effect.andThen(Effect.forEach(sessions.values(), session => Effect.ignore(session.save), { discard: true })),
       Effect.andThen(Effect.sync(() => keep(unsaved()))),
     ),
@@ -310,9 +314,16 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     designWriteCount += 1
     designWritesPending += 1
     set({ placements })
+    let sent = 0
     run(
       `design:${designWriteCount}`,
-      Effect.forEach(batches(operations, DESIGN_OPERATIONS_MAX), applyOperations, { discard: true }).pipe(
+      Effect.forEach(
+        batches(operations, DESIGN_OPERATIONS_MAX),
+        batch => Effect.tap(applyOperations(batch), () => Effect.sync(() => (sent += 1))),
+        {
+          discard: true,
+        },
+      ).pipe(
         designWrites.withPermits(1),
         Effect.ensuring(
           Effect.sync(() => {
@@ -322,7 +333,8 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
         ),
         Effect.tapError(error =>
           Effect.sync(() => {
-            onFailed()
+            // Undoing the step puts back the part that did arrive.
+            if (sent === 0) onFailed()
             set({ placements: new Map() })
             report("Couldn't change the design", error.message)
           }),
@@ -341,15 +353,24 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     if (sessions.has(screenId) || state.screens.get(screenId)?.status === 'opening') return
     failures.delete(screenId)
     setScreen(screenId, screen => ({ ...screen, status: 'opening' }))
+    let own: ScreenSession | null = null
     const opening = run(
       `open:${screenId}`,
       designWrites
         .withPermits(1)(Effect.void)
         .pipe(
           Effect.andThen(
-            makeScreenSession({ screenId, version, onReopened: kept => onReopened(screenId, kept) }).pipe(
+            makeScreenSession({
+              screenId,
+              version,
+              onReopened: kept => {
+                // A save may end after its screen was closed.
+                if (own && sessions.get(screenId) === own) onReopened(screenId, kept)
+              },
+            }).pipe(
               Effect.tap(session =>
                 Effect.sync(() => {
+                  own = session
                   sessions.set(screenId, session)
                   setScreen(screenId, screen => ({ ...screen, status: 'ready' }))
                   const waiting = early.get(screenId) ?? []
@@ -487,7 +508,7 @@ export const makeDesignEditor = Effect.fn('DesignEditor.make')(function* ({
     )
     for (const { screenId } of waiting()) failures.delete(screenId)
     // An edit made meanwhile starts a save of its own, which takes the place of this one.
-    while (waiting().some(({ screenId }) => !failures.has(screenId)))
+    while (!closed && waiting().some(({ screenId }) => !failures.has(screenId)))
       await Promise.allSettled(waiting().map(session => run(`save:${session.screenId}`, save(session))))
     return waiting().length === 0 && unread().length === 0
   }

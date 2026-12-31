@@ -1,17 +1,24 @@
 import { RegistryContext, useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import type { DesignId, DesignScreen } from '@watchtower/shared/schemas/design'
 import { useContext } from 'react'
-import { toast } from 'sonner'
 
 import { showErrorToast } from '@/renderer/platform/lib/error-toast.js'
 
 import type { Box } from '../camera.js'
 import { type CanvasPlace, targetOf } from './canvas-commands.js'
-import { BODY, hasOneRoot } from './document.js'
+import { BODY, onlyRoot } from './document.js'
 import { canvasInputAtom, hoveredAtom, selectionAtom } from './editor-atoms.js'
 import type { Place } from './edits.js'
 import { pickImageFile, readImage } from './image-file.js'
-import { moveLayers, removeLayers, renameLayer, type Target, toggleHidden, toggleLock } from './layer-commands.js'
+import {
+  moveLayers,
+  removeLayers,
+  renameLayer,
+  type Target,
+  toggleHidden,
+  toggleLock,
+  writeHtml,
+} from './layer-commands.js'
 import {
   hoveredKeyAtom,
   htmlAtom,
@@ -86,12 +93,7 @@ export function useLayers({ designId, pageId }: CanvasPlace, screen: DesignScree
     key: (event: KeyboardEvent) => registry.get(canvasInputAtom)?.key(event) ?? false,
     copy: (event: ClipboardEvent) => registry.get(canvasInputAtom)?.copy(event),
     paste: (event: ClipboardEvent) => registry.get(canvasInputAtom)?.paste(event),
-    move: (layers: readonly string[], at: Place) =>
-      run(layers, target => {
-        if (moveLayers(target, at)) return layers
-        toast.info("These layers can't go there", { id: 'design:move', description: 'HTML does not allow it.' })
-        return null
-      }),
+    move: (layers: readonly string[], at: Place) => run(layers, target => moveLayers(target, at)),
   }
 }
 
@@ -160,7 +162,7 @@ export function useHtml({ designId, pageId }: CanvasPlace, screen: DesignScreen,
   const [draft, setDraft] = useAtom(htmlDraftAtom({ screenId: screen.id, layer: selectedKey }))
   const html = useAtomValue(htmlAtom({ designId, screenId: screen.id }))
   const changed = draft !== null && draft.text !== html
-  const fits = !changed || selectedKey === null || hasOneRoot(draft.text)
+  const fits = !changed || selectedKey === null || onlyRoot(draft.text) !== null
   return {
     html,
     text: draft?.text ?? html,
@@ -174,15 +176,7 @@ export function useHtml({ designId, pageId }: CanvasPlace, screen: DesignScreen,
     apply: () => {
       const target = targetOf(registry, { designId, pageId })
       if (!target || !changed || !fits) return
-      target.editor.edit(screen.id, {
-        label: 'Edited the HTML',
-        edits: [
-          selectedKey === null
-            ? { _tag: 'setDocument', html: draft.text }
-            : { _tag: 'replace', key: selectedKey, html: draft.text },
-        ],
-      })
-      setDraft(null)
+      if (writeHtml(target, selectedKey, draft.text)) setDraft(null)
     },
   }
 }

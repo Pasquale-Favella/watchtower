@@ -70,6 +70,8 @@ export interface Inspected {
   readonly free: boolean
   /** `x` and `y` are measured from the container of a free layer, and from the screen otherwise. */
   readonly box: Box
+  /** From the top of the screen. */
+  readonly top: number
   readonly widthMode: SizeMode
   readonly heightMode: SizeMode
   readonly rotation: number
@@ -146,6 +148,7 @@ export function inspect(element: LayerElement): Inspected | null {
       y: free ? number(style.top) : number(`${y}`),
       ...sizeOf(element),
     },
+    top: y,
     widthMode: modeOf(element, 'width'),
     heightMode: modeOf(element, 'height'),
     rotation: style.rotate === 'none' ? 0 : number(style.rotate),

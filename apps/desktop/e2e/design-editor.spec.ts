@@ -206,8 +206,7 @@ test('the work on a screen survives panning, restoring, typing and closing', asy
     await expect(main.getByRole('button', { name: /Version 2,/ })).toBeVisible()
     await main.getByRole('button', { name: /Version 1,/ }).click()
     await canvas.press('Delete')
-    await expect(window.getByRole('alertdialog').or(window.getByRole('dialog'))).toBeVisible()
-    await window.keyboard.press('Escape')
+    await expect(window.getByText('This is an older version')).toBeVisible()
     await main.getByRole('button', { name: 'Restore this version' }).click()
     await expect(page.locator('.card')).toHaveCount(3)
     await main.getByRole('tab', { name: 'Style' }).click()
@@ -302,5 +301,102 @@ test('a text typed on a screen that is still opening arrives, and frames hold wh
     await main.getByRole('button', { name: 'Select', exact: true }).click({ timeout: 5000 })
     await main.getByRole('button', { name: 'Layers', exact: true }).click()
     await expect(window.getByRole('tree', { name: 'Layers of Cart 2' })).toBeVisible()
+  })
+})
+
+const ROWS = `<!doctype html><style>body{margin:0;padding:24px;font:16px sans-serif;display:flex;flex-direction:column;gap:16px}
+.card{background:#fff;border:1px solid #ccc;padding:16px;height:80px;box-sizing:border-box}</style>
+<div class="card" id="one"><b>One</b><p>1</p></div><div class="card" id="two"><b>Two</b><p>2</p></div><div class="card" id="three"><b>Three</b><p>3</p></div>
+<table><tbody><tr id="row"><td>Total</td><td>9</td></tr></tbody></table>`
+
+test('copies land where they are dropped, and keys never reach further than the selected layer', async () => {
+  test.setTimeout(120_000)
+  await withDesign(1, async ({ launched, directory, designName }) => {
+    const { window } = launched
+    const main = window.getByRole('main', { name: 'Design' })
+    await main.getByRole('listitem').filter({ hasText: designName }).getByRole('button').click()
+    const file = join(directory, 'rows.html')
+    writeFileSync(file, ROWS)
+    await main.locator('input[type=file]').setInputFiles(file)
+    const canvas = main.getByRole('application', { name: 'Canvas' })
+    const page = canvas.frameLocator('iframe[title="rows"][sandbox="allow-same-origin"]')
+    const layers = main.getByRole('tree', { name: 'Layers of rows' })
+    const chosen = layers.locator('[aria-selected="true"]')
+    const boxOf = async (selector: string) =>
+      (await page.locator(selector).first().boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 }
+    const words = () => page.locator('.card > b').allTextContents()
+    await expect(page.locator('#one')).toBeVisible()
+
+    for (const late of [false, true]) {
+      const [from, over, below] = [await boxOf('#one'), await boxOf('#two'), await boxOf('#three')]
+      if (!late) await window.keyboard.down('Alt')
+      await window.mouse.move(from.x + from.width / 2, from.y + 4)
+      await window.mouse.down()
+      await window.mouse.move(over.x + over.width / 2, over.y + over.height * 0.8, { steps: 6 })
+      if (late) await window.keyboard.down('Alt')
+      await window.mouse.move(over.x + over.width / 2 + 2, over.y + over.height * 0.8)
+      // The page keeps its layout while the copy moves.
+      expect(Math.abs((await boxOf('#three')).y - below.y)).toBeLessThan(1)
+      await window.mouse.up()
+      await window.keyboard.up('Alt')
+      await expect.poll(words).toEqual(['One', 'Two', 'One', 'Three'])
+      expect(await page.locator('.card').evaluateAll(cards => cards.map(card => card.getAttribute('style')))).toEqual([
+        null,
+        null,
+        null,
+        null,
+      ])
+      await canvas.press('Control+z')
+      await expect.poll(words).toEqual(['One', 'Two', 'Three'])
+    }
+
+    // A table row can be pasted beside another.
+    await layers.getByRole('treeitem', { name: 'Table' }).click()
+    await window.keyboard.press('ArrowRight')
+    const code = main.getByRole('textbox', { name: 'HTML of the layer' })
+    await main.getByRole('tab', { name: 'HTML' }).click()
+    await expect(code).toHaveValue(/<table/)
+    await canvas.focus()
+    await canvas.press('Enter')
+    await canvas.press('Enter')
+    await expect(code).toHaveValue(/^<tr/)
+    await canvas.press('Control+c')
+    await canvas.press('Control+v')
+    await expect(page.locator('tr')).toHaveCount(2)
+    await main.getByRole('tab', { name: 'Style' }).click()
+
+    // Escape leaves a field and keeps the layer; the keyboard's menu is the layer's.
+    const heading = await boxOf('#two')
+    await window.mouse.click(heading.x + heading.width - 6, heading.y + 6)
+    await expect(chosen).toHaveCount(1)
+    await main.getByRole('textbox', { name: 'Width', exact: true }).press('Escape')
+    await expect(canvas).toBeFocused()
+    await expect(chosen).toHaveCount(1)
+    await window.keyboard.press('Shift+F10')
+    await expect(window.getByRole('menuitem', { name: 'Paste after' })).toBeVisible()
+    await window.keyboard.press('Escape')
+
+    // Deleting a layer twice does not go on to the screen.
+    await canvas.focus()
+    await window.keyboard.press('Delete')
+    await expect.poll(words).toEqual(['One', 'Three'])
+    await window.keyboard.press('Delete')
+    await expect(window.getByRole('alertdialog').or(window.getByRole('dialog'))).toHaveCount(0)
+
+    // A frame takes in the free layers it is drawn around.
+    const { x, y } = await boxOf('table')
+    const draw = async (key: string, box: readonly [number, number, number, number]) => {
+      await window.keyboard.press(key)
+      await window.mouse.move(x + box[0], y + box[1])
+      await window.mouse.down()
+      await window.mouse.move(x + box[2], y + box[3], { steps: 4 })
+      await window.mouse.up()
+    }
+    await draw('r', [100, 40, 140, 60])
+    const drawn = await boxOf('[data-name="Rectangle"]')
+    await draw('f', [80, 30, 200, 90])
+    await expect(page.locator('[data-frame] > [data-name="Rectangle"]')).toHaveCount(1)
+    const held = await boxOf('[data-name="Rectangle"]')
+    expect(Math.hypot(held.x - drawn.x, held.y - drawn.y)).toBeLessThan(1.5)
   })
 })

@@ -101,7 +101,7 @@ export const makeScreenSession = Effect.fn('ScreenSession.make')(function* ({
     base = newest.version
     foreign = newest.version
     const kept = unsaved
-      .map((change): AppliedChange => ({ ...change, undo: applyEdits(document, change.edits) }))
+      .map((change): AppliedChange => ({ ...change, undo: applyEdits(document, change.edits, false) }))
       .filter(({ undo }) => undo.length > 0)
     unsaved = kept
     onReopened(kept)

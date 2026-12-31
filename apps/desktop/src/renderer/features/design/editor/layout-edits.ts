@@ -223,6 +223,26 @@ export function frameAt(document: Document, point: Point, dragged: readonly Elem
   return null
 }
 
+/** Free layers that lie wholly in a new box and share its parent. */
+export const layersInside = (parent: Element, box: Box): readonly LayerElement[] =>
+  childLayers(parent).filter(element => {
+    const { x, y, width, height } = boxOf(element)
+    return (
+      isFree(element) &&
+      !isLocked(element) &&
+      x >= box.x &&
+      y >= box.y &&
+      x + width <= box.x + box.width &&
+      y + height <= box.y + box.height
+    )
+  })
+
+/** Keeps a free layer where it is when it goes into a new box without a border. */
+export function movedInto(element: LayerElement, box: Point): StyleEdit {
+  const from = positionedParent(element)
+  return freeMover(element)(from.x - box.x, from.y - box.y)
+}
+
 /** How far a free layer's own coordinates shift when it goes to another parent without moving on the screen. */
 export function shiftBetween(element: LayerElement, parent: LayerElement | null): Point {
   const from = positionedParent(element)

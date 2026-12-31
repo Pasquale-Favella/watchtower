@@ -35,6 +35,7 @@ export function ScreenPanel({
   previewed,
   onPreview,
   onApply,
+  onLeave,
   onClose,
 }: {
   readonly place: CanvasPlace
@@ -45,6 +46,8 @@ export function ScreenPanel({
   readonly previewed: number
   readonly onPreview: (version: number | null) => void
   readonly onApply: (title: string, operations: readonly DesignOperation[]) => Promise<boolean>
+  /** Goes back to the canvas and keeps the selection. */
+  readonly onLeave: () => void
   readonly onClose: () => void
 }) {
   const versions = useScreenVersions(place.designId, screen.id)
@@ -98,8 +101,10 @@ export function ScreenPanel({
       className="absolute inset-0 flex flex-col outline-none"
       onKeyDown={event => {
         // Menus and dialogs opened from here close themselves.
-        if (event.key === 'Escape' && event.target instanceof Node && event.currentTarget.contains(event.target))
-          onClose()
+        if (event.key !== 'Escape' || !(event.target instanceof Element)) return
+        if (!event.currentTarget.contains(event.target)) return
+        if (selectedKey !== null || event.target.matches('input, textarea')) onLeave()
+        else onClose()
       }}
     >
       <div className="flex flex-col gap-3 border-b p-3">

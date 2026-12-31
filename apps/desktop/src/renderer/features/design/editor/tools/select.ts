@@ -168,12 +168,21 @@ function resizeLayer(
 }
 
 /** Copies stay where the layers were taken from, so what moves is always the original. */
+const copyOf = (element: LayerElement) => {
+  const { key, html } = copyHtml(element)
+  const at = { parentKey: placeOf(element).parentKey, beforeKey: keyOf(element) }
+  return { key, insert: { _tag: 'insert', at, html } as const }
+}
 const copyEdits = (elements: readonly LayerElement[]): readonly ScreenEdit[] =>
-  elements.map(element => ({
-    _tag: 'insert',
-    at: { parentKey: placeOf(element).parentKey, beforeKey: keyOf(element) },
-    html: copyHtml(element).html,
-  }))
+  elements.map(element => copyOf(element).insert)
+
+/** Copies that fill the places of the layers while those are dragged, and take no room of their own. */
+const standIns = (elements: readonly LayerElement[]): readonly ScreenEdit[] =>
+  elements.flatMap(element => {
+    const { key, insert } = copyOf(element)
+    const { styles } = freeingMover(element)(0, 0)
+    return [insert, { _tag: 'setStyle', key, styles: { ...styles, 'pointer-events': 'none' } }]
+  })
 
 /** Free layers join the frame they are dropped on, and leave the one they are dragged out of. */
 function reframe(document: Document | null, elements: readonly LayerElement[], point: Point) {
@@ -205,7 +214,11 @@ function moveFree(bench: Workbench, start: Point, screen: DesignScreen, elements
     bench.show(null)
     bench.editor.preview(screen.id, null)
   }
-  const copies = once(() => copyEdits(elements))
+  const copies = once(() => {
+    // Alt may come late, when the layers already show the last preview.
+    bench.editor.preview(screen.id, null)
+    return copyEdits(elements)
+  })
   return {
     move: at => {
       const { dx, dy, guides } = put(at)
@@ -246,7 +259,10 @@ function reorder(bench: Workbench, start: Point, screen: DesignScreen, elements:
   const boxes = elements.map(boxOf)
   const document = bench.editor.liveOf(screen.id)
   const findDrop = document && dropFinder(document, elements)
-  const copies = once(() => copyEdits(elements))
+  const copies = once(() => {
+    bench.editor.preview(screen.id, null)
+    return standIns(elements)
+  })
   let drop: Drop | null = null
   const restore = () => {
     bench.show(null)
@@ -284,7 +300,7 @@ function reorder(bench: Workbench, start: Point, screen: DesignScreen, elements:
       bench.editor.edit(screen.id, {
         label: at.alt ? 'Copied a layer' : 'Moved a layer',
         edits: [
-          ...(at.alt ? copies() : []),
+          ...(at.alt ? copyEdits(elements) : []),
           ...elements.map(element => ({ _tag: 'move', key: keyOf(element), at: place }) as const),
         ],
       })

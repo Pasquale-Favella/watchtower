@@ -17,6 +17,7 @@ import {
   NOTHING,
   pageScreensAtom,
   previewAtom,
+  type Selection,
   selectionAtom,
   textEditingAtom,
   toolAtom,
@@ -224,10 +225,7 @@ export function attachCanvasTools(
     if (older && older.screenId === press.screen?.id && chosen !== 'select' && chosen !== 'hand') {
       taken = true
       event.stopImmediatePropagation()
-      toast.info('This is an older version', {
-        id: 'design:older',
-        description: 'Show the newest one to edit it, or restore this one.',
-      })
+      sayOlder()
       return
     }
     wasSelected = [...wasSelected.slice(-1), press.screen !== null && screenIds.includes(press.screen.id)]
@@ -270,6 +268,19 @@ export function attachCanvasTools(
     active.doubleClick(pressOf(event), wasSelected[0] === true)
   }
 
+  const sayOlder = () =>
+    toast.info('This is an older version', {
+      id: 'design:older',
+      description: 'Show the newest one to edit it, or restore this one.',
+    })
+
+  /** What is selected after layers were deleted. Another Delete must not go on to the whole screen. */
+  let emptied: Selection | null = null
+  const remove = (target: Target) => {
+    selectKeys(target, removeLayers(target))
+    emptied = registry.get(selected)
+  }
+
   const selectKeys = ({ screen }: Target, keys: readonly string[] | null) => {
     if (keys) selectOn(registry, place, { screenIds: [screen.id], keys })
   }
@@ -297,7 +308,7 @@ export function attachCanvasTools(
     const alignment = event.altKey && !command ? ALIGN_KEYS[letter] : undefined
     if (alignment) alignLayers(target, alignment)
     else if (arrow && !event.altKey) nudgeLayers(target, arrow, event.shiftKey ? NUDGE_FAR : NUDGE)
-    else if (event.key === 'Delete' || event.key === 'Backspace') selectKeys(target, removeLayers(target))
+    else if (event.key === 'Delete' || event.key === 'Backspace') remove(target)
     else if (event.key === 'Enter') return goInside(target)
     else if (event.key === 'Escape') goOutside(target)
     else if (command && letter === 'D') selectKeys(target, duplicateLayers(target))
@@ -336,8 +347,10 @@ export function attachCanvasTools(
     if (target && target.keys.length > 0) return layerKey(event, target)
     const { screenIds } = registry.get(selected)
     if (screenIds.length === 0) return false
-    if (event.key === 'Delete' || event.key === 'Backspace') actions.deleteScreens(screenIds)
-    else if (command && event.code === 'KeyD') actions.duplicateScreen()
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (registry.get(previewAtom(place.designId))) sayOlder()
+      else if (registry.get(selected) !== emptied) actions.deleteScreens(screenIds)
+    } else if (command && event.code === 'KeyD') actions.duplicateScreen()
     else return false
     return true
   }
@@ -356,8 +369,8 @@ export function attachCanvasTools(
 
   /** The menu acts on the selection, so a press outside it selects first. */
   const onContextMenu = (event: MouseEvent) => {
-    // The keyboard opens it for what is selected.
-    if (event instanceof PointerEvent && event.pointerType === '') return
+    // The keyboard opens it for what is selected. Electron says so with a button that does not exist.
+    if (event.button === -1 || (event instanceof PointerEvent && event.pointerType === '')) return
     finishTyping(registry)
     const press = pressOf(event)
     const { screen } = press
@@ -385,7 +398,7 @@ export function attachCanvasTools(
     const html = layersHtml(target)
     event.clipboardData.setData('text/html', html)
     event.clipboardData.setData('text/plain', html)
-    if (event.type === 'cut') selectKeys(target, removeLayers(target))
+    if (event.type === 'cut') remove(target)
   }
   const pasteImage = async (target: Target, file: File) => {
     try {

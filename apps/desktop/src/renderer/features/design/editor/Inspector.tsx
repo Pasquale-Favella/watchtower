@@ -83,6 +83,14 @@ export function Inspector({ place, screen }: { readonly place: CanvasPlace; read
       <h3 className="truncate border-b px-3 py-2 text-[13px] font-medium">
         {isPage ? 'Screen' : items.length === 1 ? first.name : `${items.length} layers`}
       </h3>
+      {!isPage && first.top >= screen.height && (
+        <div className="text-muted-foreground flex items-center justify-between gap-2 border-b px-3 py-2 text-xs">
+          This is below the end of the screen.
+          <Button type="button" variant="outline" size="xs" onClick={actions.fitHeight}>
+            Make it taller
+          </Button>
+        </div>
+      )}
       {isPage && <ScreenPlace screen={screen} actions={actions} />}
       {!isPage && <Arrange {...part} />}
       {!isPage && <Position {...part} />}

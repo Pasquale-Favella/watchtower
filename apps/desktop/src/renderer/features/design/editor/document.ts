@@ -20,14 +20,14 @@ export const tagOf = (element: Element): string => element.localName
 const isLayer = (element: Element): element is LayerElement => !NOT_LAYERS.has(tagOf(element))
 
 /** Not `children`, which an input of that name hides in a form. */
-function childElements(element: Element): readonly Element[] {
+function childElements(element: Element | DocumentFragment): readonly Element[] {
   const children: Element[] = []
   for (let child = element.firstElementChild; child; child = child.nextElementSibling) children.push(child)
   return children
 }
 
-export const childLayers = (element: Element): readonly LayerElement[] =>
-  WHOLE.has(tagOf(element)) ? [] : childElements(element).filter(isLayer)
+export const childLayers = (element: Element | DocumentFragment): readonly LayerElement[] =>
+  'localName' in element && WHOLE.has(tagOf(element)) ? [] : childElements(element).filter(isLayer)
 
 /** Names the page itself, for changes to what surrounds its layers. */
 export const BODY = 'body'
@@ -206,14 +206,14 @@ export function nestingOf(layers: readonly Element[]): (parent: Element) => bool
   }
 }
 
-/** Whether HTML is one element, with nothing beside it. */
-export function hasOneRoot(html: string): boolean {
+/** The element that HTML describes, or null when it is not one, with nothing beside it. */
+export function onlyRoot(html: string): Element | null {
   const template = document.createElement('template')
   template.innerHTML = html
   const [root, ...others] = [...template.content.childNodes].filter(
     node => node.nodeType !== 3 || (node.textContent ?? '').trim() !== '',
   )
-  return others.length === 0 && root?.nodeType === 1
+  return others.length === 0 && root?.nodeType === 1 ? (root as Element) : null
 }
 
 /** The HTML of a layer, or of the whole screen, as a person would write it. */
@@ -225,16 +225,19 @@ export function readableHtml(document: Document, key: string | null): string {
   return copy.outerHTML
 }
 
-export const layerTree = (parent: Element): readonly Layer[] =>
+export const layerTree = (parent: Element, parentName = ''): readonly Layer[] =>
   childLayers(parent).map(element => {
     const kind = kindOf(element)
+    const own = layerName(element)
+    // Boxes around the same first words would all have the same name.
+    const name = kind === 'box' && own === parentName && !element.hasAttribute(NAME) ? 'Box' : own
     return {
       key: keyOf(element),
-      name: layerName(element),
+      name,
       kind,
       locked: element.hasAttribute(LOCKED),
       hidden: element.hasAttribute(HIDDEN),
-      children: kind === 'text' ? [] : layerTree(element),
+      children: kind === 'text' ? [] : layerTree(element, own),
     }
   })
 

@@ -57,14 +57,17 @@ export const placeOf = (element: Element): Place => {
   }
 }
 
+/** Not a call on the element, because a button named `remove` hides it in a form. */
+const detach = (element: Element): void => void element.parentNode?.removeChild(element)
+
 /** The node `gap` before `end`, or before the end of the parent. */
-function nodeBefore(parent: Element, end: Node | null, gap: number): Node | null {
+function nodeBefore(parent: Element, end: Node | null, gap: number, splits: boolean): Node | null {
   let at = end
   for (let left = gap; left > 0;) {
     const previous: ChildNode | null = at ? at.previousSibling : parent.lastChild
     if (!previous) break
     const length = lengthOf(previous)
-    if (length > left && isTextNode(previous)) return previous.splitText(length - left)
+    if (length > left && isTextNode(previous)) return splits ? previous.splitText(length - left) : at
     at = previous
     left -= length
   }
@@ -78,26 +81,26 @@ const parse = (document: Document, html: string): Element | null => {
 }
 
 /** False when the place is gone or lies inside the element itself. */
-function put(document: Document, element: Element, { parentKey, beforeKey, gap = 0 }: Place): boolean {
+function put(document: Document, element: Element, { parentKey, beforeKey, gap = 0 }: Place, splits: boolean): boolean {
   const parent = parentKey === null ? document.body : layerOf(document, parentKey)
   if (!parent || element.contains(parent)) return false
   const before = beforeKey === null ? null : layerOf(document, beforeKey)
   if (before === element) return true
   const end = before?.parentElement === parent ? before : null
-  element.remove()
+  detach(element)
   // What the gap was counted from is gone, so it says nothing.
-  parent.insertBefore(element, beforeKey !== null && !end ? null : nodeBefore(parent, end, gap))
+  parent.insertBefore(element, beforeKey !== null && !end ? null : nodeBefore(parent, end, gap, splits))
   return true
 }
 
 /** Returns the edits that take this one back, or null when its element is gone. */
-function applyEdit(document: Document, edit: ScreenEdit): ScreenEdit | null {
+function applyEdit(document: Document, edit: ScreenEdit, splits: boolean): ScreenEdit | null {
   if (edit._tag === 'insert') {
     const element = parse(document, edit.html)
     const key = element?.getAttribute(KEY)
     // A write whose answer was lost is applied again over its own result.
     if (key && layerOf(document, key)) return null
-    return element && key && put(document, element, edit.at) ? { _tag: 'remove', key } : null
+    return element && key && put(document, element, edit.at, splits) ? { _tag: 'remove', key } : null
   }
   if (edit._tag === 'setDocument') {
     const root = document.documentElement
@@ -143,12 +146,12 @@ function applyEdit(document: Document, edit: ScreenEdit): ScreenEdit | null {
     }
     case 'move': {
       const before = placeOf(element)
-      return put(document, element, edit.at) ? { _tag: 'move', key, at: before } : null
+      return put(document, element, edit.at, splits) ? { _tag: 'move', key, at: before } : null
     }
     case 'remove': {
       const before = placeOf(element)
       const html = element.outerHTML
-      element.remove()
+      detach(element)
       return { _tag: 'insert', at: before, html }
     }
   }
@@ -156,11 +159,14 @@ function applyEdit(document: Document, edit: ScreenEdit): ScreenEdit | null {
 
 const GIVES_LAYERS: ReadonlySet<ScreenEdit['_tag']> = new Set(['insert', 'replace', 'setContent', 'setDocument'])
 
-/** Skips an edit whose element is gone. Returns the edits that undo the others, in the order to apply them. */
-export function applyEdits(document: Document, edits: readonly ScreenEdit[]): readonly ScreenEdit[] {
+/**
+ * Skips an edit whose element is gone. Returns the edits that undo the others, in the order to apply them. Over a version
+ * the edits were not made for, `splits` must be false: counted letters could then end up inside a word.
+ */
+export function applyEdits(document: Document, edits: readonly ScreenEdit[], splits = true): readonly ScreenEdit[] {
   const undo: ScreenEdit[] = []
   for (const edit of edits) {
-    const inverse = applyEdit(document, edit)
+    const inverse = applyEdit(document, edit, splits)
     if (!inverse) continue
     undo.unshift(inverse)
     // New HTML may hold layers without a key. They get the same one in every copy.

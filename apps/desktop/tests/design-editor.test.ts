@@ -84,6 +84,17 @@ describe('screen edits', () => {
     }
   })
 
+  it('keeps words whole when the text beside a place changed', () => {
+    const [first, second] = ['Save', 'Save changes'].map(words =>
+      openDocument(`<button data-el="b"><i data-el="i"></i> ${words}</button>`),
+    )
+    const [copy] = applyEdits(first as Document, [{ _tag: 'remove', key: 'i' }])
+    applyEdits(second as Document, [{ _tag: 'remove', key: 'i' }])
+    applyEdits(second as Document, [copy as ScreenEdit], false)
+    expect(second?.body.textContent).toBe(' Save changes')
+    expect([...(second?.querySelector('button')?.childNodes ?? [])].filter(node => node.nodeType === 3)).toHaveLength(1)
+  })
+
   it('names new elements without renaming the others, the same in every copy', () => {
     const html = '<p>New</p><p data-el="p-0">First</p><p data-el="p-0">Second</p>'
     const keys = () => layerTree(openDocument(html).body).map(({ key }) => key)
@@ -392,6 +403,20 @@ describe('design editor', () => {
       }),
     ),
   )
+
+  it.effect('answers when it is asked to save after it closed', () => {
+    let closed: DesignEditor | null = null
+    return withEditor(({ editor, files }) =>
+      Effect.sync(() => {
+        closed = editor
+        files.failNext(1, 'too-large')
+        editor.edit(screenId, { label: 'Changed the colour', edits: [recolour] })
+      }),
+    ).pipe(
+      Effect.andThen(Effect.promise(async () => closed?.flush())),
+      Effect.map(saved => expect(saved).toBe(false)),
+    )
+  })
 
   it.effect('keeps an edit for a screen that cannot be read, until it can', () =>
     withEditor(({ editor, files, state }) =>
