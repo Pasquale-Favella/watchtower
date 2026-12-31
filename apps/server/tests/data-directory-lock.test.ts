@@ -18,23 +18,41 @@ describe('the lock of a data directory', () => {
   })
   afterEach(() => rm(dataDir, { recursive: true, force: true }))
 
-  it('goes to one of the servers that find the same leftover', async () => {
+  /** Resolves to the largest number of servers that held the lock at once, 1 when it is exclusive. */
+  const compete = async (rounds: number): Promise<number> => {
     const module = new URL('../src/data-directory-lock.ts', import.meta.url).href
-    const script = `import(${JSON.stringify(module)}).then(async lock => {
-      const unlock = await lock.lockDataDirectory(process.argv[1], 'this-boot')
-      process.stdout.write(unlock ? 'taken ' : 'refused ')
-      process.stdin.resume().on('end', () => process.exit(0))
+    const script = `import(${JSON.stringify(module)}).then(async ({ lockDataDirectory }) => {
+      const { mkdir, readdir, rm } = await import('node:fs/promises')
+      const [, directory, held, rounds] = process.argv
+      let most = 0
+      for (let round = 0; round < Number(rounds); ) {
+        const unlock = await lockDataDirectory(directory, 'this-boot')
+        if (!unlock) continue
+        round += 1
+        await mkdir(held + '/' + process.pid)
+        most = Math.max(most, (await readdir(held)).length)
+        await rm(held + '/' + process.pid, { recursive: true })
+        await unlock()
+      }
+      process.stdout.write(String(most))
     })`
-    await writeFile(join(dataDir, 'server.lock'), `${LIVE_PID}\nearlier-boot`)
-    const servers = Array.from({ length: 6 }, () =>
-      spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', '-e', script, dataDir], {
-        stdio: ['pipe', 'pipe', 'inherit'],
-      }),
+    const held = await mkdtemp(join(tmpdir(), 'watchtower-held-'))
+    const servers = Array.from({ length: 4 }, () =>
+      spawn(
+        process.execPath,
+        ['--experimental-strip-types', '--no-warnings', '-e', script, dataDir, held, String(rounds)],
+        { stdio: ['ignore', 'pipe', 'inherit'] },
+      ),
     )
-    const answers = await Promise.all(servers.map(async server => String((await once(server.stdout, 'data'))[0])))
-    for (const server of servers) server.stdin.end()
-    expect(answers.filter(answer => answer === 'taken ')).toHaveLength(1)
-  })
+    const most = await Promise.all(servers.map(async server => Number((await once(server.stdout, 'data'))[0])))
+    await rm(held, { recursive: true, force: true })
+    return Math.max(...most)
+  }
+
+  it('has one owner while servers find a leftover, stop and start together', async () => {
+    await writeFile(join(dataDir, 'server.lock'), `${LIVE_PID}\nearlier-boot`)
+    expect(await compete(100)).toBe(1)
+  }, 30_000)
 
   it('is refused while its owner runs', async () => {
     await writeFile(join(dataDir, 'server.lock'), `${LIVE_PID}\nthis-boot`)

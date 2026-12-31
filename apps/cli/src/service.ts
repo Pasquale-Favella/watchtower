@@ -150,8 +150,11 @@ const write = Effect.fnUntraced(function* (file: string, content: string, mode: 
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   yield* fs.makeDirectory(path.dirname(file), { recursive: true })
-  yield* fs.writeFileString(file, content)
-  yield* fs.chmod(file, mode)
+  // A crash must not leave half of it: the next install would take it for another program.
+  const complete = `${file}.new`
+  yield* fs.writeFileString(complete, content)
+  yield* fs.chmod(complete, mode)
+  yield* fs.rename(complete, file)
 })
 
 const isAnswering = (dataDir: string) =>

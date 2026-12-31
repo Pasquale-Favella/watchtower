@@ -1,6 +1,7 @@
-import { link, open, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { uptime } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const BOOT_ID_FILE = '/proc/sys/kernel/random/boot_id'
@@ -12,9 +13,8 @@ export const readBootId = (): Promise<string> =>
     () => '',
   )
 
-/** Taking over a lock is a few file operations, so an older guard was left by a crash. */
-const TAKEOVER_LIMIT_MS = 10_000
-const TAKEOVER_RETRY_MS = 50
+const GUARD_RETRY_MS = 20
+const SQLITE_BUSY = 5
 /** macOS has no boot id, and its start time is only as exact as the clock. */
 const CLOCK_MARGIN_MS = 60_000
 
@@ -45,38 +45,25 @@ async function isHeld(path: string, bootId: string): Promise<boolean> {
   return Number.isSafeInteger(owner) && owner > 0 && owner !== process.pid && isAlive(owner)
 }
 
-/** False when the file exists. Linked into place, so nobody reads a lock that has no owner yet. */
-async function create(path: string, content: string): Promise<boolean> {
-  const complete = `${path}.${process.pid}`
-  await writeFile(complete, content)
+/**
+ * Runs alone among the servers that start in this directory. An SQLite lock, because the system releases it when its
+ * process ends: a crash leaves nothing to clean up.
+ */
+async function alone<A>(guard: string, use: () => Promise<A>): Promise<A> {
+  const database = new DatabaseSync(guard)
   try {
-    await link(complete, path)
-    return true
-  } catch (error) {
-    if (hasCode(error, 'EEXIST')) return false
-    throw error
-  } finally {
-    await rm(complete, { force: true })
-  }
-}
-
-/** Runs alone among the processes that found the same lock, or two could each remove the other's new one. */
-async function alone<A>(path: string, use: () => Promise<A>): Promise<A> {
-  const guard = `${path}.takeover`
-  while (true) {
-    try {
-      await (await open(guard, 'wx')).close()
-      break
-    } catch (error) {
-      if (!hasCode(error, 'EEXIST')) throw error
-      if ((await modifiedAt(guard)) < Date.now() - TAKEOVER_LIMIT_MS) await rm(guard, { force: true })
-      else await sleep(TAKEOVER_RETRY_MS)
+    while (true) {
+      try {
+        database.exec('BEGIN EXCLUSIVE')
+        break
+      } catch (error) {
+        if ((error as { errcode?: number }).errcode !== SQLITE_BUSY) throw error
+        await sleep(GUARD_RETRY_MS)
+      }
     }
-  }
-  try {
     return await use()
   } finally {
-    await rm(guard, { force: true })
+    database.close()
   }
 }
 
@@ -86,13 +73,11 @@ async function alone<A>(path: string, use: () => Promise<A>): Promise<A> {
  */
 export async function lockDataDirectory(dataDir: string, bootId: string): Promise<(() => Promise<void>) | null> {
   const path = join(dataDir, 'server.lock')
-  const content = `${process.pid}\n${bootId}`
-  const unlock = () => rm(path, { force: true })
-  if (await create(path, content)) return unlock
-  if (await isHeld(path, bootId)) return null
-  return alone(path, async () => {
+  return alone(`${path}.guard`, async () => {
     if (await isHeld(path, bootId)) return null
-    await rm(path, { force: true })
-    return (await create(path, content)) ? unlock : null
+    const complete = `${path}.new`
+    await writeFile(complete, `${process.pid}\n${bootId}`)
+    await rename(complete, path)
+    return () => rm(path, { force: true })
   })
 }
