@@ -522,6 +522,26 @@ export const WorkspaceWorkerStoreLive = (options: WorkspaceWorkerStoreOptions) =
           invoke('workspace-worker:readDesignThumbnail', ref, client =>
             client['workspace-worker:readDesignThumbnail'](ref),
           ),
+        readDesignLibrary: projectId => {
+          const payload = { projectId }
+          return invoke('workspace-worker:readDesignLibrary', payload, client =>
+            client['workspace-worker:readDesignLibrary'](payload),
+          )
+        },
+        listDesignLibraryUses: projectId => {
+          const payload = { projectId }
+          return invoke('workspace-worker:listDesignLibraryUses', payload, client =>
+            client['workspace-worker:listDesignLibraryUses'](payload),
+          )
+        },
+        readDesignComponent: ref =>
+          invoke('workspace-worker:readDesignComponent', ref, client =>
+            client['workspace-worker:readDesignComponent'](ref),
+          ),
+        applyDesignLibrary: command =>
+          invoke('workspace-worker:applyDesignLibrary', command, client =>
+            client['workspace-worker:applyDesignLibrary'](command),
+          ),
         renameTask: (command: RenameTaskCommand) =>
           invoke('workspace-worker:renameTask', command, client => client['workspace-worker:renameTask'](command)),
         setTaskArchived: (command: SetTaskArchivedCommand) =>

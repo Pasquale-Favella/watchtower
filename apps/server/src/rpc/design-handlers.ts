@@ -61,6 +61,10 @@ export const designHandlers = Layer.unwrap(
       'design:delete': ({ designId }) => ready(designs.remove(designId)),
       'design:versions': ({ screenId }) => ready(designs.versions(screenId)),
       'design:html': ref => ready(designs.html(ref)),
+      'design:library': ({ projectId }) => ready(designs.library(projectId)),
+      'design:libraryUses': ({ projectId }) => ready(designs.libraryUses(projectId)),
+      'design:component': ref => ready(designs.component(ref)),
+      'design:applyLibrary': request => ready(designs.applyLibrary({ ...request, author: { _tag: 'user' } })),
       'design:changes': () => boundary.stream(Stream.concat(Stream.succeed(REFRESH_ALL), designs.changes)),
     })
   }),

@@ -1,0 +1,198 @@
+import * as Schema from 'effect/Schema'
+
+import { designAuthorSchema, designIdSchema, designSchema, designScreenIdSchema } from './design.js'
+import { projectIdSchema } from './workspace.js'
+
+export const DESIGN_TOKENS_MAX = 500
+export const DESIGN_THEMES_MAX = 8
+export const DESIGN_COMPONENTS_MAX = 500
+export const DESIGN_COMPONENT_PROPERTIES_MAX = 40
+/** Of one component's HTML and CSS together. */
+export const DESIGN_COMPONENT_MAX_CHARS = 200_000
+
+const name = designSchema.fields.name
+const timestamp = designSchema.fields.updatedAt
+const count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
+/** Zero before the first change. */
+const revision = count
+const writtenRevision = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))
+/** Part of a CSS variable's name or of an attribute's. */
+const slug = Schema.String.check(Schema.isMaxLength(60), Schema.isPattern(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/))
+const unique = <Value>(read: (value: Value) => string) =>
+  Schema.makeFilter<readonly Value[]>(values => new Set(values.map(read)).size === values.length, {
+    expected: 'names used once',
+  })
+
+export const designTokenKindSchema = Schema.Literals(['color', 'size', 'font', 'shadow'])
+export type DesignTokenKind = Schema.Schema.Type<typeof designTokenKindSchema>
+
+/** Written into a screen's CSS, so it may not end a declaration, a rule or the style element. */
+const tokenValue = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isMinLength(1),
+  Schema.isMaxLength(300),
+  Schema.isPattern(/^[^;{}<>\\\n]*$/),
+)
+
+export const designTokenSchema = Schema.Struct({
+  name: slug,
+  kind: designTokenKindSchema,
+  /** By theme. A theme without a value takes that of the first one. */
+  values: Schema.Record(slug, tokenValue),
+})
+export type DesignToken = Schema.Schema.Type<typeof designTokenSchema>
+
+const tokenSetFields = {
+  /** The first one is what a screen shows when it names no theme. */
+  themes: Schema.Array(slug).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(DESIGN_THEMES_MAX),
+    unique<string>(theme => theme),
+  ),
+  tokens: Schema.Array(designTokenSchema).check(
+    Schema.isMaxLength(DESIGN_TOKENS_MAX),
+    unique<DesignToken>(token => token.name),
+  ),
+}
+interface TokenSet {
+  readonly themes: readonly string[]
+  readonly tokens: readonly DesignToken[]
+}
+const knownThemes = Schema.makeFilter<TokenSet>(
+  ({ themes, tokens }) =>
+    tokens.every(
+      ({ values }) =>
+        themes[0] !== undefined && themes[0] in values && Object.keys(values).every(theme => themes.includes(theme)),
+    ),
+  { expected: 'a value for the first theme, and only for known themes' },
+)
+export const designTokenSetSchema = Schema.Struct(tokenSetFields).check(knownThemes)
+export type DesignTokenSet = Schema.Schema.Type<typeof designTokenSetSchema>
+
+export const NO_TOKENS: DesignTokenSet = { themes: ['light'], tokens: [] }
+
+export const designComponentIdSchema = designIdSchema.pipe(Schema.brand('DesignComponentId'))
+export type DesignComponentId = Schema.Schema.Type<typeof designComponentIdSchema>
+
+const propertyValue = Schema.String.check(Schema.isMaxLength(2000))
+export const designComponentPropertySchema = Schema.Union([
+  /** The words of the element that names it. */
+  Schema.TaggedStruct('text', { name: slug, value: propertyValue }),
+  /** Shows or hides the element that names it. */
+  Schema.TaggedStruct('toggle', { name: slug, value: Schema.Boolean }),
+  /** An attribute on the root, which the component's CSS reads. */
+  Schema.TaggedStruct('variant', {
+    name: slug,
+    options: Schema.Array(slug).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(40),
+      unique<string>(option => option),
+    ),
+    value: slug,
+  }).check(Schema.makeFilter(({ options, value }) => options.includes(value), { expected: 'one of the options' })),
+])
+export type DesignComponentProperty = Schema.Schema.Type<typeof designComponentPropertySchema>
+
+export const designComponentContentSchema = Schema.Struct({
+  /** One element. */
+  html: Schema.String.check(Schema.isMinLength(1)),
+  css: Schema.String.check(
+    Schema.makeFilter(css => !/<\/style/i.test(css), { expected: 'CSS that does not end its element' }),
+  ),
+  properties: Schema.Array(designComponentPropertySchema).check(
+    Schema.isMaxLength(DESIGN_COMPONENT_PROPERTIES_MAX),
+    unique<DesignComponentProperty>(property => property.name),
+  ),
+}).check(
+  Schema.makeFilter(({ html, css }) => html.length + css.length <= DESIGN_COMPONENT_MAX_CHARS, {
+    expected: 'a component that fits many screens',
+  }),
+)
+export type DesignComponentContent = Schema.Schema.Type<typeof designComponentContentSchema>
+
+export const designComponentSchema = Schema.Struct({
+  id: designComponentIdSchema,
+  name,
+  revision: writtenRevision,
+  updatedAt: timestamp,
+  /** Its instances on every screen of the Project, and those made from an older revision. */
+  useCount: count,
+  outdatedCount: count,
+})
+export type DesignComponent = Schema.Schema.Type<typeof designComponentSchema>
+
+/** What the designs of a Project share. */
+export const designLibrarySchema = Schema.Struct({
+  projectId: projectIdSchema,
+  tokenRevision: revision,
+  tokens: designTokenSetSchema,
+  components: Schema.Array(designComponentSchema),
+})
+export type DesignLibrary = Schema.Schema.Type<typeof designLibrarySchema>
+
+export const designLibraryOperationSchema = Schema.Union([
+  Schema.TaggedStruct('writeTokens', { baseRevision: revision, tokens: designTokenSetSchema }),
+  Schema.TaggedStruct('addComponent', {
+    componentId: designComponentIdSchema,
+    name,
+    content: designComponentContentSchema,
+  }),
+  Schema.TaggedStruct('renameComponent', { componentId: designComponentIdSchema, name }),
+  Schema.TaggedStruct('writeComponent', {
+    componentId: designComponentIdSchema,
+    baseRevision: writtenRevision,
+    content: designComponentContentSchema,
+  }),
+  /** Its instances stay on their screens as plain layers. */
+  Schema.TaggedStruct('removeComponent', { componentId: designComponentIdSchema }),
+])
+export type DesignLibraryOperation = Schema.Schema.Type<typeof designLibraryOperationSchema>
+
+/** All operations apply, or none. */
+export const applyDesignLibraryCommandSchema = Schema.Struct({
+  projectId: projectIdSchema,
+  author: designAuthorSchema,
+  operations: Schema.Array(designLibraryOperationSchema).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+  appliedAt: timestamp,
+})
+export type ApplyDesignLibraryCommand = Schema.Schema.Type<typeof applyDesignLibraryCommandSchema>
+
+export const designComponentRefSchema = Schema.Struct({
+  componentId: designComponentIdSchema,
+  revision: writtenRevision,
+})
+export type DesignComponentRef = Schema.Schema.Type<typeof designComponentRefSchema>
+
+/** What a screen's newest version took from the library, and from which revision. */
+export const designLibraryUseSchema = Schema.Struct({
+  designId: designIdSchema,
+  screenId: designScreenIdSchema,
+  /** Null for the tokens. */
+  componentId: Schema.NullOr(designComponentIdSchema),
+  revision: writtenRevision,
+  count: writtenRevision,
+})
+export type DesignLibraryUse = Schema.Schema.Type<typeof designLibraryUseSchema>
+
+/** On an instance's root: the component and the revision it was made from. */
+export const COMPONENT_ATTRIBUTE = 'data-component'
+/** On the style element that holds the tokens of a screen: their revision. */
+export const TOKENS_ATTRIBUTE = 'data-design-tokens'
+export const componentMark = ({ componentId, revision: from }: DesignComponentRef): string => `${componentId}:${from}`
+
+/** Counted from the text, because the server has no page to look into. */
+export function libraryUsesOf(html: string): readonly Omit<DesignLibraryUse, 'designId' | 'screenId'>[] {
+  const counts = new Map<string, number>()
+  const marks = new RegExp(
+    `\\b(?:${COMPONENT_ATTRIBUTE}="([A-Za-z0-9_-]{1,64}):|${TOKENS_ATTRIBUTE}=")([1-9]\\d{0,8})"`,
+    'g',
+  )
+  for (const [, id = '', from = ''] of html.matchAll(marks)) {
+    const mark = `${id}:${from}`
+    counts.set(mark, (counts.get(mark) ?? 0) + 1)
+  }
+  return [...counts].map(([mark, total]) => {
+    const [id = '', from] = mark.split(':')
+    return { componentId: id === '' ? null : designComponentIdSchema.make(id), revision: Number(from), count: total }
+  })
+}

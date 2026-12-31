@@ -2,13 +2,14 @@ import { Rpc, RpcGroup } from 'effect/rpc'
 import * as Schema from 'effect/Schema'
 
 import * as Design from '../schemas/design.js'
+import * as Library from '../schemas/design-library.js'
 import { projectIdSchema } from '../schemas/workspace.js'
 
 const messages = {
-  'not-found': 'This design or screen no longer exists.',
-  conflict: 'Someone changed this screen first. Look at the new version and try again.',
+  'not-found': 'This no longer exists.',
+  conflict: 'Someone changed this first. Look at the new version and try again.',
   'invalid-request': 'This change is not valid.',
-  full: 'This design has as many pages or screens as it can hold. Start another one.',
+  full: 'There is no room for more here. Remove something first.',
   unavailable: 'Designs are unavailable right now. Try again.',
 } as const
 
@@ -42,6 +43,11 @@ export const applyDesignRequestSchema = Schema.Struct({
   operations: Design.applyDesignCommandSchema.fields.operations,
 })
 
+export const applyDesignLibraryRequestSchema = Schema.Struct({
+  projectId: projectIdSchema,
+  operations: Library.applyDesignLibraryCommandSchema.fields.operations,
+})
+
 export const DESIGN_DRAW_FIRST_MAX = 200
 const designDrawFirstSchema = Schema.Struct({
   designId: Design.designIdSchema,
@@ -68,6 +74,22 @@ export const DesignRpcGroup = RpcGroup.make(
     error,
   }),
   Rpc.make('design:html', { payload: Design.designScreenVersionRefSchema, success: Schema.String, error }),
+  Rpc.make('design:library', { payload: { projectId: projectIdSchema }, success: Library.designLibrarySchema, error }),
+  Rpc.make('design:libraryUses', {
+    payload: { projectId: projectIdSchema },
+    success: Schema.Array(Library.designLibraryUseSchema),
+    error,
+  }),
+  Rpc.make('design:component', {
+    payload: Library.designComponentRefSchema,
+    success: Library.designComponentContentSchema,
+    error,
+  }),
+  Rpc.make('design:applyLibrary', {
+    payload: applyDesignLibraryRequestSchema,
+    success: Library.designLibrarySchema,
+    error,
+  }),
   /** Starts with one change that names nothing, so a reader that reconnects refreshes. */
   Rpc.make('design:changes', { success: designChangeSchema, error, stream: true }),
 )

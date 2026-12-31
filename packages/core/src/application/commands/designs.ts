@@ -13,6 +13,13 @@ import {
   type DesignSummary,
   type SaveDesignThumbnail,
 } from '@watchtower/shared/schemas/design'
+import type {
+  DesignComponentContent,
+  DesignComponentRef,
+  DesignLibrary,
+  DesignLibraryOperation,
+  DesignLibraryUse,
+} from '@watchtower/shared/schemas/design-library'
 import type { ProjectId } from '@watchtower/shared/schemas/workspace'
 import type { WorkspaceStoreError } from '@watchtower/shared/schemas/workspace-store'
 import * as Context from 'effect/Context'
@@ -46,6 +53,14 @@ export class WorkspaceDesigns extends Context.Service<
     readonly saveThumbnail: (thumbnail: SaveDesignThumbnail) => Effect.Effect<void, WorkspaceStoreError>
     /** Base64 JPEG. */
     readonly thumbnail: (ref: DesignScreenVersionRef) => Effect.Effect<string, WorkspaceStoreError>
+    readonly library: (projectId: ProjectId) => Effect.Effect<DesignLibrary, WorkspaceStoreError>
+    readonly libraryUses: (projectId: ProjectId) => Effect.Effect<readonly DesignLibraryUse[], WorkspaceStoreError>
+    readonly component: (ref: DesignComponentRef) => Effect.Effect<DesignComponentContent, WorkspaceStoreError>
+    readonly applyLibrary: (request: {
+      readonly projectId: ProjectId
+      readonly author: DesignAuthor
+      readonly operations: readonly DesignLibraryOperation[]
+    }) => Effect.Effect<DesignLibrary, WorkspaceStoreError>
     /** Tells readers to read the design again. */
     readonly announce: (designId: DesignId) => Effect.Effect<void, WorkspaceStoreError>
     /** Every change made through this service, by the user or by an agent. */
@@ -91,6 +106,14 @@ export const WorkspaceDesignsLive = Layer.effect(
       missingThumbnails: store.listMissingDesignThumbnails,
       saveThumbnail: store.saveDesignThumbnail,
       thumbnail: store.readDesignThumbnail,
+      library: store.readDesignLibrary,
+      libraryUses: store.listDesignLibraryUses,
+      component: store.readDesignComponent,
+      applyLibrary: Effect.fn('WorkspaceDesigns.applyLibrary')(function* ({ projectId, author, operations }) {
+        return yield* store
+          .applyDesignLibrary({ projectId, author, operations, appliedAt: yield* now })
+          .pipe(Effect.tap(() => PubSub.publish(changes, { projectId, designId: null })))
+      }),
       announce: designId => Effect.asVoid(Effect.flatMap(store.readDesign(designId), publish)),
       changes: Stream.fromPubSub(changes),
     })

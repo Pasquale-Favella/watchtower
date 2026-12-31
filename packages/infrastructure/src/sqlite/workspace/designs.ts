@@ -25,6 +25,7 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as SqlSchema from 'effect/sql/SqlSchema'
 
+import { writeLibraryUses } from './design-library.js'
 import { decodeInput, encode, orNotFound, safeError, storedData, type WorkspaceStoreContext } from './store-support.js'
 
 const decodeCreate = decodeInput(createDesignCommandSchema, 'Design is invalid')
@@ -170,17 +171,21 @@ export function makeDesigns(ctx: WorkspaceStoreContext) {
   const nextScreenPosition = (designId: string) =>
     sql`(SELECT COALESCE(MAX(position), 0) + 1 FROM workspace_design_screen WHERE design_id = ${designId})`
 
-  const insertVersion = (
+  const writeUses = writeLibraryUses(ctx)
+
+  const insertVersion = Effect.fnUntraced(function* (
     command: ApplyDesignCommand,
     screenId: string,
     number: number,
     html: string,
     summary: string,
-  ) =>
-    sql`
+  ) {
+    yield* sql`
       INSERT INTO workspace_design_screen_version (screen_id, number, author, summary, created_at, html)
       VALUES (${screenId}, ${number}, ${encode(command.author)}, ${summary}, ${command.appliedAt}, ${html})
     `
+    yield* writeUses(screenId, html)
+  })
 
   const writeNewest = Effect.fnUntraced(function* (
     command: ApplyDesignCommand,
