@@ -1,5 +1,5 @@
 import type { WorkspaceProjectReadPage } from '@watchtower/shared/schemas/workspace-store'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 
 import { usePaletteQuery } from '@/renderer/platform/hooks/use-palette-commands.js'
 import { useRemote } from '@/renderer/platform/hooks/use-remote-query.js'
@@ -22,7 +22,10 @@ export function usePaletteChats(): PaletteChats {
   const request = useMemo(() => (wanted && query !== '' ? { query } : null), [wanted, query])
   const recent = useRemote(paletteRecentChatsSlot, wanted ? RECENT_CHATS : null)
   const search = useRemote(paletteChatSearchSlot, request)
-  return paletteChats({ text, settledText, recent, search: request && search })
+  const [previous, setPrevious] = useState<PaletteChats['chats'] | null>(null)
+  const latest = request === null ? null : (remoteData(search) ?? previous)
+  if (latest !== previous) setPrevious(latest)
+  return paletteChats({ text, settledText, recent, search: request && search, previous })
 }
 
 export function usePaletteProjects(): {

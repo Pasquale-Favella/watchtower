@@ -65,9 +65,9 @@ function PaletteContent({ onClose }: { readonly onClose: () => void }): ReactEle
   const rootGroups = orderedPaletteGroups(contributions.values())
   const page = findPalettePage(rootGroups, pageId)
   const query = page ? pageQuery : searchText
-  const leadId = lead?.query === query ? lead.id : null
+  const leadId = !page && lead?.query === query ? lead.id : null
   const groups = groupsLedBy(visiblePaletteGroups(page ? page.groups : rootGroups, query), leadId)
-  const nextLeadId = leadingActionId(groups, query)
+  const nextLeadId = page ? null : leadingActionId(groups, query)
   if (nextLeadId !== null && nextLeadId !== leadId) setLead({ query, id: nextLeadId })
   const highlighted = highlightedCommandId(groups, picked?.query === query ? picked.id : null)
 

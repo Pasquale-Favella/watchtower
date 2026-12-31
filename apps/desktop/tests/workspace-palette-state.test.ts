@@ -17,7 +17,7 @@ describe('paletteChats', () => {
   const recent = ready('recent')
 
   it('lists the recent chats while nothing is typed', () => {
-    expect(paletteChats({ text: '', settledText: '', recent, search: null })).toMatchObject({
+    expect(paletteChats({ text: '', settledText: '', recent, search: null, previous: null })).toMatchObject({
       chats: [{ title: 'recent' }],
       searching: false,
       status: undefined,
@@ -28,7 +28,7 @@ describe('paletteChats', () => {
     ['loading', remoteLoading, 'Loading chats…'],
     ['failed', failed, 'No luck'],
   ])('never presents stand-ins as matches while the search is %s', (_state, search, status) => {
-    expect(paletteChats({ text: 'zebra', settledText: 'zebra', recent, search })).toMatchObject({
+    expect(paletteChats({ text: 'zebra', settledText: 'zebra', recent, search, previous: null })).toMatchObject({
       matched: false,
       status,
     })
@@ -36,15 +36,25 @@ describe('paletteChats', () => {
 
   it('counts an answer as matched only for the text it was asked for', () => {
     const search = ready('found')
-    expect(paletteChats({ text: 'fix', settledText: 'fix', recent, search })).toMatchObject({
+    expect(paletteChats({ text: 'fix', settledText: 'fix', recent, search, previous: null })).toMatchObject({
       chats: [{ title: 'found' }],
       matched: true,
       status: undefined,
     })
-    expect(paletteChats({ text: 'fix it', settledText: 'fix', recent, search })).toMatchObject({
+    expect(paletteChats({ text: 'fix it', settledText: 'fix', recent, search, previous: null })).toMatchObject({
       chats: [{ title: 'found' }],
       matched: false,
     })
+  })
+})
+
+describe('paletteChats between two searches', () => {
+  it('keeps what the search before it found until the new one answers', () => {
+    const input = { text: 'dialog', settledText: 'dialog', recent: ready('recent'), search: remoteLoading }
+    const { data: previous } = ready('older') as { data: readonly WorkspaceChatMatch[] }
+    expect(paletteChats({ ...input, previous })).toMatchObject({ chats: [{ title: 'older' }], matched: false })
+    expect(paletteChats({ ...input, search: ready('found'), previous }).chats).toMatchObject([{ title: 'found' }])
+    expect(paletteChats({ ...input, text: '', previous }).chats).toMatchObject([{ title: 'recent' }])
   })
 })
 

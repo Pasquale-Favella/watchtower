@@ -106,6 +106,14 @@ describe('command palette groups', () => {
     expect(leadingActionId(groups, '')).toBeNull()
   })
 
+  it('lets results overtake an action hidden until typing or matched only by a hidden keyword', () => {
+    const pane = group('panes', [action('Agent defaults')], { searchOnly: true })
+    const diff = group('chat', [action('Open diff', { keywords: ['review'] })])
+    expect(leadingActionId(visiblePaletteGroups([pane], 'agent'), 'agent')).toBeNull()
+    expect(leadingActionId(visiblePaletteGroups([diff], 'review'), 'review')).toBeNull()
+    expect(leadingActionId(visiblePaletteGroups([diff], 'diff'), 'diff')).toBe('Open diff')
+  })
+
   it('ranks a group hidden until typing behind an everyday command, unless it matches exactly', () => {
     const panes = group('panes', [action('Skills detection'), action('Export')], { searchOnly: true })
     const sections = group('sections', [action('Coach & Skills'), action('Export data')])

@@ -122,12 +122,17 @@ export function visiblePaletteGroups(groups: readonly PaletteGroup[], input: str
     .map(({ group }) => group)
 }
 
-/** The action a query leads with, or null when it leads with a result. */
+/**
+ * The action a query leads with, or null when results may still overtake it: it is a result itself, it is hidden until
+ * the user types, or its visible label does not match.
+ */
 export function leadingActionId(groups: readonly PaletteGroup[], input: string): string | null {
-  if (!parsePaletteQuery(input).text) return null
+  const { text } = parsePaletteQuery(input)
+  if (!text) return null
   const lead = groups.find(({ commands }) => commands.some(command => !command.disabled))
-  if (!lead || lead.kind === 'results') return null
-  return lead.commands.find(command => !command.disabled)?.id ?? null
+  if (!lead || lead.kind === 'results' || lead.searchOnly) return null
+  const action = lead.commands.find(command => !command.disabled)
+  return action && scoreSearchWords([action.label], text) !== null ? action.id : null
 }
 
 /** Keeps the group of the leading action first, so results that arrive later cannot take Enter from it. */
